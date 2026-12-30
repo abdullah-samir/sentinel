@@ -173,8 +173,8 @@ def test_every_download_has_a_plain_name_and_is_kept_by_nobody(web):
 def test_the_list_of_what_happened_as_a_spreadsheet(web):
     for path in (LIST, f"{PAGE}/events.csv"):
         assert table(web.get(path)) == [
-            ["Began", "Ended", "Seconds", "How strong", "Speed", "Devices"],
-            [local(NOON + 60), local(NOON + 90), "30", "much", "walking", "lamp, router"]]
+            ["Began", "Ended", "Seconds", "How strong", "Speed", "Room, likely", "Devices"],
+            [local(NOON + 60), local(NOON + 90), "30", "much", "walking", "", "lamp, router"]]
 
 
 def test_the_seconds_as_a_spreadsheet(web):

@@ -135,7 +135,7 @@
   function rooms() {
     var p = paper("calc-8"), r = quick.rooms || {}, line_ = list((r.lines || {})[line]), now_ = num(line_[0]), usual = num(line_[1]), d = quick.doubt, names, high;
     R.text(f["calc-n8"], (now_ === null ? words.no_shift : (usual === null ? words.shift : words.shift_usual).replace("{n}", round(now_)).replace("{u}", round(usual))) +
-      (d && d.doubted === true ? " " + words[d.on === true ? "doubted" : "doubtful"] : ""));
+      (d && d.now === true ? " " + words[d.on === true ? "doubted" : "doubtful"] : ""));
     if (!p) return;
     names = Object.keys(r.chances || {}).sort(function (a, b) { return r.chances[b] - r.chances[a]; }).slice(0, 12);
     if (!names.length) { empty(p, words.no_rooms); return; }

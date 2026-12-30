@@ -54,12 +54,12 @@ class Home:
         return out
 
     # --- as somebody does it on the page ------------------------------------------------------
-    def goes(self, room: str, seconds: float = 12.0) -> None:
+    def goes(self, room: str, seconds: float = 8.0) -> None:
         """He taps the room, goes in and walks about."""
         assert self.lab.ask("motion", "walk_in", room=room).ok
         self.he(room).lab.run(seconds)
 
-    def walks(self, rounds: int = 3, seconds: float = 12.0) -> None:
+    def walks(self, rounds: int = 3, seconds: float = 8.0) -> None:
         """The whole walk, without its end."""
         assert self.lab.ask("motion", "walk", rooms=list(self.rooms)).ok
         for _ in range(rounds):

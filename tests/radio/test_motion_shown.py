@@ -14,10 +14,10 @@ VIEW = {"now", "can", "ended", "to", "hour", "place", "pinging", "fitted", "hint
         "map", "looked", "beside", "lines", "found", "using", "waits", "helping", "where",
         "places", "least", "people", "carried", "round", "teach", "exam", "many", "still",
         "still_say", "turning", "turning_say", "speed", "signals", "test", "watch", "simple",
-        "bands", "sure", "sure_say", "records", "kept", "falls", "returns"}
+        "bands", "sure", "sure_say", "records", "kept", "falls", "returns", "rooms"}
 PULSE = {"now", "lasts", "much", "moved", "series", "waves", "beam", "cloud", "clouds", "trail",
          "moves", "shape", "round", "teach", "still", "speed", "chain", "asks", "inside", "prints", "whose", "test",
-         "sure", "sure_say", "evidence"}
+         "sure", "sure_say", "evidence", "rooms", "doubt"}
 BASE = {"state", "why", "headline", "level", "at"}
 
 

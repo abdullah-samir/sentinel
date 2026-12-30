@@ -56,7 +56,7 @@ from core.radio.motion_past import MUCH, STATES, Past
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
 from core.radio.motion_place import LASTED_S, PLACE, WISH, Place, Places, Wish
 from core.radio.motion_record import Records
-from core.radio.motion_rooms import Guess, Level
+from core.radio.motion_rooms import Guess
 from core.radio.motion_round import SHOWN_S, LookRound
 from core.radio.motion_shape import Shapes
 from core.radio.motion_signals import Signals
@@ -147,7 +147,6 @@ class _Run:
     names: Dict[str, str] = field(default_factory=dict)            # of the networks around
     heard: Deque[bool] = field(default_factory=lambda: deque(maxlen=3600))         # each second: did
     #                                                    it listen, or was it paused?
-    levels: Dict[str, Level] = field(default_factory=dict)         # of the last second, by ident
 
     def is_due(self, what: str, mono: float, every: float) -> bool:
         if mono < self.due.get(what, 0.0):
@@ -980,8 +979,8 @@ class MotionPart(Part):
             self.place.room = self.place.room or self.walk.box_room
         elif found:
             self.box.store(WALK, {})
-        run.levels = self.signals.levels(run.lines.all)
-        self.walk.second(run.at, moves, run.levels, {k: self.homes.of(k) for k in run.levels},
+        levels = self.signals.levels(run.lines.all)
+        self.walk.second(run.at, moves, levels, {k: self.homes.of(k) for k in levels},
                          self.place.room)
 
     def _room(self, run: _Run) -> Optional[Guess]:
@@ -1603,15 +1602,16 @@ class MotionPart(Part):
                 "speed": signals.speed if run.now == "moving" else None,
                 "chain": signals.shown(), "asks": signals.wants, "inside": signals.inside,
                 "prints": signals.prints, "whose": signals.owners, "rooms": self._heard_in(run),
+                "doubt": signals.doubt,
                 "sure": dict(sure.said), "sure_say": sure.say, "evidence": sure.evidence,
                 "test": {"left": left[0], "of": left[1]} if left else None}
 
     def _heard_in(self, run: _Run) -> dict:
         """How loud every line is beside what is usual on it, in dB, and what follows for the rooms."""
-        rooms, by_ident = self.walk.rooms, {x.ident: k for k, x in run.lines.all.items()}
+        rooms = self.walk.rooms
         return {"in": rooms.room if self.walk.walking else None,
-                "lines": {by_ident[k]: [_tenth(x.shift), _tenth(x.usual)]
-                          for k, x in run.levels.items() if k in by_ident},
+                "lines": {k: [_tenth(x["now"]), _tenth(x["usual"])]
+                          for k, x in self.signals.shifts().items()},
                 "chances": {room: round(p, 2) for room, p in rooms.chances.items()}
                 if run.now == "moving" and self.walk.here and not self.walk.walking else {}}
 

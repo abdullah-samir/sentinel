@@ -362,6 +362,7 @@ def test_the_rooms_outlive_a_restart_of_the_program(known):
     known.ask("motion", "room", key="box", room="Hall")
     known.run(2)
     known.restart_engine()
+    known.run(1)
     known.home_ = Home(known)
     known.run(40)
     known.home_.he("Kitchen")
@@ -382,9 +383,12 @@ def test_a_box_that_was_moved_names_no_room_any_more(known):
 def test_begin_anew_waits_until_the_place_is_known_again(known):
     known.home_.he("Kitchen")
     assert known.ask("motion", "anew").ok
-    known.run(3)
-    assert known.view("motion")["rooms"]["now"] is None
-    known.run(60)
+    known.run(20)
+    assert known.view("motion")["rooms"]["now"] is None    # how strong all arrive is not known yet
+    known.home_.he("")
+    known.run(40)
+    known.home_.he("Kitchen")
+    known.run(20)
     assert known.view("motion")["rooms"]["now"]["room"] == "Kitchen"
 
 

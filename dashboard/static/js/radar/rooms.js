@@ -107,7 +107,7 @@
   }
   function drawRun() {
     var w = walk(), names = list(w.rooms).filter(Array.isArray), is = JSON.stringify(names.map(function (r) { return r[0]; })), at = here(), any = false;
-    if (asked !== is) { asked = is; doors = {}; R.clear(f["walk-doors"]); names.forEach(function (r) { doors[r[0]] = door(String(r[0])); }); f["walk-doors"].style.setProperty("--rows", Math.ceil(names.length / 2)); }
+    if (asked !== is) { asked = is; doors = {}; R.clear(f["walk-doors"]); names.forEach(function (r) { doors[r[0]] = door(String(r[0])); }); }
     names.forEach(function (r) {
       var d = doors[r[0]], n = typeof r[1] === "number" ? r[1] : 0, inside = r[0] === at;
       any = any || n > 0;

@@ -194,7 +194,7 @@ def lab(tmp_path_factory):
 
 def test_the_steps_can_be_followed(lab):
     first, clock = lab.steps[0]
-    assert (first["step"], first["what"], first["n"], first["turn"]) == ("rest", "people", 0, 1)
+    assert (first["step"], first["n"], first["turn"]) == ("rest", 0, 1) and "what" not in first
     assert clock == {"left": 65, "of": 70}
     after, clock = lab.steps[1]
     assert (after["step"], after["n"], after["done"], clock) == ("choose", None, [[0, 1]], None)
