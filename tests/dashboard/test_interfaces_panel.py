@@ -180,7 +180,7 @@ def test_scan_picker_lists_free_and_disables_busy(tmp_path, monkeypatch):
     login(c)
     body = c.get("/scan?workflow=wifi_scan").text
     assert 'name="wifi_iface"' in body                   # it's a <select> picker now
-    assert "Auto-detect" in body
+    assert "Automatic (by what they can do)" in body
     # wlan0 (free, safe) is a normal selectable option
     assert re.search(r'<option value="wlan0"(?![^>]*disabled)', body)
     # wlan1 (busy) is disabled and attributed to the holder

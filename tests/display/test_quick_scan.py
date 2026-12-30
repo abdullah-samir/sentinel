@@ -333,7 +333,7 @@ def test_the_plan_is_what_the_command_line_makes_of_the_request(config, ran, sav
     assert depth == (request_.depth or depth_for(own, request_.workflow))
     assert (plan.ports, plan.speed) == as_run(own, target, request_.workflow, depth)
     steps = steps_for(own, request_.workflow)
-    assert plan.listen == sum(getattr(own, LISTENED[name]) for name in steps
+    assert plan.listen == sum(getattr(own, LISTENED[name]) or 30 for name in steps   # automatic
                               if name in LISTENED and name != "blue.kismet_monitor")
     assert len(plan.steps) == len(steps)
     assert {s.reason for s in plan.steps} <= {"", "kismet not installed"}

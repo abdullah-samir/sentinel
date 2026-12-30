@@ -1490,6 +1490,7 @@ _OPTION_LABELS = {
     "capture_iface": "Capture interface", "capture_filter": "Capture filter (BPF)",
     "capture_max_packets": "Capture max packets", "scope": "Authorized scope",
     "wifi_scan_seconds": "Wi-Fi scan seconds", "wifi_iface": "Wi-Fi interface",
+    "wifi_bands": "Wi-Fi bands (GHz)", "kismet_duration_seconds": "Kismet seconds",
 }
 
 
@@ -1512,6 +1513,8 @@ def _run_extras(run_id: str, config) -> dict:
                     v = ", ".join(str(x) for x in v)
                 if isinstance(v, bool):
                     v = "yes" if v else "no"
+                elif v == 0 and k in ("wifi_scan_seconds", "kismet_duration_seconds"):
+                    v = "automatic"
                 rows.append({"label": _OPTION_LABELS.get(k, k.replace("_", " ")), "value": str(v)})
             extras["launch_options"] = sorted(rows, key=lambda r: r["label"])
     except Exception:  # noqa: BLE001

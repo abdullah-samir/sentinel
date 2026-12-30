@@ -25,7 +25,7 @@ from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from typing import Tuple
 
-from core import mgmt_ap, provisioning, provisioning_net
+from core import listening, mgmt_ap, provisioning, provisioning_net
 from core.readiness import active_run, ask_to_stop
 from core.radio import NAMES as FEATURES
 from core.state import default_route_iface
@@ -359,7 +359,14 @@ def plan(config, request: Request) -> Plan:
              reason=reason(step.reason)) for step in made.steps),
         guess["category"], tuple(note for note in notes if note), problem,
         ports=(ports[1] or "all") if ports else "", speed=str(said.get("timing") or ""),
-        listen=sum(getattr(own, LISTENERS[name][1]) for name in ready if name in LISTENERS))
+        listen=sum(_seconds(own, name) for name in ready if name in LISTENERS))
+
+
+def _seconds(config, module: str) -> int:
+    """How long this step listens. The Wi-Fi steps work it out when nobody has said it."""
+    if module in (listening.WIFI_SCAN, listening.KISMET):
+        return listening.seconds(config, module)
+    return getattr(config, LISTENERS[module][1])
 
 
 def reason(said) -> str:

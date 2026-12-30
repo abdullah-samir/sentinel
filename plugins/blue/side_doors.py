@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from core import airsearch, bands, ears_words
+from core import airsearch, bands, ears_words, listening
 from core.module import Manifest, Module
 from core.oui import mac_key, maker_for
 from core.radio import doors_words, files, protocol, record
@@ -34,8 +34,8 @@ from core.schema import Severity, host_assets, is_up, moment, utcnow_iso
 DOORS_MAX = 64
 _SEVERITY = {"bad": Severity.HIGH, "warn": Severity.MEDIUM}      # a note is no finding
 _LOCK = {True: "open", False: "protected", None: "cipher_unknown"}
-# The steps that listen on all channels, and the setting that says for how long.
-_SECONDS = {"red.wifi_scan": "wifi_scan_seconds", "blue.kismet_monitor": "kismet_duration_seconds"}
+# The steps that listen on all channels.
+_LISTENERS = (listening.WIFI_SCAN, listening.KISMET)
 
 
 @register
@@ -188,9 +188,9 @@ def _listening(config, steps: Any) -> dict:
     seconds, ran = 0.0, set()
     for step in steps if isinstance(steps, list) else ():
         name = step.get("module") if isinstance(step, dict) else None
-        if name in _SECONDS and step.get("status") == "ran":
+        if name in _LISTENERS and step.get("status") == "ran":
             ran.add(name)
-            planned = files.number(getattr(config, _SECONDS[name], 0), 0.0)
+            planned = float(listening.seconds(config, name))
             # One that was stopped early did not listen as long as it was meant to.
             seconds += min(planned, files.number(step.get("seconds"), planned))
     fixed = str(getattr(config, "wifi_scan_channel", "") or "").strip()

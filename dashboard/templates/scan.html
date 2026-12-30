@@ -15,6 +15,7 @@
     {% elif spec.key in ('wifi_scan_seconds', 'capture_seconds') %}
       {# duration: preset chips set the numeric input; custom input overrides #}
       <div class="chips" data-dur-for="f_{{ spec.key }}" style="margin-bottom:6px">
+        {% if not spec.min %}<button type="button" class="chip-btn {{ 'sel' if val|string == '0' }}" data-dur="0">automatic</button>{% endif %}
         {% for d in [15, 30, 60, 120, 300] %}
         <button type="button" class="chip-btn {{ 'sel' if d|string == val|string }}" data-dur="{{ d }}">{{ d }}s</button>
         {% endfor %}
@@ -23,18 +24,26 @@
     {% elif spec.kind == 'int' %}
       <input id="f_{{ spec.key }}" type="number" name="{{ spec.key }}" value="{{ val }}" data-default="{{ spec.default }}" min="{{ spec.min }}" max="{{ spec.max }}" step="1">
     {% elif spec.key == 'wifi_scan_channel' %}
-      {# channel menu: chips set the text field (blank = channel-hop) #}
+      {# channel menu: chips set the text field (blank = channel-hop). One that nobody can hear
+         now is pale and says why; it can still be chosen, its networks are searched for. #}
+      {% set deaf = {} %}
+      {% for c in (wifi or {}).chips or [] if c.why %}{% set _ = deaf.update({c.channel: c.why}) %}{% endfor %}
       <div class="chips" data-chan-for="f_{{ spec.key }}" style="margin-bottom:6px">
-        <button type="button" class="chip-btn {{ 'sel' if not val }}" data-chan="">hop</button>
+        <button type="button" class="chip-btn {{ 'sel' if not val }}" data-chan="">all in turn</button>
         {% for ch in [1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161] %}
-        <button type="button" class="chip-btn {{ 'sel' if ch|string == val|string }}" data-chan="{{ ch }}">{{ ch }}</button>
+        <button type="button" class="chip-btn{{ ' sel' if ch|string == val|string }}{{ ' pale' if ch in deaf }}" data-chan="{{ ch }}"{% if ch in deaf %} title="{{ deaf[ch] }}"{% endif %}>{{ ch }}</button>
         {% endfor %}
       </div>
-      <input id="f_{{ spec.key }}" type="text" name="{{ spec.key }}" value="{{ val }}" {% if spec.maxlen %}maxlength="{{ spec.maxlen }}"{% endif %} placeholder="blank = channel-hop" style="width:160px">
+      <input id="f_{{ spec.key }}" type="text" name="{{ spec.key }}" value="{{ val }}" {% if spec.maxlen %}maxlength="{{ spec.maxlen }}"{% endif %} placeholder="blank = all in turn" style="width:160px">
     {% elif spec.kind == 'choice' %}
       <select id="f_{{ spec.key }}" name="{{ spec.key }}" class="enh-select">
         {% for cval, clabel in spec.choices %}<option value="{{ cval }}" {{ 'selected' if cval|string == val|string }}>{{ clabel }}</option>{% endfor %}
       </select>
+      {% if spec.key == 'wifi_bands' and wifi %}
+      <ul class="wifi-ears">
+        {% for row in wifi.bands %}<li{% if not row.iface %} class="gap"{% endif %}><b>{{ row.band }} GHz</b> <span>{{ 'heard with ' ~ row.iface if row.iface else row.why }}</span></li>{% endfor %}
+      </ul>
+      {% endif %}
     {% elif spec.kind == 'multichoice' %}
       {# the schedule page has no script for buttons: a text box, and the words it takes #}
       <input id="f_{{ spec.key }}" type="text" name="{{ spec.key }}" value="{{ val }}" placeholder="blank = automatic">
@@ -50,7 +59,7 @@
   <div style="margin-bottom:12px" title="{{ spec.help }}">
     <label for="f_{{ spec.key }}" style="display:block;font-weight:600;font-size:13px;cursor:help">{{ spec.label }}</label>
     <select id="f_{{ spec.key }}" name="{{ spec.key }}" class="enh-select">
-      <option value="" {{ 'selected' if not val }}>Auto-detect (by chipset)</option>
+      <option value="" {{ 'selected' if not val }}>Automatic (by what they can do)</option>
       {% for c in iface_choices %}
         <option value="{{ c.iface }}" {{ 'disabled' if not c.selectable }} {{ 'selected' if c.iface == val and c.selectable }}>{{ c.iface }}{% if c.note %} — {{ c.note }}{% endif %}</option>
       {% endfor %}
@@ -1025,7 +1034,8 @@
     var LABELS = { nmap_preset:"nmap preset", nmap_version:"version detection",
       nmap_version_intensity:"version intensity", nmap_os:"OS detection",
       nmap_ports:"ports", nmap_timing:"timing", wifi_iface:"Wi-Fi interface",
-      wifi_scan_seconds:"Wi-Fi duration", wifi_scan_channel:"Wi-Fi channel",
+      wifi_scan_seconds:"Wi-Fi duration (s, 0 = automatic)", wifi_scan_channel:"Wi-Fi channel",
+      wifi_bands:"Wi-Fi bands", kismet_duration_seconds:"Kismet duration (s, 0 = automatic)",
       capture_seconds:"capture duration", nmap_discovery_plan:"host discovery",
       nmap_discovery_memory:"remember hosts", nmap_discovery_passive:"listen for hosts",
       nmap_identity:"ask hosts for names", nmap_thorough_discovery:"ping probe types",
