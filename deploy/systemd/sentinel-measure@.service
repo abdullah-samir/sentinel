@@ -1,0 +1,66 @@
+[Unit]
+# The movement radar on 5 GHz (deploy/measure/README.md): loads the measuring firmware into the
+# Pi's own Wi-Fi chip, hands the measurements to the radar, and puts the usual firmware back. It is
+# started by sentinel-measure.socket and ends when the radar hangs up.
+Description=Sentinel measure (the built-in Wi-Fi measures waves for the radar)
+Documentation=file:/home/sentinel/sentinel/deploy/measure/README.md
+CollectMode=inactive-or-failed
+
+[Service]
+Type=simple
+# Loading a driver, an adapter's packets, nmcli: only root may do these. Of root's rights it has
+# the four below.
+User=root
+# A copy that belongs to root. NEVER point this at the one in the Sentinel folder: whoever can
+# write there would be root. It gets no settings and no arguments; the radar is on file 3.
+ExecStart=/usr/local/libexec/sentinel-measure
+# However it ended: the usual firmware is loaded, and NetworkManager may use the chip again.
+ExecStopPost=/usr/local/libexec/sentinel-measure put-back
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+# It puts all back itself when it is stopped, which takes some seconds, or a minute and a half
+# with a chip that hangs. Only it is asked to end, not the program that loads the driver just then.
+KillMode=mixed
+TimeoutStopSec=180
+# What has to be put back stands there, also when this process was killed.
+RuntimeDirectory=sentinel-measure
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+
+# SYS_MODULE: the driver. NET_ADMIN: the orders to the chip. NET_RAW: the packets with the
+# measurements. DAC_OVERRIDE: files of root in folders of others.
+CapabilityBoundingSet=CAP_SYS_MODULE CAP_NET_ADMIN CAP_NET_RAW CAP_DAC_OVERRIDE
+AmbientCapabilities=
+NoNewPrivileges=yes
+# It opens no connection of its own. INET is there for the questions about an adapter.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_PACKET AF_INET
+IPAddressDeny=any
+
+# Not ProtectKernelModules and not ProtectKernelTunables: the driver is loaded here, and the kernel
+# is told where to look for firmware.
+ProtectSystem=strict
+ReadWritePaths=-/run/NetworkManager
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @module
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+# A thousand frames a second take it a few percent of one core.
+Nice=5
+CPUQuota=50%
+LimitDATA=64M
+LimitNOFILE=128
+LimitCORE=0
+TasksMax=8
