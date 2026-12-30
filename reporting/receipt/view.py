@@ -11,6 +11,7 @@ from reporting.receipt.words import clock, many
 
 ROWS = 300                                          # devices in the table
 SILENT = 20
+LONGEST = 40
 PORT_KINDS = {"who_has": "who has this address?", "ping": "ping", "knock": "is this door open?",
               "tcp": "a connection", "udp": "a question (UDP)", "other": "something else"}
 
@@ -26,6 +27,7 @@ def view(run: dict, label: Callable[[str], str] = str,
     if r.state == NONE:
         return out
     names = names or {}
+    label = _short(label)
     return {**out, "warnings": [w for w in (words.part(r), words.lost(r)) if w],
             "counted": words.WHO_COUNTED, "numbers": _numbers(r, label),
             "picture": pictures.over_time(r, label), "span": _span(r),
@@ -36,6 +38,14 @@ def view(run: dict, label: Callable[[str], str] = str,
             "outside": _outside(r, label), "own": _own(r),
             "check": [{"text": said, "warn": bad} for said, bad in words.cards(r)],
             "lookups": words.LOOKUPS if r.lookups else ""}
+
+
+def _short(label: Callable[[str], str]) -> Callable[[str], str]:
+    """A module's name comes from the run's file: no name is so long that it breaks a page."""
+    def named(module: str) -> str:
+        said = str(label(module))
+        return said if len(said) <= LONGEST else said[:LONGEST - 1].rstrip() + "…"
+    return named
 
 
 def _numbers(r: Receipt, label: Callable[[str], str]) -> List[dict]:
@@ -113,7 +123,7 @@ def _place(p: Outside, label: Callable[[str], str]) -> dict:
     return {"address": p.address, "port": p.port or "", "packets": p.packets,
             "what": PORT_KINDS[p.kind], "by": ", ".join(filter(None, (
                 p.program, label(p.module) if p.module else ""))), "first": clock(p.first),
-            "why": "a check that asks the internet, switched on" if p.allowed else "not known"}
+            "why": "internet check, switched on" if p.allowed else "not known"}
 
 
 def _own(r: Receipt) -> Optional[dict]:

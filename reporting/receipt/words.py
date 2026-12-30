@@ -24,7 +24,7 @@ OWN = "This is not part of the scan. It is listed so that nothing stays hidden."
 LOOKUPS = ("Questions for names (DNS) turn an address into a name and back. They go to the name "
            "server of your network, which may ask others.")
 EXTERNAL = ("Switched on for this scan: checks that ask other companies on the internet. What they "
-            "have sent is marked in the last column.")
+            "have sent is marked in the column Why.")
 CLOSE = 50                                          # packets; or one in a hundred
 
 

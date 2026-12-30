@@ -132,7 +132,7 @@
   .rticks{grid-column:2;position:relative;height:16px;line-height:1.3} .rticks span{position:absolute;left:0;white-space:nowrap}
   .rticks .mid{transform:translateX(-50%)} .rticks .end{left:auto}
   .rplot.two .rdraw{height:64px;border:0} .rplot.two .rlevels{justify-content:space-around;text-align:left}
-  .rsilent p{margin:2px 0 8px} .rkey{width:11px;height:11px;border-radius:3px}
+  .rsilent p{margin:2px 0 8px} .rkey{flex:none;width:11px;min-width:11px;height:11px;border-radius:3px}
   .rc0{fill:var(--rc0);background:var(--rc0)} .rc1{fill:var(--rc1);background:var(--rc1)} .rc2{fill:var(--rc2);background:var(--rc2)}
   .rc3{fill:var(--rc3);background:var(--rc3)} .rc4{fill:var(--rc4);background:var(--rc4)} .rc5{fill:var(--rc5);background:var(--rc5)}
   .rc6{fill:var(--rc6);background:var(--rc6)} .rc7{fill:var(--rc7);background:var(--rc7)} .rc8{fill:var(--rc8);background:var(--rc8)}
@@ -155,7 +155,9 @@
     details::details-content{display:block;content-visibility:visible}    /* paper opens nothing */
     pre{max-height:none !important;overflow:visible !important}
     .scroll{overflow:visible}
-    .finding,tr,.kpi,.gap{break-inside:avoid;page-break-inside:avoid}
+    .finding,tr,.kpi,.gap,.rsilent,.rplot{break-inside:avoid;page-break-inside:avoid}
+    #receipt .cols{display:block} #receipt .bar{break-inside:avoid} #receipt .rsilent{margin-bottom:12px}
+    #receipt .badge{white-space:nowrap}
     h2,h3{break-after:avoid;page-break-after:avoid}
   }
 </style>

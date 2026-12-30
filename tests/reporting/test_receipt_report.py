@@ -114,7 +114,7 @@ def test_the_section_stands_in_both_reports_and_names_are_escaped():
     for said in ("35 packets left the network", "198.51.100.23", "lamp &lt;i&gt;",
                  "It then got 420 packets in 95 seconds and gave nothing back. After that it "
                  "answered again.", "does not show why", "The clock", "Is this door open?",
-                 "a check that asks the internet, switched on"):
+                 "internet check, switched on"):
         assert said in html and said in text, said
     assert html.count("This scan sent 337 packets") == 2 == text.count("This scan sent 337 packets")
     for page in (html, text):

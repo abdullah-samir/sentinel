@@ -90,11 +90,11 @@
   <h3 id="receipt-outside">{{ receipt.outside.title }}</h3>
   {% if receipt.outside.rows %}
   <div class="scroll"><table>
-    <thead><tr><th>Address</th><th>Port</th><th class="num">Packets</th><th>What it was</th><th>Sent by</th><th>First at</th><th>Why</th></tr></thead>
+    <thead><tr><th>Where to</th><th class="num">Packets</th><th>Sent by</th><th>Why</th><th>What it was</th><th>First at</th></tr></thead>
     <tbody>
       {% for o in receipt.outside.rows %}
-      <tr><td class="mono one">{{ o.address }}</td><td class="mono">{{ o.port or '—' }}</td><td class="num">{{ '{:,}'.format(o.packets) }}</td><td>{{ o.what }}</td>
-        <td>{{ o.by or '—' }}</td><td>{{ o.first or '—' }}</td><td>{{ o.why }}</td></tr>
+      <tr><td><span class="mono{{ '' if ':' in o.address else ' one' }}">{{ o.address }}</span>{% if o.port %} <span class="muted one">port {{ o.port }}</span>{% endif %}</td>
+        <td class="num">{{ '{:,}'.format(o.packets) }}</td><td>{{ o.by or '—' }}</td><td>{{ o.why }}</td><td>{{ o.what }}</td><td>{{ o.first or '—' }}</td></tr>
       {% endfor %}
     </tbody>
   </table></div>

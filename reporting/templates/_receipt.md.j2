@@ -59,10 +59,10 @@ _{{ receipt.lead | mdsan }}_
 **{{ receipt.outside.title }}**
 
 {% if receipt.outside.rows %}
-| Address | Port | Packets | What it was | Sent by | First at | Why |
+| Where to | Port | Packets | Sent by | Why | What it was | First at |
 |---|---|---:|---|---|---|---|
 {% for o in receipt.outside.rows %}
-| {{ o.address }} | {{ o.port or '—' }} | {{ o.packets }} | {{ o.what }} | {{ o.by | mdsan or '—' }} | {{ o.first or '—' }} | {{ o.why }} |
+| {{ o.address }} | {{ o.port or '—' }} | {{ o.packets }} | {{ o.by | mdsan or '—' }} | {{ o.why }} | {{ o.what }} | {{ o.first or '—' }} |
 {% endfor %}
 
 {% endif %}
