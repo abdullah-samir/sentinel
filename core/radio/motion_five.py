@@ -14,7 +14,7 @@ any more (routers move), the chip looks for it with an ordinary search, which se
 from __future__ import annotations
 
 import logging
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Sequence
 
 from core import bands
 from core.radio import motion_words as words
@@ -23,6 +23,8 @@ from core.radio.measure import NOT_THERE, SILENT, Chip, Measured, Measurer
 log = logging.getLogger("sentinel.radio")
 
 SEARCH_S = 900.0                           # between two searches for the own channel
+STAYS_S = 60.0                             # two own access points on two channels: it follows the
+#                                            first one only when that one stays the first so long
 LATELY_S = 5.0                             # an ear that heard nothing for so long does not hear
 
 
@@ -32,13 +34,14 @@ class FiveEar:
         self._measurer = make(mono=box.mono, chip=Chip(box.config))
         self.channel: Optional[int] = None     # where it listens or tries to; None: not wanted
         self._heard = self._searched = -1e9
+        self._first = 0.0                      # when its channel was the first one of the own last
         self._searching = False
 
     # --- what it does -------------------------------------------------------------------------
     def turn(self, wanted: bool) -> List[Measured]:
         """What was measured since the last time. ``wanted``: does the radar run and may use it?"""
         known = self._box.home().channels("5") if wanted and self._measurer.there else ()
-        self.channel = known[0] if known else None
+        self.channel = self._choose(known)
         self._measurer.want(self.channel)
         if wanted and self._measurer.there and (not known or self._lost()):
             self._search()
@@ -46,6 +49,14 @@ class FiveEar:
         if rows:
             self._heard = self._box.mono()
         return rows
+
+    def _choose(self, known: Sequence[int]) -> Optional[int]:
+        """Another channel costs a new start of the chip, some seconds, and all pictures."""
+        mono = self._box.mono()
+        if known and self.channel in known[1:] and mono - self._first < STAYS_S and self.hears:
+            return self.channel
+        self._first = mono
+        return known[0] if known else None
 
     def _lost(self) -> bool:
         ear = self._measurer.ear

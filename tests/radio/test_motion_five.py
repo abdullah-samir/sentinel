@@ -136,6 +136,19 @@ def test_a_router_that_has_moved_is_found_again(lab, monkeypatch):
     assert view(lab)["bands"]["five"]["channel"] == 149 and "camera" in on(lab, "5")
 
 
+def test_two_own_access_points_that_change_places_do_not_make_the_chip_start_again(lab):
+    two = {**lab.home.points, "02:00:00:00:00:F5": replace(
+        lab.home.points[HIGH], bssid="02:00:00:00:00:F5", channel=149)}
+    turned = dict(reversed(two.items()))
+    for n in range(12):
+        lab.home = replace(lab.home, points=turned if n % 2 else two)
+        lab.run(5)
+    assert lab.five.wanted == [CHANNEL]
+    lab.five.channel = 149
+    lab.run(70)
+    assert lab.five.wanted == [CHANNEL, 149], "but to one that stays the first it goes"
+
+
 # --- one of them falls ------------------------------------------------------------------------------
 def test_the_board_falls_and_the_radar_goes_on_with_5_ghz(lab):
     lab.plugged = False

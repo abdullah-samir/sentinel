@@ -125,6 +125,28 @@ def test_the_second_ear_alone_finds_who_comes_in():
     assert not any(moving[:89]) and sum(moving[92:]) > .7 * len(moving[92:])
 
 
+def test_a_picture_of_one_band_is_never_taken_for_the_other(tmp_path):
+    """The same device, kept on the card for each band by itself."""
+    from core.radio.motion_lines import Lines
+    from core.radio.motion_signals import Signals
+    told = {}
+
+    class Worker:
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+        def who(self, news):
+            told.update(news)
+    s, all_ = Signals(Worker()), Lines(None)
+    s._wave = FIVE
+    line = all_._new("d", "02:00:00:00:00:03", 0.0)
+    s._tell(all_)
+    line.band = "5"
+    s._tell(all_)
+    assert told["d1"] is None and told["D1"]["id"] == "5 02:00:00:00:00:03"
+    assert told["D1"]["wave"] == FIVE
+
+
 # --- who is on which band --------------------------------------------------------------------------
 def frame(mac, at=0.0, point=False, dbm=-60):
     return Measured(at, mac, dbm, 11 if point else 16, point, b"\1" * 104)

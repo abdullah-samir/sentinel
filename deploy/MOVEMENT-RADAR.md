@@ -223,7 +223,7 @@ much as all recordings. Where, how quickly, at least 2 and *something turns stea
 percentage, because they were only tried with invented people. Nor has movement that only the simple
 measure of the board shows, or only lines on 5 GHz.
 
-All figures here were measured on 2.4 GHz. For lines on 5 GHz there are none yet: there it was only tried in invented rooms, and with one recording of 5 seconds that others made with the same Wi-Fi chip.
+All figures here are for 2.4 GHz; only your own test counts every line. For 5 GHz there are none yet: there it was only tried in invented rooms, and with one recording of 5 seconds that others made with the same Wi-Fi chip.
 
 The same table stands on the page, under *How exact is it?*:
 
