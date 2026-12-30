@@ -224,7 +224,7 @@ def _beside(config, registry, seconds: int, iface: str, *, airodump_fn: Optional
                          **sweep)
             if got["ok"]:
                 return got["targets"]
-        rows = airsearch.search(config, bands.on("5")).rows
+        rows = airsearch.search(config, bands.on("5"), first=True).rows
         return _shape_wifi_targets([f.row() for f in rows], [])
     except Exception as e:  # noqa: BLE001 - the other band has its result all the same
         log.warning("nothing is known about 5 GHz: %s", e)

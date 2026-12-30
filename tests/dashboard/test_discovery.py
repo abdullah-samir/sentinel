@@ -840,13 +840,15 @@ def test_a_sweep_hears_both_bands_at_once(tmp_path, monkeypatch):
 def test_without_an_ear_for_5_ghz_its_networks_are_searched_for(tmp_path, monkeypatch):
     config, reg = _wifi_box(tmp_path, monkeypatch, STICK_24)
     found = airsearch.Found("AA:BB:CC:DD:EE:05", "Net5", 36, 5180, -61, "WPA2", False)
-    monkeypatch.setattr(airsearch, "search", lambda *a, **k: airsearch.Search(
+    how = []
+    monkeypatch.setattr(airsearch, "search", lambda *a, **k: how.append(k) or airsearch.Search(
         (found,), "wlan0", ("5",), ""))
     res = disc.discover_wifi(
         config, reg, 7, set_mode_fn=lambda i, m: (True, ""),
         airodump_fn=lambda i, outdir, s: (outdir / "disc-01.csv").write_text(CSV))
     (five,) = [t for t in res["targets"] if t.get("channel") in (36, "36")]
     assert five["value"] == "AA:BB:CC:DD:EE:05" and "ch 36" in five["display"]
+    assert how == [{"first": True}], "the Movement radar gives the built-in chip back for it"
 
 
 def test_a_failed_search_leaves_the_sweep_alone(tmp_path, monkeypatch):
