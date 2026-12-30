@@ -506,7 +506,7 @@ to take it away again is in `RECEIPT.md`.
 
 ## An extra ear of the radar
 A small board in another room can listen for the [movement radar](RADIO.md#movement-radar) as well
-([`ear/README.md`](ear/README.md)). To write such a board the dashboard needs a small program of root's:
+(`deploy/ear/README.md`). To write such a board the dashboard needs a small program of root's:
 only root may read the password of the Wi-Fi, which the board has to know. To install it, or to renew it
 after an update of Sentinel that changed it:
 ```

@@ -227,7 +227,7 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 | File | What is in it | Small backup |
 |---|---|---|
 | `settings.json` | the switches, which access points are yours, whom the radar never pings | yes |
-| `places.json` | where your devices stand | yes |
+| `places.json`, `outposts.json` | where your devices stand; the extra ears of the radar, and the key of each | yes |
 | `air/` | the examples you saved for the live picture: numbers only | yes |
 | `air/recordings/` | recordings of the live picture and what they showed | no, nor in the full one |
 | `guard.json` | devices it has met, new ones, gaps | no |
@@ -240,7 +240,6 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 | `radar/`, `moving.json` | the radar's days, and in `saved/` the time spans that you saved; a note while days get the right time, after the clock was wrong | no |
 | `learned/`, `motion-on.json` | what the radar has learned about the waves of your devices; whether it goes on after a restart | no |
 | `points.json` | the access points of your own network | no |
-| `outposts.json` | the extra ears of the radar: room, address, and the key of each | yes |
 | `notices.json` | which messages wait or were sent | no |
 | `events.jsonl`, `diary.jsonl` | what happened, and when the box really listened | no |
 | `fault.json` | why the radio addition was switched off | no |
