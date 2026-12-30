@@ -37,8 +37,9 @@ _PLAIN = frozenset("""esp esp32 esp8266 espressif esphome wled tasmota shelly so
 
 @dataclass(frozen=True, slots=True)
 class Spot:
-    """An access point as it was heard. ``channel``: the one its beacon names (never Kismet's,
-    which is only where it caught a frame), 0 = not known. ``open``: None = not known."""
+    """An access point as it was heard. ``channel``: the one its beacon names, 0 = not known (on
+    2.4 GHz never Kismet's, which is only where it caught a frame, maybe three channels away).
+    ``open``: None = not known. ``searched``: an adapter that only looks for networks found it."""
     bssid: str
     ssid: str = ""
     channel: int = 0
@@ -46,16 +47,19 @@ class Spot:
     rssi: Optional[int] = None
     beacon: bool = True                    # it announced itself; False: only traffic of it
     at: float = 0.0
+    searched: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class Heard:
     """A station. ``joined``: the access point it exchanged data with, "" when it was only
-    heard looking for one. ``frames``: None = the ear does not say."""
+    heard looking for one. ``frames``: None = the ear does not say. ``band``: where that was, ""
+    when nobody wrote it down."""
     mac: str
     joined: str = ""
     frames: Optional[int] = None
     rssi: Optional[int] = None
+    band: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,9 +198,13 @@ def cannot_be_both(device, spot: Spot, channels: Set[Optional[int]]) -> bool:
 
 def far_apart(device, spot: Spot, heard: Sequence[Heard]) -> bool:
     """Are the device and the hotspot, heard in the same look, so differently strong that they
-    must stand in two places? The one thing about a beacon that its sender cannot choose."""
-    own = [abs(spot.rssi - h.rssi) for h in heard
-           if h.mac == device.mac and h.rssi is not None and spot.rssi is not None]
+    must stand in two places? The one thing about a beacon that its sender cannot choose. Only
+    what one ear heard on one band can be compared: 5 GHz is weaker in the same place."""
+    if spot.searched or spot.rssi is None:
+        return False
+    here = bands.band(spot.channel)
+    own = [abs(spot.rssi - h.rssi) for h in heard if h.mac == device.mac and h.rssi is not None
+           and (not h.band or not here or h.band == here)]
     return bool(own) and min(own) >= APART
 
 
@@ -318,16 +326,16 @@ def spot_of_asset(asset: Mapping, at: float = 0.0) -> Spot:
     ssid = protocol.text(asset.get("ssid") or asset.get("hostname"))
     text = str(asset.get("channel") or "")
     counted = files.number(extra.get("beacons"), 0) > 0
-    beacon = bool(ssid or "WPA2" in said or "WPA3" in said or counted)
+    by = extra.get("observed_by")
+    beacon = bool(ssid or "WPA2" in said or "WPA3" in said or counted or by == "search")
     # airodump-ng says OPEN after ONE unprotected frame, also of a protected network: there
     # the counted beacons decide, and without a count it is not known.
-    loose = said == "OPEN" and (not beacon or not counted
-                                and extra.get("observed_by") == "airodump-ng")
-    channel = int(text) if re.fullmatch(r"[0-9]{1,3}", text) else 0
+    loose = said == "OPEN" and (not beacon or not counted and by == "airodump-ng")
+    channel = int(text) if re.fullmatch(r"[0-9]{1,3}", text) and bands.valid(int(text)) else 0
     return Spot(mac_key(asset.get("mac")) or mac_key(asset.get("ip")), ssid,
-                channel if extra.get("observed_by") != "kismet" else 0,
+                channel if by != "kismet" or bands.band(channel) == "5" else 0,
                 None if not said or loose else said == "OPEN", dbm(asset.get("signal")),
-                beacon, at)
+                beacon, at, by == "search")
 
 
 def dbm(said) -> Optional[int]:

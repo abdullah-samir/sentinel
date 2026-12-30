@@ -26,6 +26,9 @@ ABSOLUTE SAFETY CONTRACT (why this is zero-risk):
   * The NIC is found by its permanent MAC, so a reboot that shuffles the ``wlanN`` names
     cannot move the AP to another adapter. Settings that hold a bare name still work;
     for those ``wlan0`` stays refused.
+  * On 5 GHz, when the owner has chosen that, it is only on a channel without radar on which
+    the adapter and the rules of the country let it send, asked anew before every start. When
+    it does not come up there it goes back to 2.4 GHz and says so: it may be the only way in.
   * The NIC is reserved in ``mode="ap"`` for the AP's lifetime and released on
     teardown / process exit, so the interfaces panel attributes it correctly and no
     scan can fight it.
@@ -45,6 +48,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
+from core import adapters, bands
 from core import mgmt_ap as cfgmod
 from core import provisioning_iface as iface_mod
 from core import provisioning_net as net
@@ -64,6 +68,10 @@ WAIT_SECONDS = 360.0
 # As long as NetworkManager's four attempts at a network that gives no address. With two of
 # those in range it would never stop trying, so then the AP takes the adapter back.
 JOIN_SECONDS = 240.0
+# After a start on 5 GHz that failed, or an AP that was gone again within the first minute, the
+# next starts are on 2.4 GHz for so long.
+SHORT_LIFE = 60.0
+WITHOUT_5 = 3600.0
 NOT_CLOSED = ("other networks can reach the dashboard through its address: the rule that "
               "prevents this could not be set")
 NOT_LIMITED = ("its devices can use the Pi's internet link and reach the network behind it, "
@@ -93,6 +101,7 @@ class MgmtApSupervisor:
                  registry=None,
                  present_fn: Callable[[], set] = _present_interfaces,
                  adapters_fn: Callable[[], dict] = iface_mod.wifi_adapters,
+                 channel_fn: Callable[[str], int] = adapters.hotspot_channel,
                  dns_path: Optional[str] = None,
                  con_name: str = MGMT_AP_CON_NAME,
                  now_fn: Callable[[], float] = time.monotonic):
@@ -102,6 +111,7 @@ class MgmtApSupervisor:
         self._reg = registry
         self._present = present_fn
         self._adapters = adapters_fn
+        self._channel_5 = channel_fn
         self._dns = dns_path
         self.con_name = con_name
         self._now = now_fn
@@ -114,6 +124,10 @@ class MgmtApSupervisor:
                                                 # a start that failed may still bring it up
         self._not_limited = ""                  # it should be, but could not be set
         self._next_limit = 0.0
+        self._channel = 0                       # the running AP's one on 5 GHz, 0 on 2.4
+        self._raised = 0.0                      # when it came up
+        self._no_5 = ("", 0.0)                  # 5 GHz failed with these settings: until when
+        self._not_on_5 = ""                     # why the AP is on 2.4 GHz although 5 is chosen
         self._fails = 0
         self._next_raise = 0.0
         self._tried_print = ""                  # what the last attempt was made with
@@ -183,10 +197,12 @@ class MgmtApSupervisor:
             action, self._aired = "holding", self._now()
             if self._not_limited and self._now() >= self._next_limit:
                 self._limit(settings, ifn)
-            self._say("up", f"on {ifn}", ifn)
+            self._say_up(ifn)
         else:
             dropped = self.ap_active           # the AP went down underneath us
             self.ap_active = False
+            if dropped and self._channel and self._now() - self._raised < SHORT_LIFE:
+                self._no_5 = (wanted, self._now() + WITHOUT_5)
             if wanted == self._tried_print and self._now() < self._next_raise:
                 action = "raise_backoff"
             else:
@@ -195,8 +211,8 @@ class MgmtApSupervisor:
                 if action == "ap_raised":
                     if self._aired < self._looked:      # back from a look: the pause starts now
                         self._looked = self._tried = self._now()
-                    self._aired = self._now()
-                    self._say("up", f"on {ifn}", ifn)
+                    self._aired = self._raised = self._now()
+                    self._say_up(ifn)
                     self._ap_print = wanted
                     action = "re_raised" if dropped else \
                         "reconfigured" if changed else action
@@ -215,13 +231,19 @@ class MgmtApSupervisor:
         """Changes when a running AP no longer matches the settings (a hash, so that the
         password is not kept around)."""
         raw = json.dumps([profile_settings(settings), ifn, settings.get("mgmt_ap_hostname"),
-                          bool(settings.get("share_internet"))], sort_keys=True, default=str)
+                          settings.get("mgmt_ap_band"), bool(settings.get("share_internet"))],
+                         sort_keys=True, default=str)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def _say_up(self, ifn: str) -> None:
+        self._say("up", f"on {ifn}" + (f", {bands.words(self._channel)}" if self._channel
+                                       else ""), ifn)
 
     def _say(self, state: str, detail: str, iface: str = "") -> None:
         """Log and record what is going on, once per change and not every 5 seconds.
         ``iface``: where the AP is on the air, "" when it is not."""
-        warning = "; ".join(filter(None, (self._not_limited, self._offline))) if iface else ""
+        warning = "; ".join(filter(None, (self._not_limited, self._offline, self._not_on_5))) \
+            if iface else ""
         said = (state, detail, warning, iface)
         if said == self._said:
             return
@@ -369,9 +391,7 @@ class MgmtApSupervisor:
         # client on to the uplink
         self._limit(settings, ifn)
         self._ap_iface = ifn
-        if net.start_hotspot(self.backend, profile_settings(dict(settings, mgmt_ap_ifname=ifn)),
-                             self._dns, cfgmod.mgmt_dns_conf(settings.get("mgmt_ap_ip"),
-                                                             settings.get("mgmt_ap_hostname"))):
+        if self._start(settings, ifn):
             self.ap_active = True
             self._fails, self._next_raise = 0, 0.0
             return "ap_raised", ""
@@ -382,6 +402,35 @@ class MgmtApSupervisor:
         self._fails += 1
         self._next_raise = self._now() + min(RAISE_BACKOFF_MAX, 5.0 * 2 ** min(self._fails, 5))
         return "ap_raise_failed", f"{ifn} did not start the hotspot"
+
+    def _start(self, settings: dict, ifn: str) -> bool:
+        """On 5 GHz when that is chosen and possible, else on 2.4 GHz. That one is tried at once
+        after a start on 5 GHz that failed: nobody is to be without a way in because of that."""
+        self._channel, self._not_on_5 = 0, ""
+        if settings.get("mgmt_ap_band") == "5":
+            wanted = self._fingerprint(settings, ifn)
+            failed = self._no_5[0] == wanted and self._now() < self._no_5[1]
+            channel = 0 if failed else self._channel_5(ifn)
+            if channel and self._start_on(settings, ifn, channel):
+                self._channel = channel
+                return True
+            if channel and not self._down():
+                return False                    # half of it may still be there
+            self._not_on_5 = "it is on 2.4 GHz and not on 5, because " + (
+                f"{ifn} did not start it there" if failed or channel else
+                f"{ifn} may not open a hotspot there now")
+            if not self._start_on(settings, ifn, 0):
+                return False                    # so 5 GHz was not the reason
+            if channel:
+                self._no_5 = (wanted, self._now() + WITHOUT_5)
+            return True
+        return self._start_on(settings, ifn, 0)
+
+    def _start_on(self, settings: dict, ifn: str, channel: int) -> bool:
+        return net.start_hotspot(
+            self.backend, profile_settings(dict(settings, mgmt_ap_ifname=ifn), channel),
+            self._dns, cfgmod.mgmt_dns_conf(settings.get("mgmt_ap_ip"),
+                                            settings.get("mgmt_ap_hostname")))
 
     def _limit(self, settings: dict, ifn: str) -> None:
         """Close the hotspot off (``set_limits``). When that fails it comes up all the same,
@@ -399,14 +448,17 @@ class MgmtApSupervisor:
             self._limited = False
             self.backend.lift_limits()
 
+    def _down(self) -> bool:
+        try:
+            return self.backend.ap_down()
+        except Exception as e:  # noqa: BLE001
+            log.error("ap_down raised: %s", e)
+            return False
+
     def _take_down(self) -> bool:
         """Take the AP off the air, and its rules after that. False when it is still there:
         then it also stays ``ap_active`` and reserved, and a later step tries again."""
-        try:
-            down = self.backend.ap_down()
-        except Exception as e:  # noqa: BLE001
-            log.error("ap_down raised: %s", e)
-            down = False
+        down = self._down()
         if down:
             self.ap_active = False
             self._lift_limits()

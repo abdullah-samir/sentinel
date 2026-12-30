@@ -2677,7 +2677,7 @@ def create_app(core_config: Optional[Config] = None,
             "share_internet": ticked(form, "share_internet"),
         }
         for key in ("mgmt_ap_ifname", "mgmt_ap_ssid", "mgmt_ap_ip", "mgmt_ap_prefix",
-                    "mgmt_ap_hostname"):
+                    "mgmt_ap_hostname", "mgmt_ap_band"):
             if form.get(key) not in (None, ""):
                 updates[key] = form[key]
         # The masked PSK field: a blank value keeps the stored secret (never resent).

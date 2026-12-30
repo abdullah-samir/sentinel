@@ -19,8 +19,10 @@ from __future__ import annotations
 import datetime as _dt
 import ipaddress
 import re
+from collections import Counter
 from typing import Any, Dict, Iterable, List, Optional
 
+from core import bands
 from core.device_kinds import (GROUPS, ROUTERS, called, describe, judge, maker,
                                radio_owner, short_name, wording)
 from core.oui import is_private_mac
@@ -339,6 +341,12 @@ def _radio(row: dict, now: _dt.datetime) -> dict:
             "recent": _age_days(row.get("last_seen"), now) <= _WIFI_RECENT_DAYS}
 
 
+def _band(channel: str) -> str:
+    """Where a network was heard; without a channel on 2.4 GHz, as long as nobody knows better."""
+    number = re.match(r"\d{1,3}(?!\d)", channel)
+    return (bands.band(int(number.group())) if number else None) or "2.4"
+
+
 def _wifi(rows: List[dict], hosts: List[dict], now: _dt.datetime,
           own_macs: Iterable[str] = (), routers: Iterable[str] = (),
           own_points: Iterable[str] = ()) -> dict:
@@ -374,7 +382,11 @@ def _wifi(rows: List[dict], hosts: List[dict], now: _dt.datetime,
     for net in networks.values():
         rs = net["radios"]
         best = max(rs, key=lambda r: r["signal"] if r["signal"] is not None else -999)
+        # A router has an address of its own on each band, so only those on one band are counted.
+        by_band = Counter(_band(r["channel"]) for r in rs)
         net.update(
+            bands=[b for b in bands.BANDS if by_band[b]] if by_band["5"] else [],
+            points=max(by_band.values()),
             href=best["href"], signal=best["signal"], signal_word=best["signal_word"],
             security=next((r["security"] for r in rs if r["security"]), ""),
             hotspot=next(({"of": r["hotspot_of"], "key": r["hotspot_key"]}

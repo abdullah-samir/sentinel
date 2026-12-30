@@ -39,6 +39,11 @@ def strength(n: SavedWifi) -> str:
     return "" if n.signal is None else signal_word(_dbm(n.signal))
 
 
+def _on(n: SavedWifi) -> str:
+    """Its bands, for the small line: "2.4 and 5 GHz"; "" when nobody knows."""
+    return f"{' and '.join(n.bands)} GHz" if n.bands else ""
+
+
 def _present(m: Model) -> str:
     """The network the box is connected to, "" for none; without the service's answer, what the
     interfaces say."""
@@ -142,8 +147,10 @@ def _network(n: SavedWifi, on_ok: Optional[Callable]) -> Block:
                colour=INK if on_ok or n.now else DIM)
         if n.signal is not None:
             bars(c, x1 - 28, y1 - 15, _dbm(n.signal), back)
-        c.text(x0 + 21, y1 - 5, "connected" if n.now else strength(n), width=x1 - x0 - 53, size=10,
-               colour=OK if n.now else DIM)
+        room, state, on = x1 - x0 - 53, "connected" if n.now else strength(n), "+".join(n.bands)
+        c.text(x0 + 21, y1 - 5, choose((f"{state}, {on} GHz", f"{state}, {on}", state)
+                                       if state and on else (state or _on(n),), room, "text", 10),
+               width=room, size=10, colour=OK if n.now else DIM)
         if on_ok:
             w.arrow(c, x1 - 10, (y0 + y1) // 2 - 4, "right", CYAN if look.focused else MUTED,
                     size=7)
@@ -164,8 +171,9 @@ class Use(Sheet):
         n = next((n for n in m.wifi.networks if n.uuid == self.uuid), None)
         if n is None:
             return gone("This network is not in reach any more.")
-        out = [card("network", n.name, f"Its signal is {strength(n)}." if strength(n) else
-                    "It is saved on the box.")]
+        out = [card("network", n.name, " ".join(filter(None, (
+            f"Its signal is {strength(n)}." if strength(n) else "It is saved on the box.",
+            f"It is on {_on(n)}." if n.bands else ""))))]
         if n.now:
             return [*out, parts.text("now", "The box is connected to it.", sign="check", colour=OK)]
         if m.wifi.blocked:
@@ -179,9 +187,12 @@ class Use(Sheet):
             # whatever changes what the hold agrees to
             about=f"{self.uuid} {m.wifi.uuid} {m.running.began if m.running else ''} "
                   f"{updating(m)}"))
+        if n.way:
+            out.append(parts.text("way", f"The box joins it with {n.way}."))
         if before:
-            out.append(parts.text("back", f"If it does not work, the box goes back to {before} by "
-                                  "itself."))
+            out.append(parts.text("back", f"If it does not work, the box stays on {before}." if n.way
+                                  else f"If it does not work, the box goes back to {before} by "
+                                       "itself."))
         if m.provisioning.up:
             out.append(parts.text("hotspot", "The setup hotspot closes for it. It comes back when "
                                   "this does not work."))

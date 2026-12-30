@@ -185,9 +185,12 @@
     } else {
       form.appendChild(el("p", "", "This network is open: it needs no password, and others nearby can read what is not encrypted."));
     }
+    if (n && n.with) {
+      form.appendChild(el("p", "", "It is only on 5 GHz. The box joins it with " + n.with + ", and leaves the network before only when that works."));
+    }
     stay = tick("Keep this network also when it has no internet");
     form.appendChild(add(el("p"), "This page may be away for up to a minute. If the new network does not work, the box ",
-      from ? "goes back to " : "leaves it again", from ? name(from) : "", " by itself. On the new network it can have another address."));
+      from ? n && n.with ? "stays on " : "goes back to " : "leaves it again", from ? name(from) : "", from && n && n.with ? "" : " by itself", ". On the new network it can have another address."));
     var bad = el("p", "bad");
     bad.hidden = true;
     bad.setAttribute("role", "alert");
@@ -229,11 +232,22 @@
     return b;
   }
 
+  /* On which bands it is heard. Two bands: with the strength of each. Where nothing is heard on
+     5 GHz the band goes without saying, and an older service says nothing. */
+  function onBands(n) {
+    if (!last.networks.some(function (o) { return o.bands && "5" in o.bands; })) return [];
+    var on = Object.keys(n.bands || {}).sort();
+    return on.map(function (b) {
+      return el("span", "pill band", b + " GHz" + (on.length > 1 ? " " + n.bands[b] + "%" : ""));
+    });
+  }
+
   function row(n, stopped) {
     var li = el("li"), what = add(el("span", "name"), name(n.ssid));
     if (n.now && !waiting && last.busy !== "changing") what.appendChild(el("span", "pill on", "connected"));
     else if (n.saved) what.appendChild(el("span", "pill", "saved"));
     what.appendChild(el("span", "kind", n.open ? "open" : n.login ? "asks for a user name" : "password"));
+    onBands(n).forEach(function (pill) { what.appendChild(pill); });
     add(li, bars(n.signal), what);
     if (!readonly && !n.now && (n.saved || !n.login)) {
       var b = button("Connect", "sm", function () { said = ""; open(n, li); });

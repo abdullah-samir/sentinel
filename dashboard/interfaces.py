@@ -337,6 +337,7 @@ def mgmt_ap_interface_choices(config, registry, selected: str = "",
             "usb": usb, "busy": busy, "holder": holder, "unsafe": unsafe,
             "onboard": is_onboard, "ap_capable": ap_capable, "selectable": selectable,
             "selected": iface == selected, "note": note,
+            "five": bool(info.get(iface, {}).get("five")),       # a hotspot on 5 GHz, now
         })
     return out
 

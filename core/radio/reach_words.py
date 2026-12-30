@@ -4,7 +4,8 @@ module only draw what comes from here, so they cannot disagree.
 
 A test is stored as {"id", "outside", "began", "end", "network", "router", "points", "ear":
 "adapter" | "link", "open", "more", "alone", "spots"}, a spot as {"n", "label", "at", "signal",
-"ap", "why", "sure", "big", "big_on"} (docs in ``reach_book``). Sentences call a spot by its
+"ap", "why", "sure", "big", "big_on", "five", "five_on"} (docs in ``reach_book``). The first
+number is that of 2.4 GHz, which reaches farther; ``five`` is that of 5 GHz. Sentences call a spot by its
 number: the list with the names stands right below, and a name can be changed, hostile, or
 written from right to left.
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
+from core import adapters, ears_words
 from core.radio.places import OUTSIDE, ROOMS       # one list for all features
 from core.radio.reach_math import advice as judge
 from core.radio.words import signal_word
@@ -46,24 +48,46 @@ WHY: Dict[str, Tuple[str, str, str]] = {
              "2.4 GHz. It needs the USB Wi-Fi adapter.", "the box was connected at 5 GHz"),
     "offline": ("the box was offline", OFFLINE, "the box had lost its connection"),
 }
+# why 5 GHz is not measured in this walk
+WHY_5 = {"none": adapters.NONE["search", "5"],
+         "busy": "5 GHz is not measured in this test: the adapter for it is in use."}
 
 
 def bars(dbm: Optional[int]) -> int:
     return _BARS[signal_word(dbm)]
 
 
+def _only_5(spot: dict) -> bool:
+    """Was it heard at 5 GHz alone? There may be no 2.4 GHz, or nobody could measure it."""
+    return spot["signal"] is None and spot["big"] is None and spot.get("five") is not None \
+        and spot["why"] in ("", "high", "unheard")
+
+
+def _as_heard(test: dict) -> dict:
+    """The test with one strength per spot: that of 2.4 GHz where there is one."""
+    return {**test, "spots": [{**s, "signal": s["five"], "why": ""} if _only_5(s) else s
+                              for s in test["spots"]]}
+
+
+def _apart(test: dict) -> List[int]:
+    """The spots whose strength cannot be compared with that of the others: 5 GHz among 2.4."""
+    only = [s["n"] for s in test["spots"] if _only_5(s)]
+    return only if any(s["signal"] is not None for s in test["spots"]) else []
+
+
 def state(spot: dict) -> str:
-    return "failed" if spot["why"] else \
+    return "heard" if _only_5(spot) else "failed" if spot["why"] else \
         "silent" if spot["signal"] is None and spot["big"] is None else "heard"
 
 
 def shown(spot: dict, outside: bool, finished: bool) -> dict:
     """One spot as every screen draws it."""
-    how, small = state(spot), spot["signal"]
-    lit = 0 if how == "failed" else bars(small if small is not None else spot["big"])
+    how, small, only = state(spot), spot["signal"], _only_5(spot)
+    best = small if small is not None else spot["five"] if only else spot["big"]
+    lit = 0 if how == "failed" else bars(best)
     unsure = how == "silent" and finished and not spot["sure"]
     word = "Not measured" if how == "failed" else "Not sure" if unsure else \
-        signal_word(small if small is not None else spot["big"]).capitalize() or "Nothing heard"
+        signal_word(best).capitalize() or "Nothing heard"
     if how == "failed":
         about, why = WHY.get(spot["why"], WHY["gone"])[:2]
         why = "" if spot["why"] in PASSING else why
@@ -72,11 +96,22 @@ def shown(spot: dict, outside: bool, finished: bool) -> dict:
         if outside:
             about = "not by this antenna" if how == "silent" else \
                 "only the big antenna" if small is None else "can be heard here"
+        about = "only at 5 GHz" if only else about
     return {"n": spot["n"], "label": spot["label"], "state": how, "bars": lit, "word": word,
             "tone": "weak" if how == "failed" or lit < 2 and not outside else
                     "plain" if outside or lit == 2 else "good",
             "about": about, "why": why, "signal": small, "strength": _strength(small),
-            "big": (_strength(spot["big"]) or "nothing") if spot["big_on"] else ""}
+            "big": (_strength(spot["big"]) or "nothing") if spot["big_on"] else "",
+            "five": _five(spot),
+            "only": "5" if only else "big" if how == "heard" and small is None else ""}
+
+
+def _five(spot: dict) -> str:
+    """"fair, -71 dBm" at 5 GHz; "" when nobody has measured it there."""
+    if not spot.get("five_on"):
+        return ""
+    said = _strength(spot["five"])
+    return f"{signal_word(spot['five'])}, {said}" if said else "not heard"
 
 
 def weak_places(last: Any) -> FrozenSet[str]:
@@ -95,7 +130,8 @@ def weak_places(last: Any) -> FrozenSet[str]:
 def listening(n: int, label: str) -> dict:
     """The spot that is being measured, in the same shape."""
     return {"n": n, "label": label, "state": "listening", "bars": 0, "word": "", "tone": "plain",
-            "about": "", "why": "", "signal": None, "strength": "", "big": ""}
+            "about": "", "why": "", "signal": None, "strength": "", "big": "", "five": "",
+            "only": ""}
 
 
 def _strength(dbm: Optional[int]) -> str:
@@ -116,6 +152,7 @@ def so_far(n: int) -> str:
 
 def headline(test: dict) -> str:
     """Of a finished test."""
+    test = _as_heard(test)
     seen, unsure = _seen(test), _unsure(test)
     lit = [bars(s["signal"]) for s in seen if s["n"] not in unsure]
     if test["outside"]:
@@ -133,6 +170,7 @@ def headline(test: dict) -> str:
 def level(test: dict) -> str:
     """Never "warn" or "bad": those colours stay for alarms. "good" only when every spot was
     measured, and when we believe it."""
+    test = _as_heard(test)
     strong = all(not s["why"] and bars(s["signal"]) > 2 for s in test["spots"])
     return "good" if strong and not test["outside"] and not _alike(test) else "note"
 
@@ -145,6 +183,7 @@ def _alike(test: dict) -> bool:
 
 def advice(test: dict) -> str:
     """One or two sentences below the headline."""
+    apart, test = _apart(test), _as_heard(test)
     seen, unsure = _seen(test), _unsure(test)
     if test["outside"]:
         return "Your Wi-Fi has no password: anybody can use it there." if test["open"] else \
@@ -152,7 +191,8 @@ def advice(test: dict) -> str:
             "in is another matter: that depends on your password."
     if _alike(test):
         return "All spots are alike. Did you carry the box?"
-    a = judge([dict(s, why="unsure") if s["n"] in unsure else s for s in test["spots"]])
+    a = judge([dict(s, why="unsure") if s["n"] in (*unsure, *apart) else s
+               for s in test["spots"]])
     if unsure and a["kind"] in ("few", "fine", "fair"):
         return f"Nothing was heard at spot {unsure[0]}, and nothing after it. Next time walk " \
                "back towards the router before you finish."
@@ -171,9 +211,63 @@ def advice(test: dict) -> str:
                    "where a second access point may help."}[a["kind"]]
 
 
+def at_5(test: dict) -> str:
+    """What the walk says about 5 GHz, in one or two sentences; "" when nobody measured it."""
+    on = [s for s in test["spots"] if s.get("five_on")]
+    lost = [s["n"] for s in on if s["five"] is None]
+    if not on:
+        return ""
+    if test["outside"]:
+        return f"At 5 GHz it was heard at {len(on) - len(lost)} of {len(on)} " \
+               f"spot{'' if len(on) == 1 else 's'}."
+    said, low = [], [s["n"] for s in on if s["five"] is None and s["signal"] is not None]
+    weak = [s["n"] for s in on if s["five"] is not None and bars(s["five"]) < 2]
+    if low:
+        said.append(f"5 GHz was not heard at {_at(low)}: devices there need 2.4 GHz.")
+    if weak:
+        said.append(f"5 GHz is weak at {_at(weak)}.")
+    if not lost and not weak:
+        said.append("5 GHz is not weak at any spot where it was measured.")
+    return " ".join(said)
+
+
+def not_at_5(test: dict) -> str:
+    """While the test runs: why it says nothing about 5 GHz, "" when it does."""
+    if not test.get("five"):
+        return WHY_5.get(test.get("five_why"), "")
+    return "" if test.get("high") or test.get("five") == "link" else \
+        "Your Wi-Fi was not found at 5 GHz so far."
+
+
+def bands_of(test: dict) -> Dict[str, str]:
+    """Which band was heard in this test, and how."""
+    on = {"2.4": any(s["why"] in ("", "unheard", "router") for s in test["spots"]),
+          "5": any(s.get("five_on") for s in test["spots"])}
+    how = {"2.4": ears_words.LISTENED, "5": ears_words.SEARCHED if test.get("five") == "search"
+           else ears_words.LISTENED}
+    return {band: how[band] if on[band] else ears_words.NONE for band in on}
+
+
+def _heard_with(test: dict, big: bool) -> str:
+    ear = "the box's own Wi-Fi connection" if test["ear"] == "link" else \
+        "the small antenna of the USB Wi-Fi adapter"
+    state_ = bands_of(test)
+    if state_["5"] == ears_words.NONE:
+        return f"Heard with {ear}{' and the big antenna' if big else ''}, only at 2.4 GHz."
+    if state_["2.4"] == ears_words.NONE and test.get("five") == "link":
+        return f"Heard with {ear}, only at 5 GHz."
+    if test.get("five") == "adapter":
+        return f"Heard with {ear}, at 2.4 and 5 GHz."
+    other = "the box's own Wi-Fi connection" if test.get("five") == "link" else "another adapter"
+    return f"2.4 GHz was heard with {ear}{' and the big antenna' if big else ''}, 5 GHz with " \
+           f"{other}. So compare each band only with itself."
+
+
 def notes(test: dict) -> List[str]:
     """The small print below the list, the most important first."""
     out, unsure, big = [], _unsure(test), any(s["big"] for s in test["spots"])
+    if five := at_5(test):
+        out.append(five)
     if test["more"]:                       # it can turn the advice round
         out.append(("1 more access point has the name of your Wi-Fi, but is not known to be yours. "
                     "If it is" if test["more"] == 1 else f"{test['more']} more access points have "
@@ -183,14 +277,12 @@ def notes(test: dict) -> List[str]:
         out.append(f"{_named(unsure, 'is', 'are')} not sure: your Wi-Fi was not heard again "
                    "afterwards.")
     for why, (_, _, later) in WHY.items():
-        ns = [s["n"] for s in test["spots"] if s["why"] == why]
+        ns = [s["n"] for s in test["spots"] if s["why"] == why and state(s) == "failed"]
         if ns:
             out.append(f"{_named(ns, 'was', 'were')} not measured: {later}.")
     if test["outside"] and any(state(s) == "silent" for s in test["spots"]):
         out.append("Nothing heard means: not with this antenna. A better one hears farther.")
-    ear = "the box's own Wi-Fi connection" if test["ear"] == "link" else \
-        "the small antenna of the USB Wi-Fi adapter"
-    out.append(f"Heard with {ear}{' and the big antenna' if big else ''}, only at 2.4 GHz.")
+    out.append(_heard_with(test, big))
     if not test["outside"]:
         out.append("Strong is not the same as fast: a busy channel can still be slow.")
     elif not any(s["big_on"] for s in test["spots"]):
@@ -202,10 +294,15 @@ def notes(test: dict) -> List[str]:
 
 
 def _named(ns: Sequence[int], one: str, many: str) -> str:
+    return f"{_at(ns).capitalize()} {one if len(ns) == 1 else many}"
+
+
+def _at(ns: Sequence[int]) -> str:
+    """"spot 3", "spots 1, 2 and 5"."""
     if len(ns) == 1:
-        return f"Spot {ns[0]} {one}"
+        return f"spot {ns[0]}"
     some = [*map(str, ns)] if len(ns) < 5 else [*map(str, ns[:4]), "more"]
-    return f"Spots {', '.join(some[:-1])} and {some[-1]} {many}"
+    return f"spots {', '.join(some[:-1])} and {some[-1]}"
 
 
 def names(before: Sequence[str], used: Sequence[str], outside: bool) -> List[str]:
@@ -222,6 +319,7 @@ def finished(test: dict) -> dict:
     """What a screen or a report shows of a finished test."""
     return {"id": test["id"], "outside": test["outside"], "at": test["began"],
             "end": test["end"], "network": test["network"], "ear": test["ear"],
+            "bands": bands_of(test),
             "headline": headline(test), "level": level(test), "advice": advice(test),
             "notes": notes(test),
             "spots": [shown(s, test["outside"], True) for s in test["spots"]]}

@@ -89,7 +89,7 @@ def _here(home: known.Home, now: float) -> Optional[dict]:
     if not reading.connected or reading.signal is None:
         return None
     return {"at": now, "signal": reading.signal, "word": signal_word(reading.signal),
-            "network": home.link.ssid}
+            "network": home.link.ssid, "band": home.link.band or ""}
 
 
 def _walk(config, home: known.Home, now: float) -> Optional[dict]:
