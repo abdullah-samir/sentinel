@@ -191,7 +191,7 @@ class Kit:
         return ""
 
     def stop(self) -> None:
-        """The owner has changed his mind, or has seen the end. A board that is just being written
+        """The owner wants no ear after all, or has seen the end. A board that is just being written
         is finished first."""
         with self._lock:
             if self._thread is not None:
