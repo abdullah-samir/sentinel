@@ -74,7 +74,7 @@ actions:
       - {type: open_service, detail: "Telnet *"}
       - {type: [cleartext_cred], tag: telnet}
     wrong: "Telnet lets somebody sign in to this device over the network, and it sends the password without encryption."
-    who: "Anybody who is in your network, or gets into it: a guest, or another device that was taken over. He can read the password when you sign in, or try passwords until one fits. Programs that search for open Telnet do this by themselves."
+    who: "Anybody who is in your network, or gets into it: a guest, or another device that was taken over. They can read the password when you sign in, or try passwords until one fits. Programs that search for open Telnet do this by themselves."
     do:
       network:
         - Open the settings page of the device and switch Telnet off. If there is SSH, use that instead.
@@ -97,7 +97,7 @@ actions:
     per: device
     match:
       - {type: open_service, detail: "Legacy r-service *"}
-    wrong: "These services are from a time before encryption. They run commands for somebody else and often trust him by his address alone."
+    wrong: "These services are from a time before encryption. They run commands for somebody else and often trust an address alone."
     who: "Anybody in your network. An address is easily borrowed."
     do:
       any:
@@ -114,7 +114,7 @@ actions:
       - {type: open_service, detail: "FTP *"}
       - {type: [cleartext_cred], tag: ftp}
     wrong: "FTP hands out files over the network. It sends the password and the files without encryption."
-    who: "Anybody in your network can read along when you sign in. If FTP lets people in without a password, he can take the files at once."
+    who: "Anybody in your network can read along when you sign in. If FTP lets people in without a password, they can take the files at once."
     do:
       computers:
         - Switch the FTP server off, or remove the program that started it.
@@ -277,7 +277,7 @@ actions:
     match:
       - {type: open_service, detail: "Over-the-air firmware *"}
     wrong: "This small device takes new software over the network. Without a password it takes it from anybody."
-    who: "Somebody in your network who wants this device to do something else. That is rare, and he must already be inside."
+    who: "Somebody in your network who wants this device to do something else. That is rare, and they must already be inside."
     do:
       any:
         - Set a password for the update over Wi-Fi in the program of the device (in ESPHome it stands under "ota").
@@ -292,7 +292,7 @@ actions:
     match:
       - {type: open_service, detail: "Legacy name resolution *"}
     wrong: "The computer shouts names into the network and believes whoever answers first."
-    who: "Somebody in your network can answer and so get the computer to send him its sign-in, in a form that can be tried out later."
+    who: "Somebody in your network can answer, and so get the computer to send its sign-in, in a form that can be tried out later."
     do:
       any:
         - On Windows switch off "NetBIOS over TCP/IP" in the settings of the network adapter, and LLMNR in the group policy.
@@ -346,7 +346,7 @@ actions:
     match:
       - {type: [tls-deprecated-protocol, tls-weak-cipher, tls_deprecated_protocol, tls_weak_cipher]}
     wrong: "The device still accepts an old kind of encryption that can be broken."
-    who: "Somebody between you and the device. He needs time and skill for it."
+    who: "Somebody between you and the device. It takes time and skill."
     do:
       computers:
         - Set the web server so that it accepts only TLS 1.2 and newer.
@@ -427,7 +427,7 @@ actions:
     match:
       - {type: open_service, detail: ["Plaintext HTTP *", "admin panel *"]}
     wrong: "The device has a web page without encryption. What you type there, a password for example, goes through the network readable."
-    who: "Somebody who listens in your network. He must already be inside."
+    who: "Somebody who listens in your network. They must already be inside."
     do:
       computers:
         - Give the web server a certificate, and let it send visitors from http to https.
@@ -446,7 +446,7 @@ actions:
     match:
       - {type: [wifi_open, open_wifi, wifi_wep]}
     wrong: "Your Wi-Fi is open, or uses WEP, which anybody can break in minutes."
-    who: "Anybody nearby, from the street or the next flat. He is then inside your network."
+    who: "Anybody nearby, from the street or the next flat. They are then inside your network."
     do:
       any:
         - Open the settings page of the router, and choose WPA2 or WPA3 for the Wi-Fi.

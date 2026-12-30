@@ -281,6 +281,18 @@ def test_a_run_that_only_listened_makes_nobody_absent(env):
     assert client.get("/assets").text.count("Here when last checked") == 4
 
 
+@pytest.mark.parametrize("workflow", ["quick_recon", "recheck"])
+def test_a_scan_of_one_device_makes_no_other_absent_whatever_scope_was_declared(env, workflow):
+    cfg, client = env
+    four = [host(f"10.0.0.{i}", f"02:00:00:00:00:{i:02x}", [22]) for i in range(1, 5)]
+    seed(cfg, 1, four)
+    run = cfg.results_dir / f"{seed(cfg, 2, four[:1], target='10.0.0.1', stats={**RECON, 'scope': ['10.0.0.0/24']})}.json"
+    run.write_text(json.dumps({**json.loads(run.read_text()), "workflow": workflow}))
+    assert [s["networks"] for s in assets_mod.build(cfg)["scans"]] == [
+        ["10.0.0.1/32"], ["10.0.0.0/24"]]
+    assert client.get("/assets").text.count("Here when last checked") == 4
+
+
 def test_a_scan_that_was_stopped_is_not_said_to_have_found_them_all(env):
     """It got to one of four devices, and the pages said "in the last scan" of each of them."""
     cfg, client = env

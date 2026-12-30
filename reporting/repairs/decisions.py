@@ -4,7 +4,7 @@
 * *accepted*: it stays as it is, with a reason, until a day or until this is taken back. It
   still counts in the grade. When it gets worse (real attackers use it now, or a more serious
   fault came with it), it is back on the list, because that is not what was accepted.
-* *done*: somebody says he did it, for the few things that no check can prove.
+* *done*: somebody says it is done, for the few things that no check can prove.
 * *checks*: the last check of a thing to do, so that its verdict is found among the runs.
 
 Kept by the device's lasting key and the deed, apart from the scan results: deleting a scan
