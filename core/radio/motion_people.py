@@ -1,5 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Movement radar, "Teach": how many people move, or in which room, learned at this very place.
+"""Movement radar, "Teach": how many people move, learned at this very place. In which room something
+moves is another question, with an examination of its own: ``motion_rooms.py``.
 
 Nobody can say from the waves alone how many people there are: it depends on the room and on where
 the devices stand. But a place can be taught. A person says "two people now", two people walk about
@@ -24,14 +25,13 @@ from statistics import mean
 from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core.radio import files
-from core.radio.motion_map import is_stranger
 
 PIECE = 5                                  # seconds of one piece
 MINUTE, AWAY = 60, 10                      # seconds that count, and those before them that do not
 PIECES_MIN = 8                             # of the twelve in a minute
 RIGHT = .7                                 # of the pieces of every class
 KEEP = 3                                   # pieces: what most of them say is told
-N_MAX, ROOMS_MAX = 9, 12
+N_MAX = 9
 AGAINST, AGAINST_OF = 6, 12                # pieces that the phones contradict, and it is over
 MOVED_DB = 10
 
@@ -46,7 +46,7 @@ class Second:
 
 
 def numbers(seconds: Sequence[Second]) -> Optional[Vector]:
-    """One piece for the question "how many": nothing in it depends on which devices there are."""
+    """One piece: nothing in it depends on which devices there are."""
     if len(seconds) < PIECE - 1 or any(not s.shares for s in seconds):
         return None
     each = [sorted(s.shares.values()) for s in seconds]
@@ -59,17 +59,6 @@ def numbers(seconds: Sequence[Second]) -> Optional[Vector]:
             mean(steps) if steps else 0.0,
             mean(e[-1] for e in each),
             .3 * mean(min(3, s.carried) for s in seconds)]
-
-
-def pattern(seconds: Sequence[Second]) -> Optional[Dict[str, float]]:
-    """One piece for the question "where": which lines are restless, not how much. Only
-    devices of the own network: nobody can find the others again. None while nothing moves."""
-    keys = {k for s in seconds for k in s.shares if not is_stranger(k)}
-    means = {k: mean(s.shares.get(k, 0.0) for s in seconds) for k in keys}
-    whole = math.sqrt(sum(v * v for v in means.values()))
-    if len(seconds) < PIECE - 1 or max(means.values(), default=0.0) <= 1 / 3:
-        return None
-    return {k: round(v / whole, 3) for k, v in means.items()}
 
 
 # --------------------------------------------------------------------------- #
@@ -123,15 +112,15 @@ def examine(model: Nearest, second: Mapping[Any, Sequence[Vector]]) -> Exam:
 @dataclass
 class Lesson:
     """The minute that runs now."""
-    what: str                              # "people" or "rooms"
-    label: Any                             # how many, or which room
+    what: str                              # "people", the only question that there is
+    label: Any                             # how many
     turn: int                              # 1 or 2
     began: float
     seconds: List[Second] = field(default_factory=list)
 
 
 class School:
-    """Examples, model and answer, for one of the two questions."""
+    """Examples, model and answer."""
 
     def __init__(self, what: str) -> None:
         self.what = what
@@ -139,7 +128,6 @@ class School:
         self.model: Optional[Nearest] = None
         self.exam: Optional[Exam] = None
         self.gone = ""                     # why a model that was good is not used any more
-        self._keys: List[str] = []         # rooms: the lines, in the order of the numbers
         self._last: Deque[Any] = deque(maxlen=KEEP)
         self._against: Deque[bool] = deque(maxlen=AGAINST_OF)
 
@@ -166,23 +154,18 @@ class School:
         self._against.clear()
         if len(both) < 2:
             return
-        self._keys = sorted({k for c in both for p in first[c] for k in p}) \
-            if self.what == "rooms" else []
-        model = Nearest({c: [self._vector(p) for p in first[c]] for c in both})
-        self.exam = examine(model, {c: [self._vector(p) for p in second[c]] for c in both})
+        model = Nearest({c: first[c] for c in both})
+        self.exam = examine(model, {c: second[c] for c in both})
         self.model = model if self.exam.ok else None
-
-    def _vector(self, piece: Any) -> Vector:
-        return [piece.get(k, 0.0) for k in self._keys] if self.what == "rooms" else piece
 
     def piece(self, seconds: Sequence[Second]) -> None:
         """Five more seconds: what does the model say?"""
         if self.model is None:
             return
-        made = pattern(seconds) if self.what == "rooms" else numbers(seconds)
-        said = None if made is None else self.model.says(self._vector(made))
+        made = numbers(seconds)
+        said = None if made is None else self.model.says(made)
         self._last.append(said)
-        if self.what == "people" and said is not None:
+        if said is not None:
             # Who carries a phone about is there. More phones than people, again and again:
             # then the place is not the one that was taught any more.
             self._against.append(max(s.carried for s in seconds) > said)
@@ -209,34 +192,24 @@ class School:
                     and isinstance(row[2], list)):
                 continue
             label = clean(self.what, row[0])
-            pieces = [p for p in (self._piece(x) for x in row[2][:60]) if p is not None]
+            pieces = [x for x in row[2][:60] if isinstance(x, list) and len(x) == 6
+                      and all(files.number(v) is not None for v in x)]
             if label is not None and len(pieces) >= PIECES_MIN:
                 self.rounds[row[1] - 1][label] = pieces
         self.learn()
 
-    def _piece(self, value: Any) -> Any:
-        if self.what == "rooms":
-            ok = isinstance(value, dict) and 0 < len(value) <= 256 and all(
-                files.number(v) is not None for v in value.values())
-        else:
-            ok = isinstance(value, list) and len(value) == 6 and all(
-                files.number(v) is not None for v in value)
-        return value if ok else None
-
 
 def clean(what: str, label: Any) -> Any:
-    """How many, or which room; None when it is neither."""
-    if what == "people":
-        return label if type(label) is int and 0 <= label <= N_MAX else None
-    text = " ".join(str(label).split())[:32] if isinstance(label, str) else ""
-    return text if text and text.isprintable() else None
+    """How many; None when it is no number that can be taught."""
+    good = what == "people" and type(label) is int and 0 <= label <= N_MAX
+    return label if good else None
 
 
 class Teacher:
-    """Both schools, the lesson that runs, and whether the box still stands where it was taught."""
+    """The school, the lesson that runs, and whether the box still stands where it was taught."""
 
     def __init__(self, stored: Any = None) -> None:
-        self.schools = {what: School(what) for what in ("people", "rooms")}
+        self.schools = {"people": School("people")}
         self.lesson: Optional[Lesson] = None
         self.strengths: Dict[str, int] = {}
         self.here: Optional[bool] = None   # None: not known since the examples were read
@@ -260,13 +233,10 @@ class Teacher:
 
     def begin(self, what: str, label: Any, at: float) -> Optional[Lesson]:
         label = clean(what, label) if what in self.schools else None
-        school = self.schools.get(what)
-        if label is None or school is None or (
-                what == "rooms" and label not in school.rounds[0]
-                and len(school.rounds[0]) >= ROOMS_MAX):
+        if label is None:
             return None
         self.last, self.short = what, False
-        self.lesson = Lesson(what, label, school.next_turn(label), at)
+        self.lesson = Lesson(what, label, self.schools[what].next_turn(label), at)
         return self.lesson
 
     def left(self, at: float) -> int:
@@ -291,9 +261,8 @@ class Teacher:
         if self.left(at) > 0:
             return ""
         self.lesson = None
-        make = pattern if lesson.what == "rooms" else numbers
         pieces = [p for i in range(0, len(lesson.seconds), PIECE)
-                  if (p := make(lesson.seconds[i:i + PIECE])) is not None]
+                  if (p := numbers(lesson.seconds[i:i + PIECE])) is not None]
         self.short = len(pieces) < PIECES_MIN
         if self.short:
             return ""
@@ -333,4 +302,4 @@ class Teacher:
             school.pause()
 
 
-__all__ = ["Exam", "Nearest", "School", "Second", "Teacher", "examine", "numbers", "pattern"]
+__all__ = ["Exam", "Nearest", "School", "Second", "Teacher", "examine", "numbers"]

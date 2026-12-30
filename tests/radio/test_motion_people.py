@@ -1,5 +1,5 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Movement radar, "Teach": how many people, and in which room. The rule that matters most: a number
+"""Movement radar, "Teach": how many people. The rule that matters most: a number
 that has not passed its examination here is never shown, and neither is one that the phones or a
 moved box make doubtful. All seconds are invented."""
 import json
@@ -8,7 +8,7 @@ import random
 import pytest
 
 from core.radio import motion_people as teach
-from core.radio.motion_people import Nearest, School, Second, Teacher, examine, numbers, pattern
+from core.radio.motion_people import Nearest, School, Second, Teacher, examine, numbers
 from core.radio.part_motion import TAUGHT
 from tests.radio.simworlds import people, world
 
@@ -21,8 +21,8 @@ def seconds(n, many=60, rng=None, clear=1.0, lines=8, carried=0):
         .5 * clear if i < n else 0))) for i in range(lines)}, carried) for _ in range(many)]
 
 
-def pieces(rows, make=numbers):
-    return [p for i in range(0, len(rows), 5) if (p := make(rows[i:i + 5])) is not None]
+def pieces(rows):
+    return [p for i in range(0, len(rows), 5) if (p := numbers(rows[i:i + 5])) is not None]
 
 
 def taught(school, labels, clear=1.0, seed=1, second=None):
@@ -112,34 +112,6 @@ def test_a_piece_with_a_hole_is_no_piece():
     rows = seconds(2, 5)
     assert numbers(rows) and numbers(rows[:3]) is None
     assert numbers([*rows[:4], Second({})]) is None
-    assert pattern([Second({"a": .1, "b": .2})] * 5) is None   # nothing moves: no place either
-
-
-# --- rooms -----------------------------------------------------------------------------------
-def in_room(hot, rng, many=60):
-    return [Second({f"d{i}": min(1.0, max(0.0, rng.gauss(.8 if i in hot else .1, .1)))
-                    for i in range(6)}) for _ in range(many)]
-
-
-def test_rooms_are_learned_by_which_lines_are_restless():
-    rng, school, rooms = random.Random(4), School("rooms"), {"Kitchen": (0, 1), "Lab": (3, 4)}
-    for turn in (1, 2):
-        for room, hot in rooms.items():
-            school.add(room, turn, pieces(in_room(hot, rng), pattern))
-    assert school.exam.ok
-    for room, hot in rooms.items():
-        school.pause()
-        for _ in range(3):
-            school.piece(in_room(hot, rng, 5))
-        assert school.now == room
-    for _ in range(3):
-        school.piece([Second({f"d{i}": .1 for i in range(6)})] * 5)
-    assert school.now is None                                  # nothing moves
-
-
-def test_what_strangers_send_is_no_part_of_a_room():
-    rows = [Second({"a": .9, "b": .1, "n3": .9})] * 5
-    assert set(pattern(rows)) == {"a", "b"} and pattern([Second({"n3": .9})] * 5) is None
 
 
 def test_a_minute_in_which_too_little_was_heard_does_not_count():
@@ -187,11 +159,17 @@ def test_a_file_that_is_damaged_teaches_nothing(stored):
 @pytest.mark.parametrize("what, label, good", [
     ("people", 0, True), ("people", 9, True), ("people", 10, False), ("people", -1, False),
     ("people", True, False), ("people", 1.0, False), ("people", None, False),
-    ("rooms", " Kitchen ", True), ("rooms", "", False), ("rooms", "\x07", False),
-    ("rooms", 5, False),
-    ("weights", 1, False), ("", None, False)])
+    ("rooms", "Kitchen", False), ("weights", 1, False), ("", None, False)])
 def test_what_can_be_taught(what, label, good):
     assert (Teacher().begin(what, label, 0.0) is not None) is good
+
+
+def test_examples_of_rooms_from_an_older_version_are_dropped_quietly():
+    old = {**json.loads(json.dumps(teacher().written())), "rooms": [
+        [room, turn, [{"a": .9, "b": .1}] * 9] for room in ("Kitchen", "Lab") for turn in (1, 2)]}
+    t = Teacher(old)
+    assert t.schools["people"].exam.ok and set(t.written()) == {"people", "strengths"}
+    assert not Teacher({"rooms": old["rooms"], "strengths": {"a": -50}}).taught
 
 
 # --- with the whole radar --------------------------------------------------------------------
@@ -265,7 +243,7 @@ def test_who_is_quiet_is_not_counted_as_nobody(lab):
 def test_only_the_examples_are_stored_and_they_can_be_deleted(lab):
     path = lab.config.root / "data" / "state" / "radio" / f"{TAUGHT}.json"
     stored = json.loads(path.read_text())
-    assert set(stored) == {"people", "rooms", "strengths"} and len(stored["people"]) == 6
+    assert set(stored) == {"people", "strengths"} and len(stored["people"]) == 6
     assert lab.ask("motion", "teach_forget").ok
     assert json.loads(path.read_text()) == {}
     lab.run(1)
@@ -274,9 +252,9 @@ def test_only_the_examples_are_stored_and_they_can_be_deleted(lab):
 
 
 def test_a_lesson_ends_with_a_scan_and_can_be_stopped(lab):
-    lab.ask("motion", "teach", what="rooms", room="Kitchen")
+    lab.ask("motion", "teach", what="people", n=2)
     lab.run(3)
-    assert lab.view("motion")["teach"]["room"] == "Kitchen"
+    assert lab.view("motion")["teach"]["n"] == 2
     assert lab.ask("motion", "teach_stop").ok
     lab.run(1)
     assert lab.view("motion")["teach"] is None

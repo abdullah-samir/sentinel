@@ -1413,9 +1413,6 @@ class MotionPart(Part):
             return ""
         fixed = {k: (run.lines.all[k], s) for k, s in run.spots.items()
                  if k in run.lines.all and run.lines.all[k].kind in ("router", "fixed")}
-        rooms = self.teacher.schools["rooms"]
-        if rooms.now and self._knows():
-            return words.in_room(rooms.now, rooms.exam)
         return words.direction(run.sky.now, fixed)
 
     def pulse(self, now: float) -> Optional[dict]:
