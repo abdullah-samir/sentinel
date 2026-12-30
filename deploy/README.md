@@ -504,6 +504,26 @@ Nothing runs between two scans: systemd starts the program when a scan begins. I
 "count this thread of mine", from root and from the group `sentinel` only, and cannot change a packet. How
 to take it away again is in `RECEIPT.md`.
 
+## A USB stick for 5 GHz
+
+`deploy/install.sh` brings this along. It does nothing until such a stick is plugged in
+([`FIVE-GHZ.md`](FIVE-GHZ.md)): then `sentinel-stick.service` loads its driver, at a start of the
+Pi after everything else, and the stick is called `wlan5`. Without it, a new stick could take the
+name `wlan0` at the next start, and the box would lose its connection. By hand, in the project's
+folder:
+```bash
+sudo install -D -o root -g root -m 0755 -t /usr/local/libexec deploy/sentinel-stick
+sudo install -o root -g root -m 0644 deploy/systemd/sentinel-stick.service /etc/systemd/system/
+(cd deploy/stick && find . -type f -exec sudo install -D -o root -g root -m 0644 {} /etc/{} \;)
+sudo systemctl daemon-reload && sudo udevadm control --reload && sudo nmcli general reload conf
+```
+To undo it, pull the stick out first:
+```bash
+(cd deploy/stick && find . -type f -exec sudo rm -f /etc/{} \;)
+sudo rm -f /etc/systemd/system/sentinel-stick.service /usr/local/libexec/sentinel-stick
+sudo systemctl daemon-reload && sudo udevadm control --reload && sudo nmcli general reload conf
+```
+
 ## Security (read this)
 This deployment is **public + network-scan-capable + unattended**. Therefore:
 - **Use a long, random admin password** (e.g. `openssl rand -base64 24`). Anyone who

@@ -1,0 +1,3 @@
+# Sentinel: something with a maker's own kind of interface was plugged in, as Wi-Fi sticks are.
+# sentinel-stick.service looks whether it is one for 5 GHz.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="ff", TAG+="systemd", ENV{SYSTEMD_WANTS}+="sentinel-stick.service"
