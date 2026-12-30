@@ -26,6 +26,7 @@ class Row:
     spoke: float                           # ... and the latest frame of its own
     rssi: Optional[int] = None
     joined: bool = False                   # it has sent encrypted data: it is on the network
+    band: str = "2.4"                      # the ear that heard it last
 
 
 class Here:
@@ -51,9 +52,15 @@ class Here:
     def note(self, seen: Seen, joined: bool) -> None:
         row = self.rows.get(seen.mac)
         if row is None:
-            row = self.rows[seen.mac] = Row(seen.last, seen.last)
+            row = self.rows[seen.mac] = Row(seen.last, seen.last, band=seen.band)
+        moved = seen.band != row.band and seen.last >= row.last
+        if moved:
+            row.band = seen.band               # another band is another strength
+        elif seen.band != row.band:
+            return
         row.last, row.joined = max(row.last, seen.last), row.joined or joined
-        if seen.rssi is not None and (row.rssi is None or abs(seen.rssi - row.rssi) >= STEP):
+        if seen.rssi is not None and (moved or row.rssi is None
+                                      or abs(seen.rssi - row.rssi) >= STEP):
             row.rssi = seen.rssi
 
     def trim(self, mono: float, known: Callable[[str], bool]) -> None:

@@ -117,7 +117,7 @@ def test_it_names_the_devices_of_the_own_wifi(tmp_path):
                     "kind": "Smart-home device", "ip": "192.0.2.30", "maker": "Espressif",
                     "known": True, "new": False, "joined": True, "near": "",
                     "rssi": lamp["rssi"], "signal": "fair", "now": True, "first": None,
-                    "last": None}
+                    "last": None, "band": "2.4"}
     assert (v["devices_now"], v["hidden_now"], v["new_now"], v["neighbours_now"]) == (4, 0, 0, 2)
     assert v["channel"] == v["own_channel"] == 6 and v["right_channel"] is True
     assert v["net"] == sim.OWN_NAME and v["heard_day"] == 1.0 and v["learned_h"] is None

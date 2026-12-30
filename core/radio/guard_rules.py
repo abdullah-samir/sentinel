@@ -233,13 +233,25 @@ def times(value: Any, most: int = KEEP) -> Dict[str, float]:
             if mac_key(k) == k and files.number(v) is not None} if isinstance(value, dict) else {}
 
 
+def young_ones(value: Any) -> Dict[str, str]:
+    """The same for ``{address: access point}``."""
+    return {k: v for k, v in list(value.items())[-KEEP:]
+            if mac_key(k) == k and isinstance(v, str) and mac_key(v) == v} \
+        if isinstance(value, dict) else {}
+
+
 class Newcomers:
     """Notices devices on the own access points that no scan and no earlier day has met.
-    ``met`` (address -> epoch) and ``learned`` (access point -> seconds listened) must outlast
-    a restart."""
+    ``met`` (address -> epoch), ``learned`` (access point -> seconds listened) and ``young``
+    must outlast a restart.
 
-    def __init__(self, met: Any = None, learned: Any = None) -> None:
+    ``young``: who was heard first at an access point on 5 GHz while that one was still being
+    learned (address -> that access point). It is not new there later. But when it comes to one
+    that has long been learned, it is as new there as without the ear for 5 GHz."""
+
+    def __init__(self, met: Any = None, learned: Any = None, young: Any = None) -> None:
         self.met, self.learned = times(met), times(learned, 64)
+        self.young = young_ones(young)
         self._told: Deque[float] = deque(maxlen=NEW_PER_HOUR)
         self._crowd: Optional[float] = None
 
@@ -250,12 +262,22 @@ class Newcomers:
             self.learned[bssid] = min(LEARN_S, self.learned.get(bssid, 0.0) + seconds)
 
     def look(self, mac: str, bssid: str, now: float, mono: float, *, joined: bool,
-             in_book: bool, book: bool, private: bool, keep: Callable[[str], bool]) -> str:
+             in_book: bool, book: bool, private: bool, keep: Callable[[str], bool],
+             far: bool = False) -> str:
         """A device was heard on an own access point. ``joined``: it is on the network, as far
         as anybody can tell; ``in_book``: the address book knows exactly this address, ``book``:
         there is an address book at all; ``keep``: whose place must not be taken when the
-        memory is full. Says "new", "crowd" (many at once: once, not for each) or ""."""
+        memory is full. ``far``: the access point is on 5 GHz. Says "new", "crowd" (many at
+        once: once, not for each) or ""."""
         if private or mac in self.met or not (joined or in_book):
+            return ""
+        if far and book and not in_book and self.learned.get(bssid, 0.0) < LEARN_S \
+                and max(self.learned.values(), default=0.0) >= LEARN_S:
+            if len(self.young) < KEEP:
+                self.young.setdefault(mac, bssid)
+            return ""
+        if self.young.pop(mac, "") == bssid:
+            self.met[mac] = now
             return ""
         self.met[mac] = now                  # also from the book: deleted scans make nobody new
         if len(self.met) > KEEP:

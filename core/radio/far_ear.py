@@ -271,7 +271,7 @@ class Stay:
 # on the engine's thread
 # --------------------------------------------------------------------------- #
 @dataclass
-class _Past:
+class Past:
     """What came of it before this start: the content of ``ear5.json``."""
     begun: Optional[float] = None
     alive: Optional[float] = None
@@ -280,7 +280,7 @@ class _Past:
     gaps: List[dict] = field(default_factory=list)
 
     @classmethod
-    def read(cls, data: Any) -> "_Past":
+    def read(cls, data: Any) -> "Past":
         if not isinstance(data, dict) or data.get("v") != 1:
             return cls()
         gaps = data.get("gaps")
@@ -305,7 +305,7 @@ class FarEar:
         self._mark: Optional[tuple] = None
         self._due = {"look": 0.0, "save": 0.0}
         self._scan = False
-        self._past = _Past.read(files.read_json(files.folder(engine.config) / f"{KEY}.json"))
+        self._past = Past.read(files.read_json(files.folder(engine.config) / f"{KEY}.json"))
         self._began = engine.mono()
         self._listening = Listening(self._began)
         self._beat: Optional[float] = None             # steady: when the last count came
@@ -580,4 +580,4 @@ def _number(iface: str) -> Optional[int]:
         return None
 
 
-__all__ = ["BAND", "Ear", "FarEar", "Gone", "KEY", "Nowhere", "Stay", "TITLE"]
+__all__ = ["BAND", "Ear", "FarEar", "Gone", "KEY", "Nowhere", "Past", "Stay", "TITLE"]

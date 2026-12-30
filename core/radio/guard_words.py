@@ -6,7 +6,7 @@ guard says what it heard and how long it listened, never that a house is free of
 """
 from __future__ import annotations
 
-from typing import Dict, Tuple
+from typing import Collection, Dict, Tuple
 
 # --------------------------------------------------------------------------- #
 # why it was deaf
@@ -26,8 +26,22 @@ GAPS: Dict[str, str] = {
 }
 
 
-def gap(why: str) -> str:
-    return GAPS.get(why, GAPS["other"])
+# The same for the stick that listens on 5 GHz, where it has other words.
+GAPS_5: Dict[str, str] = {
+    "no_stick": "The stick for 5 GHz was not plugged in.",
+    "scan": "A scan used the stick.",
+    "lent": "Another radio feature used the stick.",
+    "stick": "The stick had stopped.",
+    "silent": "The stick had stopped.",
+    "restart": "The stick had stopped.",
+    "nothing": "The stick heard hardly any Wi-Fi.",
+    "unheard": "Your Wi-Fi was not heard on 5 GHz.",
+    "off": "Listening on 5 GHz was switched off.",
+}
+
+
+def gap(why: str, band: str = "2.4") -> str:
+    return (GAPS_5.get(why) if band == "5" else None) or GAPS.get(why, GAPS["other"])
 
 
 # --------------------------------------------------------------------------- #
@@ -66,9 +80,20 @@ ELSEWHERE = "Another access point of yours is on channel {channel}: its devices 
 STILL_LEARNS = ("It still learns one of your access points: new devices there are not reported "
                 "yet.")
 
+STILL_LEARNS_5 = "On 5 GHz it still learns: new devices there are reported after 24 hours."
+MISSED_5 = "5 GHz is not heard any more. {why}"
+ALSO_5 = "5 GHz is still heard."              # after the reason why the board is deaf
+ONLY_5 = "{why} So only 5 GHz is heard."      # no board was ever here
+
 # Below every list of devices.
-NOT_HEARD = ("Not heard: 5 GHz, other channels, cables and sleeping devices. Most phones hide "
-             "their address: a stranger's is counted, not reported.")
+def not_heard(heard: Collection[str] = ("2.4",)) -> str:
+    """``heard``: the bands on which somebody listens."""
+    away = [f"{band} GHz" for band in ("2.4", "5") if band not in heard]
+    return (f"Not heard: {', '.join([*away, 'other channels', 'cables'])} and sleeping devices. "
+            "Most phones hide their address: a stranger's is counted, not reported.")
+
+
+NOT_HEARD = not_heard()
 ONLY_LISTENS = "The guard only listens and cannot stop anybody."
 QUIET = ("Nothing heard for 15 minutes: asleep, switched off, out of reach or on another "
          "channel.")
