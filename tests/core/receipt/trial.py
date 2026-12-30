@@ -593,8 +593,11 @@ def run() -> None:
     same(record, other_end, "quick_recon")
     print("       ", {k: record[k] for k in ("state", "why", "verdict", "seconds", "programs",
                                              "steps", "total", "empty", "outside", "own")})
+    before, until = got(), time.monotonic() + 30
     p = subprocess.Popen(argv, stdout=-3, stderr=-3)
-    time.sleep(4)
+    while got() < before + 2 and time.monotonic() < until:  # until it has begun to send
+        time.sleep(.02)
+    time.sleep(.3)
     p.send_signal(signal.SIGINT)
     p.wait()
     last = max(results.glob("*.json"), key=os.path.getmtime)
@@ -602,6 +605,7 @@ def run() -> None:
     check("Ctrl-C: the run ends with its receipt", last != first and stats["status"] == "stopped"
           and stats["receipt"]["state"] == "ok" and stats["receipt"]["total"]["packets"] > 0,
           (stats["status"], stats["receipt"]["state"], stats["receipt"].get("why"), stats["receipt"].get("total")))
+    same(stats["receipt"], got() - before, "stopped with Ctrl-C")
 
 
 def six() -> None:
