@@ -62,6 +62,9 @@ _RADIOTAP = 127
 _RECORD = struct.Struct("<IIII").unpack_from           # what dumpcap writes before each frame
 # So much of a frame is taken over. The header of a mac80211 driver alone may have 70 bytes.
 _BRIEF, _BEACON_WHOLE = "128", "512"
+# Seconds between two looks into the pipe, unless so many bytes were waiting there. Every frame
+# carries its own time, so nothing gets less exact.
+_REST, _MUCH = 0.04, 16384
 
 
 @dataclass(frozen=True)
@@ -420,6 +423,8 @@ def tap(iface: str, each: Callable[[Frame], None], stopping: Callable[[], bool],
                 if pcap.broken:
                     why = "the adapter does not deliver radio frames"
                     break
+                if raw is not None and len(data) < _MUCH:
+                    time.sleep(_REST)      # else it would wake up for every single frame
             turn()
     finally:
         said = _end(proc)
