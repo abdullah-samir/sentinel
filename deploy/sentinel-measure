@@ -62,6 +62,7 @@ APART_S = .008                          # two of one sender are at least so far 
 SENDERS, AT_ONCE = 200, 1000            # so many senders in a second, so many frames in one turn
 WAITING = 1 << 20                       # bytes that wait for a radar that does not read
 PATIENCE = 30.0                         # ... and for so long
+ASKS_S = 3.0                            # so long the question may take
 
 now, sleep = time.monotonic, time.sleep
 
@@ -75,7 +76,11 @@ class Fallen(Exception):
 
 
 def note(text):
-    print(text, file=sys.stderr, flush=True)
+    """It never fails: the terminal of a trial may have gone, and the way back has to go on."""
+    try:
+        print(text, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
 
 
 # ---------------------------------------------------------------------------------------------
@@ -100,6 +105,15 @@ def run(*argv, limit=15):
         except subprocess.TimeoutExpired:
             pass
         return 124, ""
+    except BaseException:
+        # Told to end meanwhile. An `rmmod` that is left behind would take the driver away after
+        # the way back had found it in its place, so nothing goes on before it is over.
+        work.kill()
+        try:
+            work.communicate(timeout=limit)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
 
 
 def until(there, limit):
@@ -516,13 +530,17 @@ class Measuring:
 
     def asked_for(self):
         """The only thing that is asked of the other side: the channel."""
-        self.line.settimeout(2)
-        said = b""
-        while not said.endswith(b"\n"):
-            piece = self.line.recv(200 - len(said)) if len(said) < 200 else b""
-            if not piece:
-                raise NoMeasuring("The question was not understood.")
-            said += piece
+        said, end = b"", now() + ASKS_S
+        try:
+            while not said.endswith(b"\n"):
+                self.line.settimeout(max(.01, end - now()))
+                piece = self.line.recv(200 - len(said)) if len(said) < 200 else b""
+                if not piece:
+                    raise NoMeasuring("The question was not understood.")
+                said += piece
+        finally:
+            # With a limit every `send` would wait so long for a radar that does not read.
+            self.line.settimeout(None)
         try:
             channel = json.loads(said)["channel"]
         except (ValueError, TypeError, KeyError, RecursionError):
@@ -648,7 +666,9 @@ class Measuring:
             dbm, how, first, sender, numbers = got
             at = next((struct.unpack("=qq", x) for level, kind, x in about
                        if kind == 35 and len(x) == 16), None)
-            at = now() if at is None else min(now(), max(now() - 5, at[0] + at[1] / 1e9 - apart))
+            at = now() if at is None else at[0] + at[1] / 1e9 - apart
+            if not 0 <= now() - at <= 5:                 # somebody has set the clock meanwhile
+                at = now()
             before = self.sent.get(sender)
             if (len(self.sent) >= SENDERS) if before is None else (0 <= at - before < APART_S):
                 continue

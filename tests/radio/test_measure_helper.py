@@ -330,6 +330,58 @@ def test_a_radar_that_does_not_read_loses_waves_and_never_holds_the_helper_up(pi
     assert pi.as_before()
 
 
+def test_a_radar_that_hangs_for_seconds_does_not_cost_a_new_start_of_the_chip(pi):
+    """The pipe to the radar is full: a pause of the dashboard is no fault of the chip."""
+    pi.m.WAITING, pi.m.APART_S, pi.m.ASKS_S = 60_000, 0.0, .3
+    radar = Radar(pi)
+    radar.until("ready")
+    end = time.monotonic() + 1.5
+    while time.monotonic() < end:
+        for n in range(20):
+            try:
+                pi.air.chip.send(packet(bytes([2, 0, 0, 0, 9, n])))
+            except BlockingIOError:
+                pass
+        time.sleep(.002)
+    radar.line.settimeout(.9)
+    got = []
+    with pytest.raises(TimeoutError):                          # the last word is a second old
+        while True:
+            got.append(radar.next())
+    assert not any("again" in x for x in got if isinstance(x, dict))
+    radar.hang_up()
+    assert pi.did().count("measures") == 1 and pi.as_before()
+
+
+def test_a_question_that_comes_letter_by_letter_does_not_keep_the_chip_for_minutes(pi):
+    pi.m.ASKS_S = .3
+    radar = Radar(pi, None)
+    begun = time.monotonic()
+    with pytest.raises(OSError):
+        while time.monotonic() - begun < 5:
+            radar.line.sendall(b" ")
+            time.sleep(.05)
+    assert time.monotonic() - begun < 2
+    radar.hang_up()
+    assert pi.did() == []
+
+
+@pytest.mark.parametrize("jump", [-3600, 3600])
+def test_a_clock_that_is_set_meanwhile_makes_no_waves_of_the_past(m, monkeypatch, jump):
+    measuring = m.Measuring(types.SimpleNamespace(send=lambda data, _flags: len(data)))
+    measuring.width, measuring.spec = 80, 0xe02a
+    stamp = struct.pack("=qq", int(time.time()) - jump, 0)
+    given = [(packet(), [(1, 35, stamp)], 0, None)]
+
+    def recvmsg(*_args):
+        if not given:
+            raise BlockingIOError
+        return given.pop()
+    before = time.monotonic()
+    assert measuring.fetch(types.SimpleNamespace(recvmsg=recvmsg)) == 1
+    assert before <= measuring.sent[ROUTER] <= time.monotonic()
+
+
 # --- what the chip says is not believed ----------------------------------------------------------
 def test_only_a_measurement_of_the_chip_is_one(m):
     good = packet()
@@ -407,6 +459,113 @@ def test_killed_in_the_middle_everything_comes_back(pi, how):
     after = subprocess.run([sys.executable, "-c", KILLED, str(pi.root), "put-back"], cwd=ROOT,
                            timeout=20)
     assert after.returncode == 0 and pi.as_before()
+
+
+EVERYWHERE = """
+import os, signal, socket, sys, threading, time
+from pathlib import Path
+from tests.radio import simmeasure as sim
+root, how = Path(sys.argv[1]), int(sys.argv[2])
+
+def helper(pi, line, stop):
+    '''Ends itself at the dealing with the system number `stop`: before it, or just after it.'''
+    m, count = pi.m, [0]
+    def step():
+        count[0] += 1
+        if count[0] == stop:
+            os.kill(os.getpid(), how)
+    def wrapped(what):
+        def do(*a, **k):
+            step()
+            out = what(*a, **k)
+            step()
+            return out
+        return do
+    for name in ("run", "search_in", "own_folder", "go_up", "packets"):
+        setattr(m, name, wrapped(getattr(m, name)))
+    m.Radio._ask = staticmethod(wrapped(m.Radio._ask))
+    m.Notes.write = wrapped(m.Notes.write)
+    os.dup2(line.fileno(), 3)
+    sys.argv[1:] = []
+    m.main()
+    (pi.root / "steps").write_text(str(count[0]))
+
+def radar(line):
+    line.sendall(b'{"channel": 36}\\n')
+    got = b""
+    while b'"ready"' not in got:
+        more = line.recv(4096)
+        if not more:
+            break
+        got += more
+    line.shutdown(socket.SHUT_WR)
+    try:
+        while line.recv(4096):
+            pass
+    except OSError:
+        pass
+
+stop, bad, ended = 0, [], False
+while not ended:
+    stop += 1
+    m = sim.load()
+    m.ADAPTER_BACK = .01
+    pi = sim.Pi(m, root / str(stop))
+    pi.root.mkdir()
+    pi.build()
+    mine, theirs = socket.socketpair()
+    child = os.fork()
+    if child == 0:
+        mine.close()
+        try:
+            helper(pi, theirs, stop)
+        finally:
+            os._exit(0)
+    theirs.close()
+    radar(mine)
+    os.waitpid(child, 0)
+    ended = (pi.root / "steps").exists()
+    if os.fork() == 0:                                         # what systemd calls then
+        sys.argv[1:] = ["put-back"]
+        os._exit(m.main())
+    if os.wait()[1] or not pi.as_before():
+        bad.append(stop)
+print(stop, bad)
+"""
+
+
+@pytest.mark.parametrize("how", [signal.SIGTERM, signal.SIGKILL])
+def test_killed_at_any_step_everything_comes_back(tmp_path, how):
+    said = subprocess.run([sys.executable, "-c", EVERYWHERE, str(tmp_path), str(int(how))],
+                          cwd=ROOT, capture_output=True, text=True, timeout=120)
+    steps, bad = said.stdout.split(" ", 1)
+    assert int(steps) > 40 and bad.strip() == "[]", said.stderr[-2000:]
+
+
+def test_told_to_end_it_leaves_no_command_behind(m, tmp_path):
+    """An rmmod that goes on by itself would take the driver away after the way back is over."""
+    class Told(BaseException):
+        pass
+
+    def told(*_a):
+        raise Told
+    before = signal.signal(signal.SIGALRM, told)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, .3)
+        with pytest.raises(Told):
+            m.run("sh", "-c", f"echo $$ > {tmp_path}/pid; exec sleep 30")
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp_path / "pid").read_text()), 0)
+
+
+def test_a_terminal_that_has_gone_does_not_stop_the_way_back(m, monkeypatch):
+    def gone(*_a, **_k):
+        raise OSError(5, "Input/output error")
+    monkeypatch.setattr(m, "print", gone, raising=False)
+    m.note("the built-in Wi-Fi is as it was")
 
 
 # --- the way to the kernel ------------------------------------------------------------------------

@@ -225,6 +225,9 @@ def trial(m: types.ModuleType, data: bytes, channel: int, seconds: float) -> Tup
         result = listen(line, channel, seconds)
     except KeyboardInterrupt:
         result = {"rows": [], "words": ["Stopped."], "seconds": 0.0, "seen": 0, "senders": {}}
+    except Exception as error:                                 # noqa: BLE001 - it has to go back
+        result = {"rows": [], "words": [f"The trial itself failed: {error!r}"], "seconds": 0.0,
+                  "seen": 0, "senders": {}}
     line.close()                                               # so it ends, and puts all back
     begun = time.monotonic()
     signal.signal(signal.SIGINT, signal.SIG_IGN)

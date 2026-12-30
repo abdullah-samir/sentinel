@@ -135,7 +135,7 @@ class Pi:
         self.did(said)
         module = self.root / "sys/module/brcmfmac"
         if argv[0] == "rmmod":
-            if self.fails("rmmod"):
+            if self.fails("rmmod") or not module.exists():     # out already
                 return 1, ""
             assert argv[1:] == ("brcmfmac_cyw", "brcmfmac")
             for at in (self.root / "sys/class/net").glob("wlan[2-9]"):

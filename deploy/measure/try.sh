@@ -16,4 +16,5 @@
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "Run it with sudo: only root can load a driver." >&2; exit 1; }
 [ $# -ge 1 ] && [ $# -le 3 ] || { sed -n '4,16p' "$0" | cut -c3- >&2; exit 2; }
-exec /usr/bin/python3 -I "$(dirname "$(realpath "$0")")/trial.py" "$@"
+# -B: root leaves no compiled files in a folder of yours.
+exec /usr/bin/python3 -I -B "$(dirname "$(realpath "$0")")/trial.py" "$@"
