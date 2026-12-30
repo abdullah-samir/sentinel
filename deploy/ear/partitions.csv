@@ -1,0 +1,9 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+# The flash of an extra ear. 4 MB are enough; whatever a board has more stays unused.
+# name,   type, subtype, offset,   size
+nvs,      data, nvs,     0x9000,   0x5000
+otadata,  data, ota,     0xE000,   0x2000
+first,    app,  ota_0,   0x10000,  0x180000
+second,   app,  ota_1,   0x190000, 0x180000
+settings, 0x40, 0x00,    0x310000, 0x1000
+book,     0x40, 0x01,    0x311000, 0x1000
