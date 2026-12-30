@@ -163,6 +163,18 @@ def test_names_off_the_air_are_only_ever_text():
         assert way not in code
 
 
+def test_the_bands_of_a_network_reach_the_page(tmp_path, monkeypatch, service):
+    """One row per name, with a strength for each band; and which adapter joins one that only
+    another adapter hears."""
+    row = {**STATE["networks"][0], "bands": {"2.4": 70, "5": 41}, "iface": "", "with": ""}
+    service.answers = {**service.answers, "wifi": {**STATE, "networks": [row]}}
+    seen = client(tmp_path, monkeypatch).get("/api/wifi").json()
+    assert seen["networks"] == [row]
+    script = (DASHBOARD / "static/js/wifi-card.js").read_text(encoding="utf-8")
+    assert 'n.bands || {}' in script                        # an older service does not say it
+    assert "It is only on 5 GHz. The box joins it with" in script and '"stays on "' in script
+
+
 def test_the_page_says_beforehand_what_will_happen():
     code = (DASHBOARD / "static/js/wifi-card.js").read_text(encoding="utf-8")
     for words in ("away for up to a minute", "goes back to", "public address",

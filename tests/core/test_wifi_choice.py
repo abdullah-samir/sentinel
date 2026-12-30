@@ -689,11 +689,12 @@ def test_commands_to_networkmanager(monkeypatch):
     be.activate("u-home", "wlan0", 30)
     be.forget("u-new")
     be.heard("wlan0")
+    assert be.leave("wlan2")
     assert asked == [
         ["--wait", "30", "connection", "up", "uuid", "u-home", "ifname", "wlan0"],
         ["connection", "delete", "uuid", "u-new"],
-        ["-t", "-f", "SSID,SIGNAL,SECURITY,IN-USE", "dev", "wifi", "list", "ifname", "wlan0",
-         "--rescan", "no"]]
+        ["-t", "-f", "SSID,SIGNAL,SECURITY,IN-USE,FREQ", "dev", "wifi", "list", "ifname", "wlan0",
+         "--rescan", "no"], ["device", "disconnect", "wlan2"]]
     assert be.saved_wifi("wlan0") == [] and be.profiles() == set()
 
 

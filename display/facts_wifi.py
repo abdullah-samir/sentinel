@@ -65,7 +65,9 @@ def _networks(said: dict, now: dict) -> tuple:
         key, share = _text(n.get("saved")), number(n.get("signal"))
         if key and key not in found:
             found[key] = SavedWifi(key, _text(n.get("ssid")), round(min(100, max(0, share)))
-                                   if share else None, key == uuid)     # 0: it was not heard
+                                   if share else None, key == uuid,     # 0: it was not heard
+                                   tuple(b for b in ("2.4", "5", "6") if b in _dict(n.get("bands"))),
+                                   _text(n.get("with")))
     return tuple(sorted(found.values(), key=lambda n: (-(n.signal or 0), n.name, n.uuid)))
 
 

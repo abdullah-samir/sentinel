@@ -414,6 +414,8 @@ class SavedWifi:
     name: str = ""
     signal: Optional[int] = None                # 0 to 100, as NetworkManager counts
     now: bool = False                           # the Pi is connected to it
+    bands: Tuple[str, ...] = ()                 # "2.4", "5": where it is heard; () = not known
+    way: str = ""                               # the other adapter that would join it, in words
 
 
 @dataclass(frozen=True)

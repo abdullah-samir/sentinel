@@ -584,6 +584,33 @@ def test_the_question_when_it_cannot_be_asked():
         assert not offered(m) and said in words(ask, m)
 
 
+CHIP = "the built-in Wi-Fi chip (wlan2)"
+
+
+def test_the_bands_come_from_the_service(config, service):
+    service.answers["wifi"] = {**FULL, "networks": [
+        network(HOME, 78, "u1", now=True, bands={"5": 40, "2.4": 78}, iface=""),
+        network(LAB, 64, "u2", bands={"5": 64}, iface="wlan2", **{"with": CHIP}),
+        network(HALL, 31, "u3", bands="odd")]}
+    got = read(config).model().wifi.networks
+    assert [(n.name, n.bands, n.way) for n in got] == [
+        (HOME, ("2.4", "5"), ""), (LAB, ("5",), CHIP), (HALL, (), "")]
+
+
+def test_a_network_that_only_the_other_adapter_hears():
+    """The question names that adapter, and says that the box stays where it is if it fails."""
+    m = having(networks=(replace(SAVED[0], bands=("2.4", "5")),
+                         replace(SAVED[1], bands=("5",), way=CHIP),
+                         replace(SAVED[2], bands=("2.4", "5"))))
+    listed = words(wifi_sheets.WifiSheet(), m)
+    assert "weak, 2.4+5" in listed and "5 GHz" in listed
+    asked = words(wifi_sheets.Use("u2"), m)
+    assert f"The box joins it with {CHIP}." in asked and "It is on 5 GHz." in asked
+    assert f"If it does not work, the box stays on {HOME}." in asked and "goes back" not in asked
+    before = words(wifi_sheets.Use("u2"), USUAL)
+    assert "GHz" not in before and "goes back to" in before
+
+
 def test_the_question_says_what_it_costs():
     ask = wifi_sheets.Use("u2")
     assert "The update of the data breaks off." in words(ask, replace(USUAL, updating=NOW))
