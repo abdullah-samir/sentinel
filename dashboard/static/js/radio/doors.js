@@ -21,24 +21,21 @@
     if (dbm === null || dbm === undefined) return "not known";
     return (dbm >= -50 ? "very strong" : dbm >= -65 ? "strong" : dbm >= -78 ? "fair" : "weak") + " (" + dbm + " dBm)";
   }
+  function channel(number) { return !number ? "not known" : number > 14 ? number + " (5 GHz)" : number; }
   function after(d, old) {
     return !old ? "" : d.back ? "Seen back in your network " + R.ago(d.back) + "." :
       d.kind === "elsewhere" ? "Not heard there since then." :
         "Not heard since then. That does not prove that it is closed.";
   }
   function how(v) {
-    var c = v.checked, words = "", last = (v.earlier || [])[0], s;
+    var c = v.checked, words = "", last = (v.earlier || [])[0];
     if (!c) return "";
     /* not when that scan, or the board after it, did hear one and its device is back since */
     if (!(v.doors || []).length && !v.burst && !(last && last.back && last.last >= c.at) && c.networks && v.known) {
       words = v.known === 1 ? "No hotspot of your one known device was heard. " :
         "No hotspot of your " + v.known + " known devices was heard. ";
     }
-    s = Math.round(c.seconds || 0);
-    words += "Listened" + (s ? " for" : "") + (s >= 60 ? " " + Math.floor(s / 60) + " min" : "") + (s % 60 ? " " + s % 60 + " s" : "");
-    if (c.channels === "all") words += " over all 2.4 GHz channels";
-    else if (c.channels && c.channels.length) words += " on channel " + c.channels.join(" and ") + " only";
-    return words + ", " + R.ago(c.at) + ".";
+    return words + (c.how || "Listened") + ", " + R.ago(c.at) + ".";
   }
   function problem(v) {
     var why = v.checked && !v.why ? v.checked.problem : "";
@@ -70,10 +67,10 @@
     put(li, "ssid", d.ssid ? "“" + d.ssid + "”" : "hidden");
     put(li, "bssid", d.bssid);
     put(li, "lock", d.open ? "none" : d.open === false ? "asks for one" : "not known");
-    put(li, "channel", d.channel || "not known");
+    put(li, "channel", channel(d.channel));
     put(li, "signal", signal(d.rssi));
     put(li, "first", R.ago(d.first));
-    put(li, "scans", d.seen ? d.seen + " of " + d.looks + " that listened" : "not yet, only the sensor board has heard it");
+    put(li, "scans", d.seen ? d.seen + " of " + d.looks + " that listened" : "not yet, only " + (d.channel > 14 ? "the adapter on 5 GHz" : "the sensor board") + " has heard it");
     put(li, "reason", elsewhere ? "How we know" : d.sure ? "Why yours" : "Why it may be yours");
     put(li, "why", d.why);
     show(li, "reason", !(d.one_of && d.one_of.length));
@@ -128,7 +125,7 @@
       put(el, "question", point.count + " of your devices use" + (point.count === 1 ? "s" : "") +
         " an access point that is not known as yours. Is it yours?");
       line(el, "point-name", (point.ssid ? "Its name: “" + point.ssid + "”" : "Its name is hidden") +
-        (point.channel ? ", channel " + point.channel : "") + ".");
+        (point.channel ? ", channel " + channel(point.channel) : "") + ".");
       put(el, "point", point.bssid);
     }
     show(el, "earlier", (v.earlier || []).length);

@@ -259,7 +259,47 @@ def test_who_listens_between_two_scans():
     assert "often" not in words.between("on", 1)                  # that is the one it hears
     assert "Needs the radio addition on the board." in words.between("none")
     for state in ("on", "new", "none", "version", "silent", "board", "off", "fault", "odd"):
-        assert words.between(state).endswith(" 5 GHz is never heard.")
+        assert words.between(state).endswith(
+            " No ear for 5 GHz. To listen there, plug in a USB stick for 5 GHz.")
+        assert words.between(state, why="It is busy.").endswith(" It is busy.")
+        assert words.between(state, 6, 36).endswith(
+            " On 5 GHz a USB adapter listens on channel 36 only.")
+        assert "nobody listens" not in words.between(state, 6, 36) \
+            or "nobody listens on 2.4 GHz" in words.between(state, 6, 36)
+
+
+FIVE = [36, 40, 44, 48, 149, 153, 157]
+
+
+@pytest.mark.parametrize("checked, said", [
+    ({"five": FIVE, "bands": {"2.4": "listened", "5": "listened"}},
+     "Listened for 2 min over all 2.4 GHz channels and on 7 channels of 5 GHz"),
+    ({"five": [36], "bands": {"2.4": "listened", "5": "listened"}, "channels": [6]},
+     "Listened for 2 min on channel 6 and on channel 36 (5 GHz)"),
+    ({"five": [36], "bands": {"2.4": "none", "5": "listened"}, "channels": []},
+     "Listened for 2 min on channel 36 (5 GHz) only"),
+    ({"five": [36, 40], "bands": {"2.4": "none", "5": "listened"}, "channels": []},
+     "Listened for 2 min on channels 36 and 40 of 5 GHz only"),
+    ({"five": FIVE, "bands": {"2.4": "listened", "5": "searched"}},
+     "Listened for 2 min over all 2.4 GHz channels, and looked for networks on 5 GHz"),
+    ({"five": FIVE, "bands": {"2.4": "searched", "5": "searched"}, "seconds": None},
+     "Looked for networks on 2.4 and 5 GHz, but could not listen"),
+    ({"five": [], "bands": {"2.4": "searched", "5": "none"}, "seconds": None},
+     "Looked for networks on 2.4 GHz, but could not listen")])
+def test_how_it_listened_names_the_bands(checked, said):
+    assert words.how({**GOOD, **checked}) == said
+
+
+def test_good_news_need_time_on_every_channel():
+    both = {**GOOD, "five": FIVE, "bands": {"2.4": "listened", "5": "listened"}}
+    assert picture(checked=both)[1:3] == ("None heard, all channels", "good")
+    assert picture(checked={**both, "seconds": 30})[2] == "none"       # divided among twenty
+    assert picture(checked={**both, "seconds": 30,
+                            "bands": {"2.4": "listened", "5": "searched"}})[2] == "good"
+    searched = {**both, "seconds": None, "bands": {"2.4": "searched", "5": "searched"}}
+    assert picture(checked=searched)[1:3] == (f"Searched {words.day(START, START)}", "none")
+    assert picture(checked={**searched, "networks": 0})[3] == (
+        "The last search found no Wi-Fi network at all.")
 
 
 def test_a_question_and_the_bursts():

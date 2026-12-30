@@ -6,15 +6,18 @@ were written; only the column with the devices shows the name that each one has 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Dict, List, Mapping, Optional
+from typing import Dict, List, Mapping, Optional, Tuple
 
+from core import ears_words
 from core.radio import doors_words as words
 from core.radio.words import signal_word
 
 _MISSING = ("Missing here: hotspots on 5 GHz, those too weak or closed at that moment, and those "
             "of devices that no scan has ever found.")
+_MISSING_BOTH = _MISSING.replace("hotspots on 5 GHz, those too weak", "hotspots too weak")
+_SEARCHED = "Where Sentinel only looks for networks, it hears hotspots, but not who uses them."
 _NO_PASSWORD = "Nobody tried a password."
-LIMITS = (_MISSING, _NO_PASSWORD)          # the same in every report: together.py
+LIMITS = (_MISSING, _MISSING_BOTH, _SEARCHED, _NO_PASSWORD)    # the same everywhere: together.py
 _LOCK = {True: "none", False: "asks for one", None: "not known"}
 
 
@@ -28,17 +31,33 @@ def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
         notes.append(f"{words.question(point['count'])} Answer it in the dashboard, page Radio.")
         facts.append(("Is this yours?", ", ".join(filter(None, (
             f"“{point['ssid']}”" if point.get("ssid") else "",
-            f"channel {point['channel']}" if point.get("channel") else "", point["bssid"])))))
+            words.channel_words(point["channel"]) if point.get("channel") else "",
+            point["bssid"])))))
     told = len({d["bssid"] for d in doors if d["kind"] == "elsewhere"}) + bool(point)
     return {"lead": _lead(data, checked, doors),
-            "facts": [("Listened", words.listening(checked).strip().removeprefix("for ")),
+            "facts": [_how(checked),
                       ("Compared with", _compared(data)),
                       ("Networks heard", _networks(checked, others)), *facts],
             "columns": ["Device", "What was heard", "Password", "Signal", "Heard", "In scans",
                         "How we know"],
             "rows": [_row(d, names) for d in doors],
-            "notes": [*notes, _MISSING, _NO_PASSWORD,
+            "notes": [*notes, *_limits(checked), _NO_PASSWORD,
                       f"Other networks nearby, not listed: {max(0, others - told)}."]}
+
+
+def _how(checked: Mapping) -> Tuple[str, str]:
+    said = words.how(checked)
+    for verb in ("Listened", "Looked"):
+        if said.startswith(verb):
+            return verb, said.removeprefix(verb).strip().removeprefix("for ")
+    return "How", said
+
+
+def _limits(checked: Mapping) -> List[str]:
+    """What this look could not hear, by the bands that it was on."""
+    state = ears_words.of(checked)
+    return [_MISSING if state["5"] == ears_words.NONE else _MISSING_BOTH,
+            *([_SEARCHED] if ears_words.SEARCHED in state.values() else [])]
 
 
 def _lead(data: Mapping, checked: Mapping, doors: List[dict]) -> str:
@@ -52,8 +71,9 @@ def _lead(data: Mapping, checked: Mapping, doors: List[dict]) -> str:
     if data.get("state") != "ok":                # no address book to compare with
         return data.get("why", "")
     if not checked["networks"]:
-        return "This scan heard no Wi-Fi at all, so it says nothing about side doors. Unplug " \
-               "the USB adapter and plug it in again."
+        return "This scan heard no Wi-Fi at all, so it says nothing about side doors." + (
+            " Unplug the USB adapter and plug it in again."
+            if ears_words.LISTENED in ears_words.of(checked).values() else "")
     return " ".join(filter(None, (words.none_words(checked, data["known"]), data.get("why"))))
 
 
@@ -79,7 +99,7 @@ def _row(door: Mapping, names: Mapping[str, str]) -> list:
     said = f"“{door['ssid']}”" if door["ssid"] else "with a hidden name"
     what = f"own hotspot {said}" if door["kind"] == "hotspot" else f"on the Wi-Fi {said}"
     if door["channel"]:
-        what += f", channel {door['channel']}"
+        what += f", {words.channel_words(door['channel'])}"
     if door["guests"]:
         what += f". {door['guests']}"
     rssi, who = door["rssi"], _name(door, names)

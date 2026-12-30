@@ -13,10 +13,10 @@ a later comparison knows what a silence means:
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Collection, Dict, List, Mapping, Optional
 
 from core import adapters, bands
-from core.radio import client
+from core.radio import client, files
 
 LISTENED, SEARCHED, NONE = "listened", "searched", "none"
 
@@ -67,4 +67,27 @@ def of(record: Optional[Mapping[str, Any]]) -> Dict[str, str]:
     return {b: said[b] if said.get(b) in (LISTENED, SEARCHED) else NONE for b in bands.BANDS}
 
 
-__all__ = ["LISTENED", "NONE", "SEARCHED", "heard", "missing", "of"]
+def visited(record: Optional[Mapping[str, Any]]) -> Dict[str, List[int]]:
+    """On which channels of each band that was. An empty list: on none, or nobody wrote it down."""
+    said = record.get("channels") if isinstance(record, Mapping) else None
+    said = said if isinstance(said, Mapping) else {}
+    return {b: bands.split(c for c in rows if bands.valid(c))[b]
+            if isinstance(rows := said.get(b), list) else [] for b in bands.BANDS}
+
+
+def note(store, channels: Collection[int], how: str, seconds: Optional[float] = None) -> None:
+    """A step of a run says where it has really been (LISTENED or SEARCHED), and for how long it
+    listened: under ``stats["wifi"]``, added to what the steps before it have said there."""
+    before = store.annotation("wifi")
+    states = of(before) if isinstance(before, Mapping) else dict.fromkeys(bands.BANDS, NONE)
+    been, now = visited(before), bands.split(channels)
+    for band in bands.BANDS:
+        if now[band]:
+            states[band] = how if states[band] != LISTENED else LISTENED
+            been[band] = sorted({*been[band], *now[band]})
+    listened = files.number(before.get("seconds"), 0.0) if isinstance(before, Mapping) else 0.0
+    store.annotate("wifi", {"bands": states, "channels": been,
+                            "seconds": round(listened + (seconds or 0.0))})
+
+
+__all__ = ["LISTENED", "NONE", "SEARCHED", "heard", "missing", "note", "of", "visited"]

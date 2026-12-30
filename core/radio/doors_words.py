@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, List, Mapping, Optional, Sequence
 
+from core import adapters, bands, ears_words
 from core.device_kinds import called
 from core.radio import files
 from core.radio.doors_rules import FORMER, LEVELS, PEOPLE, Door
@@ -20,7 +21,7 @@ from core.radio.protocol import text
 
 HEADLINE = 34                              # letters that a headline may have
 GOOD_FOR = 26 * 3600.0                     # so long a look stands: a nightly scan, some slack
-ROUND = 26                                 # seconds: 2 on each of the 13 channels
+ROUND = 2                                  # seconds that an ear should stay on each channel
 OFTEN = 3                                  # heard in so many scans: it is no accident
 SHARERS = PEOPLE[:2]                       # phones and computers: their owner opens it
 
@@ -232,8 +233,22 @@ def not_checked(problem: str) -> str:
 
 
 def _on_one_channel(checked: Mapping) -> Optional[int]:
-    channels = checked.get("channels")
-    return channels[0] if isinstance(channels, list) and len(channels) == 1 else None
+    channels, five = checked.get("channels"), checked.get("five") or []
+    been = [*channels, *five] if isinstance(channels, list) else []
+    return been[0] if len(been) == 1 else None
+
+
+def _thorough(checked: Mapping) -> bool:
+    """Did it listen to every channel of 2.4 GHz, and long enough on each? When it was on 5 GHz
+    too, its time was divided among more of them. A search alone is too short a look."""
+    seconds, state = checked["seconds"], ears_words.of(checked)
+    count = 13 + (len(checked.get("five") or ()) if state["5"] == ears_words.LISTENED else 0)
+    return checked["channels"] == "all" and state["2.4"] == ears_words.LISTENED \
+        and (seconds is None or seconds >= ROUND * count)
+
+
+def _only_searched(checked: Mapping) -> bool:
+    return ears_words.LISTENED not in ears_words.of(checked).values()
 
 
 def picture(doors: List[dict], checked: Optional[Mapping], known: int, *, ready: bool = True,
@@ -264,7 +279,8 @@ def picture(doors: List[dict], checked: Optional[Mapping], known: int, *, ready:
         return say(headline(doors), _worst(doors), deaf)
     if question:
         return say("Is this access point yours?", "note", deaf)
-    board = live.get("channel") if live and live.get("state") == "on" else None
+    board = (live.get("channel") if live.get("state") == "on" else None) or live.get("five") \
+        if live else None
     if not listened or not checked:
         if back := just_back(checked, earlier):
             return say(_seen_back(back), why="No scan has listened to Wi-Fi yet.")
@@ -282,7 +298,8 @@ def picture(doors: List[dict], checked: Optional[Mapping], known: int, *, ready:
 def _deaf(checked: Mapping) -> str:
     """Why the newest scan proves nothing about the hotspots here, "" when it does."""
     if not checked["networks"]:
-        return "The last scan heard no Wi-Fi. Unplug the USB adapter and plug it in again."
+        return "The last search found no Wi-Fi network at all." if _only_searched(checked) else \
+            "The last scan heard no Wi-Fi. Unplug the USB adapter and plug it in again."
     return "" if checked["own_heard"] else \
         "Your own Wi-Fi was not heard. Is the router on, and the box at home?"
 
@@ -302,16 +319,15 @@ def _nothing(checked: Mapping, board: Optional[int], now: float, earlier: Sequen
         return say(head + cut(name, HEADLINE - len(head)),
                    why="That does not prove that its hotspot is closed.")
     # A clock that is wrong by days must not make an old look a new one: abs().
-    seconds = checked["seconds"]
-    good = checked["channels"] == "all" and (seconds is None or seconds >= ROUND) \
-        and abs(now - checked["at"]) <= GOOD_FOR
+    good = _thorough(checked) and abs(now - checked["at"]) <= GOOD_FOR
     if back := just_back(checked, earlier):
         return say(_seen_back(back), "good" if good else "none")
     if good:
         return say("None heard, all channels", "good")
     if board or one:
         return say(f"Channel {board or one}: none")
-    return say(f"Listened {day(checked['at'], now)}")
+    verb = "Searched" if _only_searched(checked) else "Listened"
+    return say(f"{verb} {day(checked['at'], now)}")
 
 
 def just_back(checked: Optional[Mapping], earlier: Sequence[Mapping]) -> Optional[Mapping]:
@@ -335,20 +351,43 @@ def none_words(checked: Optional[Mapping], known: int) -> str:
     none = "" if not checked["networks"] or not known else \
         f"No hotspot of your {'one' if known == 1 else known} known " \
         f"device{'' if known == 1 else 's'} was heard. "
-    return f"{none}Listened{listening(checked)}."
+    return f"{none}{how(checked)}."
 
 
-def listening(checked: Mapping) -> str:
-    """" for 2 min 30 s over all 2.4 GHz channels": as much of it as is known."""
-    seconds, channels = files.number(checked.get("seconds")), checked.get("channels")
-    said = f" for {_long(seconds)}" if seconds else ""
-    if channels == "all":
-        return f"{said} over all 2.4 GHz channels"
-    if isinstance(channels, list) and channels:
-        names = [str(c) for c in channels]
-        return f"{said} on channel {names[0]} only" if len(names) == 1 else \
-            f"{said} on channels {', '.join(names[:-1])} and {names[-1]} only"
-    return said
+def how(checked: Mapping) -> str:
+    """"Listened for 2 min 30 s over all 2.4 GHz channels": as much of it as is known, and where
+    it only looked for networks."""
+    seconds, state = files.number(checked.get("seconds")), ears_words.of(checked)
+    two, five = checked.get("channels"), checked.get("five") or []
+    ears = []
+    if two == "all":
+        ears.append("over all 2.4 GHz channels")
+    elif isinstance(two, list) and two:
+        ears.append(f"on {_channels(two)}")
+    if five and state["5"] == ears_words.LISTENED:
+        ears.append(f"on {_channels(five)}" + ("" if len(five) == 1 else " of 5 GHz"))
+    only = " only" if len(ears) == 1 and two != "all" else ""
+    looked = " and ".join(b for b in bands.BANDS if state[b] == ears_words.SEARCHED)
+    if _only_searched(checked):
+        return f"Looked for networks on {looked or 'no band'} GHz, but could not listen"
+    return "Listened" + (f" for {_long(seconds)}" if seconds else "") \
+        + (f" {' and '.join(ears)}{only}" if ears else "") \
+        + (f", and looked for networks on {looked} GHz" if looked else "")
+
+
+def _channels(channels: Sequence[int]) -> str:
+    """"channel 6", "channels 1, 6 and 11", "25 channels"."""
+    if len(channels) == 1:
+        return channel_words(channels[0])
+    if len(channels) > 6:
+        return f"{len(channels)} channels"
+    names = [str(c) for c in channels]
+    return f"channels {', '.join(names[:-1])} and {names[-1]}"
+
+
+def channel_words(number: int) -> str:
+    """"channel 6" as ever, and "channel 36 (5 GHz)"."""
+    return bands.words(number) if bands.band(number) == "5" else f"channel {number}"
 
 
 def _long(seconds: float) -> str:
@@ -382,8 +421,11 @@ def question(count: int) -> str:
     return f"{who} an access point that is not known as yours. Is it yours?"
 
 
-def between(state: str, channel: Optional[int] = None) -> str:
-    """Who listens between two scans. ``state``: the ``live.state`` of the view."""
+def between(state: str, channel: Optional[int] = None, five: Optional[int] = None,
+            why: str = "") -> str:
+    """Who listens between two scans. ``state``: the ``live.state`` of the view. ``five``: the
+    channel of 5 GHz on which an adapter listens all the time; without one ``why`` says what is
+    in the way."""
     if state == "on":
         where = f"channel {channel}" if channel else "one channel"
         said = f"Between scans the board listens on {where} only."
@@ -391,4 +433,7 @@ def between(state: str, channel: Optional[int] = None) -> str:
             said += " Small devices often open their hotspot on channel 1: only a scan hears that."
     else:
         said = _BETWEEN.get(state, f"{_NOBODY}.")
-    return f"{said} 5 GHz is never heard."
+    if five:
+        return f"{said.replace(_NOBODY, _NOBODY + ' on 2.4 GHz')} On 5 GHz a USB adapter " \
+               f"listens on channel {five} only."
+    return f"{said} {why or adapters.NO_EAR['5']}"

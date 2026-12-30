@@ -12,6 +12,7 @@ import re
 from datetime import datetime
 from typing import List, Optional, Sequence, Tuple
 
+from core import bands
 from core.radio import doors_words
 from core.radio.words import signal_word
 from display import parts, radio_parts, scan_setup
@@ -140,9 +141,9 @@ def _nothing(v: dict, clock: Clock) -> Block:
         title, none = "Seen back", f"{_name(back)} is back in your network."
     if not checked:                         # only the board has listened so far
         return _card("why", title, [(none, DIM), (why, MUTED) if back else (
-            f"Only on channel {v['live']['channel']}. {why}", MUTED)])
+            f"Only on channel {v['live']['channel'] or v['live'].get('five')}. {why}", MUTED)])
     when = _seen(checked["at"], clock)
-    how = (_tied(f"Listened{doors_words.listening(checked)}, {when}."), MUTED)
+    how = (_tied(f"{doors_words.how(checked)}, {when}."), MUTED)
     if not checked["networks"]:
         return _card("why", "Heard nothing", [(why, DIM), (f"Listened {when}.", MUTED)],
                      "warning", WARN)
@@ -256,7 +257,8 @@ def _ended(d: dict, clock: Clock) -> Block:
 def _heard(d: dict, clock: Clock) -> List[Tuple[str, str]]:
     return [("The other Wi-Fi" if d["kind"] == "elsewhere" else "Its name",
              f"“{d['ssid']}”" if d["ssid"] else "hidden"),
-            ("Channel", str(d["channel"] or "not known")),
+            ("Channel", bands.short(d["channel"]) if bands.band(d["channel"]) == "5" else
+             str(d["channel"] or "not known")),
             ("Signal", signal_word(d["rssi"]) or "not known"),
             ("Last heard", "now" if d["now"] else _ago(d["last"], clock)),
             ("First heard", _ago(d["first"], clock)),
