@@ -15,19 +15,21 @@ one informational note.
 A Wi-Fi client whose MAC belongs to a host recon found IS that host: the host is annotated
 (``extra["wifi"]``: access point, network, signal) instead of being listed a second time.
 
-Hardware: a monitor-capable USB adapter — the Alfa/TP-Link WN722N v2/v3
-(Realtek RTL8188EUS). The adapter is found by **driver/chipset**, never by
-interface name (we never assume `wlan1`). See `deploy/wifi-monitor-setup.sh` to
-install the out-of-tree `rtl8188eus` DKMS driver and `sentinel wifi-check` to
-verify it.
+Both bands: each gets an adapter that can listen there, if there is one (``core/listening.py``
+decides, by what the adapters can do, never by a name). Two of them listen at the same time, one
+that hears both takes turns. A band on which none can listen is only searched for networks
+(``core/airsearch.py``, passive as well): then its networks are listed, but not the devices.
+What was done where is written down in ``stats["wifi"]`` (``core/ears_words.py``).
+`deploy/wifi-monitor-setup.sh` installs the driver of the 2.4 GHz stick, `sentinel wifi-check`
+says which adapters can listen.
 
 Safety:
-  * We enable monitor mode with `iw`/`ip` on that ONE adapter. We do **not** run
+  * We enable monitor mode with `iw`/`ip` on those adapters only. We do **not** run
     `airmon-ng check kill` or otherwise touch NetworkManager/wpa_supplicant, so
     the Pi's own networking and your SSH session are never dropped.
   * We refuse to use the interface that carries the default route or the active
     SSH connection (self-lockout guard).
-  * The adapter is restored to managed mode on finish AND on any error, and the
+  * Each adapter is restored to managed mode on finish AND on any error, and the
     temporary airodump capture files are always deleted (even on error). The frame
     capture is only read for the WPS announcement in access points' own beacons.
 """
@@ -41,38 +43,28 @@ import struct
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
 from shutil import which
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
-from core import state as _state
-from core.airodump import ears, essid as _essid, parse_csv as _parse_airodump_csv
+from core import adapters, airsearch, bands, ears_words, listening, state as _state
+from core.airodump import ears, essid as _essid, parse_csv as _parse_airodump_csv, strength
 from core.device_kinds import same_device
 from core.module import Module, Manifest
 from core.oui import hosts_by_mac, is_private_mac, mac_key, maker_for
-from core.provisioning_iface import stable_mac
-from core.radio import known, settings
+from core.radio import settings
 from core.registry import register
 from core.schema import Severity
-from core.state import LOAN_WAIT, get_interface_registry, interface_safety_check, lent_to
-
-# RTL8188EUS presents under one of these driver module names (new out-of-tree
-# `rtl8188eus`, or the legacy in-kernel `r8188eu`) and these USB ids.
-RTL_DRIVERS = {"rtl8188eus", "r8188eu", "8188eu"}
-RTL_USB_IDS = {("0bda", "8179"), ("0bda", "0179"), ("2357", "010c"), ("0bda", "f179")}
-
-# The Config default for wifi_iface (CLAUDE.md). It is NOT treated as an explicit
-# pin — otherwise a stray `wlan1` would be assumed by name, which is exactly what
-# this module must avoid. Only a deliberate override (env, or the dashboard/CLI
-# option) counts as a pin.
-_DEFAULT_WIFI_IFACE = "wlan1"
+from core.state import interface_safety_check
 
 # Drivers known to provide monitor mode for the WN722N v2/v3: the out-of-tree
 # `rtl8188eus` (what the setup helper installs on older kernels) AND the in-kernel
 # `rtl8xxxu`, which supports monitor mode on kernel 6.13+ where the out-of-tree
 # driver no longer builds. This set is ADVISORY (used only for clearer messaging);
-# availability is decided by whether monitor mode actually works — verified live
-# via `iw` supported-interface-modes (`_supports_monitor`) — not by a driver name.
+# availability is decided by what the kernel says that an adapter can do
+# (``core/adapters.py``), not by a driver name.
 MONITOR_DRIVERS = {"rtl8188eus", "rtl8xxxu"}
 
 # The frame capture is a temporary file on the SD card: a long scan of a busy channel
@@ -133,31 +125,6 @@ def _iface_driver(iface: str) -> str:
         return ""
 
 
-def _iface_usb_id(iface: str) -> Tuple[str, str]:
-    """(idVendor, idProduct) for a USB-attached iface, walking up to the USB
-    device node; ("", "") when not determinable."""
-    dev = _sys_net() / iface / "device"
-    for _ in range(5):                 # climb a few parents to the USB device
-        try:
-            vid = (dev / "idVendor").read_text().strip().lower()
-            pid = (dev / "idProduct").read_text().strip().lower()
-            if vid and pid:
-                return vid, pid
-        except OSError:
-            pass
-        try:
-            dev = dev.resolve().parent
-        except OSError:
-            break
-    return "", ""
-
-
-def _is_rtl8188eus(iface: str) -> bool:
-    if _iface_driver(iface) in RTL_DRIVERS:
-        return True
-    return _iface_usb_id(iface) in RTL_USB_IDS
-
-
 # Default-route / SSH interface detection lives ONCE in core.state so the
 # self-lockout guard here and the central interface-safety check share a single
 # implementation. These module-level aliases keep the historic names (and keep
@@ -165,58 +132,6 @@ def _is_rtl8188eus(iface: str) -> bool:
 # the module global, so a test that rebinds them is honored.
 _default_route_iface = _state.default_route_iface
 _ssh_iface = _state.ssh_iface
-
-
-def _iface_phy(iface: str) -> str:
-    try:
-        return (_sys_net() / iface / "phy80211" / "name").read_text().strip()
-    except OSError:
-        return ""
-
-
-def _supports_monitor(iface: str) -> bool:
-    """True if the adapter's phy advertises monitor mode (via `iw`)."""
-    phy = _iface_phy(iface)
-    args = ["iw", "phy", phy, "info"] if phy else ["iw", "list"]
-    rc, out = _run_cmd(args, timeout=8)
-    if rc != 0 and not out:
-        return False
-    return "monitor" in out.lower()
-
-
-def _explicit_pin(config) -> str:
-    """A deliberately-chosen interface override, or "". Honors env
-    SENTINEL_WIFI_IFACE and a dashboard/CLI `config.wifi_iface` that was set to
-    something other than the baked-in default — but never the default itself, so
-    we don't assume `wlan1` by name."""
-    env = (os.environ.get("SENTINEL_WIFI_IFACE") or "").strip()
-    if env:
-        return env
-    cfgif = (getattr(config, "wifi_iface", "") or "").strip()
-    if cfgif and cfgif != _DEFAULT_WIFI_IFACE:
-        return cfgif
-    return ""
-
-
-def detect_adapter(config) -> Optional[str]:
-    """The USB RTL8188EUS interface to scan with, found by **driver/chipset**,
-    not by name. A deliberate operator override (`_explicit_pin`) wins when it
-    names a present interface; otherwise auto-detect by chipset, skipping the
-    default-route (built-in) interface so we never target the Pi's own uplink.
-    While that connection is lost, the adapter that carried it is left alone as well: it
-    is trying to come back. Returns None if none found."""
-    wifis = _wifi_interfaces()
-    pin = _explicit_pin(config)
-    if pin and pin in wifis:
-        return pin
-    default_if = _default_route_iface()
-    lost = "" if default_if else known.uplink_mac(config)
-    for iface in wifis:
-        if iface == default_if or lost and stable_mac(iface, _sys_net()).upper() == lost:
-            continue
-        if _is_rtl8188eus(iface):
-            return iface
-    return None
 
 
 def _self_link_reason(iface: str) -> str:
@@ -231,6 +146,33 @@ def _self_link_reason(iface: str) -> str:
 
 def _radio(config) -> bool:
     return getattr(config, "radio_enabled", True) is not False
+
+
+def _wanted(config) -> List[int]:
+    return listening.wanted(config, getattr(config, "wifi_scan_channel", ""))
+
+
+def _nobody(config, held: listening.Held) -> str:
+    """Why nobody can listen, and what to do about it."""
+    deaf = "" if held.failed else _deaf_adapter(config)
+    if deaf:
+        return (f"{deaf} (driver '{_iface_driver(deaf) or 'unknown'}') does not support "
+                "monitor mode — run deploy/wifi-monitor-setup.sh "
+                "(and reboot if it says to), then `sentinel wifi-check`")
+    why = held.missing.get("2.4") or next(iter(held.missing.values()), "")
+    return why if held.failed or " in use" in why else f"{why.rstrip('.')} (run `sentinel wifi-check`)"
+
+
+def _check(iface: str, **how) -> Tuple[bool, str]:
+    return interface_safety_check(iface, route_fn=_default_route_iface, ssh_fn=_ssh_iface, **how)
+
+
+def _run_id(ctx) -> str:
+    return getattr(getattr(ctx.store, "run", None), "run_id", "") or "wifi_scan"
+
+
+def _stop(ctx):
+    return getattr(ctx, "should_stop", None) or (lambda: False)
 
 
 def _scan_label(ctx) -> str:
@@ -264,42 +206,45 @@ def _dkms_has_rtl() -> bool:
     return "rtl8188eus" in out.lower()
 
 
+def _deaf_adapter(config) -> str:
+    """A USB adapter that could be used, if its driver let it listen; "" when there is none."""
+    there = adapters.abilities()
+    own = adapters.taken(config, there, in_use=False)
+    return next((i for i, a in sorted(there.items()) if a.usb and not a.listen and i not in own),
+                "")
+
+
 def wifi_check(config) -> dict:
-    """Diagnostics for the Wi-Fi monitor adapter (driver / module / interface /
+    """Diagnostics for the Wi-Fi monitor adapters (driver / module / interface /
     monitor capability). Pure data; the CLI formats it."""
-    wifis = _wifi_interfaces()
     default_if = _default_route_iface() or ""
-    adapter = detect_adapter(config)
+    held = listening.expected(config, listening.wanted(config))
+    who = {b: p.iface for p in held.posts for b in p.bands}
+    adapter = who.get("2.4") or who.get("5") or _deaf_adapter(config)
     # The driver actually bound to the detected adapter is the precise signal of
     # readiness (more reliable than scanning /proc/modules).
     bound = _iface_driver(adapter) if adapter else ""
-    monitor_ok = bool(adapter) and _supports_monitor(adapter)
+    monitor_ok = bool(held.posts)
     known_driver = bound in MONITOR_DRIVERS
     notes: List[str] = []
     if adapter and not monitor_ok:
-        if bound == "r8188eu":
-            notes.append("the legacy r8188eu owns the adapter and does not support "
-                         "monitor mode — run deploy/wifi-monitor-setup.sh then reboot")
-        else:
-            notes.append(f"the '{bound or 'unknown'}' driver on the adapter does not "
-                         "advertise monitor mode — run deploy/wifi-monitor-setup.sh "
-                         "(and reboot if it says to)")
-    elif adapter and monitor_ok and not known_driver:
-        notes.append(f"monitor mode works via the '{bound}' driver (not a recognised "
-                     "name, but accepted because it supports monitor mode)")
+        notes.append(f"the '{bound or 'unknown'}' driver on the adapter does not "
+                     "advertise monitor mode — run deploy/wifi-monitor-setup.sh "
+                     "(and reboot if it says to)")
     if adapter and adapter == default_if:
         notes.append(f"{adapter} is the default-route interface — it will be refused "
                      "as a scan target (self-lockout guard)")
     # Readiness is driven by ACTUAL monitor capability (iw), not the driver name.
-    ready = bool(adapter) and adapter != default_if and monitor_ok
+    ready = monitor_ok and adapter != default_if
     return {
         "driver_dkms": _dkms_has_rtl(),
         "module_loaded": bound or _module_loaded(),
         "known_driver": known_driver,
-        "wifi_interfaces": wifis,
+        "wifi_interfaces": _wifi_interfaces(),
         "default_iface": default_if,
-        "adapter_iface": adapter or "",
+        "adapter_iface": adapter,
         "monitor_ok": monitor_ok,
+        "ears": {b: who.get(b) or held.missing.get(b, "") for b in bands.BANDS},
         "ready": ready,
         "notes": notes,
     }
@@ -395,11 +340,11 @@ def _iw_text(value: str) -> str:
     return _essid(raw.decode("utf-8", errors="replace"))
 
 
-def _associated(exclude: str = "") -> List[Tuple[str, str]]:
+def _associated(exclude: Sequence[str] = ()) -> List[Tuple[str, str]]:
     """``[(BSSID, SSID)]`` the appliance's other Wi-Fi interfaces are connected to."""
     out = []
     for iface in _wifi_interfaces():
-        if iface == exclude:
+        if iface in exclude:
             continue
         _rc, text = _run_cmd(["iw", "dev", iface, "link"], timeout=8)
         bssid = re.search(r"Connected to ([0-9A-Fa-f:]{17})", text or "")
@@ -453,6 +398,51 @@ class OwnNetworks:
 
 
 # --------------------------------------------------------------------------- #
+# what each adapter has heard
+# --------------------------------------------------------------------------- #
+@dataclass
+class _Heard:
+    """What one adapter heard at its post."""
+    post: listening.Post
+    seconds: float = 0.0
+    aps: List[dict] = field(default_factory=list)
+    clients: List[dict] = field(default_factory=list)
+    wps: Dict[str, dict] = field(default_factory=dict)
+    ended: str = ""                        # why airodump-ng ended by itself
+    error: str = ""
+
+    @property
+    def listened(self) -> bool:
+        """Is it certain that it could hear? One that has heard nobody at all may be deaf."""
+        return bool(self.aps or self.clients)
+
+
+def _joined(heard: Sequence[_Heard]) -> Tuple[List[dict], List[dict], Dict[str, dict]]:
+    """The tables of all adapters as one. An access point that several have heard counts as the
+    one that heard more of its calls says; a device as the one says that knows its access point,
+    then the one that heard more of it: it may have changed the band in the meantime."""
+    aps: Dict[str, dict] = {}
+    clients: Dict[str, dict] = {}
+    wps: Dict[str, dict] = {}
+    for h in heard:
+        for ap in h.aps:
+            bssid = mac_key(ap["bssid"]) or ap["bssid"]
+            if bssid not in aps or (ap["beacons"] or 0) > (aps[bssid]["beacons"] or 0):
+                aps[bssid] = ap
+        for c in h.clients:
+            mac = mac_key(c["mac"]) or c["mac"]
+            if mac not in clients or _worth(c) > _worth(clients[mac]):
+                clients[mac] = c
+        wps.update(h.wps)
+    return list(aps.values()), list(clients.values()), wps
+
+
+def _worth(client: dict) -> tuple:
+    return bool(mac_key(client["bssid"])), strength(client["signal"]) is not None, \
+        client["packets"] or 0
+
+
+# --------------------------------------------------------------------------- #
 # the module
 # --------------------------------------------------------------------------- #
 @register
@@ -475,25 +465,13 @@ class WifiScan(Module):
         if which("airodump-ng") is None:
             return (False, "airodump-ng not installed (apt install aircrack-ng)")
         try:
-            iface = detect_adapter(ctx.config)
+            held = listening.expected(ctx.config, _wanted(ctx.config))
+            reasons = [_self_link_reason(p.iface) for p in held.posts]
+            if not all(reasons) or adapters.pick(ctx.config, "search", in_use=True)[0]:
+                return (True, "")
+            return (False, reasons[0] if reasons else _nobody(ctx.config, held))
         except Exception as e:  # noqa: BLE001 — probe must never raise
             return (False, f"adapter detection failed: {e}")
-        if not iface:
-            return (False, "no RTL8188EUS monitor adapter detected "
-                           "(run `sentinel wifi-check`)")
-        reason = _self_link_reason(iface)
-        if reason:
-            return (False, reason)
-        # Availability is decided by whether monitor mode ACTUALLY works (checked
-        # live via `iw` supported-interface-modes), not by a hardcoded driver
-        # name — so both the out-of-tree `rtl8188eus` and the in-kernel `rtl8xxxu`
-        # (monitor-capable on kernel 6.13+) are accepted.
-        if not _supports_monitor(iface):
-            drv = _iface_driver(iface)
-            return (False, f"{iface} (driver '{drv or 'unknown'}') does not support "
-                           "monitor mode — run deploy/wifi-monitor-setup.sh "
-                           "(and reboot if it says to), then `sentinel wifi-check`")
-        return (True, "")
 
     # --- monitor-mode control (iw/ip via sudo -n; NEVER airmon-ng) --------
     def _enable_monitor(self, ctx, iface: str) -> None:
@@ -510,7 +488,14 @@ class WifiScan(Module):
                                + (f": {out.strip()}" if out.strip() else ""))
 
     def _set_channel(self, ctx, iface: str, channel: str) -> None:
-        _run_cmd(_priv(["iw", "dev", iface, "set", "channel", channel]))
+        rc, _out = _run_cmd(_priv(["iw", "dev", iface, "set", "channel", channel]))
+        if rc != 0:
+            raise RuntimeError(f"{iface} cannot be put on channel {channel}")
+
+    def _take_post(self, ctx, post: listening.Post) -> None:
+        self._enable_monitor(ctx, post.iface)
+        if len(post.channels) == 1:
+            self._set_channel(ctx, post.iface, str(post.channels[0]))
 
     def _restore_managed(self, ctx, iface: str) -> None:
         """Guaranteed cleanup — return the adapter to managed mode. Defensive:
@@ -596,99 +581,155 @@ class WifiScan(Module):
 
     # --- run --------------------------------------------------------------
     def run(self, ctx) -> None:
-        cfg = ctx.config
-
         if which("airodump-ng") is None:
             self._skip(ctx, "airodump-ng not installed")
             return
+        outdir = None
         try:
-            iface = detect_adapter(cfg)
-        except Exception as e:  # noqa: BLE001
-            self._skip(ctx, f"adapter detection failed: {e}")
-            return
-        if not iface:
-            self._skip(ctx, "no RTL8188EUS monitor adapter detected")
-            return
-        reg = get_interface_registry(cfg)
-        run_id = getattr(getattr(ctx.store, "run", None), "run_id", "") or "wifi_scan"
-        # Central safety gate for this monitor-mode operation: refuse the
-        # default-route / active-SSH interface and a busy interface (with the
-        # holder's friendly name), before we touch the adapter.
-        # A radio feature gives a borrowed adapter back as soon as a scan runs.
-        if borrower := lent_to(iface, reg):
-            ctx.log.info("wifi_scan: the Wi-Fi adapter is lent to %s; it comes back in a moment",
-                         borrower)
-        ok, reason = interface_safety_check(iface, run_id=run_id, reg=reg,
-                                            route_fn=_default_route_iface,
-                                            ssh_fn=_ssh_iface, wait=LOAN_WAIT)
-        if not ok:
-            ctx.log.warning("wifi_scan: %s", reason)
-            self._skip(ctx, reason)
-            return
-        # Atomically reserve it (friendly label for busy attribution in the UI).
-        # The reservation is released in the finally below, on finish AND error.
-        claimed, busy = reg.claim(iface, run_id, mode="monitor", label=_scan_label(ctx))
-        if not claimed:
-            ctx.log.warning("wifi_scan: %s", busy)
-            self._skip(ctx, busy)
-            return
-
-        stop = getattr(ctx, "should_stop", None) or (lambda: False)
-        duration = max(1, int(getattr(cfg, "wifi_scan_seconds", 30) or 30))
-        channel = (getattr(cfg, "wifi_scan_channel", "") or "").strip()
-        outdir = self._make_outdir(cfg)
-        attempted = False
-        try:
-            self._enable_monitor(ctx, iface)
-            attempted = True
-            if channel:
-                self._set_channel(ctx, iface, channel)
-            ctx.log.info("wifi_scan: capturing on %s for %ds (%s)", iface, duration,
-                         f"channel {channel}" if channel else "channel-hopping")
-            ended = self._run_airodump(ctx, iface, outdir, duration, channel) or ""
-            aps, clients = _parse_airodump_csv(self._read_csv(outdir))
-            self._emit(ctx, aps, clients, wps=self._read_wps(outdir), iface=iface)
-            if ended:
-                ctx.log.warning("wifi_scan: %s", ended)
-                ctx.store.add_finding(
-                    module=self.manifest.name, type="module_error", severity=Severity.LOW,
-                    target=iface, title="Wi-Fi scan ended early",
-                    detail=f"{ended}. The adapter may have been unplugged, or airodump-ng may "
-                           "not be allowed to capture. What it had heard until then is "
-                           "listed; a short or empty list does not mean nothing is on air.",
-                    evidence="airodump-ng", tags=["wireless", "error"])
-            elif not aps and not clients and not stop():
-                # Monitor mode was accepted but airodump saw nothing. In a populated
-                # area this usually means the driver's monitor RX does not actually
-                # deliver frames — a known limitation of the in-kernel rtl8xxxu for
-                # the RTL8188EU/EUS (iw advertises monitor, but no packets arrive).
-                drv = _iface_driver(iface)
-                ctx.store.add_finding(
-                    module=self.manifest.name, type="module_status",
-                    severity=Severity.INFO, target=iface,
-                    title="Wi-Fi scan captured no frames",
-                    detail=(f"Monitor mode enabled on {iface} (driver '{drv or '?'}') but "
-                            f"airodump-ng captured 0 APs/clients in {duration}s. If networks "
-                            "are in range this points to the driver not delivering monitor "
-                            "frames — the in-kernel rtl8xxxu does not capture for this chip; "
-                            "install the out-of-tree rtl8188eus driver (see "
-                            "deploy/wifi-monitor-setup.sh)."),
-                    evidence=f"0 APs after {duration}s on driver {drv or '?'}",
-                    tags=["wireless", "diagnostic", "incomplete"])
-            ctx.log.info("wifi_scan: complete — %d AP(s), %d client(s)",
-                         len(aps), len(clients))
+            channels = _wanted(ctx.config)
+            if not channels:
+                self._skip(ctx, f"there is no Wi-Fi channel {ctx.config.wifi_scan_channel}")
+                return
+            outdir = self._make_outdir(ctx.config)
+            self._scan(ctx, channels, outdir)
         except Exception as e:  # noqa: BLE001 — a scan failure must not crash the run
             ctx.log.error("wifi_scan failed: %s", e)
-            ctx.store.add_finding(
-                module=self.manifest.name, type="module_error",
-                severity=Severity.LOW, target=iface, title="Wi-Fi scan failed",
-                detail=str(e), evidence="airodump-ng", tags=["wireless", "error"],
-            )
+            self._error(ctx, "(wifi)", str(e))
         finally:
-            if attempted:
-                self._restore_managed(ctx, iface)   # guaranteed restore
-            reg.release(iface, run_id)               # guaranteed release
-            self._cleanup(outdir)                    # guaranteed temp cleanup
+            if outdir is not None:
+                self._cleanup(outdir)                # guaranteed temp cleanup
+
+    def _scan(self, ctx, channels: List[int], outdir: Path) -> None:
+        """Listen with every adapter there is for it, search where none can, tell."""
+        # ``hold`` claims each adapter with a friendly label, for who else wants it, after
+        # refusing the default-route / active-SSH interface and a busy one; a radio feature
+        # gives a borrowed one back as soon as a scan runs. Both are undone on finish AND error.
+        with listening.hold(
+                ctx.config, channels, module=self.manifest.name, run_id=_run_id(ctx),
+                label=_scan_label(ctx), on=lambda post: self._take_post(ctx, post),
+                off=lambda iface: self._restore_managed(ctx, iface), log=ctx.log,
+                check=_check) as held:
+            heard, found = self._hear(ctx, held, channels, outdir)
+        aps, clients, wps = _joined(heard)
+        for f in found.rows if found else ():
+            aps.append({**f.row(), "by": "search"})
+            if f.wps:
+                wps[f.bssid] = {"locked": f.locked}
+        if aps or clients or not all(h.error for h in heard):
+            self._emit(ctx, aps, clients, wps=wps, listeners=[p.iface for p in held.posts])
+        self._note(ctx, heard, found)
+        if not held.posts:
+            self._nobody_listened(ctx, held, found)
+        for h in heard:
+            self._doubts(ctx, h, alone=len(heard) == 1)
+        ctx.log.info("wifi_scan: complete — %d AP(s), %d client(s)", len(aps), len(clients))
+
+    def _hear(self, ctx, held: listening.Held, channels: List[int], outdir: Path
+              ) -> Tuple[List[_Heard], Optional[airsearch.Search]]:
+        """All at the same time, so that a second band costs the first one nothing."""
+        there = bands.split(channels)
+        # What an earlier step of this run has listened to needs no search any more.
+        before = ears_words.of(ctx.store.annotation("wifi") or {"bands": {}})
+        left = [c for b in held.missing if before[b] != ears_words.LISTENED for c in there[b]]
+        for band, why in held.missing.items():
+            ctx.log.info("wifi_scan: nobody listens on %s GHz: %s", band, why)
+        seconds = listening.seconds(ctx.config, self.manifest.name, held.posts)
+        with ThreadPoolExecutor(len(held.posts) + 1, "wifi-scan") as pool:
+            looks = pool.submit(airsearch.search, ctx.config, left, _stop(ctx)) if left else None
+            ears_ = [pool.submit(self._listen, ctx, p, outdir / p.iface, seconds)
+                     for p in held.posts]
+            return [e.result() for e in ears_], looks.result() if looks else None
+
+    def _listen(self, ctx, post: listening.Post, outdir: Path, seconds: int) -> _Heard:
+        """One adapter at its post. Never raises: the others go on."""
+        out, began = _Heard(post), time.monotonic()
+        try:
+            outdir.mkdir(parents=True, exist_ok=True)
+            fixed = bool(str(ctx.config.wifi_scan_channel or "").strip())
+            # Without a list airodump-ng hops over 2.4 GHz by itself, and never leaves it.
+            channel = ",".join(map(str, post.channels)) if fixed or "5" in post.bands else ""
+            ctx.log.info("wifi_scan: capturing on %s for %ds (%s)", post.iface, seconds,
+                         f"channel {channel}" if fixed else "channel-hopping on "
+                         + " and ".join(f"{b} GHz" for b in post.bands))
+            out.ended = self._run_airodump(ctx, post.iface, outdir, seconds, channel) or ""
+            out.aps, out.clients = _parse_airodump_csv(self._read_csv(outdir))
+            out.wps = self._read_wps(outdir)
+        except Exception as e:  # noqa: BLE001
+            ctx.log.error("wifi_scan failed: %s", e)
+            out.error = str(e) or type(e).__name__
+        cut = out.ended or out.error or _stop(ctx)()
+        out.seconds = min(time.monotonic() - began, seconds) if cut else seconds
+        return out
+
+    def _note(self, ctx, heard: List[_Heard], found: Optional[airsearch.Search]) -> None:
+        """Where this run has been, for whoever compares it with another one."""
+        sure = [h for h in heard if h.listened]
+        ears_words.note(ctx.store, [c for h in sure for c in h.post.channels],
+                        ears_words.LISTENED, max((h.seconds for h in sure), default=0.0))
+        ears_words.note(ctx.store, found.channels if found else (), ears_words.SEARCHED)
+
+    # --- what the reader of the report has to know about the scan itself ---
+    def _error(self, ctx, iface: str, why: str, where: str = "") -> None:
+        ctx.store.add_finding(
+            module=self.manifest.name, type="module_status" if where else "module_error",
+            severity=Severity.LOW, target=iface, title=f"Wi-Fi scan{where} failed",
+            detail=why, evidence="airodump-ng",
+            tags=["wireless", "diagnostic" if where else "error"])
+
+    def _nobody_listened(self, ctx, held: listening.Held,
+                         found: Optional[airsearch.Search]) -> None:
+        why = _nobody(ctx.config, held)
+        if held.failed:
+            ctx.log.error("wifi_scan failed: %s", why)
+            self._error(ctx, "(wifi)", why)
+        elif not found or not found.channels:
+            self._skip(ctx, why)
+        if found and found.channels:
+            where = " and ".join(f"{b} GHz" for b in found.bands)
+            ctx.store.add_finding(
+                module=self.manifest.name, type="module_status", severity=Severity.INFO,
+                target="(wifi)", title="Wi-Fi scan only searched for networks",
+                detail=f"No adapter could listen: {why.rstrip('.')}. So the networks on {where} "
+                       "are listed, but no devices.",
+                evidence=f"searched with {found.iface}", tags=["wireless", "searched"])
+
+    def _doubts(self, ctx, h: _Heard, alone: bool) -> None:
+        """An adapter that failed, gave up, or heard nobody at all. Where another one has listened
+        on 2.4 GHz, its result stands: a doubt about 5 GHz must not spoil that."""
+        gap = alone or "2.4" in h.post.bands
+        where = "" if gap else " on 5 GHz"
+        if h.error:
+            self._error(ctx, h.post.iface, h.error, where)
+        elif h.ended:
+            ctx.log.warning("wifi_scan: %s", h.ended)
+            ctx.store.add_finding(
+                module=self.manifest.name, type="module_error" if gap else "module_status",
+                severity=Severity.LOW, target=h.post.iface,
+                title=f"Wi-Fi scan{where} ended early",
+                detail=f"{h.ended}. The adapter may have been unplugged, or airodump-ng may "
+                       "not be allowed to capture. What it had heard until then is "
+                       "listed; a short or empty list does not mean nothing is on air.",
+                evidence="airodump-ng", tags=["wireless", "error" if gap else "diagnostic"])
+        elif not h.listened and not _stop(ctx)():
+            # Monitor mode was accepted but airodump saw nothing. In a populated
+            # area this usually means the driver's monitor RX does not actually
+            # deliver frames — a known limitation of the in-kernel rtl8xxxu for
+            # the RTL8188EU/EUS (iw advertises monitor, but no packets arrive).
+            drv = _iface_driver(h.post.iface)
+            text = ("If networks are in range this points to the driver not delivering monitor "
+                    "frames — the in-kernel rtl8xxxu does not capture for this chip; "
+                    "install the out-of-tree rtl8188eus driver (see "
+                    "deploy/wifi-monitor-setup.sh).") if "2.4" in h.post.bands else \
+                "Either no network on 5 GHz is in range, or the driver does not deliver what " \
+                "the adapter hears. So this run says nothing about 5 GHz."
+            ctx.store.add_finding(
+                module=self.manifest.name, type="module_status",
+                severity=Severity.INFO, target=h.post.iface,
+                title=f"Wi-Fi scan captured no frames{where}",
+                detail=f"Monitor mode enabled on {h.post.iface} (driver '{drv or '?'}') but "
+                       f"airodump-ng captured 0 APs/clients in {h.seconds:.0f}s. {text}",
+                evidence=f"0 APs after {h.seconds:.0f}s on driver {drv or '?'}",
+                tags=["wireless", "diagnostic", *(["incomplete"] if gap else [])])
 
     # --- helpers ----------------------------------------------------------
     def _make_outdir(self, config) -> Path:
@@ -713,12 +754,12 @@ class WifiScan(Module):
         )
 
     def _emit(self, ctx, aps: List[dict], clients: List[dict], *,
-              wps: Optional[Dict[str, dict]] = None, iface: str = "") -> None:
+              wps: Optional[Dict[str, dict]] = None, listeners: Sequence[str] = ()) -> None:
         hosts = hosts_by_mac(ctx.store.assets())
         # With SENTINEL_RADIO=0 nobody has been asked, and nobody could change an answer.
         said = settings.load(ctx.config) if _radio(ctx.config) else settings.Settings()
         own = OwnNetworks(getattr(ctx.config, "wifi_own_networks", "") or "",
-                          _associated(iface), hosts, said.mine, said.not_mine)
+                          _associated(listeners), hosts, said.mine, said.not_mine)
         wps = wps or {}
         by_bssid = {mac_key(ap["bssid"]) or ap["bssid"]: ap for ap in aps}
         neighbours = []
@@ -735,7 +776,7 @@ class WifiScan(Module):
 
     def _emit_ap(self, ctx, bssid: str, ap: dict, wps: Optional[dict], vendor: str) -> None:
         enc = ap["encryption"]
-        extra = {"observed_by": "airodump-ng",
+        extra = {"observed_by": ap.get("by", "airodump-ng"),
                  "network": "own" if ap["own"] else "neighbour"}
         if ap["own"]:
             extra["own_because"] = ap["own"]
@@ -803,11 +844,11 @@ class WifiScan(Module):
                   role: str = "client") -> None:
         wifi = {"role": role, "ap": bssid, "ssid": (ap or {}).get("essid", ""),
                 "channel": (ap or {}).get("channel", ""), "signal": signal,
-                "seen_by": "airodump-ng"}
+                "seen_by": (ap or {}).get("by", "airodump-ng")}
         # When Kismet has heard it before in this run, the strength of each ear is kept, and
         # when it was first and last heard: airodump's table does not say that.
         before = next((a.extra.get("wifi") for a in ctx.store.assets() if a.ip == ip), None)
-        if several := ears(before, "airodump-ng", signal):
+        if several := ears(before, wifi["seen_by"], signal):
             wifi.update(heard=several, first=before.get("first"), last=before.get("last"))
         ctx.store.add_asset(ip=ip, extra={"wifi": {k: v for k, v in wifi.items() if v}})
 
