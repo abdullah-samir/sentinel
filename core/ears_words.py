@@ -13,7 +13,7 @@ a later comparison knows what a silence means:
 """
 from __future__ import annotations
 
-from typing import Any, Collection, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from core import adapters, bands
 from core.radio import client, files
@@ -71,11 +71,11 @@ def visited(record: Optional[Mapping[str, Any]]) -> Dict[str, List[int]]:
     """On which channels of each band that was. An empty list: on none, or nobody wrote it down."""
     said = record.get("channels") if isinstance(record, Mapping) else None
     said = said if isinstance(said, Mapping) else {}
-    return {b: bands.split(c for c in rows if bands.valid(c))[b]
+    return {b: bands.split([c for c in rows if bands.valid(c)])[b]
             if isinstance(rows := said.get(b), list) else [] for b in bands.BANDS}
 
 
-def note(store, channels: Collection[int], how: str, seconds: Optional[float] = None) -> None:
+def note(store, channels: Sequence[int], how: str, seconds: Optional[float] = None) -> None:
     """A step of a run says where it has really been (LISTENED or SEARCHED), and for how long it
     listened: under ``stats["wifi"]``, added to what the steps before it have said there."""
     before = store.annotation("wifi")

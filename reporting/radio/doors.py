@@ -47,10 +47,9 @@ def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
 
 def _how(checked: Mapping) -> Tuple[str, str]:
     said = words.how(checked)
-    for verb in ("Listened", "Looked"):
-        if said.startswith(verb):
-            return verb, said.removeprefix(verb).strip().removeprefix("for ")
-    return "How", said
+    if not said.startswith("Listened"):
+        return "How", said
+    return "Listened", said.removeprefix("Listened").strip().removeprefix("for ")
 
 
 def _limits(checked: Mapping) -> List[str]:
