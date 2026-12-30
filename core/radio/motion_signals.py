@@ -53,8 +53,8 @@ KEYS = 3                                   # breaths that are shown
 LAG_S = 20.0                               # the quickest way from the board in so many seconds
 CLOCKS_S = .05                             # the two clocks may drift apart by so much
 LIGHT = 299.792458                         # metres and MHz
-DOUBTS = False                             # is a movement that is doubted none (shift.py)? Or is it
-#                                            only told that it is doubted
+DOUBTS = False                             # is a movement that is doubted none? No, it is only told:
+#                                            the doubt would hide real walks, see shift.py
 
 
 @dataclass(frozen=True)

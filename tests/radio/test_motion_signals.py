@@ -406,16 +406,26 @@ def physics(root, *bodies, nameless=False) -> Lab:
 def test_real_arithmetic_finds_a_walk_at_once_and_nothing_before_it(tmp_path):
     lab = physics(tmp_path, simwaves.Walker(way=((1.0, 3.0), (4.2, 2.0)), begin=55, end=90))
     begins = lab.board.uptime / 1000
-    seen = []
+    seen, loud = [], []
+    part = lab.engine.parts["motion"]
     while lab.board.uptime / 1000 < 100:
         lab.run(1)
         seen.append((lab.board.uptime / 1000, view(lab)["now"], view(lab)["least"]))
+        loud.append((seen[-1][0], part.signals.levels(part.run.lines.all)))
     calm = [now for t, now, _ in seen if begins + 12 < t < 54.5]
     assert calm.count("still") == len(calm) > 20
     assert next(t for t, now, _ in seen if t > 55 and now == "moving") < 58
     walk = [now for t, now, _ in seen if 58 < t < 89]
     assert walk.count("moving") >= .9 * len(walk)
     assert max(least or 0 for _, _, least in seen) == 1, "one person is never two"
+    # How loud each line is, for the rooms: of all three, much more while he walks, and by then the
+    # radar knows what is usual.
+    calm = [x.shift for t, levels in loud if begins + 12 < t < 54.5 for x in levels.values()]
+    walk = [levels for t, levels in loud if 80 < t < 89]
+    assert {len(levels) for levels in walk} == {3} and calm
+    assert min(max(x.shift for x in levels.values()) for levels in walk) > max(calm) + 5
+    assert all(x.usual is not None and x.much >= x.floor for x in walk[-1].values())
+    assert part.signals.doubt["loud"] > 20 and not part.signals.doubt["on"]
 
 
 def test_a_restart_of_the_board_is_only_a_pause_for_what_was_learned(tmp_path):

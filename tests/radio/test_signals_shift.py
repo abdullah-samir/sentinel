@@ -36,7 +36,7 @@ def stream(key="a", much=0.0, noise=.02, waves=25, now=10.0, how="d", anew=None,
 
 def lines(now=10.0, **much):
     """Lines by how much they swing, in dB beside the wave."""
-    return {k: stream(k, 10 ** (db / 20), now=now, seed=ord(k)) for k, db in much.items()}
+    return {k: stream(k, 10 ** (db / 20), now=now, seed=ord(k[0])) for k, db in much.items()}
 
 
 WHOLE = float(np.mean(np.abs(STILL) ** 2))
@@ -154,27 +154,50 @@ def loud(shifts, seconds, begin=0, **much):
 
 
 def test_it_doubts_what_is_far_below_the_loudest_seconds_on_every_line():
-    shifts = Shift()
-    now = loud(shifts, 99, a=-15, b=-20)
-    shifts.look(now, lines(now, a=-30, b=-32), {}, learns=False)
+    shifts, quiet = Shift(), dict(a=-30, b=-32, c=-33, d=-33)
+    now = loud(shifts, 99, a=-15, b=-20, c=-20, d=-20)
+    shifts.look(now, lines(now, **quiet), {}, learns=False)
     assert not shifts.doubts(["a"])                                # not a hundred yet
-    now = loud(shifts, 1, now, a=-15, b=-20)
-    now = loud(shifts, 500, now, a=-33, b=-33)                     # quiet days change nothing
-    shifts.look(now, lines(now, a=-30, b=-32), {})
+    now = loud(shifts, 1, now, a=-15, b=-20, c=-20, d=-20)
+    now = loud(shifts, 300, now, a=-33, b=-33, c=-33, d=-33)       # quiet days change nothing
+    shifts.look(now, lines(now, **quiet), {})
     assert shifts.doubts(["a"]) and shifts.doubts(["a", "b"])
     assert shifts.told("a")["loud"] == pytest.approx(-15, abs=.6)
-    shifts.look(now + 1, lines(now + 1, a=-30, b=-23), {})
+    shifts.look(now + 1, lines(now + 1, **{**quiet, "b": -23}), {})
     assert not shifts.doubts(["a"])                                # b lies above its usual less 5
     assert shifts.doubts(["a"], machines=["b"])                    # but if that is a fan
 
 
+def test_two_lines_are_too_few_to_doubt():
+    """How loud one line is says how near somebody is to it, not whether there is anybody."""
+    shifts = Shift(lambda key: key)
+    now = loud(shifts, 100, a=-15, b=-20, c=-20)
+    shifts.look(now, lines(now, a=-30, b=-32), {})
+    assert shifts.loudest.known and not shifts.doubts(["a"])
+    shifts.look(now + 1, lines(now + 1, a=-30, b=-32, c=-32), {})
+    assert shifts.doubts(["a"]) and not shifts.doubts(["a"], machines=["c"])
+
+
+def test_a_line_that_shows_nothing_even_in_the_loudest_seconds_cannot_judge():
+    """A device behind a thick wall: now it is as "loud as usual", because that is only its noise."""
+    shifts = Shift(lambda key: key)
+    now, quiet = loud(shifts, 100, a=-15, b=-20, c=-20, far=-80), dict(a=-30, b=-32, c=-32)
+    shifts.look(now, lines(now, **quiet, far=-80), {})
+    assert shifts.doubts(["a"])                                    # it does not speak against it
+    assert not shifts.doubts(["a", "far"])                         # but what is seen there stays
+    shifts.look(now + 1, lines(now + 1, **quiet, far=-25), {})
+    assert not shifts.doubts(["a"])                                # now it shows something
+    shifts.look(now + 2, lines(now + 2, a=-30, b=-32, far=-80), {})
+    assert not shifts.doubts(["a"])                                # two that can judge are too few
+
+
 def test_a_line_that_is_not_known_is_never_doubted():
     shifts = Shift()
-    now = loud(shifts, 100, a=-15, b=-15)
-    shifts.look(now, lines(now, a=-30, b=-30, c=-30), {})
-    assert not shifts.doubts(["c"])                                # it was seen there
-    assert not shifts.doubts(["a"])                                # c shows something itself
-    shifts.look(now + 1, lines(now + 1, a=-30, b=-30, c=-80), {})
+    now, known = loud(shifts, 100, a=-15, b=-15, c=-15), dict(a=-30, b=-30, c=-30)
+    shifts.look(now, lines(now, **known, d=-30), {})
+    assert not shifts.doubts(["d"])                                # it was seen there
+    assert not shifts.doubts(["a"])                                # d shows something itself
+    shifts.look(now + 1, lines(now + 1, **known, d=-80), {})
     assert shifts.doubts(["a"]) and not shifts.doubts(["a", "x"])
 
 
