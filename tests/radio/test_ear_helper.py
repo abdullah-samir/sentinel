@@ -49,9 +49,8 @@ class Talk:
         self.work = threading.Thread(target=lambda: (self.kit.serve(self.kit.Line(theirs)),
                                                      theirs.close()))
         self.work.start()
+        self.speaks = speaks                               # does the dashboard hear the sensor?
         self.order(do="look", sensor={"name": "/dev/ttyACM0", "must": True, **sensor})
-        if speaks:
-            self.order(do="speaks")
 
     def order(self, **said) -> None:
         self.sock.sendall(json.dumps(said).encode() + b"\n")
@@ -63,6 +62,8 @@ class Talk:
             if not line:
                 raise AssertionError(f"it ended without {what}: {self.said}")
             self.said.append(json.loads(line))
+            if "listen" in self.said[-1] and self.speaks:
+                self.order(do="speaks", since=self.said[-1]["listen"])
             if what in self.said[-1]:
                 return self.said[-1]
             if "no" in self.said[-1]:
@@ -251,6 +252,42 @@ def test_a_swap_after_the_board_was_asked(usb, talk):
     assert t.until("no")["no"] in (t.kit.SENSOR_GONE, "The board was pulled out. Begin again.")
     nothing_touched(usb, t)
     assert len(usb.touched) == 1
+
+
+@pytest.mark.parametrize("mood", ["good", "dumb"])
+def test_a_cable_in_the_second_socket_of_the_sensor_board(usb, talk, mood):
+    """It looks like a new board. It is asked what it is, and then nobody hears the sensor."""
+    kit = usb.kit()
+    kit.PROOF_S = .6
+    t = talk(kit=kit)
+    t.until("look")
+    t.plug(Board("sensor", ITSELF, "02:00:00:00:0A:01", mood=mood), "1-1.3")
+    t.until("asks")
+    t.speaks = False
+    assert t.until("no")["no"] == kit.SECOND_SOCKET
+    assert not any("board" in x for x in t.said)
+    assert all("flash_id" in x["words"] for x in usb.touched)
+    assert usb.touched[-1]["words"][-2:] == ["hard_reset", "flash_id"]      # it starts anew
+
+
+def test_the_first_word_is_not_taken_for_the_second_one(usb, talk):
+    kit = usb.kit()
+    kit.PROOF_S = .6
+    t = talk(kit=kit)
+    t.plug(NEW, "1-1.3")
+    t.until("asks")
+    t.speaks = False
+    t.order(do="speaks", since=1)                          # it was late
+    assert t.until("no")["no"] == kit.SECOND_SOCKET
+
+
+def test_the_other_way_round_the_address_tells_it(usb, talk):
+    """The box uses the chip's own socket. The new one is the converter of the same board."""
+    usb.plug(Board("sensor", ITSELF, "02:00:00:00:0A:01"), "1-1.4")
+    usb.read_by_dashboard("1-1.4")
+    t = talk()
+    t.plug(Board("sensor", CH343, "5A1", mac="02:00:00:00:0a:01"), "1-1.3")
+    assert t.until("no")["no"] == t.kit.SECOND_SOCKET
 
 
 def test_a_sensor_board_that_is_silent_is_nobody_to_compare_with(usb, talk):
@@ -606,6 +643,7 @@ def test_try_only_looks(usb, capsys, monkeypatch, ask):
     assert "Nothing was written." in said and "0x310000" in said and SECRET not in said
     assert "Example" not in said
     assert [x["board"] for x in usb.touched] == (["new"] if ask else [])
+    assert all("hard_reset" in x["words"] for x in usb.touched)
     assert not any("write_flash" in x["words"] for x in usb.touched)
 
 

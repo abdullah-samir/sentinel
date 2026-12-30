@@ -6,10 +6,12 @@ then listens in another room (deploy/ear/README.md).
 1. The dashboard connects to the socket of this service, and the owner is asked to plug the board
    in. This looks at the USB tree of the kernel, twice a second, and opens nothing.
 2. New is only what comes after that. **The box's own sensor board, which may be of the same kind,
-   is never touched** (class Watch): as long as it stays where it was, no other board can be it;
-   and when it moves, or was not there to begin with, this ends.
+   is not opened** (class Watch): as long as it stays where it was, no other board can be it; and
+   when it moves, or was not there to begin with, this ends.
 3. The new board is asked what it is. That changes nothing on it. It has to be an ESP32-S3 with
-   4 MB or more.
+   4 MB or more. From then on it waits for its program, and the sensor board must still speak:
+   many boards have two sockets, and a second cable in the sensor board looks like a new board.
+   Then the sensor board has been asked, and started anew, but nothing is written on it.
 4. When the owner says so, the program is written, and behind it the settings: a key, the address
    of the box, and the name and the password of the Wi-Fi, which only root may ask NetworkManager
    for. They go to the board and nowhere else: to no file, no argument of a program, no line that
@@ -22,8 +24,9 @@ the memory of the board. It has to be installed as a file that only root can cha
 `sentinel-ear-kit try` does the same from a terminal, and only looks: it says what it would do.
 It opens no port. `try ask` also asks the new board what it is.
 
-Both sides say one line of JSON after the other. Orders: {"do": "look", "sensor": {...}}, once and
-first; {"do": "speaks"}, when the box's own sensor board has said something since; {"do": "write",
+Both sides say one line of JSON after the other. Orders:
+{"do": "look", "sensor": {...}}, once and first; {"do": "speaks", "since": n}, when the box's own
+sensor board has said something after this had asked for it with {"listen": n}; {"do": "write",
 "key": ..., "network": ..., "files": [[place, size], ...]} and then the files themselves;
 {"do": "stop"}, or hang up. What is said stands in core/radio/outpost_kit.py, which reads it.
 """
@@ -72,6 +75,11 @@ LINE_MOST = 4096
 now, sleep = time.monotonic, time.sleep
 
 PROVES = "The box makes sure which board is its own sensor board. This takes some seconds."
+PROVES_NEW = "It has answered. The box makes sure that it is not its own sensor board."
+SECOND_SOCKET = ("The box's own sensor board fell silent when the new board was asked what it is. "
+                 "So both are most likely the same board, with a cable in each of its two "
+                 "sockets. Nothing was written. Pull out the cable that you have just plugged in. "
+                 "If the sensor board stays silent, press its button RESET.")
 WAITS = "Plug the new board into a free USB socket of the box."
 NOTHING = ("Nothing new was plugged in so far. Some USB cables only charge: try another one. If "
            "the board was plugged in already, pull it out and plug it in again.")
@@ -647,7 +655,9 @@ class Kit:
     def __init__(self, line):
         self.line, self.last = line, None
         self.asked = []                                  # (board, Chip or None, why not)
+        self.tested = None                               # one of these, and until when
         self.found = None                                # (board, Chip) that is ready
+        self.listens = 0
 
     def say(self, text):
         if text != self.last:
@@ -659,11 +669,12 @@ class Kit:
             raise NoKit("The program that writes boards is missing on the box: Debian's package "
                         "esptool (deploy/README.md).")
         sensor = order.get("sensor")
-        watch = Watch(things(), sensor if isinstance(sensor, dict) else {}, now())
+        watch = self.watch = Watch(things(), sensor if isinstance(sensor, dict) else {}, now())
         self.own, self.others = networks()
         own = self.own or Net("", "The box is on a cable. Choose the Wi-Fi of the ear.")
         self.line.say(network=own.name, why=own.why, hint=own.hint, sensor=watch.marks(),
                       others=sorted([n.name, n.hint] for n in self.others.values()))
+        self.listen()
         end = now() + LOOKS_S
         while now() < end:
             seen = things()
@@ -671,7 +682,9 @@ class Kit:
             if self.found and not any(t.same(self.found[0]) for t in seen.values()):
                 self.found, self.last = None, None
                 self.line.say(gone=True)
-            if one and not self.found:
+            if one and self.tested:
+                text = self.test(one)
+            elif one and not self.found:
                 text = self.meet(one, may_ask)
                 if not may_ask:
                     return
@@ -679,10 +692,14 @@ class Kit:
                 self.found = one, self.found[1]          # its port may have another name now
             if text:
                 self.say(text)
+            if not one:
+                self.tested = None                       # it was pulled out: from the beginning
             order = self.line.order(TURN_S)
-            if order == {"do": "speaks"}:
-                watch.speaks()
-            if order is None or order == {"do": "speaks"}:
+            if order is not None and order.get("do") == "speaks":
+                if order.get("since") == self.listens:
+                    self.speaks()
+                continue
+            if order is None:
                 continue
             if order.get("do") != "write":
                 return
@@ -701,11 +718,42 @@ class Kit:
                 return ""
             self.line.say(asks=True)
             chip, why = ask(one, "no_reset" if self.line.writes else "hard_reset")
+            if chip and chip.mac == (self.watch.sensor.serial.upper() if self.watch.sensor
+                                     else str(self.watch.was.get("serial")).upper()):
+                self.second_socket(one)
+            if self.watch.sure:
+                self.tested = (one, chip, why), now() + PROOF_S
+                self.listen()
+                return PROVES_NEW
             self.asked.append((one, chip, why))
         if chip:
             self.found, self.last = (one, chip), None
             self.line.say(board=chip._asdict())
         return why
+
+    def listen(self):
+        """Ask the dashboard to say when it hears the sensor board from now on."""
+        if self.watch.sure:
+            self.listens += 1
+            self.line.say(listen=self.listens)
+
+    def speaks(self):
+        if self.tested:
+            self.asked.append(self.tested[0])
+            self.tested = None
+        self.watch.speaks()
+
+    def test(self, one):
+        """The new board waits for its program, so it says nothing to the dashboard. Whoever does
+        is another one."""
+        if now() > self.tested[1]:
+            self.second_socket(one)
+        return PROVES_NEW
+
+    def second_socket(self, one):
+        """It was the sensor board. Let it start anew, as after any other pause."""
+        ask(one, "hard_reset")
+        raise NoKit(SECOND_SOCKET)
 
     def write(self, order, watch):
         """The files come behind the order, so they are taken before anything is refused."""
@@ -784,12 +832,12 @@ class Terminal:
     writes = False
 
     def __init__(self):
-        self.over = False
+        self.over, self.listens = False, 0
 
     # Whoever types this has the page of the box to look at. Nothing is written in any case.
     def order(self, wait):
         sleep(wait)
-        return {"do": "stop" if self.over else "speaks"}
+        return {"do": "stop" if self.over else "speaks", "since": self.listens}
 
     def say(self, **said):
         if "network" in said:
@@ -800,6 +848,8 @@ class Terminal:
             print("The box's own sensor board hangs at USB "
                   f"{mark['usb']} ({mark['kind']}). It is not touched." if mark else
                   "No sensor board was named: nothing that is plugged in now is touched.")
+        elif "listen" in said:
+            self.listens = said["listen"]
         elif "look" in said:
             print(said["look"])
         elif "would" in said:

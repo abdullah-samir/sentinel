@@ -18,8 +18,9 @@ failed ``say`` tells why, and nothing is left of it
 
 What the helper says, one JSON object in a line: ``network, why, hint, others, sensor`` (once: the
 box's own Wi-Fi, why an ear cannot use it or "", what the owner should know, the others, and what
-the box's own sensor board looks like); ``look`` (a sentence); ``asks``; ``board`` (name, flash,
-mac); ``gone``; ``writes`` (percent); ``done``; ``no`` (why it ends).
+the box's own sensor board looks like); ``look`` (a sentence); ``listen`` (a number: say so when the
+sensor board speaks from now on); ``asks``; ``board`` (name, flash, mac); ``gone``; ``writes``
+(percent); ``done``; ``no`` (why it ends).
 
 :class:`Updates` gives the ears a new program when there is a newer one in the tree.
 """
@@ -249,11 +250,11 @@ class Kit:
         order(do="look", sensor={
             "name": self._config.esp_serial_port, "must": esp_bridge_effective_enabled(
                 self._config), "was": dict(book_.load(self._config).sensor)})
-        rest, looked = b"", None
+        rest, asked = b"", None
         while not self._stop.is_set():
-            if looked is not None and self._sensor_at > looked + LATER_S:
-                order(do="speaks")
-                looked = None
+            if asked is not None and self._sensor_at > asked[1] + LATER_S:
+                order(do="speaks", since=asked[0])
+                asked = None
             wanted = self._order
             if wanted:
                 self._write(sock, order, ready, rest, *wanted)
@@ -262,8 +263,8 @@ class Kit:
                 continue
             lines, rest = _lines(sock, rest)
             for said in lines:
-                if "network" in said:
-                    looked = self._mono()
+                if "listen" in said:
+                    asked = said["listen"], self._mono()
                 self._heard(said)
 
     def _heard(self, said: Dict[str, Any]) -> None:

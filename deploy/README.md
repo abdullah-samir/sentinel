@@ -519,8 +519,9 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now sentinel-ear-kit.socket
 ```
 Nothing runs until somebody chooses *Add an ear*. The program gives the password to the board and to
-nobody else, writes only a board that was plugged in after it began, and never touches the box's own
-sensor board: while that one is switched on, it must be heard first, and must stay where it is.
+nobody else. It writes only a board that was plugged in after it began, and never the box's own sensor
+board: while that one is switched on, it must be heard first, must stay where it is, and must still be
+heard after the new board was asked what it is.
 
 To see what it would do, without writing anything:
 ```
