@@ -232,7 +232,7 @@ def test_how_often_it_speaks_is_never_made_to_sound_more(share, said):
 def test_the_result_stands_beside_chance_and_says_what_follows():
     proof = Proof(31, 45, 16, "Living room", .7, 22, 18, {"Kitchen": (9, 12)})
     said, follows = words.proved(proof)
-    assert said == "Right in 31 of 45 looks. Always saying Living room would be right in 16."
+    assert said == "Right in 31 of 45 looks of your walk. Always saying Living room would be right in 16."
     assert follows == "From now on it names a room when it is sure, about half of the time."
     assert "18 of 22" in words.when_sure(proof) and "by chance 16" in words.proved_short(proof)
     none = Proof(17, 45, 16, "Lab", None, 0, 0, {})

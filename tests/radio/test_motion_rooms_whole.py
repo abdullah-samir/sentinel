@@ -62,7 +62,8 @@ def test_from_the_waves_of_a_flat_to_the_room_on_the_page(tmp_path, section):  #
     rights, looks = (sum(row[i] for row in proof["rooms"]) for i in (1, 2))
     assert proof["ok"] and looks >= 30 and rights > .7 * looks, proof
     shown, _, _ = section(lab.view("motion"))
-    assert text(next(find(shown, mo="exact-rooms"))).startswith(f"Right in {rights} of {looks} looks.")
+    assert text(next(find(shown, mo="exact-rooms"))).startswith(
+        f"Right in {rights} of {looks} looks of your walk.")
 
     named = []
     for room in ROOMS:

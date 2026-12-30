@@ -218,8 +218,8 @@ def often(share: float) -> str:
 
 def proved(proof: Proof) -> Tuple[str, str]:
     """What came of the walk, beside chance, and what follows from it."""
-    said = f"Right in {proof.right} of {proof.of} looks. Always saying {proof.always_room} would " \
-           f"be right in {proof.always}."
+    said = f"Right in {proof.right} of {proof.of} looks of your walk. Always saying " \
+           f"{proof.always_room} would be right in {proof.always}."
     if proof.limit is None:
         return said, "The box alone cannot tell your rooms apart. It goes on showing what is near."
     return said, f"From now on it names a room when it is sure, {often(proof.speaks / proof.of)}."
@@ -228,7 +228,7 @@ def proved(proof: Proof) -> Tuple[str, str]:
 def when_sure(proof: Proof) -> str:
     return "" if proof.limit is None else \
         f"When it was sure enough to name a room, it was right in {proof.speaks_right} of " \
-        f"{proof.speaks} looks."
+        f"{proof.speaks} looks. On other days it is right less often."
 
 
 def proved_short(proof: Proof) -> str:

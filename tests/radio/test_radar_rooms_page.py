@@ -14,9 +14,9 @@ from tests.radio.test_radar_page import (  # noqa: F401 - section and site are f
 
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
-PROOF = {"ok": True, "say": "Right in 31 of 45 looks. Always saying Kitchen would be right in 15.",
+PROOF = {"ok": True, "say": "Right in 31 of 45 looks of your walk. Always saying Kitchen would be right in 15.",
          "then": "From now on it names a room when it is sure.",
-         "sure": "When it was sure enough to name a room, it was right in 20 of 24 looks.",
+         "sure": "When it was sure enough to name a room, it was right in 20 of 24 looks. On other days it is right less often.",
          "short": "Rooms: right in 31 of 45 looks, by chance 15.", "rooms": [["Kitchen", 12, 15], ["Hall", 19, 30]]}
 
 
