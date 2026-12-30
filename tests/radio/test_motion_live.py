@@ -183,7 +183,7 @@ def outside(lab):
 PLACES = [
     (lambda lab: facts(lab, link=None), "none"),
     (lambda lab: link(lab, uplink=False), "cable"),
-    (lambda lab: link(lab, channel=None), "five"),
+    (lambda lab: link(lab, channel=36, mhz=5180), "five"),
     (lambda lab: link(lab, channel=11), "channel"),
     (outside, "scope"),
 ]

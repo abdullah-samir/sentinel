@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+from core import bands
 from core.oui import mac_key
 from core.radio import files, protocol
 
@@ -183,8 +184,10 @@ def own_channels(spots: Iterable[Spot], own: Set[str], home) -> Set[Optional[int
 
 def cannot_be_both(device, spot: Spot, channels: Set[Optional[int]]) -> bool:
     """A small chip has one radio, and one radio has one channel: while it is connected to an
-    access point, its own hotspot is on that channel too. Is this one on another?"""
-    return bool(spot.channel and channels and None not in channels
+    access point, its own hotspot is on that channel too. Is this one on another? Where the
+    own network is on both bands, nobody can say it: a bigger device has a radio for each."""
+    return bool(spot.channel and channels
+                and {bands.band(c) for c in channels} == {bands.band(spot.channel)}
                 and spot.channel not in channels
                 and (_espressif(device) or getattr(device, "kind", "") == "smart_device"))
 

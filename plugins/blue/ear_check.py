@@ -233,8 +233,7 @@ def _point(home: known.Home, board: Optional[dict], counted: str) -> str:
         return counted
     point = home.main(board["channel"] if board else None) or (
         home.main(home.link.channel) if home.link else None) or next(
-        (p for p in home.points.values() if 1 <= (p.channel or 0) <= 14
-         and p.bssid not in home.own), None)
+        (p for p in home.points.values() if p.low and p.bssid not in home.own), None)
     return point.bssid if point else ""
 
 

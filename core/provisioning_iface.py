@@ -20,7 +20,7 @@ SYS_NET = Path("/sys/class/net")
 
 _MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 _IFNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
-_ETHERNET = "1"                 # ARPHRD_ETHER; a monitor-mode interface is 803
+_ETHERNET, _MONITOR = "1", "803"            # the type of an ordinary interface, and in monitor mode
 
 
 def valid_ifname(name) -> bool:
@@ -35,7 +35,8 @@ def norm_mac(value) -> str:
     return mac
 
 
-def _read(path: Path) -> str:
+def read(path: Path) -> str:
+    """What a file of the kernel says, "" when it is not there."""
     try:
         return path.read_text(encoding="utf-8").strip()
     except (OSError, ValueError):
@@ -48,11 +49,11 @@ def stable_mac(ifname: str, sys_net: Optional[Path] = None) -> str:
     ``address`` is only what the interface uses at the moment (NetworkManager and the
     monitor-mode tools may randomise it), so the radio's own address comes first."""
     d = Path(sys_net or SYS_NET) / ifname
-    mac = norm_mac(_read(d / "phy80211" / "macaddress"))
+    mac = norm_mac(read(d / "phy80211" / "macaddress"))
     if mac:
         return mac
-    if _read(d / "addr_assign_type") == "0":        # 0 = burnt in, not set by software
-        return norm_mac(_read(d / "address"))
+    if read(d / "addr_assign_type") == "0":        # 0 = burnt in, not set by software
+        return norm_mac(read(d / "address"))
     return ""
 
 
@@ -73,7 +74,21 @@ def wifi_adapters(sys_net: Optional[Path] = None) -> dict:
     """``{ifname: {"mac", "driver", "usb", "path"}}`` for every Wi-Fi interface that can
     carry a normal link now. One in monitor mode is left out: it is being used to listen
     and may be a second interface on the same radio."""
+    return _look(Path(sys_net or SYS_NET), ("", _ETHERNET))
+
+
+def wifi_radios(sys_net: Optional[Path] = None) -> dict:
+    """The same for all of them, also those that listen, with ``"phy"`` (interfaces with the
+    same one are one radio) and ``"index"`` (new each time an adapter is plugged in)."""
     root = Path(sys_net or SYS_NET)
+    out = _look(root, ("", _ETHERNET, _MONITOR))
+    for name, about in out.items():
+        about["phy"], about["index"] = (read(root / name / "phy80211" / what)
+                                        for what in ("name", "index"))
+    return out
+
+
+def _look(root: Path, types: tuple) -> dict:
     out: dict = {}
     try:
         names = sorted(p.name for p in root.iterdir())
@@ -83,7 +98,7 @@ def wifi_adapters(sys_net: Optional[Path] = None) -> dict:
         d = root / name
         if not (d / "phy80211").exists() and not (d / "wireless").exists():
             continue
-        if _read(d / "type") not in ("", _ETHERNET):
+        if read(d / "type") not in types:
             continue
         try:
             driver = os.path.basename(os.readlink(d / "device" / "driver"))

@@ -3,7 +3,8 @@
 
 *Events*: something changed that a person may want to know later ("your router went silent").
 *Diary*: one row for every ten minutes, whether anything happened or not: how long the board
-could be heard, on which channel, how many frames, how many of the own router's beacons. It
+could be heard, on which channel, how many frames, how many of the own router's beacons. The
+ear for 5 GHz has a diary of its own, because the two listen at the same time. It
 is the proof behind every sentence like "no attack was heard": without it, silence could as
 well mean that nobody was listening. ``heard_s`` counts the seconds in which the board talked,
 ``own_s`` those in which it also heard frames on the channel of the own network: only these
@@ -18,6 +19,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from core import bands
 from core.radio import KEYS, files
 from core.state import new_file
 
@@ -32,8 +34,9 @@ def _events(config) -> files.Log:
     return files.Log(files.folder(config) / "events.jsonl", EVENTS_MAX)
 
 
-def _diary(config) -> files.Log:
-    return files.Log(files.folder(config) / "diary.jsonl", DIARY_MAX)
+def _diary(config, band: str = "2.4") -> files.Log:
+    name = "diary.jsonl" if band == "2.4" else f"diary-{band}.jsonl"
+    return files.Log(files.folder(config) / name, DIARY_MAX)
 
 
 _read: Dict[str, Tuple[tuple, List[dict]]] = {}      # path -> (as it was, its rows)
@@ -85,13 +88,13 @@ def events(config, since: float = 0.0, until: Optional[float] = None,
     return out[-limit:]
 
 
-def diary(config, since: float = 0.0) -> List[dict]:
+def diary(config, since: float = 0.0, band: str = "2.4") -> List[dict]:
     """The rows from ``since`` on, the oldest first, one per slot: ``{"at", "heard_s", "ch",
     "own_s", "mode", "frames", "own_beacons": [heard, wanted], "stations", "carried"}``. A slot
     without a row is one in which Sentinel was not running; one with ``heard_s`` 0 is one in
     which it ran and heard nothing. The slot of this moment is still in memory (``live.json``)."""
     out: Dict[float, dict] = {}
-    for r in _rows(_diary(config)):
+    for r in _rows(_diary(config, band)):
         at = files.number(r.get("at"))
         if at is None or at + SLOT <= since:
             continue
@@ -126,7 +129,7 @@ def _joined(a: dict, b: dict) -> dict:
 
 def forget_before(config, at: float) -> None:
     """Drop everything older than ``at``. Rewrites the files only when that is worth it."""
-    for book in (_events(config), _diary(config)):
+    for book in (_events(config), *(_diary(config, b) for b in bands.BANDS)):
         rows = list(book.read())
         keep = [r for r in rows if files.number(r.get("at"), 0.0) >= at]
         if len(keep) == len(rows):
@@ -147,14 +150,15 @@ def _replace(book: files.Log, raw: bytes) -> None:
 
 
 class DiaryWriter:
-    """Fills the slot of this moment. The engine tells it everything that arrives."""
+    """Fills the slot of this moment. The engine tells it everything that arrives from the ear
+    of this ``band``, and no ear can be on a channel of the other one."""
 
-    def __init__(self, config) -> None:
-        self._log = _diary(config)
+    def __init__(self, config, band: str = "2.4") -> None:
+        self._log, self._band = _diary(config, band), band
         self._row: Optional[dict] = None
         self._last: Optional[float] = None       # when the latest frame arrived
         self._beat: Optional[Tuple[float, int]] = None   # the last heartbeat: when, its count
-        self.own_channels: frozenset = frozenset()       # those of the own network
+        self.own_channels: frozenset = frozenset()       # those of the own network on this band
 
     def _slot(self, at: float) -> dict:
         start = at - at % SLOT
@@ -173,7 +177,7 @@ class DiaryWriter:
         if frame.get("t") != "heartbeat":
             return
         ch, seen = frame.get("channel"), files.number(frame.get("frames_seen"))
-        if isinstance(ch, int) and not isinstance(ch, bool) and 1 <= ch <= 14:
+        if bands.band(ch) == self._band:
             row["ch"] = ch
         if seen is None:
             return

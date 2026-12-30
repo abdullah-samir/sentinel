@@ -11,6 +11,7 @@ from core.config import Config
 from core.radio import (adapter, band, beacons, heat, known, link, places, protocol, record,
                         settings)
 from core.radio.presence import Presence
+from tests.core.iw_world import CHIP, NANO, STICK_24, World
 from tests.radio import simboard as sim
 from tests.radio.helpers import START, Lab, home
 from tests.radio.test_base_engine import Listener
@@ -306,18 +307,23 @@ def test_places_follow_their_device(tmp_path):
 # --------------------------------------------------------------------------- #
 @pytest.fixture
 def adapters(tmp_path, monkeypatch):
-    """Two USB adapters: wlan0 carries the connection, wlan2 is free."""
-    modes = []
+    """Two USB adapters: wlan0 carries the connection, wlan2 is free. The built-in wlan1 cannot
+    listen."""
     config = Config(root=tmp_path)
-    monkeypatch.setattr(adapter, "wifi_adapters", lambda: {
-        "wlan0": {"mac": "00:00:5e:00:53:70", "usb": True},
-        "wlan1": {"mac": "00:00:5e:00:53:71", "usb": False},
-        "wlan2": {"mac": "00:00:5e:00:53:72", "usb": True}})
-    monkeypatch.setattr(adapter, "_set_mode", lambda i, m: (modes.append((i, m)), (0, ""))[1])
-    monkeypatch.setattr(adapter, "default_route_iface", lambda: "wlan0")
-    monkeypatch.setattr(adapter, "self_link_reason", lambda i: "the uplink" if i == "wlan0" else "")
-    monkeypatch.setattr(adapter.known, "links", lambda: [known.Link("wlan0", sim.ROUTER)])
-    config.modes = modes
+    config.pi, config.modes, config.refused = World(tmp_path, monkeypatch), [], set()
+    config.mine = config.pi.plug("wlan0", STICK_24, linked=True)
+    config.pi.plug("wlan1", CHIP)
+    config.pi.plug("wlan2", STICK_24)
+
+    def root(*args):
+        if args[:2] == ("iw", "dev"):
+            if args[2] in config.refused or not (config.pi.net / args[2]).exists():
+                return 1, "command failed: No such device (-19)"
+            config.modes.append((args[2], " ".join(args[5:])))
+            if args[4] == "type":
+                config.pi.listens(args[2], args[5] == "monitor")
+        return 0, ""
+    monkeypatch.setattr(adapter, "_root", root)
     return config
 
 
@@ -333,15 +339,67 @@ def test_the_free_adapter_is_lent_and_put_back_also_after_an_error(adapters):
 
 def test_the_adapter_of_the_connection_is_never_lent(adapters, monkeypatch):
     # behind a cable the Wi-Fi connection has no default route, and yet it is one
-    monkeypatch.setattr(adapter, "default_route_iface", lambda: "eth0")
-    monkeypatch.setattr(adapter, "self_link_reason", lambda i: "")
+    adapters.pi.linked = ["eth0", "wlan0"]
     assert adapter.choose(adapters)[0] == ["wlan2"]
     # the connection is lost: its adapter is trying to come back
-    monkeypatch.setattr(adapter, "default_route_iface", lambda: None)
-    monkeypatch.setattr(adapter.known, "links", lambda: [])
+    adapters.pi.linked = []
     assert adapter.choose(adapters)[0] == []                       # nobody knows which it is
-    monkeypatch.setattr(adapter.known, "uplink_mac", lambda c: "00:00:5E:00:53:70")
+    monkeypatch.setattr(known, "uplink_mac", lambda c: adapters.mine.upper())
     assert adapter.choose(adapters)[0] == ["wlan2"]
+
+
+def test_the_next_one_is_taken_when_one_fails(adapters):
+    """The first is broken; the second can do more than is needed, but it works."""
+    adapters.pi.plug("wlan3", NANO)
+    assert adapter.choose(adapters, [6])[0] == ["wlan2", "wlan3"]
+    adapters.refused.add("wlan2")
+    assert adapter.borrow(adapters, "find", "Find it", lambda i: i, 6) == "wlan3"
+    assert adapters.modes == [("wlan3", "monitor"), ("wlan3", "2437"), ("wlan3", "managed")]
+    assert state.get_interface_registry(adapters).reservations() == {}
+    adapters.refused.add("wlan3")
+    with pytest.raises(adapter.NoAdapter, match="could not be switched to listening .*No such dev"):
+        adapter.borrow(adapters, "find", "Find it", lambda i: i, 6)
+    adapters.refused.clear()
+    state.get_interface_registry(adapters).claim("wlan2", "run-1", label="Wi-Fi scan")
+    assert adapter.borrow(adapters, "find", "Find it", lambda i: i, 6) == "wlan3"
+
+
+def test_an_ear_for_5_ghz_is_the_one_that_can_hear_it(adapters):
+    with pytest.raises(adapter.NoAdapter, match="5 GHz is only searched for networks") as said:
+        adapter.borrow(adapters, "find", "Find it", lambda i: i, 36)
+    assert said.value.band == "5" and adapters.modes == []
+    adapters.pi.plug("wlan3", NANO)
+    assert adapter.borrow(adapters, "find", "Find it", lambda i: i, 36) == "wlan3"
+    assert adapters.modes[1] == ("wlan3", "5180")
+    assert adapter.borrow(adapters, "find", "Find it", lambda i: i) == "wlan2", "as ever"
+    # Pulled out while it listens: whoever works with it hears of it, and nothing is left behind.
+    with pytest.raises(OSError):
+        adapter.borrow(adapters, "find", "Find it", lambda i: adapters.pi.unplug(i) or open(
+            adapters.pi.net / i / "type"), 36)
+    assert state.get_interface_registry(adapters).reservations() == {}
+    adapters.pi.unplug("wlan1")
+    assert adapter.free(adapters, "find", [36]) == (
+        False, "", "No ear for 5 GHz. To listen there, plug in a USB stick for 5 GHz.")
+
+
+def test_nobody_is_disturbed_who_listens_without_having_said_so(adapters):
+    adapters.pi.listens("wlan2")
+    assert adapter.choose(adapters) == ([], "The USB Wi-Fi adapter is listening already.")
+    state.get_interface_registry(adapters).claim("wlan2", f"{state.LOAN}find", label="Find it")
+    assert adapter.choose(adapters) == (["wlan2"], "")             # that one gives it back
+    assert adapter.free(adapters, "find") == (True, "", "")
+    assert adapter.free(adapters, "reach") == (
+        False, "Find it", "The USB Wi-Fi adapter is in use: Find it.")
+
+
+@pytest.mark.parametrize("channel, width, asked", [
+    (6, 20, "2437"), (36, 20, "5180"), (36, 40, "5180 40 5190"), (161, 80, "5805 80 5775"),
+    (6, 40, None), (32, 80, None), (38, 20, None), (None, 20, None)])
+def test_an_adapter_is_put_on_a_frequency(adapters, channel, width, asked):
+    assert adapter.tune("wlan2", channel, width) is (asked is not None)
+    assert adapters.modes == ([("wlan2", asked)] if asked else [])
+    adapters.refused.add("wlan2")
+    assert not adapter.tune("wlan2", channel, width)
 
 
 def test_a_scan_waits_for_a_lent_adapter_and_asks_for_it(adapters):
@@ -362,15 +420,12 @@ def test_a_scan_waits_for_a_lent_adapter_and_asks_for_it(adapters):
     assert len(slept) == 4
 
 
-def test_an_adapter_that_a_killed_dashboard_left_listening_goes_back(adapters, monkeypatch,
-                                                                     tmp_path):
+def test_an_adapter_that_a_killed_dashboard_left_listening_goes_back(adapters):
     reg = state.get_interface_registry(adapters)
     reg.claim("wlan2", f"{state.LOAN}find")
     reg.claim("wlan1", "run-1")
     reg._res["wlan2"]["boot"] = "an earlier start"
-    (tmp_path / "net" / "wlan2").mkdir(parents=True)
-    (tmp_path / "net" / "wlan2" / "type").write_text("803\n")
-    monkeypatch.setattr(adapter, "SYS_NET", tmp_path / "net")
+    adapters.pi.listens("wlan2")
     assert adapter.put_back_strays(adapters) == ["wlan2"]
     assert adapters.modes == [("wlan2", "managed")] and set(reg.reservations()) == {"wlan1"}
 

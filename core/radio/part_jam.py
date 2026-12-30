@@ -125,7 +125,7 @@ class JamPart(Part):
             return "start"
         if self.box.carried():
             return "carried"
-        own = {p.channel for p in home.points.values()} | {home.link and home.link.channel}
+        own = {p.low for p in home.points.values()} | {home.link and home.link.low}
         own.discard(None)                      # 5 GHz, or not known
         return "channel" if own and board.channel not in own else ""
 
@@ -318,8 +318,8 @@ class JamPart(Part):
         verdict = spell["verdict"] if spell else \
             "clear" if judged and name in (*W.QUIET, "partly") else None
         told = self._told if self._told and self.box.mono() - self._told[0] < TOLD else None
-        point = home.main(channel) or next((p for p in home.points.values() if p.channel), None)
-        own = home.link and home.link.channel or point and point.channel
+        point = home.main(channel) or next((p for p in home.points.values() if p.low), None)
+        own = home.link and home.link.low or point and point.low
         signs = self.signs if self.held in MEASURED else []
         return {
             "verdict": verdict, "since": spell["from"] if spell else None,

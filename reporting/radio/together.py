@@ -13,7 +13,8 @@ import importlib
 import re
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
-from core.radio import hearing, protocol, verdicts
+from core import bands
+from core.radio import hearing, verdicts
 from core.radio.files import number
 from core.radio.words import needs_look
 
@@ -134,8 +135,8 @@ def _without(records: Mapping[str, dict]) -> bool:
 
 def _channel(records: Mapping[str, dict]) -> Optional[int]:
     """The one channel on which the board listened, when all who say one agree."""
-    said = {protocol.channel(records.get(k, {}).get("channel")) for k in ("proof", "jam", "guard")}
-    said.discard(None)
+    said = {c for k in ("proof", "jam", "guard")
+            if bands.valid(c := records.get(k, {}).get("channel"))}
     return said.pop() if len(said) == 1 and any(
         _heard(records.get(k, {})) for k in ("proof", "guard")) else None
 

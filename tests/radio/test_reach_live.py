@@ -368,7 +368,7 @@ def test_a_phones_hotspot_that_the_box_joins_on_its_way_is_not_our_network(tmp_p
 def test_a_connection_at_5_ghz_does_not_pass_for_a_strength_at_2_4(tmp_path):
     lab = WalkLab(tmp_path, ReachPart).run(1)
     lab.adapter = ""
-    points(lab, link=replace(lab.home.link, channel=None, mhz=5180))
+    points(lab, link=replace(lab.home.link, channel=36, mhz=5180))
     assert spot(begin(lab), 8)["about"] == "connected at 5 GHz"
 
 
@@ -1137,7 +1137,7 @@ def test_an_addition_that_is_there_is_not_asked_for(tmp_path):
 def test_a_strength_at_5_ghz_never_passes_for_one_at_2_4(tmp_path):
     lab, five = _lab(tmp_path), "00:00:5E:00:53:02"
     lab.home = replace(lab.home, points={**lab.home.points,
-                                         five: Point(five, sim.OWN_NAME, None, "joined")})
+                                         five: Point(five, sim.OWN_NAME, 36, "joined")})
     lab.engine.home, lab.adapter = lab.home, ""
     lab.ask("reach", "begin")
     lab.run(2)

@@ -615,9 +615,9 @@ class ProofPart(Part):
         return [p for p in self.box.home().points.values() if self.tie(p.bssid) == "own"]
 
     def _own_channel(self) -> Optional[int]:
-        """The channel of the own network: where the Pi is connected, else any."""
+        """The channel of the own network on 2.4 GHz: where the Pi is connected, else any."""
         points = sorted(self._own_points(), key=lambda p: (not p.linked, p.bssid))
-        return next((c for p in points if (c := p.channel or self._channel(p.bssid))), None)
+        return next((c for p in points if (c := p.low or self._channel(p.bssid))), None)
 
     def _in_the_way(self) -> Tuple[dict, str]:
         """({state, why, headline, level} of what is in the way or {}, what is half there)."""
@@ -632,12 +632,12 @@ class ProofPart(Part):
         if not points:
             return {"state": "waiting", "why": words.WHICH, "headline": "Which Wi-Fi is yours?",
                     "level": "note"}, ""
-        channels = {p.channel or self._channel(p.bssid) for p in points}
+        channels = {p.low or self._channel(p.bssid) for p in points}
         if board.channel and board.channel not in channels:
             if channels - {None}:
                 return {"state": "waiting",
                         **words.wrong_channel(self._own_channel() or 0, board.channel)}, ""
-            if len(points) == 1 and home.link and (home.link.mhz or 0) > 3000:
+            if len(points) == 1 and home.link and home.link.high:
                 return {"state": "waiting", "why": words.ONLY_5_GHZ, "level": "note",
                         "headline": "The box uses 5 GHz, the board 2.4"}, ""
         main = home.main(board.channel)
@@ -653,7 +653,7 @@ class ProofPart(Part):
         elif self.began is not None and mono - self.began >= history.SLOT \
                 and mono - self._named > NAMED and sum(self._heard.values()) < history.SLOT:
             return {"state": "ok", **words.nobody_knows(self._half_there())}, ""
-        if board.channel and linked and linked <= 14 and linked != board.channel:
+        if board.channel and linked and linked != board.channel:
             return {"state": "ok", "level": "note", "why": words.other_channel(linked)}, ""
         return {}, self._half_there()
 

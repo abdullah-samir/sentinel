@@ -222,7 +222,7 @@ def test_a_radio_that_hears_nothing_beside_one_that_does_is_told(world):
 
 def test_on_5_ghz_the_box_is_not_blamed(world, monkeypatch):
     monkeypatch.setattr(air_box.Sending, "share", lambda self, mono: .3)
-    link = Link("wlan9", "00:00:5E:00:53:01", "x", None, 5180, -50, True)
+    link = Link("wlan9", "00:00:5E:00:53:01", "x", 36, 5180, -50, True)
     monkeypatch.setattr(known_mod, "home", lambda config: replace(helpers.home(), link=link))
     w = world()
     w.scene = {"full": .4}

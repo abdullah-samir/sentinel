@@ -240,17 +240,16 @@ class EarsPart(Part):
     def _target(self) -> Optional[Point]:
         """The access point whose calls a check counts."""
         home = self.box.home()
-        there = home.link.channel if home.link else None
+        there = home.link.low if home.link else None
         return (None if self._elsewhere() else self.main) or (
             home.main(there) if there else None) or next(
-            (p for p in home.points.values() if p.channel and 1 <= p.channel <= 14
-             and p.bssid not in home.own), None)
+            (p for p in home.points.values() if p.low and p.bssid not in home.own), None)
 
     def _elsewhere(self) -> Optional[int]:
         """The channel of the Pi's connection, when it is another one than the board's and the
         own access point that should be on the board's was never heard: an old one."""
         link = self.box.home().link
-        there = link.channel if link else None
+        there = link.low if link else None
         return there if there and there != self.box.board.channel and self.main \
             and self.whose in ("router", "unclear") \
             and self.ear.last_heard(self.main.bssid) is None else None
@@ -260,7 +259,7 @@ class EarsPart(Part):
         home = self.box.home()
         if self._target():
             return None
-        return views.FIVE_GHZ if home.link and (home.link.mhz or 0) > 3000 else views.NO_ROUTER
+        return views.FIVE_GHZ if home.link and home.link.high else views.NO_ROUTER
 
     def _wanted(self) -> bool:
         """Is the addition switched on, or about to be?"""

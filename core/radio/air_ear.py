@@ -26,7 +26,6 @@ from core.radio import adapter, air_words, protocol
 from core.radio.adapter import NoAdapter
 from core.radio.flow import MS, Flow, slot
 from core.radio.parts import Answer
-from core.state import LOAN, get_interface_registry
 
 log = logging.getLogger("sentinel.radio")
 
@@ -46,17 +45,9 @@ _Slot = Dict[int, List[float]]             # number of the sender -> the four ab
 
 
 def free_adapter(config, key: str) -> Tuple[bool, str]:
-    """Could a USB adapter listen now, and if not, why? What we have ourselves counts as
-    free. Runs programs: a job for a worker."""
-    usable, why = adapter.choose(config)
-    registry = get_interface_registry(config)
-    held = registry.reservations()
-    busy = [i for i in usable if held.get(i, {}).get("alive")
-            and held[i].get("run_id") != f"{LOAN}{key}"]
-    if len(busy) < len(usable):
-        return True, ""
-    return False, f"The USB Wi-Fi adapter is in use: {registry.holder_label(busy[0])}." \
-        if busy else why
+    """Could an adapter listen now, and if not, why? Runs programs: a job for a worker."""
+    found = adapter.free(config, key)
+    return found.ok, found.why
 
 
 class Heard:

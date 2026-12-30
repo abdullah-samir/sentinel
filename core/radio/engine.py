@@ -850,7 +850,8 @@ class Engine:
 
     def _name_own(self) -> None:
         """Tell the addition which access points are ours: they never lose their place in its
-        tables, not in a crowd and not in a flood of invented addresses."""
+        tables, not in a crowd and not in a flood of invented addresses. Those on 5 GHz never
+        get into them, so they take no place in the list either."""
         points = [p for p in self.home.points.values() if p.channel in (None, self.board.channel)]
         points.sort(key=lambda p: (not p.linked, self.home.tie(p.bssid) != "own", p.bssid))
         own = tuple(p.bssid for p in points[:OWN_MAX])
@@ -906,8 +907,7 @@ class Engine:
     def _have_facts(self, result: Any, error: Optional[Exception]) -> None:
         if result:
             self.known, self.home = result
-            self.diary.own_channels = frozenset(p.channel for p in self.home.points.values()
-                                                if p.channel)
+            self.diary.own_channels = frozenset(self.home.channels("2.4"))
         elif error:
             self.complain(f"the address book cannot be read: {type(error).__name__}: {error}")
 
@@ -1190,12 +1190,7 @@ class Engine:
 
     def _borrow(self, key: str, work: Callable[[str], Any], channel: Optional[int]) -> Any:
         title = self.parts[key].title if key in self.parts else "Radio"
-
-        def on_channel(iface: str) -> Any:
-            if channel and not adapter.tune(iface, channel):
-                raise NoAdapter(f"The USB Wi-Fi adapter cannot listen on channel {channel}.")
-            return work(iface)
-        return adapter.borrow(self.config, key, title, on_channel)
+        return adapter.borrow(self.config, key, title, work, channel)
 
 
 def is_flow(value: Any) -> bool:

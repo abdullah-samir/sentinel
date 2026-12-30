@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from core import cli, provisioning_iface, provisioning_state, readiness
+from core import bands, cli, provisioning_iface, provisioning_state, readiness
 from core import state as core_state
 from core import suricata
 from core.vuln import sync as vuln_sync
@@ -213,6 +213,15 @@ def links(config, began=None):
     facts.refresh("links")
     assert not facts.model().failed
     return facts.model().network
+
+
+@pytest.mark.parametrize("freq, shown", [
+    ("2484.0", "14 (2.4 GHz)"), ("5500.0", "100 (5 GHz)"), ("5825", "165 (5 GHz)"),
+    ("5955.0", "1 (6 GHz)")])
+def test_a_channel_is_shown_with_its_band(config, machine, asked, freq, shown):  # noqa: F811
+    asked.answers["wlan0 link"] = LINK.replace("2437.0", freq)
+    assert bands.short(frequency=freq) == shown            # the same words as everywhere else
+    assert links(config).links[0].channel == shown
 
 
 def test_what_every_interface_is_doing(config, machine, asked):  # noqa: F811

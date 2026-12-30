@@ -29,6 +29,7 @@ from reporting import report_engine
 from reporting.radio import sections
 from tests.radio import ears_kismet as rec
 from tests.radio import simboard as sim
+from tests.radio.five_frames import ROUTER_5, beacon, radio
 from tests.radio.helpers import Lab, home
 from tests.radio.test_ears_live import _sweep
 
@@ -77,6 +78,33 @@ def test_an_adapter_that_does_not_hop(tmp_path):
     assert got["seconds"] == 60 and got["signal"] == -60
     rec.write(tmp_path / "elsewhere", _still(khz=2462000.0), hopping=False)
     assert _counted(tmp_path / "elsewhere") is None
+
+
+@pytest.mark.parametrize("loss", [0, .5, 1])
+def test_a_second_adapter_on_five_gigahertz_is_counted_by_its_own_list(tmp_path, loss):
+    truth, said = [], []
+    for seed in range(6):
+        truth.append(rec.five(tmp_path / f"{seed}", loss, seed=seed)["share"])
+        beacons = parse_kismetdb(tmp_path / f"{seed}", own={**OWN, ROUTER_5: None if loss == .5
+                                                            else 36}).beacons
+        got, low = beacons[ROUTER_5], beacons[sim.ROUTER]
+        said.append(got["heard"] / got["wanted"])
+        # One of 25 places in its list, not one of 38: 180 s, 7 of them here.
+        assert 50 <= got["wanted"] <= 90 and got["channel"] == 36 and 5 <= got["seconds"] <= 9
+        assert low["channel"] == 6 and 110 <= low["wanted"] <= 160
+    assert mean(said) == pytest.approx(mean(truth), abs=.08)
+
+
+def test_one_adapter_stands_still_beside_one_that_hops(tmp_path):
+    hopping = [str(c) for c in range(1, 14)]
+    five = [(t, ROUTER_5 if mac == sim.ROUTER else mac, 5180000.0, dbm, packet)
+            for t, mac, _khz, dbm, packet in _still(.8) if mac != sim.ROUTER] + [
+        (rec.START + i * rec.INTERVAL, ROUTER_5, 5180000.0, -60,
+         radio(36, rate=12) + beacon(number=i)) for i in range(580) if i % 10 < 8]
+    rec.write(tmp_path / "a", five, hopping, more=[([], False)])
+    got = parse_kismetdb(tmp_path / "a", own={ROUTER_5: 36}).beacons[ROUTER_5]
+    assert got["heard"] / got["wanted"] == pytest.approx(.8, abs=.02) and not got["about"]
+    assert got["seconds"] == 60
 
 
 def test_time_without_beacons_of_anybody_is_the_adapters_fault(tmp_path):

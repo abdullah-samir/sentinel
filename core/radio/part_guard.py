@@ -279,11 +279,11 @@ class GuardPart(Part):
         if not home.ready:
             return
         link, lis = home.link, self._listening
-        if lis.why not in ("", "unheard") or (link and link.channel == board.channel):
+        if lis.why not in ("", "unheard") or (link and link.low == board.channel):
             self._could = mono
         seen = self.box.presence.seen
         self._verdict = v = channel(
-            board.channel, link.channel if link else None, link.bssid if link else "",
+            board.channel, link.low if link else None, link.bssid if link else "",
             self._points, mono, mono - self._own_heard(),
             {b: seen[b].channel for b in self._points if b in seen and seen[b].channel})
         before = self._right_at
@@ -637,7 +637,7 @@ class GuardPart(Part):
     def _half(self, mono: float) -> str:
         """What a guard that has nothing in its way still misses, "" for nothing."""
         home, on = self.box.home(), self.box.board.channel
-        if on and home.link and home.link.channel not in (None, on):
+        if on and home.link and home.link.low not in (None, on):
             return words.ELSEWHERE.format(channel=home.link.channel)
         return words.STILL_LEARNS if any(
             self._newcomers.learned.get(b, 0.0) < LEARN_S for b in home.points
