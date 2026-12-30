@@ -9,7 +9,8 @@ can listen, and the way to learn on which channel the own router is there.
 It is passive: the adapter waits on each channel for the calls that every access point sends ten
 times a second, and asks nobody. An empty answer means "not heard", never "not there".
 
-An adapter that searches is claimed for these seconds as any other work claims it. When somebody
+An adapter that searches is claimed for these seconds as any other work claims it, and given back
+at once when a scan asks for it. When somebody
 else searches with it at that moment (NetworkManager does so now and then), what the kernel heard in
 the last half minute is taken instead.
 """
@@ -22,6 +23,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
+from uuid import uuid4
 
 from core import adapters, airodump, bands
 from core.oui import mac_key
@@ -31,11 +33,12 @@ from core.state import LOAN, get_interface_registry
 
 log = logging.getLogger("sentinel.airsearch")
 
-RUN_ID, LABEL = f"{LOAN}search", "Search for networks"
+LABEL = "Search for networks"
 AT_ONCE = 12                               # channels in one go: after that it can be stopped
 TRIES, PAUSE = 4, 1.0                      # when somebody else searches just now
 FRESH = 30.0                               # seconds: the kernel remembers what it heard
 STOPPED = "The search was stopped."
+_WANTED = "a scan needs it"
 _BUSY, _DOWN = "(-16)", "(-100)"           # what iw says when somebody searches, or it is off
 
 
@@ -181,15 +184,23 @@ def _look(iface: str, channels: Sequence[int], stopping: Callable[[], bool],
             _root("ip", "link", "set", iface, "down")
 
 
-def _with(config, iface: str, name: str, *how) -> _Part:
+def _with(config, iface: str, name: str, channels: Sequence[int],
+          stopping: Callable[[], bool], sleep: Callable[[float], None]) -> _Part:
     """The same with an adapter that has to be claimed first. ``why`` is a sentence then."""
     registry = get_interface_registry(config)
-    if not registry.claim(iface, RUN_ID, mode="managed", label=LABEL)[0]:
+    run_id = f"{LOAN}search-{uuid4().hex[:6]}"         # two searches never share a claim
+
+    def wanted() -> bool:
+        return bool(registry.reservations().get(iface, {}).get("wanted"))
+
+    if not registry.claim(iface, run_id, mode="managed", label=LABEL)[0]:
         return _Part(why=f"The {name} is in use: {registry.holder_label(iface)}.")
     try:
-        part = _look(iface, *how)
+        part = _look(iface, channels, lambda: stopping() or wanted(), sleep)
+        if part.why == STOPPED and not stopping():
+            part = part._replace(why=_WANTED)
     finally:
-        registry.release(iface, RUN_ID)
+        registry.release(iface, run_id)
     return part if part.why in ("", STOPPED) else part._replace(
         why=f"The {name} could not search ({part.why}).")
 

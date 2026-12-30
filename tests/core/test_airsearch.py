@@ -239,6 +239,36 @@ def test_it_can_be_stopped(air, config):
     assert len(air.asked) == 1 and state.get_interface_registry(config).reservations() == {}
 
 
+def test_a_scan_that_asks_for_the_adapter_gets_it(air, config, monkeypatch):
+    """A scan waits only some seconds for an adapter that is lent."""
+    held, root = state.get_interface_registry(config), air.root
+
+    def busy(*args):
+        assert not held.claim("wlan2", "run-1", label="Wi-Fi scan")[0]
+        return root(*args)
+    monkeypatch.setattr(airsearch, "_root", busy)
+    got = search(config, bands.on("5"))
+    assert len(air.asked) == 1 and len(got.channels) == airsearch.AT_ONCE
+    assert got.why == "The built-in Wi-Fi chip could not search (a scan needs it)."
+    assert held.claim("wlan2", "run-1", label="Wi-Fi scan")[0], "it is free again"
+
+
+def test_two_searches_never_share_an_adapter(air, config, monkeypatch):
+    """Else the first to end would give it away under the second."""
+    second, root = [], air.root
+
+    def again(*args):
+        if not second:
+            second.append(None)
+            second[0] = search(config, [100])
+            assert state.get_interface_registry(config).holder_label("wlan2") == airsearch.LABEL
+        return root(*args)
+    monkeypatch.setattr(airsearch, "_root", again)
+    assert search(config, [100]).rows
+    assert second[0].why == "The built-in Wi-Fi chip is in use: Search for networks."
+    assert second[0].rows == () and second[0].bands == ()
+
+
 def test_what_it_finds_of_the_own_router_is_remembered(air, config):
     """The box has never been connected on 5 GHz, and no ear is there."""
     air.points.append(("02:00:00:00:66:01", 44, "Lab-WiFi"))       # only our name: not ours
