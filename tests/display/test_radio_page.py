@@ -63,3 +63,16 @@ def test_the_check_opens_the_sheet_of_its_scan_and_starts_nothing(config):
     assert not rig.starting
     rig.tap("left")
     assert rig.app.page.name == "radio" and rig.app._shown().focus == "check"
+
+
+def test_one_line_says_what_is_heard_on_5_ghz_and_what_is_missing():
+    def with_ear(far):
+        m = with_radio(MODEL)
+        return replace(m, radio=replace(m.radio, far=far))
+    assert "far" not in names(with_ear({}))
+    there = with_ear({"on": True, "said": "The stick for 5 GHz listens on channel 36."})
+    assert names(there)[:2] == ["board", "far"] and "channel 36" in said(there)
+    away = with_ear({"on": False, "said": "No ear for 5 GHz."})
+    assert names(away).index("far") > names(away).index(ALL[-1]) and "No ear for 5 GHz" in said(away)
+    for m in (there, away):
+        check(compose(PAGE, m, CLOCK, View()))

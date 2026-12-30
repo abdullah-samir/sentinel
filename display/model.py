@@ -572,6 +572,7 @@ class RadioNow:
     alarms: Tuple[Alarm, ...] = ()                      # core.radio.words.alarms
     places: Dict[str, str] = field(default_factory=dict)     # where a device stands, by its key
     brief: Dict[str, object] = field(default_factory=dict)   # see display/facts_radio.py
+    far: Dict[str, object] = field(default_factory=dict)     # the ear for 5 GHz: "on", "said"
 
     def part(self, key: str) -> dict:
         return self.parts.get(key, {})

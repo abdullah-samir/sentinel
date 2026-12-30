@@ -25,12 +25,13 @@
   {%- if s <= 0 %}not known{% elif s < 120 %}{{ s|int }} s
   {%- else %}{{ hours ~ ' h' if hours }}{{ ' ' if hours and minutes }}{{ minutes ~ ' min' if minutes }}{% endif %}
 {%- endmacro %}
+{%- macro on5(one) %}{{ ' on 5 GHz' if one.band == '5' }}{% endmacro %}
 {%- macro number(mark, label, n) -%}
   <div data-rc="{{ mark }}"{{ ' hidden' if n is not number }}><dt>{{ label }}</dt><dd>{{ n if n is number }}</dd></div>
 {%- endmacro %}
 {%- macro device_names(list, n) -%}
   <ul class="rc-names">
-    {%- for one in list %}<li><a href="/assets/{{ one.key|urlencode }}">{{ one.name or one.key }}</a></li>{% endfor %}
+    {%- for one in list %}<li><a href="/assets/{{ one.key|urlencode }}">{{ one.name or one.key }}</a>{{ on5(one) }}</li>{% endfor %}
     {%- if n > list|length %}<li>and {{ n - list|length }} more</li>{% endif -%}
   </ul>
 {%- endmacro %}
@@ -50,13 +51,13 @@
       <div>{{ 'among them ' ~ makers if makers }}</div><div></div><div class="do"></div></li>
   {%- else %}{% for one in strangers %}
     <li{{ ' class="unknown"'|safe if unknown.proven }}><div class="who"><b>{{ '1 unknown device' if strangers_n == 1 else 'Unknown device' }}</b>No saved scan has found it. {{ 'If it is not yours, change the Wi-Fi password.' if unknown.proven else 'It talks to your access point, but it is not known whether it got in.' }}</div>
-      <div>{{ one.maker or 'Maker not known' }}, <span class="mono">{{ one.mac }}</span></div><div>{{ one.signal ~ ' signal' if one.signal }}</div><div class="do"></div></li>
+      <div>{{ one.maker or 'Maker not known' }}, <span class="mono">{{ one.mac }}</span></div><div>{{ one.signal ~ ' signal' ~ on5(one) if one.signal }}</div><div class="do"></div></li>
   {%- endfor %}{% endif %}
   {%- for one in silent %}
     {%- set name = one.name or one.kind or one.mac %}
     {%- set heard = ('now' if one.now else 'earlier') if v.source == 'live' else 'in the scan' %}
     <li><div class="who"><b>{{ name }}</b>{{ one.why }}</div>
-      <div>{% if one.ip %}last at <span class="mono">{{ one.ip }}</span>{% endif %}</div><div>{{ one.signal ~ ' signal, ' ~ heard if one.signal else 'heard ' ~ heard }}</div>
+      <div>{% if one.ip %}last at <span class="mono">{{ one.ip }}</span>{% endif %}</div><div>{{ one.signal ~ ' signal' ~ on5(one) ~ ', ' ~ heard if one.signal else 'heard' ~ on5(one) ~ ' ' ~ heard }}</div>
       <div class="do">{% if may_ask and one.scan and one.ip %}<a class="btn sm" href="/scan?workflow=vuln_audit&amp;target={{ one.ip|urlencode }}" aria-label="Scan this device: {{ name }}">Scan this device</a>{% endif %}</div></li>
   {%- endfor %}
   {%- if silent_n > silent|length %}
@@ -83,7 +84,7 @@
 {% set folded = ok and names.unheard and v.unheard -%}
 <details class="rc-fold" data-rc="unheard"{{ ' hidden' if not folded }}>
   <summary>Answered, but not heard (<span>{{ v.unheard or 0 }}</span>)</summary>
-  <p class="r-note">On a cable or 5&nbsp;GHz, too far away, or quiet while the box listened.<span>{% if v.only_spoken %} Your router talks to {{ v.only_spoken if v.unheard != 1 else 'it' }}{{ ' of them' if v.unheard != 1 }}.{% endif %}</span></p>
+  <p class="r-note"><span data-rc="where">On {{ v.where or 'a cable or 5\u00a0GHz' }}, too far away, or quiet while the box listened.</span><span data-rc="talks">{% if v.only_spoken %} Your router talks to {{ v.only_spoken if v.unheard != 1 else 'it' }}{{ ' of them' if v.unheard != 1 }}.{% endif %}</span></p>
   {{ device_names(names.unheard or [], v.unheard or 0) }}
 </details>
 <details class="rc-fold" data-rc="both-names"{{ ' hidden' if not (ok and names.both and v.both) }}>

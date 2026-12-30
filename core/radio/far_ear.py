@@ -76,11 +76,19 @@ class Ear:
     guess: str = ""                        # an access point with our name that nobody has confirmed
     frames_s: Optional[int] = None
 
+    @property
+    def said(self) -> str:
+        """What the pages say about it, one or two sentences."""
+        if self.state != "on" or not self.channel:
+            return self.why
+        return f"The stick for 5\u00a0GHz listens on channel {self.channel}." \
+            + (f" {self.why}" if self.why else "")
+
     def short(self) -> dict:
         """For ``live.json``, without the gaps."""
         return {"band": self.band, "on": self.on, "channel": self.channel, "iface": self.iface,
                 "since": self.since, "why": self.why, "state": self.state, "begun": self.begun,
-                "guess": self.guess}
+                "guess": self.guess, "said": self.said}
 
 
 class Nowhere(RuntimeError):
@@ -547,7 +555,7 @@ _GAP = {"off": "off", "none": "no_stick", "busy": "scan", "scan": "scan", "lent"
         "nowhere": "unheard", "on": "stick", "search": "unheard", "error": "stick"}
 OFF = "Listening on 5 GHz is switched off in the settings."
 BUSY = "A scan uses the stick for 5 GHz now."
-SEARCHES = "It looks for your Wi-Fi on all channels of 5 GHz."
+SEARCHES = "The stick for 5\u00a0GHz looks for your Wi-Fi on all channels."
 IS_IT = ("An access point on 5 GHz has the name of your Wi-Fi, but it is not known whether it is "
          "yours.")
 

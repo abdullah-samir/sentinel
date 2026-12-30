@@ -72,6 +72,9 @@
         "The radio addition is not installed: some features can do less or nothing, and the" +
         " board's temperature is not known. How to install it: deploy/esp-guard/README.md on the box.") :
       b.why || "It is connected, but nothing arrives.");
+    var far = document.getElementById("rb-far"), said = on && live.far ? live.far.said || "" : "";
+    if (far) far.hidden = !said;
+    text(far, said);
     showWarmth(on ? b.temp : null);
   }
   function showWarmth(c) {

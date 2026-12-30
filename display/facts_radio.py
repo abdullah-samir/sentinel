@@ -79,6 +79,7 @@ def gate(now: client.Live, where: Mapping[str, dict], page: str, at: float) -> R
                                        for d in _rows(known)]
     fields = (*_BOARD, "temp") if page in WARMTH and now.fresh else _BOARD
     return RadioNow(now.fresh, now.why, {f: now.board.get(f) for f in fields}, views,
+                    far={f: now.far.get(f) for f in ("on", "said")} if now.fresh else {},
                     carried=now.fresh and now.carried,
                     alarms=tuple(words.alarms(live, at, now.board)),
                     places={key: p["place"] for key, p in where.items()}, brief=seen)

@@ -53,10 +53,11 @@ class Heard:
     then: str = UNKNOWN                 # where it was when the scan asked
     quiet: Optional[float] = None       # share of the rosters without a word from it
     proven: bool = False                # encrypted data was heard: it is really connected
+    band: str = "2.4"                   # where it was heard last
 
 
 # --------------------------------------------------------------------------- #
-# the live side: who is on the air, from the board's rosters
+# the live side: who is on the air, from the lists that an ear sends every half minute
 # --------------------------------------------------------------------------- #
 @dataclass
 class Station:
@@ -102,9 +103,11 @@ def _when(stays: Sequence[Sequence[float]], since: float, until: float) -> str:
 
 
 class OnAir:
-    """The devices on the own access points. In memory only, and bounded."""
+    """The devices on the own access points, as one ear hears them: the sensor board on 2.4 GHz,
+    or the stick on 5 GHz (``ear`` "adapter"). In memory only, and bounded."""
 
-    def __init__(self) -> None:
+    def __init__(self, ear: str = "board", band: str = "2.4") -> None:
+        self.ear, self.band = ear, band
         self.stations: Dict[str, Station] = {}
         self.points: Dict[str, Tuple[bool, float]] = {}      # own access points heard: without
         #                                                      encryption?, when last
@@ -208,7 +211,7 @@ class OnAir:
               since: float) -> List[Heard]:
         """Everybody since ``since``, also who was only spoken to (``itself`` False), and the
         own access points. ``asked``: when the scan asked."""
-        out = [Heard(mac, mac, first=at, last=at, ears=("board",), then=HERE)
+        out = [Heard(mac, mac, first=at, last=at, ears=(self.ear,), then=HERE, band=self.band)
                for mac, (_open, at) in self.points.items() if since <= at <= now + 60]
         for s in self.stations.values():
             if max(s.last, s.spoken) < since or s.mac in self.points or not self._sure(s, known):
@@ -216,10 +219,24 @@ class OnAir:
             itself, rosters = s.last >= since, s.silent + s.rosters
             out.append(Heard(
                 s.mac, s.bssid, s.ssid, s.rssi if itself else None, s.first,
-                s.last if itself else s.spoken, ("board",), itself,
+                s.last if itself else s.spoken, (self.ear,), itself,
                 when_asked(s.stays, asked) if itself else LATER,
-                s.silent / rosters if rosters >= SHARE_FROM else None, s.joined))
+                s.silent / rosters if rosters >= SHARE_FROM else None, s.joined, self.band))
         return out
+
+
+def all_heard(ears: Sequence[OnAir], now: float, known: Collection[str],
+              asked: Sequence[Tuple[float, float]], since: float) -> List[Heard]:
+    """What several ears have heard, as one list. A device that changes the band while the scan
+    asks was here all the time, though each ear alone has only half of its stay."""
+    out = merge(*(ear.heard(now, known, asked, since) for ear in ears))
+    for i, h in enumerate(out):
+        both = [ear.stations[h.mac] for ear in ears if h.mac in ear.stations]
+        if len(both) > 1 and h.itself and h.mac != h.bssid:
+            stays = sorted(map(list, (s for one in both for s in one.stays)))
+            quiet = h.quiet if len(h.ears) < 2 else None     # silent here, it was perhaps there
+            out[i] = replace(h, then=when_asked(stays, asked), quiet=quiet)
+    return out
 
 
 # --------------------------------------------------------------------------- #
