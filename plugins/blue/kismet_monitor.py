@@ -1,13 +1,15 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """blue.kismet_monitor — passive Kismet wireless monitor (Scan Engine v3, S3).
 
-OBSERVE-ONLY wireless: Kismet listens on a monitor-capable USB adapter and never
-transmits/deauths/injects. The adapter is selected by CAPABILITY (not by name),
-the default-route / SSH interface is REFUSED (self-lockout guard), and the
-adapter is CLAIMED through the core.state registry before monitor mode is set
+OBSERVE-ONLY wireless: Kismet listens on monitor-capable adapters and never
+transmits/deauths/injects. With two of them each has its own band; one that hears
+both takes turns, twice as long. They are selected by CAPABILITY (``core/listening.py``,
+not by name), the default-route / SSH interface is REFUSED (self-lockout guard), and
+each is CLAIMED through the core.state registry before monitor mode is set
 via the existing scoped sudo (iw/ip). Kismet runs headless, bounded by duration
 (SIGINT stop); the resulting kismetdb is parsed by :mod:`core.kismetdb`. Managed
-mode is RESTORED and the adapter RELEASED on success AND on any error.
+mode is RESTORED and the adapters RELEASED on success AND on any error. Where it
+listened is written down in ``stats["wifi"]`` (:mod:`core.ears_words`).
 
 The recording also tells how well the adapter heard the own access points
 (``wifi.beacons``, for blue.ear_check). That never changes a finding from here.
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -29,22 +32,18 @@ from pathlib import Path
 from shutil import which
 from typing import Dict, List, Optional, Tuple
 
-from core import airodump
+from core import adapters, airodump, bands, ears_words, listening
 from core.module import Module, Manifest
 from core.oui import hosts_by_mac, mac_key
-from core.provisioning_iface import wifi_adapters
 from core.radio import known
 from core.this_device import own_macs as _own_macs
 from core.registry import register
 from core.schema import Severity
 from core.kismetdb import parse_kismetdb
 from core.sensor import EngineRun, run_engine
-from core.state import (LOAN, LOAN_WAIT, default_route_iface, get_interface_registry,
-                        interface_safety_check, lent_to, ssh_iface)
+from core.state import interface_safety_check
 
 log = logging.getLogger("sentinel.kismet_monitor")
-
-_SYS_NET = Path("/sys/class/net")
 
 
 def _receivers(receivers: Dict[str, int], hosts: Dict[str, list], limit: int = 8) -> str:
@@ -79,64 +78,22 @@ def _run_cmd(args: List[str], timeout: int = 10) -> Tuple[int, str]:
         return 1, str(e)
 
 
-def _wifi_ifaces() -> List[str]:
-    """Wireless interfaces present on the host (those with a wireless/ subdir).
-    Module-level so tests monkeypatch it."""
-    out: List[str] = []
-    try:
-        for d in sorted(_SYS_NET.iterdir()):
-            if (d / "wireless").exists() or (d / "phy80211").exists():
-                out.append(d.name)
-    except OSError:
-        pass
-    return out
+def _source(post: listening.Post) -> str:
+    """How Kismet is told about an adapter. One that has only 2.4 GHz knows its channels by
+    itself. For any other they are named: else Kismet adds the wide variants of each channel on
+    5 GHz to its list, and is on every single one only for a third of the time."""
+    a = adapters.abilities().get(post.iface)
+    if "5" not in post.bands and not (a and "5" in a.bands()):
+        return post.iface
+    return f'{post.iface}:channels="{",".join(map(str, post.channels))}"'
 
 
-def _supports_monitor(iface: str) -> bool:
-    """True if the adapter's phy advertises monitor mode (via `iw`). Module-level
-    so tests monkeypatch it."""
-    rc, out = _run_cmd(["iw", "dev", iface, "info"], timeout=8)
-    phy = ""
-    for line in out.splitlines():
-        line = line.strip()
-        if line.startswith("wiphy"):
-            phy = "phy" + line.split()[-1]
-    if not phy:
-        return False
-    rc, out = _run_cmd(["iw", "phy", phy, "info"], timeout=8)
-    low = out.lower()
-    return "* monitor" in low or "monitor\n" in low or "monitor " in low
-
-
-def detect_adapter(config) -> Optional[str]:
-    """A free, monitor-capable adapter that is NOT the default-route / SSH
-    interface; when all of them are in use the first one, so that the reason names it.
-    An explicit kismet_interface pin is honored (still safety-checked later).
-    Capability-based — never by name: names change at every start, so the built-in
-    radio is told by not being USB. While the Pi's connection is lost, the adapter
-    that carried it is left alone: it is trying to come back."""
-    pin = (getattr(config, "kismet_interface", "") or "").strip()
-    if pin:
-        return pin
-    route = default_route_iface()
-    ssh = ssh_iface()
-    lost = "" if route else known.uplink_mac(config)
-    adapters = wifi_adapters() if route or lost else {}    # else only the name can warn us
-    held, first = get_interface_registry(config).reservations(), None
-    for iface in _wifi_ifaces():
-        about = adapters.get(iface)       # None: nothing is known but its name
-        # what a radio feature has borrowed is a USB adapter (and in monitor mode: not listed)
-        lent = str(held.get(iface, {}).get("run_id") or "").startswith(LOAN)
-        built_in = not about["usb"] if about else iface == "wlan0" and not lent
-        if iface in (route, ssh) or built_in or (
-                about and lost and about["mac"].upper() == lost):
-            continue                      # never the uplink / SSH / built-in
-        if _supports_monitor(iface):
-            if interface_safety_check(iface, route_fn=lambda: route, ssh_fn=lambda: ssh,
-                                      config=config, lent_is_free=True)[0]:
-                return iface
-            first = first or iface
-    return first
+def _heard_at(result, posts: List[listening.Post]) -> List[int]:
+    """The channels of the adapters that have heard anybody. One that heard nobody may be deaf,
+    and Kismet goes on without an adapter that does not start."""
+    said = {bands.band(int(m.group())) for row in (*result.wifi_aps, *result.clients)
+            if (m := re.match(r"[0-9]{1,3}", str(row.get("channel") or "")))}
+    return [c for p in posts if said.intersection(p.bands) for c in p.channels]
 
 
 def _own_points(config) -> Dict[str, Optional[int]]:
@@ -181,14 +138,16 @@ class KismetMonitor(Module):
             return (True, "") if Path(db).exists() else (False, f"kismetdb not found: {db}")
         if which(_kismet_path(cfg)) is None:
             return (False, "kismet not installed")
-        iface = detect_adapter(cfg)
-        if not iface:
-            return (False, "no free monitor-capable Wi-Fi adapter detected")
-        ok, reason = interface_safety_check(iface, run_id=self._run_id(ctx),
-                                            config=cfg, lent_is_free=True)
-        if not ok:
-            return (False, reason)
-        return (True, "")
+        whys = []
+        for there in bands.split(listening.wanted(cfg)).values():
+            ifaces, why = listening.order(cfg, there, listening.KISMET) if there else ([], "")
+            for iface in ifaces:
+                ok, why = interface_safety_check(iface, run_id=self._run_id(ctx),
+                                                 config=cfg, lent_is_free=True)
+                if ok:
+                    return (True, "")
+            whys += [why] if why else []
+        return (False, whys[0] if whys else "no free monitor-capable Wi-Fi adapter detected")
 
     def run(self, ctx) -> None:
         cfg = ctx.config
@@ -197,58 +156,56 @@ class KismetMonitor(Module):
             self._parse_only(ctx, Path(db))
             return
 
-        iface = detect_adapter(cfg)
-        if not iface:
-            self._skip(ctx, "no free monitor-capable Wi-Fi adapter detected")
-            return
-        reg = get_interface_registry(cfg)
-        run_id = self._run_id(ctx)
-        if borrower := lent_to(iface, reg):
-            ctx.log.info("kismet_monitor: the Wi-Fi adapter is lent to %s; it comes back in a "
-                         "moment", borrower)
-        ok, reason = interface_safety_check(iface, run_id=run_id, reg=reg, config=cfg,
-                                            wait=LOAN_WAIT)
-        if not ok:
-            self._skip(ctx, reason)
-            return
-        claimed, busy = reg.claim(iface, run_id, mode="monitor",
-                                  label=f"kismet_monitor {ctx.workflow}")
-        if not claimed:
-            self._skip(ctx, busy)         # busy-reason, no claim leaked
-            return
-
-        duration = max(1, int(getattr(cfg, "kismet_duration_seconds", 90) or 90))
-        logdir = self._make_logdir(cfg)
-        attempted = False
+        logdir = None
         try:
-            self._enable_monitor(ctx, iface)
-            attempted = True
-            args = [_kismet_path(cfg), "-c", iface, "--no-ncurses", "--silent",
-                    "--log-to-stdout=false", "--log-prefix", str(logdir),
-                    "--log-types", "kismet"]
-            ctx.log.info("kismet_monitor: capturing on %s for <=%ds (observe-only)",
-                         iface, duration)
-            engine = _run_kismet(args, logdir, duration=duration,
-                                 should_stop=getattr(ctx, "should_stop", None))
-            failure = engine.describe() if engine is not None else ""
-            kdb = self._find_kismetdb(logdir)
-            if failure or (kdb is None and not (engine is not None and engine.stopped)):
-                self._failed(ctx, iface, failure or "it wrote no capture database")
-            if kdb is not None:
-                self._emit(ctx, parse_kismetdb(
-                    kdb, own=_own_points(cfg),
-                    max_records=int(getattr(cfg, "kismet_max_records", 5000) or 5000)))
+            logdir = self._make_logdir(cfg)
+            with listening.hold(
+                    cfg, listening.wanted(cfg), module=self.manifest.name,
+                    run_id=self._run_id(ctx), label=f"kismet_monitor {ctx.workflow}",
+                    on=lambda post: self._enable_monitor(ctx, post.iface),
+                    off=lambda iface: self._restore_managed(ctx, iface), log=ctx.log,
+                    check=lambda iface, **how: interface_safety_check(iface, config=cfg, **how)
+                    ) as held:
+                if held.posts:
+                    self._listen(ctx, held.posts, logdir)
+                elif held.failed:
+                    raise RuntimeError("; ".join(dict.fromkeys(held.missing.values())))
+                else:
+                    self._skip(ctx, held.missing.get("2.4") or next(iter(held.missing.values())))
         except Exception as e:  # noqa: BLE001 — a scan failure must not crash the run
             ctx.log.error("kismet_monitor failed: %s", e)
             ctx.store.add_finding(
                 module=self.manifest.name, type="module_error", severity=Severity.LOW,
-                target=iface, title="Wireless monitor failed", detail=str(e),
+                target="(kismet)", title="Wireless monitor failed", detail=str(e),
                 tags=["wireless", "kismet", "error"])
         finally:
-            if attempted:
-                self._restore_managed(ctx, iface)   # guaranteed restore
-            reg.release(iface, run_id)               # guaranteed release
-            self._cleanup(logdir)                    # guaranteed cleanup
+            if logdir is not None:
+                self._cleanup(logdir)                # guaranteed cleanup
+
+    def _listen(self, ctx, posts: List[listening.Post], logdir: Path) -> None:
+        """One Kismet with all adapters: it puts together what they hear."""
+        cfg = ctx.config
+        duration = listening.seconds(cfg, self.manifest.name, posts)
+        args = [_kismet_path(cfg), *(word for p in posts for word in ("-c", _source(p))),
+                "--no-ncurses", "--silent", "--log-to-stdout=false", "--log-prefix", str(logdir),
+                "--log-types", "kismet"]
+        where = ", ".join(f"{p.iface} ({' and '.join(p.bands)} GHz)" for p in posts)
+        ctx.log.info("kismet_monitor: capturing on %s for <=%ds (observe-only)", where, duration)
+        began = time.monotonic()
+        engine = _run_kismet(args, logdir, duration=duration,
+                             should_stop=getattr(ctx, "should_stop", None))
+        took = min(time.monotonic() - began, duration)
+        failure = engine.describe() if engine is not None else ""
+        kdb = self._find_kismetdb(logdir)
+        if failure or (kdb is None and not (engine is not None and engine.stopped)):
+            self._failed(ctx, posts[0].iface, failure or "it wrote no capture database")
+        if kdb is not None:
+            result = parse_kismetdb(
+                kdb, own=_own_points(cfg),
+                max_records=int(getattr(cfg, "kismet_max_records", 5000) or 5000))
+            self._emit(ctx, result)
+            if there := _heard_at(result, posts):
+                ears_words.note(ctx.store, there, ears_words.LISTENED, took)
 
     def _parse_only(self, ctx, kdb: Path) -> None:
         if not kdb.exists():

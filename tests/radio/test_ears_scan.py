@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core import findings, kismetdb, orchestrator
+from core import findings, kismetdb, listening, orchestrator
 from core.baseline import compute_changes
 from core.config import Config
 from core.kismetdb import parse_kismetdb
@@ -27,6 +27,7 @@ from plugins.blue.ear_check import EarCheck
 from plugins.blue.kismet_monitor import KismetMonitor
 from reporting import report_engine
 from reporting.radio import sections
+from tests.core.iw_world import CHIP, STICK_24, World
 from tests.radio import ears_kismet as rec
 from tests.radio import simboard as sim
 from tests.radio.five_frames import ROUTER_5, beacon, radio
@@ -257,42 +258,43 @@ def test_a_wifi_client_has_its_first_and_last_time(tmp_path):
     assert ctx.store.assets()[0].extra["wifi"] == {"first": 100, "last": 160}
 
 
-@pytest.mark.parametrize("route, uplink, usb, free", [
-    ("wlan1", "", {"wlan0": True, "wlan1": True}, "wlan0"),       # the names were dealt anew
-    ("wlan1", "", {"wlan0": False, "wlan1": True}, None),         # that is the built-in one
-    ("wlan0", "", {"wlan0": True, "wlan1": False}, None),
-    ("wlan1", "", {}, None), ("eth0", "", {}, "wlan1"),           # nothing known: by its name
-    (None, "00:00:5E:00:53:00", {"wlan0": True, "wlan1": True}, "wlan1"),     # connection lost
-    (None, "", {"wlan0": True, "wlan1": True}, "wlan1")])
-def test_which_adapter_kismet_may_take(tmp_path, monkeypatch, route, uplink, usb, free):
-    for name, value in (("default_route_iface", lambda: route), ("ssh_iface", lambda: ""),
-                        ("_wifi_ifaces", lambda: ["wlan0", "wlan1"]),
-                        ("_supports_monitor", lambda iface: True),
-                        ("wifi_adapters", lambda: {n: {
-                            "usb": u, "mac": f"00:00:5e:00:53:0{n[-1]}"} for n, u in usb.items()})):
-        monkeypatch.setattr(kismet_monitor, name, value)
-    monkeypatch.setattr(known, "uplink_mac", lambda config: uplink)
-    assert kismet_monitor.detect_adapter(Config(root=tmp_path)) == free
+def _free(config):
+    """The adapter that Kismet would take on 2.4 GHz now, and why there is none."""
+    ifaces, why = listening.order(config, [1, 6], listening.KISMET)
+    return ifaces[0] if ifaces else why
+
+
+def test_which_adapter_kismet_may_take(tmp_path, monkeypatch):
+    config, pi = Config(root=tmp_path), World(tmp_path, monkeypatch)
+    pi.plug("wlan0", STICK_24)                         # the names were dealt anew
+    pi.plug("wlan1", STICK_24, linked=True)
+    pi.plug("wlan2", CHIP)
+    assert _free(config) == "wlan0"
+    mac = pi.plug("wlan3", STICK_24)
+    pi.linked = []                                     # the connection is lost
+    assert "must stay free" in _free(config)
+    monkeypatch.setattr(known, "uplink_mac", lambda config: mac)
+    assert _free(config) == "wlan0"
+    for iface in ("wlan0", "wlan1"):
+        pi.unplug(iface)
+    assert "own connection" in _free(config)
 
 
 def test_kismet_takes_the_adapter_that_is_free(tmp_path, monkeypatch):
-    config, names = Config(root=tmp_path), ["wlan0", "wlan1", "wlan2"]
-    usb = {"wlan0": True, "wlan1": True, "wlan2": False}
-    for name, value in (("default_route_iface", lambda: "wlan2"), ("ssh_iface", lambda: ""),
-                        ("_wifi_ifaces", lambda: names), ("_supports_monitor", lambda iface: True),
-                        ("wifi_adapters", lambda: {n: {"usb": u, "mac": ""}
-                                                   for n, u in usb.items()})):
-        monkeypatch.setattr(kismet_monitor, name, value)
+    config, pi = Config(root=tmp_path), World(tmp_path, monkeypatch)
+    pi.plug("wlan0", STICK_24)
+    pi.plug("wlan1", STICK_24)
+    pi.plug("wlan2", CHIP, linked=True)
     registry = get_interface_registry(config)
     assert registry.claim("wlan0", "mgmt", mode="ap", label="hotspot")[0]
-    assert kismet_monitor.detect_adapter(config) == "wlan1"
+    assert _free(config) == "wlan1"
     assert registry.claim("wlan1", "other", label="a scan")[0]
-    assert kismet_monitor.detect_adapter(config) == "wlan0"     # so that the reason names it
-    # borrowed by a radio feature: in monitor mode, so it is not in the list
+    assert _free(config) == "The USB Wi-Fi adapter is in use: hotspot."
+    # borrowed by a radio feature: it is given back at once
     registry.release("wlan0", "mgmt")
     assert registry.claim("wlan0", f"{LOAN}find")[0]
-    del usb["wlan0"]
-    assert kismet_monitor.detect_adapter(config) == "wlan0"
+    pi.listens("wlan0")
+    assert _free(config) == "wlan0"
 
 
 # --------------------------------------------------------------------------- #
