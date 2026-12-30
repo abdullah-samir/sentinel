@@ -504,6 +504,39 @@ Nothing runs between two scans: systemd starts the program when a scan begins. I
 "count this thread of mine", from root and from the group `sentinel` only, and cannot change a packet. How
 to take it away again is in `RECEIPT.md`.
 
+## An extra ear of the radar
+A small board in another room can listen for the [movement radar](RADIO.md#movement-radar) as well
+([`ear/README.md`](ear/README.md)). To write such a board the dashboard needs a small program of root's:
+only root may read the password of the Wi-Fi, which the board has to know. To install it, or to renew it
+after an update of Sentinel that changed it:
+```
+sudo apt install esptool                        # Debian's program that writes such boards
+cd /home/sentinel/sentinel
+sudo install -D -o root -g root -m 0755 -t /usr/local/libexec deploy/sentinel-ear-kit
+sudo install -o root -g root -m 0644 deploy/systemd/sentinel-ear-kit.socket \
+     deploy/systemd/sentinel-ear-kit@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now sentinel-ear-kit.socket
+```
+Nothing runs until somebody chooses *Add an ear*. The program gives the password to the board and to
+nobody else, writes only a board that was plugged in after it began, and never touches the box's own
+sensor board: while that one is switched on, it must be heard first, and must stay where it is.
+
+To see what it would do, without writing anything:
+```
+sudo /usr/local/libexec/sentinel-ear-kit try            # opens no port, only looks
+sudo /usr/local/libexec/sentinel-ear-kit try ask        # also asks the new board what it is
+```
+(A name behind it is the port of the box's own sensor board, if that is not `/dev/ttyACM0`.) What it did,
+and what went wrong: `journalctl -u 'sentinel-ear-kit@*'`. To take it away; ears in their rooms go on:
+```
+sudo systemctl disable --now sentinel-ear-kit.socket
+sudo rm /etc/systemd/system/sentinel-ear-kit.socket /etc/systemd/system/sentinel-ear-kit@.service
+sudo rm /usr/local/libexec/sentinel-ear-kit
+sudo systemctl daemon-reload
+sudo apt remove esptool && sudo apt autoremove
+```
+
 ## Security (read this)
 This deployment is **public + network-scan-capable + unattended**. Therefore:
 - **Use a long, random admin password** (e.g. `openssl rand -base64 24`). Anyone who
