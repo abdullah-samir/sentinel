@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 EAR = ROOT / "deploy/ear"
+sys.path.insert(0, str(EAR / "test"))      # box.py and air.py, for the emulated board as well
 FLAGS = ("-std=c++20 -O1 -g -Wall -Wextra -Werror -Wno-missing-field-initializers -pthread "
          "-fsanitize=undefined,bounds-strict,object-size -fno-sanitize-recover=all").split()
 

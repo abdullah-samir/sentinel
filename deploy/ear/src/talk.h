@@ -6,8 +6,8 @@
 // again byte for byte, every bad one refused.
 //
 // Pure logic: no chip, no memory of its own, no clock. The same file is compiled for the chip and
-// on the Pi. Whatever comes over the network is hostile, so every length is looked at before a byte is
-// read. Also in a signed packet: the box can have a fault, too.
+// on the Pi. Whatever comes over the network is hostile, so every length is looked at before a byte
+// is read. Also in a signed packet: the box can have a fault, too.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
