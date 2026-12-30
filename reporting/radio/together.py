@@ -57,8 +57,9 @@ def arrange(blocks: List[Dict[str, Any]], records: Mapping[str, dict]) -> Dict[s
         far = any(ears_words.of(r)["5"] == ears_words.LISTENED for r in records.values())
         where = f" The board listened on channel {channel}" if channel else ""
         stick = _far_channel(records) if far else None
-        if where and stick:
-            where += f", the stick for 5 GHz on channel {stick}"
+        if stick:
+            where = f"{where}, the stick for 5 GHz on channel {stick}" if where else \
+                f" The stick for 5 GHz listened on channel {stick}"
         top.append(TOP.format(bands="2.4 and 5 GHz" if far else "2.4 GHz",
                               channel=f"{where}." if where else ""))
     if without:
@@ -141,7 +142,7 @@ def _without(records: Mapping[str, dict]) -> bool:
 def _channel(records: Mapping[str, dict]) -> Optional[int]:
     """The one channel on which the board listened, when all who say one agree."""
     said = {c for k in ("proof", "jam", "guard")
-            if bands.valid(c := records.get(k, {}).get("channel"))}
+            if bands.band(c := records.get(k, {}).get("channel")) == "2.4"}
     return said.pop() if len(said) == 1 and any(
         _heard(records.get(k, {})) for k in ("proof", "guard")) else None
 
