@@ -19,14 +19,17 @@ import logging
 import re
 import threading
 import time
+from dataclasses import asdict
 from typing import Callable, Dict, List, Optional, Tuple
 
 from core.schema import run_end
 from core.triggers import SKIP_LABELS, skip_category
+from reporting import receipt
 
 SEV_ORDER = ["critical", "high", "medium", "low", "info"]
 _MAX_LOG = 300            # cap the retained console/event log
 _MAX_STEPS = 100
+_RECEIPT_FRESH = 5.0      # seconds; the witness reports once a second
 
 # Event topics that become a console line (the rest only move counters).
 _LOGGED = ("log", "run.start", "step.start", "step.done", "step.skip",
@@ -177,6 +180,8 @@ class LiveRun:
         self._chain_module = ""      # ... and its module
         self.chain_skipped: Dict[str, int] = {}
         self._chain_seen: set = set()    # skips already counted (they are re-proposed)
+        self.sent: Optional[receipt.Now] = None    # what the scan has sent so far
+        self._sent_at = 0.0
         self.log: List[dict] = []    # recent events for the console / late subscribers
         self._seq = 0
         self._lock = threading.Lock()
@@ -231,6 +236,14 @@ class LiveRun:
         return {"state": "ok", "elapsed": int(elapsed), "remaining": remaining,
                 "fraction": frac}
 
+    def _receipt(self) -> Optional[dict]:
+        """What the scan has sent so far. `fresh`: the witness still reports, so that its
+        "this second" is the present one."""
+        if self.sent is None:
+            return None
+        return {**asdict(self.sent), "fresh": not self.done
+                and time.monotonic() - self._sent_at < _RECEIPT_FRESH}
+
     def progress(self) -> dict:
         """Everything the live page shows except the console: a few hundred bytes,
         cheap enough to send every few seconds."""
@@ -251,7 +264,7 @@ class LiveRun:
                 "chain": {"ran": self.chain_ran, "current": self.chain_current,
                           "skipped": {SKIP_LABELS.get(k, k): n
                                       for k, n in self.chain_skipped.items()}},
-                "eta": self.eta(), "seq": self._seq,
+                "receipt": self._receipt(), "eta": self.eta(), "seq": self._seq,
             }
 
     def snapshot(self, since: int = 0) -> dict:
@@ -327,6 +340,15 @@ class LiveRun:
 
     def on_event(self, topic: str, payload) -> None:
         data = payload if isinstance(payload, dict) else {"value": payload}
+        if topic == "receipt":             # once a second: no line, no other counter
+            sent = receipt.now(data)
+            if sent is None:
+                return
+            with self._lock:
+                self.sent, self._sent_at = sent, time.monotonic()
+                shown = self._receipt()
+            self._emit(topic, shown)
+            return
         hosts = self._hosts(data)          # reads a file: not while holding the lock
         if topic == "trigger_skipped":
             # Counted, not narrated: a deep run skips thousands (dedup, budget).

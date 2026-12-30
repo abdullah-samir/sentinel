@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import List, Optional
 
-from display import parts
+from display import parts, receipt
 from display import widgets as w
 from display.gfx import (BG, CYAN, DIM, INK, MUTED, OK, WARN, Canvas, choose, grade_colour,
                          size_for, wrap)
@@ -55,7 +55,7 @@ class ScanPage(Page):
         if said is not None:
             # How the start went is what the user waits for; how the last scan ended belongs to
             # that scan. Below what is running, and the row that stops it, there is room.
-            top = sum(b.name in ("running", "stop") for b in out)
+            top = sum(b.name.startswith(("running", "sending", "stop")) for b in out)
             out.insert(top if said is m.outcome else len(out), self._message(said))
         if m.scan:
             out.append(Block("last", 91, lambda c, box, look: self._last(
@@ -78,10 +78,13 @@ class ScanPage(Page):
     def _progress(self, m: Model, clock: Clock) -> List[Block]:
         now = m.running
         out = [Block("running", 77, lambda c, box, look: self._running(c, box, look, m, clock))]
+        above, below = receipt.sending(m)
+        out += above
         if not self._stopping(m) and not m.readonly:
             out.append(parts.hold("stop", "Stop scan", about=now.began, icon="stop", colour=WARN,
                                   ok="stop", busy=m.job.busy if m.job else "",
                                   on_ok=lambda app: app.stop_scan(now.began)))
+        out += below
         if now.steps:
             out.append(parts.row("steps", "Steps", icon="list", value="{} of {}".format(*now.place)
                                  if now.place[0] else "", on_ok=_open_steps))

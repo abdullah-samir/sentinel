@@ -49,6 +49,10 @@ def old(pi):                                                             # noqa:
             "deploy/systemd/sentinel-panel.service": "[Service]\n",
             "deploy/systemd/sentinel-feeds.timer": "[Timer]\n",
             "deploy/systemd/sentinel-tripwire.service": "[Service]\n",
+            "deploy/systemd/sentinel-witness.socket": "[Socket]\n",
+            "deploy/systemd/sentinel-witness@.service":
+                "[Service]\nExecStart=/usr/local/libexec/sentinel-witness\n",
+            "deploy/sentinel-witness": "it counts\n",
             "deploy/polkit/50-panel.rules": "may restart\n"}
     for name, text in ours.items():
         _write(pi.repo / name, text)
@@ -469,9 +473,11 @@ def test_every_program_and_rule_of_root_is_known_to_the_installer():
     script = INSTALL.read_text(encoding="utf-8")
     waits = dict(re.findall(r"(?m)^ +(\d\d)-\*\) u=(\S+) ;;", script))
     rules = {p.name[:2]: p.read_text() for p in (REPO / "deploy" / "polkit").glob("*.rules")}
+    # What a socket starts needs no rule: whoever may write to the socket starts it.
     sockets = {p.stem for p in (REPO / "deploy" / "systemd").glob("*.socket")}
     knocked = {name for name, got in started.items() if got and name.split("@")[0] in sockets}
-    assert set(rules) == {"50", *waits} and len(waits) == 2 and knocked == {"sentinel-measure@.service"}
+    assert knocked == {"sentinel-measure@.service", "sentinel-witness@.service"}
+    assert set(rules) == {"50", *waits} and len(waits) == 2
     assert {name for name, got in started.items() if got} == {*waits.values(), *knocked}
     for number, unit in waits.items():
         assert started[unit] and unit.split("@")[0].removesuffix(".service") in rules[number]
@@ -767,8 +773,13 @@ def test_a_new_appliance_without_a_backup(old, new):
     assert "the dashboard has no password yet" in said and "restart sentinel-dash" not in new.called
     assert (new.repo / "deploy" / "sentinel.env").read_text() == "SENTINEL_DASH_READONLY=0\n"
     units = {p.name for p in (new.etc / "systemd" / "system").iterdir()}
-    assert units == {"sentinel-dashboard.service", "sentinel-tripwire.service"}
+    assert units == {"sentinel-dashboard.service", "sentinel-tripwire.service",
+                     "sentinel-witness.socket", "sentinel-witness@.service"}
     assert "enable sentinel-tripwire.service" in new.called         # the others are a decision
+    assert "enable sentinel-witness.socket" in new.called \
+        and "enable sentinel-witness@" not in new.called
+    program = new.root / "usr" / "local" / "libexec" / "sentinel-witness"
+    assert program.read_text() == "it counts\n" and program.stat().st_mode & 0o777 == 0o755
 
 
 def _release(new, archive, size=None):

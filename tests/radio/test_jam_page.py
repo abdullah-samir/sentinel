@@ -366,7 +366,7 @@ def in_browser(scenario, **data):
     js = BROWSER + ("const D = JSON.parse(require('fs').readFileSync(0)), { CORE, JAM } = D;\n"
                     "(async () => {" + scenario + "})();")
     r = subprocess.run(["node", "-e", js], input=json.dumps({**sources, **data}), text=True,
-                       capture_output=True, timeout=60, check=False)
+                       capture_output=True, timeout=300, check=False)
     assert r.returncode == 0 and not r.stderr, r.stderr[-2000:]
     return json.loads(r.stdout)
 

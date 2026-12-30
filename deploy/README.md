@@ -486,6 +486,24 @@ sudo rm /etc/systemd/system/sentinel-network-restart.service /usr/local/libexec/
 sudo systemctl daemon-reload
 ```
 
+## The witness of the scan receipt
+Every report says what the scan has sent, and whether a packet left the network it was allowed in. The
+numbers come from a small program of root's that counts in the kernel ([`RECEIPT.md`](RECEIPT.md)). Without
+it scans run as usual, and the report says that there is no receipt. To install it, or to renew it after an
+update of Sentinel that changed it:
+```
+cd /home/sentinel/sentinel
+sudo install -D -o root -g root -m 0755 -t /usr/local/libexec deploy/sentinel-witness
+sudo install -o root -g root -m 0644 deploy/systemd/sentinel-witness.socket \
+     deploy/systemd/sentinel-witness@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now sentinel-witness.socket
+venv/bin/sentinel receipt test                  # proves it, in two seconds
+```
+Nothing runs between two scans: systemd starts the program when a scan begins. It takes no orders but
+"count this thread of mine", from root and from the group `sentinel` only, and cannot change a packet. How
+to take it away again is in `RECEIPT.md`.
+
 ## Security (read this)
 This deployment is **public + network-scan-capable + unattended**. Therefore:
 - **Use a long, random admin password** (e.g. `openssl rand -base64 24`). Anyone who

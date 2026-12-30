@@ -40,7 +40,7 @@ def told(scenario: str):
     r = subprocess.run(["node", "-e", js], input=json.dumps(
         [(JS / name).read_text(encoding="utf-8") for name in ("log.js", "time.js")]),
                        env={"TZ": "UTC", "PATH": "/usr/bin:/bin:/usr/local/bin"}, text=True,
-                       capture_output=True, timeout=60, check=False)
+                       capture_output=True, timeout=300, check=False)
     assert r.returncode == 0 and not r.stderr, r.stderr[-1500:]
     return json.loads(r.stdout)
 

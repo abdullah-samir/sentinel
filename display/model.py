@@ -121,6 +121,14 @@ class Running:
 
 
 @dataclass(frozen=True)
+class Sending:
+    """What the running scan has sent so far, as the witness counts it."""
+    packets: int = 0
+    now: int = 0                                # in the last second
+    outside: int = 0                            # ... of all, to addresses it was not allowed to
+
+
+@dataclass(frozen=True)
 class Step:
     """One step of a scan's workflow."""
     title: str
@@ -268,6 +276,18 @@ class FirstThing:
 
 
 @dataclass(frozen=True)
+class Receipt:
+    """What a scan has sent (reporting/receipt), counted by the witness."""
+    lead: str = ""                              # everything, in two sentences
+    line: Tuple[str, ...] = ()                  # the verdict in a few words, the longest first
+    look: bool = False                          # something in it needs a look
+    notes: Tuple[str, ...] = ()                 # what it does not cover, and why
+    numbers: Tuple[Tuple[str, str], ...] = ()
+    places: Tuple[str, ...] = ()                # "27 to 198.51.100.23", an address outside
+    silent: Tuple[str, ...] = ()                # "camera: 95 seconds"
+
+
+@dataclass(frozen=True)
 class Report:
     """What one scan has found."""
     run_id: str = ""
@@ -282,6 +302,7 @@ class Report:
     air: int = 0                                # findings about other people's Wi-Fi
     radio: Tuple[RadioNote, ...] = ()           # what needs a look first
     repairs: Tuple[FirstThing, ...] = ()            # the best first, three at most
+    receipt: Optional[Receipt] = None           # None: from before there were any
 
 
 @dataclass(frozen=True)
@@ -675,6 +696,7 @@ class Model:
     live: Live = Live()                                 # only new while a graph is on the screen
     radio: RadioNow = RadioNow()
     tripwire: Tripwire = Tripwire()
+    sending: Optional[Sending] = None                   # of the running scan; None: not counted
     powers: Tuple[str, ...] = ()                        # "off", "restart", "dashboard": allowed
     ready: bool = False                                 # everything was read at least once
     failed: Tuple[str, ...] = ()                        # the sources that cannot be read now

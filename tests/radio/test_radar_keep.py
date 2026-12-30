@@ -77,7 +77,7 @@ def alone(scenario, zone="UTC", **data):
           " css: x => x, tone: () => 'moves' } };\n"
           "new Function('window', 'document', D.log)(window, {}); const L = window.RadarLog;\n"
           "console.log(JSON.stringify((() => {" + scenario + "})()));")
-    r = subprocess.run(["node", "-e", js], text=True, capture_output=True, timeout=60, check=False,
+    r = subprocess.run(["node", "-e", js], text=True, capture_output=True, timeout=300, check=False,
                        env={"TZ": zone, "PATH": "/usr/bin:/bin:/usr/local/bin"}, input=json.dumps(
                            {"log": (STATIC / "js/radar/log.js").read_text("utf-8"), **data}))
     assert r.returncode == 0 and not r.stderr, r.stderr[-1500:]

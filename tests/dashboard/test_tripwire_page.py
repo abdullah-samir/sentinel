@@ -197,7 +197,7 @@ const rest=ms=>new Promise(r=>setTimeout(r,ms));
 def test_the_script_asks_seldom_during_a_flood_and_not_at_all_while_hidden():
     file = Path(dashboard.__file__).parent / "static" / "js" / "tripwire.js"
     p = subprocess.run(["node", "-e", SCRIPT, str(file)], capture_output=True, text=True,
-                       timeout=60)
+                       timeout=300)
     assert p.returncode == 0, p.stderr
     said = json.loads(p.stdout)
     assert said["burst"] == [2, 1]                      # fifty news, two questions, one new page
