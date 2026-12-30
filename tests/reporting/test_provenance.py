@@ -201,6 +201,15 @@ def test_a_silent_radio_does_not_say_why():
     assert _gaps(_run(_jam(silent_s=240)))["radio_silent"]["warn"] is False
 
 
+def test_a_silence_on_5_ghz_is_a_gap_of_its_own_and_never_called_a_disturbance():
+    run = _run(_jam(far={"state": "ok", "silent_s": 40, "reserved_s": 80}))
+    gap = _gaps(run)["radio_silent_5"]
+    assert gap["title"] == "Almost nothing was heard on 5 GHz for 2\u00a0min" and not gap["warn"]
+    assert "cannot be told" in gap["text"] and "radio_disturbed" not in _gaps(run)
+    for far in (None, "x", {}, {"silent_s": 59}, {"silent_s": "x", "reserved_s": None}):
+        assert not {"radio_silent_5", "radio_silent"} & set(_gaps(_run(_jam(far=far)))), far
+
+
 def _ears(share, seconds=600) -> dict:
     return {"ears": {"state": "ok", "watched": "board", "since": 1000, "until": 1000 + seconds,
                      "alarms_s": seconds, "ears": [{"key": "board", "channel": 6, "share": share,

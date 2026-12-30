@@ -234,3 +234,26 @@ def test_kismet_corroborates_esp_deauth_chain():
               if c.rule_id == "esp_wifi_active_attack"]
     assert len(chains) == 1
     assert "CorpWiFi" in chains[0].narrative
+
+
+def test_forged_messages_on_5_ghz_make_the_chain_a_neighbours_do_not(tmp_path, monkeypatch):
+    """The board hears nothing on 5 GHz: there Kismet's word alone has to be enough."""
+    ours, theirs = "02:00:00:00:00:05", "02:00:00:00:00:77"
+    monkeypatch.setattr(km, "_own_points", lambda cfg: {ours: 36})
+    ctx, store, kbobj = _ctx(tmp_path, Config(root=tmp_path))
+
+    def alert(mac):
+        return {"type": "wireless_alert", "severity": "high", "target": mac, "title": "DEAUTHFLOOD",
+                "evidence": f"header=DEAUTHFLOOD devmac={mac} text",
+                "tags": ["wireless", "kismet", "alert", "deauth:forged"]}
+    KismetMonitor()._emit(ctx, KismetResult(
+        wifi_aps=[{"bssid": ours, "ssid": "Lab-WiFi", "channel": 36},
+                  {"bssid": theirs, "ssid": "Neighbour", "channel": 149}],
+        findings=[alert(ours), alert(theirs)]))
+    found = store.findings()
+    assert ["ambient" in f.tags for f in found] == [False, True]
+    chains = evaluate(load_rules(Config(root=REPO)), [vars(f) for f in found],
+                      kbobj.get_facts("r1", "wifi_ap"))
+    assert [(c.rule_id, c.target, c.severity) for c in chains] == [
+        ("esp_wifi_active_attack", ours, "critical")]
+    assert "Lab-WiFi" in chains[0].narrative

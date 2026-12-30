@@ -334,15 +334,18 @@ class KismetMonitor(Module):
             ctx.store.set("wifi.recorded", dict(zip(("from", "to"), result.recorded)))
         if result.counting:
             ctx.log.info("kismet_monitor: %s", result.counting)
+        ours = _own_points(ctx.config) if result.findings else {}
         for f in result.findings:
-            who = result.deauth.get(f.get("target", "").upper())
-            if who and any(t.startswith("deauth:") for t in f.get("tags") or []):
-                f["detail"] += _receivers(who.receivers, hosts)
+            target, tags = f.get("target", "").upper(), list(f.get("tags") or [])
+            if any(t.startswith("deauth:") for t in tags):
+                if who := result.deauth.get(target):
+                    f["detail"] += _receivers(who.receivers, hosts)
+                if target not in ours:           # heard around here, nothing ties it to this
+                    tags.append("ambient")       # network: the word of blue.esp_sensor
             ctx.store.add_finding(
                 module=mod, type=f["type"], severity=f.get("severity", "info"),
                 target=f.get("target", ""), title=f.get("title", ""),
-                detail=f.get("detail", ""), evidence=f.get("evidence", ""),
-                tags=list(f.get("tags") or []))
+                detail=f.get("detail", ""), evidence=f.get("evidence", ""), tags=tags)
         ctx.log.info("kismet_monitor: %d AP(s), %d client(s), %d alert(s)",
                      len(result.wifi_aps), len(result.clients), len(result.findings))
 
