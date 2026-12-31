@@ -11,13 +11,16 @@
      RadarHome.things()                   everything that stands somewhere: [{key, name, kind, in, ear, line, point}]
      RadarHome.took(data)                 the page has an answer with a newer plan already (plan_put, plan_back)
      RadarHome.order(verb, args, undo)    an order whose answer is told as the message of the page
-     RadarHome.say(words, undo, bad)      that message: ten seconds with "Undo", or until it is answered */
+     RadarHome.say(words, undo, bad)      that message: ten seconds with "Undo"; `bad`: it is not saved, "Try again"
+                                          stays there until somebody has pressed it
+
+   Here is also said, once in each browser, that a file of the box could not be read (`unread` in the view). */
 (function () {
   "use strict";
   var R = window.Radio;
   if (!R) return;
-  var RUNS = ["begins", "still", "moving", "unsure", "paused"], LONG = 10000, AGAIN = 5000;      /* ms: a message; after an answer that did not come */
-  var el = null, f = {}, v = {}, stamp = "", flying = false, late = 0, back = null, ends = null, me;
+  var RUNS = ["begins", "still", "moving", "unsure", "paused"], LONG = 10000, AGAIN = 5000, UNREAD = "sentinel_radar_unread";      /* ms: a message; after an answer that did not come */
+  var el = null, f = {}, v = {}, stamp = "", flying = false, late = 0, back = null, ends = null, heard = "", me;
 
   function list(x) { return Array.isArray(x) ? x : []; }
   function record(x) { return x && typeof x === "object" && !Array.isArray(x) ? x : {}; }
@@ -72,12 +75,19 @@
     f.said.hidden = false;
     if (!bad) ends = setTimeout(hush, LONG);
   }
+  function unread() {
+    var now = word(v.unread), said = heard;
+    try { said = localStorage.getItem(UNREAD) || ""; if (said !== now) localStorage.setItem(UNREAD, now); } catch (e) { /* then once for each time that the page is opened */ }
+    heard = now;
+    if (now && said !== now) say(now);
+  }
   /* An order that is told in this message and not at the foot of the page. What the box asks back (`data.ask`,
      `data.join`) is no message: whoever has ordered it asks. */
   function order(verb, args, undo) {
     return R.ask("motion", verb, args || {}, true).then(function (a) {
+      var again = !a.ok && (a.lost || /could not be saved/i.test(a.words));
       if (a.ok) say(a.words, undo);
-      else if (!a.data.ask && !a.data.join) say(a.words, function () { order(verb, args, undo); }, true);
+      else if (!a.data.ask && !a.data.join) say(a.words, again ? function () { order(verb, args, undo); } : null, again);
       return a;
     });
   }
@@ -91,6 +101,6 @@
       el = section;
       f["said-undo"].addEventListener("click", function () { var undo = back; hush(); if (undo) undo(); });
     },
-    view: function (view) { v = view; if (el) look(); }
+    view: function (view) { v = view; if (el) { look(); unread(); } }
   });
 })();

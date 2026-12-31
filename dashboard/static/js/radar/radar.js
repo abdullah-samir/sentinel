@@ -153,6 +153,7 @@
       R.text(f.small, now === "still" && ago === null ? quiet ? words.never_part : words.never : now === "paused" ? paused() :
         fill(words.tile[now][1], { t: lasted(ago || 0), l: lasted(lasts), r: still ? Math.round(still.rate) : 0 }) +
         (moves && words.speed[p.speed] ? ", " + words.speed[p.speed] : ""));
+      f.tile.classList.toggle("is-long", f.small.textContent.length > 30);                                /* on a phone it stands beside the percentage, a sentence does not */
       f.tile.classList.toggle("is-moving", moves);
       R.text(f.fitted, v.fitted === true ? words.fitted : words.rough);
       R.text(f.beside, !moves ? "" : lasts >= LONG ? words.long : words.moving);

@@ -188,14 +188,27 @@ def test_the_message_says_what_came_of_an_order_and_takes_it_back(section):  # n
       after(); out.push(said()[0]);                                                      // ten seconds have passed
       H.order("room_add", {}); await box(); out.push(said()); after(); out.push(said()[0]); at("said-undo").click(); await box(); out.push(sent.at(-1), said()[0]);
       const a = H.order("room_gone", { id: "x" }); await box(); out.push((await a).data.ask, said()[0], document.getElementById("radio-said").hidden);
+      H.order("room_back", { id: "x" }); await box(); out.push(said());                                       // refused: to try again would not help
       return out;""", page=whole(section(h.view())), view=h.view(), answers={
                          "plan": {"ok": True, "data": h.ask("plan").data}, "room_name": [{"ok": True, "words": "It is called Lab now."}, {"ok": True, "words": "Back."}],
                          "room_add": [{"ok": False, "words": "It could not be saved. The card may be full."}, {"ok": True}],
-                         "room_gone": {"ok": False, "words": "Delete it?", "data": {"ask": "Delete it?"}}})
+                         "room_gone": {"ok": False, "words": "Delete it?", "data": {"ask": "Delete it?"}},
+                         "room_back": {"ok": False, "words": "There is no such room any more."}})
     assert out[0] is True and out[1] == [False, "It is called Lab now.", "Undo", "rd-msg rd-said has-undo"]
     assert out[2:4] == ['room_name {"id":"x","name":"Hall","was":"Lab"}', ["Back.", ""]] and out[4] is True
     assert out[5] == [False, "It could not be saved. The card may be full.", "Try again", "rd-msg rd-said is-bad"] and out[6] is False, "it stays until it is answered"
-    assert out[7:9] == ["room_add {}", True] and out[9:] == ["Delete it?", True, True], "a question is no message"
+    assert out[7:9] == ["room_add {}", True] and out[9:12] == ["Delete it?", True, True], "a question is no message"
+    assert out[12] == [False, "There is no such room any more.", "", "rd-msg rd-said"]
+
+
+@needs_node
+def test_a_file_that_could_not_be_read_is_told_once_in_each_browser(section):  # noqa: F811
+    h, calm = House().scene("unread"), House().scene("2")
+    out = in_browser(CANVAS + HOUSE + """
+      const said = () => at("said").hidden ? "" : at("said-words").textContent;
+      live(D.view); out.push(said()); window.RadarHome.hush(); live(D.view); out.push(said()); live(D.calm); live(D.view); out.push(said());
+      return out;""", page=whole(section(calm.view())), view=h.view(), calm=calm.view(), answers={})
+    assert out == ["The list of names could not be read. It was kept.", "", "The list of names could not be read. It was kept."]
 
 
 @needs_node

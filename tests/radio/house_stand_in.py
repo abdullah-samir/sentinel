@@ -283,6 +283,7 @@ class House:
         self.asks: Dict[str, str] = {}                   # questions that only a scene raises: id -> its room
         # --- not on the card
         self.on, self.busy, self.saves, self.quicker = True, False, True, False
+        self.unread = ""
         self.walk: Optional[Dict[str, Any]] = None
         self.draft_on = True
         self.few: List[str] = []
@@ -557,7 +558,7 @@ class House:
         taken = {r.name.casefold() for r in shown}
         w, plan = self.walk, self._plan()
         return {
-            "question": self.question(),
+            "question": self.question(), "unread": self.unread,
             "rooms": {
                 "home": {"id": self.here, "new": not self.here}, "list": [self._state(r) for r in shown],
                 "gone": [{"id": r.id, "name": r.name, "at": r.gone, "into": self.name(self.now_id(r.into))} for r in gone],
@@ -1509,8 +1510,8 @@ def laid_out(rooms: Sequence[Tuple[str, str]]) -> Dict[str, List[int]]:
 
 # --- the states of the page (SPEC 7.6), and more that have to be seen -------------------------------------------------
 class Scene(NamedTuple):
-    """``taps``: what has to be touched on the page to see that state, by the names of the design; the picture
-    tool does it. ``{Speaker}`` is the key of the device with this name."""
+    """``taps``: what has to be touched on the page to see that state, by the names of the design; the picture tool
+    does it. ``{Speaker}`` is the key of the device with this name, ``back:90`` looks back so many seconds, ``back:-10`` goes on so many."""
     say: str
     home: str = "flat"
     stays: Tuple[Stay, ...] = (IN_KITCHEN, *DAY)
@@ -1617,7 +1618,7 @@ SCENES: Dict[str, Scene] = {
     "15b": Scene("... and entries are being chosen", make=_second_radio(),
                  taps=(RAIL.format("devices"), "[data-mo=choose]", "[data-key=d2] .rd-dev-head", "[data-key=d13] .rd-dev-head")),
     "16": Scene("fourteen rooms on three floors, forty devices", "house", (), _upstairs),
-    "17": Scene("looking back at a moment"),
+    "17": Scene("looking back at a moment", stays=(IN_KITCHEN, Stay(104, 72, BED, (HALL,), {"d9": .7, "d7": .85}), *DAY[2:]), taps=("[data-mo=events] li:nth-child(2) .rd-event", "back:-10")),
     "18": Scene("a new place", stays=(), make=_new_place, taps=(RAIL.format("rooms"),)),
     "19": Scene("the walk was interrupted", stays=QUIET, make=_interrupted(True), taps=(RAIL.format("setup"),)),
     "19b": Scene("... and the box stands somewhere else now", stays=QUIET, make=_interrupted(False), taps=(RAIL.format("setup"),)),
@@ -1641,6 +1642,7 @@ SCENES: Dict[str, Scene] = {
     "names-watch": Scene("... one of them is watched", "odd", (IN_STUDY, *DAY), _watch(STUDY)),
     "away": Scene("the box was carried to another room, its walk waits", stays=QUIET,
                   make=lambda h: h.ask("box_room", id=KITCHEN, carried=True)),
+    "unread": Scene("a file could not be read: said once", make=_set(unread="The list of names could not be read. It was kept.")),
     "q-unsaved": Scene("the question \"unsaved\"", make=_then(_set(saves=False), _raise("unsaved"))),
     "q-moved": Scene("the question \"moved\"", stays=QUIET, make=_raise("moved")),
     "q-same": Scene("the question \"same\"", stays=QUIET, make=_raise("same")),

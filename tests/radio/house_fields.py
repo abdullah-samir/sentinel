@@ -92,6 +92,7 @@ FIELDS: Tuple[F, ...] = (
     F("question.yes", "text", "base"),                                 # the first button, "" for none
     F("question.no", "text", "base"),
     F("question.opens", "'' | 'walk' | 'plan' | 'box-room' | 'look'", "base"),
+    F("unread", "text", "base"),                                       # a file that could not be read and was kept: the page says it once
 
     F("rooms", "object", "R"),
     F("rooms.home", "object", "R"),

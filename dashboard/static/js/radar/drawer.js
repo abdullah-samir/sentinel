@@ -23,7 +23,8 @@
   var el = null, f = {}, view = "", opener = null, before = null, chose = false, away = false, going = false, buttons = [], over = [];                   /* over: what lies over the view, {name, shut, stays}, the last one on top */
 
   function has(list, x) { return list.indexOf(x) >= 0; }
-  function phone() { return !!window.matchMedia && window.matchMedia("(max-width:900px)").matches; }
+  function fits(query) { return !!window.matchMedia && window.matchMedia(query).matches; }
+  function phone() { return fits("(max-width:900px)"); }
   function page(name) { return has(PARTS, name) ? "details" : name; }                     /* the button that belongs to a view */
   function buttonOf(name) { return buttons.filter(function (b) { return b.dataset.open === page(name); })[0]; }
   function set(e, name, value) { if (e.getAttribute(name) !== value) e.setAttribute(name, value); }
@@ -82,7 +83,7 @@
     var H = window.history, is = steps(), want = wanted(), n = Math.min(is.length, want.length);
     if (!H || !H.pushState || going || is.join() === want.join()) return;
     if (is.length > n && made()) {               /* the steps that opened the rest are taken back, then it goes on in route() */
-      going = true;
+      going = true; setTimeout(function () { going = false; }, 3000);                  /* a browser that does not answer must not hold it for ever */
       if (is.length - n > 1) H.go(n - is.length); else H.back();
       return;
     }
@@ -108,6 +109,8 @@
     if (!show(name)) return;
     later();
     if (!quiet) title().focus();
+    /* in a low window the drawer stands below the first view: whoever opens it wants to see it */
+    if (fits("(max-height:599px)") && f.drawer.scrollIntoView) f.drawer.scrollIntoView({ block: "start" });
   }
   function back(was) {                           /* the focus goes where it came from, if that can still be seen */
     var to = opener && opener !== document.body && opener.isConnected !== false && opener.offsetParent !== null && !opener.closest("[hidden]") ? opener : buttonOf(was);

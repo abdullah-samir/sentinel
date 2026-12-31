@@ -304,8 +304,10 @@
 @media (min-width:901px){.rd-live .rd-view{display:grid;grid-template-columns:var(--left) minmax(0,1fr);grid-template-rows:1fr auto;gap:12px var(--gap)} .rd-live .rd-picture{grid-area:1/2/3/3} .rd-left{grid-area:1/1} .rd-last{grid-area:2/1} .rd-live :is(.rd-time,.rd-pick){grid-column:1/3} .rd-live .rd-off{grid-area:1/2/3/3;place-self:center}
   :where(.rd-live) .rd-time:not([hidden]){display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 14px;align-items:center} :where(.rd-live) .rd-time>*{grid-column:2} :where(.rd-live) .rd-time>.rd-far{grid-column:1;margin:0} :where(.rd-live) .rd-time>.rd-plan{grid-column:1/3;order:-1;margin-bottom:8px}}
 
-/* ... and down to 460 pixels all of its first view stands above the bar, so the bar covers nothing */
-@media screen and (min-width:901px) and (max-height:599px){.main:has(.rd-live){padding-bottom:6px} .rd-live .rd-stage{height:clamp(240px,calc(100vh - 212px),640px)} .rd-live .rd-rail{margin-top:8px} .rd-last li:not(.rd-day)~li:not(.rd-day){display:none}}
+/* ... and down to 460 pixels all of its first view stands above the bar, so the bar covers nothing; a long text beside the picture
+   scrolls by itself. 95 pixels are the bar and what is free around it */
+@media screen and (min-width:901px) and (min-height:460px) and (max-height:599px){.main:has(.rd-live){padding-bottom:6px} .rd-live .rd-view{height:calc(100vh - 95px);grid-template-rows:minmax(0,1fr) auto auto} .rd-live .rd-rail{margin-top:8px}
+  .rd-left{min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent} .rd-live .rd-picture{min-height:0} .rd-live .rd-stage{height:100%} .rd-last li:not(.rd-day)~li:not(.rd-day){display:none}}
 
 /* --- wide: nothing scrolls but the drawer --- */
 @media screen and (min-width:901px) and (min-height:600px){
@@ -349,6 +351,7 @@
   .rd-left{flex:none;padding:12px 16px 6px} .rd-live h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%)}
   .rd-live .mo-tile{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;align-items:baseline;padding:0 0 0 14px} .rd-live .mo-tile .r-big{grid-column:1/3;font-size:clamp(26px,8.4vw,34px)} .rd-live .mo-tile.is-part .r-big{font-size:26px} .rd-live .mo-small{grid-area:3/1;font-size:14px;color:var(--muted)} .rd-live .rd-then>*{grid-column:1/3;grid-row:auto}
   .rd-first{grid-area:2/1/3/3;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px;margin:2px 0 0} .rd-first dd{margin:0;font-size:14px} .is-moving .rd-first [data-mo=named].is-room{font-size:18px} .rd-live .rd-sure{grid-area:3/2;grid-template-columns:auto 54px auto;gap:0 8px;margin:0} .mo-tile .rd-sure b{font-size:16px} .mo-odd{grid-column:1/3}
+  .rd-live .is-long .mo-small{grid-area:3/1/4/3} .rd-live .is-long .rd-sure{grid-area:4/1/5/3;justify-self:start}                    /* a sentence there has a row of its own */
   .rd-notes{max-height:92px;overflow:auto} .rd-now{gap:8px}
   .rd-live .rd-picture{flex:1 1 0;min-height:170px} .rd-live[data-view] .rd-stage{display:block;height:100%;margin:0;overflow:visible} .rd-live[data-view] .rd-stage>:is(canvas,svg){position:absolute;height:100%} .rd-live .rd-top{left:10px;right:10px;top:4px} .rd-live :is(.rd-tabs,.rd-tools,.rd-far,.rd-floors){padding:0;gap:0} .rd-live :is(.mo-card,.rd-tips){position:absolute;left:8px;right:8px;bottom:8px;width:auto;max-height:calc(100% - 16px);margin:0;overflow:auto}
   /* the card of a device stands where the time is, so the device stays in sight and can be dragged */
@@ -368,8 +371,8 @@
   .rd-live[data-guide=round][data-view=setup] .rd-view{flex:1 1 0;max-height:none} .rd-live[data-guide=round][data-view=setup] .rd-picture{display:block} .rd-live[data-guide=round][data-view=setup] .rd-left{display:none} .rd-live[data-guide=round][data-view=setup] .rd-drawer{flex:0 1 auto;max-height:58%;overflow:auto} .rd-live[data-guide=round][data-view=setup] .rd-page{position:static} .rd-live[data-guide=round] .rd-page>.rd-title{display:none}
   body.has-live .main:has(.rd-live[data-view]){padding-bottom:64px}
 }
-/* a small phone (360 x 640): the picture gives way first, then the notes, so the time never lies under the bar */
-@media screen and (max-width:900px) and (min-width:320px) and (min-height:600px) and (max-height:700px){.rd-live .rd-picture{min-height:128px} .rd-notes{max-height:54px} .rd-live .rd-strip canvas{height:38px} .rd-live .rd-time .mo-ends{min-height:22px} .rd-live .mo-card{bottom:-170px}}
+/* a small phone (360 x 640): the picture gives way first, then the notes and "Nothing to count now.", so the time never lies under the bar */
+@media screen and (max-width:900px) and (min-width:320px) and (min-height:600px) and (max-height:700px){.rd-live .rd-picture{min-height:120px} .rd-notes{max-height:54px} .mo-tile:not(.is-moving) .rd-first dd:has(>[data-mo=many]){display:none} .rd-live .rd-strip canvas{height:38px} .rd-live .rd-time .mo-ends{min-height:22px} .rd-live .mo-card{bottom:-170px}}
 @media screen and (max-width:820px) and (min-width:320px) and (min-height:600px){body .main:has(.rd-live[data-view]){padding-top:calc(54px + env(safe-area-inset-top))}}
 /* off: only the card in the middle, and the strip where there is one; all that happened stands in History */
 .is-off .rd-last,.rd-live.is-off:is([data-size=narrow],[data-size=wide]) .mo-lead{display:none} .rd-live.is-off .rd-off{align-self:center;justify-self:center;margin:auto;max-width:min(480px,100% - 28px);max-height:calc(100% - 24px);overflow:auto} .rd-live.is-off .rd-stage>canvas{left:0;width:100%}
