@@ -128,12 +128,17 @@ class Walks:
                 self._done[name] = turn
 
     def heads(self) -> Dict[str, Head]:
-        """Every finished walk that there is."""
+        """Every finished walk that there is. Asked once, at a start; so what is half written there is from before a power
+        cut, and goes."""
         try:
-            ids = sorted(p.stem for p in self._path(DRAFT).parent.iterdir() if p.suffix == ".json" and is_id(p.stem))
+            there = sorted(self._path(DRAFT).parent.iterdir())
         except OSError:
             return {}
-        return {id_: self._head(id_) for id_ in ids}
+        with self._lock:
+            for path in there:
+                if path.name.startswith(".") and path.suffix == ".tmp":
+                    files.unlink(path)
+        return {p.stem: self._head(p.stem) for p in there if p.suffix == ".json" and is_id(p.stem)}
 
     def _head(self, id_: str) -> Head:
         """From the beginning of the file: the looks are its end."""
