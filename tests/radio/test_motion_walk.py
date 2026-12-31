@@ -547,7 +547,7 @@ def test_a_walk_through_rooms_that_make_no_sense_does_not_begin(lab, said):
     before = room_book.load(lab.config).rooms
     answer = lab.ask("motion", "walk", rooms=said)
     assert not answer.ok and answer.words and rooms(lab)["walk"] is None
-    assert room_book.load(lab.config).rooms == before or said[0] == "Kitchen", "and leaves no rooms behind"
+    assert room_book.load(lab.config).rooms == before, "and leaves no rooms behind"
 
 
 def test_a_room_that_nobody_has_added_yet_can_be_walked_and_a_deleted_one_comes_back(lab):
