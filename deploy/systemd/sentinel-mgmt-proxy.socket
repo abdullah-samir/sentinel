@@ -1,8 +1,9 @@
 [Unit]
 # Sentinel management-hotspot → dashboard forwarder (Phase P2, ADDITIVE).
 # Makes the EXISTING dashboard reachable over the management hotspot WITHOUT
-# changing anything that already works: the dashboard keeps its 127.0.0.1:8000
-# bind, the ngrok tunnel is untouched, and the home-LAN/uplink is NOT exposed.
+# changing anything that already works: it passes on to 127.0.0.1:8000, where the tunnel
+# goes too, and it opens nothing in the home network (the dashboard may be there by itself,
+# see "The dashboard in your network" in the README).
 # This socket listens ONLY on the hotspot gateway IP. That alone keeps nobody out: the
 # kernel takes a packet for that address on every adapter. What does is the nftables rule
 # that sentinel-mgmt-ap.service sets before the hotspot comes up: it refuses everybody

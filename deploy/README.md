@@ -85,28 +85,33 @@ another Wi-Fi, or with a cable, the address is the same. The first part is the n
 - Type `http://` in front the first time, or some browsers search the web for the name.
 - **A device does not find the name?** Take the number instead: the Health page shows both, for
   example `http://192.0.2.10`. Android knows such names since version 12, and not while a VPN
-  such as Tailscale is on. A guest Wi-Fi often keeps its devices apart; then neither works.
+  such as Tailscale is on. A guest Wi-Fi often keeps its devices apart; then neither works. Where
+  the name is taken already, Avahi announces another one, such as `sentinel-2.local`.
 - It is the whole dashboard, with the same password, sessions and [lockout](#brute-force-lockout),
-  here for each device by itself.
-- The connection is not encrypted, as at any address without `https`. So browsers keep some
-  things back there: the Movement radar cannot use the phone's compass or keep its screen on.
-  At the public address both work.
+  here for each device by itself. One device gets at most 40 connections at once, all together 200.
+- **The connection is not encrypted.** Whoever can listen in that network can read what goes
+  over it, the password too, and everybody in it gets to the sign-in page. In a network that is
+  not yours, use the public `https` address, or switch this off. A recording that Sentinel makes
+  while somebody signs in here holds the password as well; the report then says so.
+- Without `https`, browsers keep some things back: the Movement radar cannot use the phone's
+  compass or keep its screen on. At the public address both work.
 
 **Switch it on** (`deploy/install.sh` has done this): port 80 for a program that is not root, and
 one line in `deploy/sentinel.env`.
 ```
 sudo cp deploy/sysctl/60-sentinel-lan.conf /etc/sysctl.d/
 sudo sysctl -p /etc/sysctl.d/60-sentinel-lan.conf
-echo SENTINEL_DASH_LAN_PORT=80 >> deploy/sentinel.env
+printf '\nSENTINEL_DASH_LAN_PORT=80\n' >> deploy/sentinel.env
 sudo systemctl restart sentinel-dashboard.service
 ```
 **Switch it off:** `SENTINEL_DASH_LAN_PORT=0` in that file, and the last command again.
 
-The dashboard listens on each address that the Pi has in a private network, and looks every
-three seconds whether they have changed. It never listens on all addresses at once: a VPN and a
-public address are left out, and so is the address of the
+The dashboard listens at the address that each adapter of the Pi has in a private network, and
+looks every three seconds whether they have changed. It never listens on all addresses at once:
+those of a VPN and public ones are left out, and so is that of the
 [set-up hotspot](#headless-wi-fi-provisioning--captive-portal-phase-p1--ships-disabled), where
-port 80 belongs to the set-up page. A program that wants port 80 on every address, such as
+port 80 belongs to the set-up page. On the management hotspot it is at
+`http://sentinel.local` too. A program that wants port 80 on every address, such as
 `lighttpd` or an airgeddon test with its own web page, does not get it meanwhile: switch this off
 for that time. If the port is taken already, the Health page says so and the rest works on.
 
@@ -775,12 +780,13 @@ sudo systemctl enable --now sentinel-mgmt-ap.service
 It is a **separate** root unit from `sentinel-provisioning.service` (distinct NM profile
 `sentinel-mgmt-ap`), so the two coexist.
 
-**Reaching the dashboard over the hotspot (additive forwarder).** The dashboard keeps
-its localhost-only bind (`127.0.0.1:8000`) so the tunnel and everything else are
-unchanged. Instead, a tiny socket-activated forwarder exposes it **only on the hotspot
-gateway IP**. The table `sentinel_mgmt_ap` closes that address to every other network, with
-and without `share_internet`, so the uplink/home LAN and phones on the set-up hotspot are
-refused:
+**Reaching the dashboard over the hotspot (additive forwarder).** Where the dashboard is
+[offered in your network](#the-dashboard-in-your-network), it answers on this hotspot by itself,
+at `http://sentinel.local`. The forwarder below is the way without that: the dashboard then
+listens on `127.0.0.1:8000` only, and a tiny socket-activated forwarder passes on what comes to
+port 8000 of the hotspot's own address. In both cases the table `sentinel_mgmt_ap` closes that
+address to every other network, with and without `share_internet`, and the hotspot's clients
+reach the Pi at this address only:
 ```
 sudo cp deploy/systemd/sentinel-mgmt-proxy.socket   /etc/systemd/system/
 sudo cp deploy/systemd/sentinel-mgmt-proxy.service  /etc/systemd/system/

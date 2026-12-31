@@ -100,7 +100,7 @@ def _extras(units: dict) -> List[dict]:
 _TUNNEL = {
     True: ("on", "ok", "A tunnel is running: whoever has its address can open the sign-in page "
                        "from the internet."),
-    False: ("off", "", "No tunnel is running: nobody can open the dashboard from the internet."),
+    False: ("off", "", "No tunnel is running, so there is no public address."),
     None: ("unknown", "", "A tunnel may be starting, or its state could not be read."),
 }
 
@@ -115,7 +115,8 @@ def services(tunnel: Optional[bool], hotspots: dict, units: Optional[dict] = Non
     hotspots = hotspots if isinstance(hotspots, dict) else {}
     label, level, note = _TUNNEL.get(tunnel, _TUNNEL[None])
     ways = [lan["note"]] if lan else [] if tunnel is not False else [
-        "It answers on the Pi itself only. Other ways in are a hotspot or an SSH connection."]
+        "Unless it was started for another address, it answers on the Pi itself only. Other ways "
+        "in are a hotspot, an SSH connection, or your network (deploy/README.md)."]
     rows = [{"name": "Dashboard", "label": "running", "level": lan["level"] if lan else "ok",
              "notes": ways},
             {"name": "Public address (tunnel)", "label": label, "level": level, "notes": [note]}]

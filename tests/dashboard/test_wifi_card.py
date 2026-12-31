@@ -178,6 +178,19 @@ def test_the_bands_of_a_network_reach_the_page(tmp_path, monkeypatch, service):
     assert "It is only on 5 GHz. The box joins it with" in script and '"stays on "' in script
 
 
+def test_a_visitor_from_the_network_that_the_box_leaves(tmp_path, monkeypatch, service):
+    """Somebody at http://sentinel.local stays behind in the old network: the page says so."""
+    from dashboard import lan
+    monkeypatch.setattr(lan, "address_of", {"wlan0": ("192.0.2.10", "255.255.255.0")}.get)
+    there = client(tmp_path, monkeypatch)
+    assert there.get("/api/wifi").json()["beside"] is False
+    there.base_url = "http://192.0.2.10"
+    assert there.get("/api/wifi", headers={"Cookie": "; ".join(
+        f"{k}={v}" for k, v in there.cookies.items())}).json()["beside"] is True
+    script = (DASHBOARD / "static/js/wifi-card.js").read_text(encoding="utf-8")
+    assert "if (last.beside)" in script and "let it join the new one too" in script
+
+
 def test_the_page_says_beforehand_what_will_happen():
     code = (DASHBOARD / "static/js/wifi-card.js").read_text(encoding="utf-8")
     for words in ("away for up to a minute", "goes back to", "public address",

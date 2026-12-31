@@ -87,6 +87,7 @@ from dashboard import esp as esp_mod
 from dashboard import esp_control as esp_control_mod
 from dashboard import health as health_mod
 from dashboard import interfaces as interfaces_mod
+from dashboard import lan as lan_mod
 from dashboard import terminal as terminal_mod
 from dashboard import provisioning_discovery as prov_disc
 from dashboard import launcher, manage, settings as settings_mod
@@ -2005,8 +2006,12 @@ def create_app(core_config: Optional[Config] = None,
         """The box's Wi-Fi network, those in reach and how the last change went. Never scans."""
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        # "clock": a phone's own clock may be wrong, and the page says how long ago things were
-        return JSONResponse({**wifi_choice.state(), "clock": round(time.time())},
+        # "clock": a phone's own clock may be wrong, and the page says how long ago things were.
+        # "beside": the visitor is in the very network that the box would leave.
+        state = wifi_choice.state()
+        return JSONResponse({**state, "clock": round(time.time()),
+                             "beside": lan_mod.beside(request.scope.get("server"),
+                                                      state.get("iface", ""))},
                             headers={"Cache-Control": "no-store"})
 
     @app.post("/api/wifi/{verb}")

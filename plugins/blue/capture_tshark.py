@@ -32,7 +32,9 @@ pass it is in, with what it has found. Both say what was not looked for.
 WHO A FINDING IS ABOUT: a cleartext login is filed under the SERVER that accepts it
 (that is what needs fixing) with the client named in the evidence, or under the client
 when the server is outside the scope. Logins and lookups made by the appliance itself are
-its own checks: they are counted, not reported.
+its own checks: they are counted, not reported. Somebody who signs in at the appliance's own
+web pages (http://sentinel.local) shows no weakness of the network either. That is noted,
+because the recording then holds the password.
 
 Interface selection order: config.capture_iface, else the default-route
 interface, else the first non-loopback up interface.
@@ -466,7 +468,7 @@ class CaptureTshark(Module):
 
         # Which addresses may be named as hosts, resolved once for the whole analysis.
         hosts = sensor_filter(ctx)
-        self._hosts, self._own_logins, self._logins = hosts, 0, {}
+        self._hosts, self._own_logins, self._logins, self._own_pages = hosts, 0, {}, []
         # Who signs in at a false door of the Tripwire is a case of its own, not a password
         # that this network sends in the open.
         ip, doors = own_doors(ctx.config)
@@ -491,6 +493,7 @@ class CaptureTshark(Module):
                 break
             check(ctx, pcap)
         self._emit_logins(ctx)
+        self._emit_own_pages(ctx)
         if self._own_logins:
             ctx.log.info("capture: %d cleartext login(s) sent by this appliance itself "
                          "were not reported", self._own_logins)
@@ -517,6 +520,7 @@ class CaptureTshark(Module):
         self._hosts: Optional[HostFilter] = None
         self._logins: Dict[tuple, Dict] = {}
         self._own_logins = 0
+        self._own_pages: List[str] = []                # who signed in at the dashboard
         self._not_these = ""                           # a display filter
 
     def _is_own(self, ip: str) -> bool:
@@ -529,6 +533,10 @@ class CaptureTshark(Module):
         the tag ``login:outside``: no service of the client is at fault then)."""
         if client and self._is_own(client):
             self._own_logins += 1
+            return
+        if "http" in tags and self._is_own(server):
+            if client not in self._own_pages:
+                self._own_pages.append(client)
             return
         target, text = server, evidence + (f" from {client}" if client else "")
         if self._is_own(server):           # somebody signing in to the appliance
@@ -552,6 +560,18 @@ class CaptureTshark(Module):
                 evidence="; ".join(e["seen"][:self._MAX_LOGINS_SHOWN])
                          + (f"; and {more} more" if more > 0 else ""),
                 tags=["capture", "cleartext", *e["tags"]], **e["finding"])
+
+    def _emit_own_pages(self, ctx) -> None:
+        if not self._own_pages:
+            return
+        ctx.store.add_finding(
+            module=self.manifest.name, type="capture_own_pages", severity=Severity.INFO,
+            target="(appliance)", title="A sign-in at this appliance's own pages was recorded",
+            detail="Somebody signed in at the dashboard over http while the traffic was being "
+                   "recorded. That says nothing about the network. But the password can be read "
+                   "in the recorded file, so think of it before you pass the file on.",
+            evidence="from " + ", ".join(c or "?" for c in self._own_pages[:self._MAX_LOGINS_SHOWN]),
+            tags=["capture"])
 
     @staticmethod
     def _filter_text(ctx) -> str:

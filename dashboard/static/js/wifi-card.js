@@ -12,7 +12,7 @@
   var TOO_LONG = 120;                 // seconds without the outcome: then say what to do
   var SHOWN_FOR = 3600;               // seconds; for so long the last outcome is news
   var last = null;                    // the last answer
-  var waiting = null;                 // {id, before, to, began, sent}: a change asked for here
+  var waiting = null;                 // {id, before, to, began, sent, beside}: a change asked for here
   var said = "";                      // why the last request was refused
   var lost = false;                   // the last request never reached the service
   var away = false, all = false, opened = false, over = false, timer = null, asking = null;
@@ -106,7 +106,8 @@
   }
 
   function use(fields, to) {
-    waiting = { id: 0, before: last.change ? last.change.id : 0, to: to, began: Date.now(), sent: false };
+    waiting = { id: 0, before: last.change ? last.change.id : 0, to: to, began: Date.now(), sent: false,
+                beside: last.beside };
     said = "";
     lost = false;
     show();
@@ -191,6 +192,9 @@
     stay = tick("Keep this network also when it has no internet");
     form.appendChild(add(el("p"), "This page may be away for up to a minute. If the new network does not work, the box ",
       from ? n && n.with ? "stays on " : "goes back to " : "leaves it again", from ? name(from) : "", from && n && n.with ? "" : " by itself", ". On the new network it can have another address."));
+    if (last.beside) {
+      form.appendChild(el("p", "", "This device is in the network that the box leaves. Let it join the new one too, and the page comes back."));
+    }
     var bad = el("p", "bad");
     bad.hidden = true;
     bad.setAttribute("role", "alert");
@@ -286,6 +290,7 @@
       head = add(el("div"), el("span", "turn"), add(el("b"), "Changing to ", name(to)));
       if (away) lines.push("The box does not answer at the moment. That is normal during a change. This page keeps asking.");
       else if (words) lines.push(words);
+      if (away && waiting && waiting.beside) lines.push("From the old network this device cannot reach it any more: let it join the new one too.");
       if (waiting && waited() >= TOO_LONG) {
         cls = "warn";
         var ul = el("ul"), steps = [
