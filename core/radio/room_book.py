@@ -523,5 +523,6 @@ def make_again(config, book: Book) -> Book:
 
 __all__ = ["A_SPOT", "BACK", "Book", "FULL", "HOMES_FULL", "HOMES_MOST", "Home", "MOST", "NEW", "NOT_SAVED",
            "NOT_THERE", "NO_NET", "NotDone", "Room", "SPOTS", "THERE", "add", "back", "book_of", "delete",
-           "enter", "home_for", "is_back", "is_home_id", "is_id", "join", "last_path", "load", "lost", "make_again",
-           "name_of", "new_home_id", "order", "path", "rename", "same_room", "stamp", "take", "there_is", "took", "typed", "written"]
+           "enter", "home_for", "is_back", "is_home_id", "is_id", "join", "last_path", "load", "lost",
+           "make_again", "name_of", "new_home_id", "order", "path", "rename", "same_room", "stamp", "take",
+           "there_is", "took", "typed", "written"]

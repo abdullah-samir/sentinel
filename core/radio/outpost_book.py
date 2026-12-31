@@ -106,7 +106,8 @@ def _ear(said: Any) -> Optional[Ear]:
     return Ear(letter, key, device_names.clean(said.get("room")), mac_key(said.get("mac")),
                mac_key(said.get("network")), str(said.get("wifi") or "")[:64],
                *(files.number(said.get(k), 0.0) for k in ("since", "heard", "gone")),
-               said.get("told") is True, said["in"] if room_book.is_id(said.get("in")) else "")
+               said.get("told") is True,
+               said["in"] if room_book.is_id(said.get("in")) else "")
 
 
 def _ears(said: Any) -> List[Ear]:

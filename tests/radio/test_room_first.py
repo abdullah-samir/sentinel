@@ -137,9 +137,18 @@ def test_an_ear_in_a_room_without_a_device_makes_that_room(config):
 @pytest.mark.parametrize("what", ["", "[]", '{"nets": 5, "ears": {}}', '{"nets": {"x": [], "": {}}}', "null"])
 def test_nonsense_in_a_file_stops_nothing(config, name, what):
     (files.folder(config) / f"{name}.json").write_text(what)
-    room_first.begin(config)
-    room_first.begin(config)
+    room_first.take_over(config)
+    room_first.take_over(config)
     assert isinstance(room_book.load(config), room_book.Book)
+
+
+@pytest.mark.parametrize("odd", [None, True, 5, "x", [5], {"x": 5}, [{"in": 5}], {"h000001": {"rooms": 7}}])
+def test_a_lost_list_and_nonsense_everywhere_else(config, odd):
+    for name, field in (("motion-stands", "list"), ("floor-plan", "plans"), ("motion-more", "homes"),
+                        ("walks/w000001", "names"), ("places", BY_IP), ("motion-place", "nets"), ("outposts", "ears")):
+        write(config, name, {field: odd})
+    room_first._make_again(config)                         # and not only because `begin` catches everything
+    room_first.take_over(config)
 
 
 def test_a_box_that_nobody_told_anything_gets_no_files(tmp_path):

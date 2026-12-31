@@ -29,8 +29,9 @@ all that it knew. After a restart of the program or of the box it goes on by its
 What stays on the card: what happened (``motion_record``: the days, for as long as somebody wants,
 and nothing of the devices of other networks), who had which key and where he stands
 (``motion_place``), what the waves of each device look like (``signals/shelf``), which lines
-somebody has chosen (``motion_watch``), whom it asks more often and which questions wait (``motion_kept``)
-and the examples of "Teach" and of the walk through the rooms, as numbers without a time. A person's breath is never written down, and no event is raised.
+somebody has chosen (``motion_watch``), whom it asks more often and which questions wait
+(``motion_kept``), and the examples of "Teach" and of the walk through the rooms, as numbers without a
+time. A person's breath is never written down, and no event is raised.
 """
 from __future__ import annotations
 
@@ -338,10 +339,14 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             return Answer(False, NOT_NOW)
         if not self.places.net:
             return Answer(False, room_book.NO_NET)
-        self.place.directions.hand[line.ident] = where
-        kept = self._keep_place()
+        hand = self.place.directions.hand
+        before = dict(hand)
+        hand[line.ident] = where
+        if not self._keep_place():                     # what is not on the card does not count
+            self.place.directions.hand = before
+            return Answer(False, words.NOT_SAVED)
         self.run.past.moved()
-        return Answer(kept, f"{line.name} stands there now." if kept else words.NOT_SAVED)
+        return Answer(True, f"{line.name} stands there now.")
 
     def _do_teach(self, args: dict) -> Answer:
         run = self.run
@@ -750,10 +755,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             self.walk.elsewhere()
         run.link = here if low else ("", None)
         run.asks = bool(here[0]) or link is not None and self._others_hear
-        net = self.places.net or here[0]
-        if self.watch.net is None or net and net != self.watch.net:
-            self.watch.enter(net)
-            run.lines.choose(self.watch.now.takes, self.watch.now.off)
+        self._choice_of(run, self.places.net or here[0])
         if here[0] and home.router[1] and home.router[1] != self._router:
             if self._router:                           # another network, so another place
                 self._other_place(run)
@@ -761,6 +763,12 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if here[0]:
             run.lines.router(run.at, "Router" if self._to() == "your router" else "Access point",
                              home.router[0], link.signal)
+
+    def _choice_of(self, run: Run, net: str) -> None:
+        """Which lines count was chosen for each network."""
+        if self.watch.net is None or net and net != self.watch.net:
+            self.watch.enter(net)
+            run.lines.choose(self.watch.now.takes, self.watch.now.off)
 
     def _enter(self, run: Optional[Run], net: str) -> None:
         """What is known of the place and of the home in this network."""
@@ -777,6 +785,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             for x in run.lines.all.values():           # who is there already keeps his key
                 if x.kind != "light" and x.key != ROUTER:
                     run.lines.keys[x.ident] = x.key
+            self._choice_of(run, net)
         self._each("enter", run, net)
         if run and self.signals.worker.state != "off":         # else begin() tells it
             self.signals.enter(self._learned())

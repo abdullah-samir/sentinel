@@ -75,6 +75,18 @@ def test_place_and_home_are_entered_also_while_the_radar_is_off(make):
     assert lab.entered[-1] == (True, OFFICE) and part(lab).run is not None
 
 
+def test_a_network_that_changes_while_it_runs_changes_the_choice_and_the_record_too(make):
+    lab = make().run(2)
+    lab.ask("motion", "on")
+    lab.run(12)
+    lab.ask("motion", "watch", rings=[1])
+    at(lab, OFFICE).run(3)
+    assert part(lab).watch.net == OFFICE and part(lab).watch.now.every
+    lab.ask("motion", "off")
+    lines = [json.loads(x) for p in sorted(files.folder(lab.config).glob("radar/day-*")) for x in p.read_text().splitlines()]
+    assert [x["net"] for x in lines if x["k"] == "on"] == [HOME, OFFICE]
+
+
 def test_without_a_router_for_a_minute_the_network_used_last_counts(make):
     lab = make().run(2)
     room_book.add(lab.config, "Study")
@@ -129,7 +141,7 @@ def test_an_order_says_so_when_the_card_is_full(make, monkeypatch):
                        ("more", {"key": lamp, "on": True})):
         said = lab.ask("motion", verb, **args)
         assert not said.ok and "could not be saved" in said.words, verb
-    assert part(lab)._keep_place() is False
+    assert part(lab)._keep_place() is False and part(lab).place.room == "" and not part(lab).place.directions.hand
 
 
 def test_a_network_that_could_not_be_written_is_tried_again(make, monkeypatch):

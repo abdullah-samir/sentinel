@@ -43,6 +43,8 @@ def begin(config) -> None:
         take_over(config)
     except (OSError, room_book.NotDone, outpost_book.NotDone) as why:
         log.warning("the rooms of before could not be taken into the list: %s", why)
+    except Exception:  # noqa: BLE001 - whatever stands in an odd file, the radar has to start
+        log.exception("the rooms of before could not be taken into the list")
 
 
 def take_over(config, net: str = "", here: Container[str] = ()) -> None:
@@ -106,7 +108,8 @@ def _make_again(config) -> None:
     for walk in _walks(config):                        # the newest first: it has the newest names
         for id_, word in _dict(walk.get("names")).items():
             met(walk.get("net"), id_, word)
-    for x in _read(config, "motion-stands").get("list") or ():
+    stands = _read(config, "motion-stands").get("list")
+    for x in stands if isinstance(stands, list) else ():
         met(_dict(x).get("net"), _dict(x).get("in"), _dict(x).get("room"))
     for e in outpost_book.load(config).ears:
         met(e.network, e.room_id, e.room)

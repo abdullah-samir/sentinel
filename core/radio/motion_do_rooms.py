@@ -69,12 +69,15 @@ class RoomOrders(Orders):
         room = room_of(device_names.clean(room))
         if args.get("key") == "box":
             try:                                       # the list first: the place names one of its rooms
-                id_ = room_book.typed(self.box.config, room)[0].id if room else ""
+                id_ = room_book.typed(self.box.config, room, net=self.places.net)[0].id if room else ""
             except room_book.NotDone as why:
                 return Answer(False, str(why))
+            before = self.place.room, self.place.room_id
             self.place.room, self.place.room_id = room, id_
-            kept = self._keep_place()
-            return Answer(kept, words.stands_in("The box", room) if kept else words.NOT_SAVED)
+            if not self._keep_place():                 # what is not on the card does not count
+                self.place.room, self.place.room_id = before
+                return Answer(False, words.NOT_SAVED)
+            return Answer(True, words.stands_in("The box", room))
         line = self._line(args)
         if line is None or line.kind not in ("router", "fixed"):
             return Answer(False, NOT_NOW if line is None else words.NO_ROOM_THERE)
@@ -86,7 +89,9 @@ class RoomOrders(Orders):
 
     def _room_meant(self, word: str) -> str:
         """The id of the room that this word of an older file means here, "" when the list does not know it."""
-        room = room_book.load(self.box.config).meant(word)
+        book = room_book.load(self.box.config)
+        home = book.home_of(self.places.net)
+        room = book.meant(word, home.id) if home else None
         return room.id if room else ""
 
     def _take_words(self, run: Optional[Run]) -> None:
