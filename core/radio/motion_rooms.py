@@ -37,7 +37,8 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import (Any, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence,
+from types import MappingProxyType
+from typing import (Any, Collection, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence,
                     Set, Tuple)
 
 from core import device_names
@@ -151,6 +152,7 @@ class Places(NamedTuple):
     homes: Mapping[str, str]               # line -> room of its device, "" not given
     hears: Mapping[str, str]               # line -> ear
     ears: Mapping[str, str]                # ear -> room, "" not given
+    one: Mapping[str, str] = MappingProxyType({})      # line -> its device, when that has several
 
     def rooms(self) -> Set[str]:
         """All rooms with a device or an ear."""
@@ -168,7 +170,7 @@ class Model:
     """The expected pattern of every room, from the places and from the examples."""
 
     def __init__(self, looks: Sequence[Look], places: Places, rooms: Iterable[str]) -> None:
-        self.rooms = sorted(rooms)
+        self.rooms, self._one = sorted(rooms), places.one
         self.trust = TAUGHT if looks else GUESS
         self.middle, self.spread = _usual(looks)
         lines = {*self.middle, *(k for k, home in places.homes.items() if home)}
@@ -176,11 +178,12 @@ class Model:
         sums = {room: Counter() for room in self.rooms}
         many = {room: Counter() for room in self.rooms}
         for x in looks:
-            for k, z in _beside({k: self.beside(k, v) for k, v in x.much.items()}).items():
+            for k, z in _beside({k: self.beside(k, v) for k, v in x.much.items()},
+                                places.one).items():
                 sums[x.room][k] += z
                 many[x.room][k] += 1
         for room, of in self._of.items():
-            first = _beside({k: places.share(k, room) for k in lines})
+            first = _beside({k: places.share(k, room) for k in lines}, places.one)
             for k in lines:
                 n = many[room][k]
                 of[k] = (sums[room][k] + LITTLE * first.get(k, 0.0)) / (n + LITTLE)
@@ -197,17 +200,18 @@ class Model:
     def scores(self, now: Mapping[str, Optional[float]]) -> List[float]:
         """How well the lines go together with the pattern of each room."""
         some = next(iter(self._of.values()), {})
-        z = _beside({k: v for k, v in now.items() if k in some})
-        if len(z) < 2:
+        z = _beside({k: v for k, v in now.items() if k in some}, self._one)
+        if len({self._one.get(k, k) for k in z}) < 2:
             return [0.0] * len(self.rooms)
-        out = []
+        weight, out = _weights(z, self._one), []
+        whole = sum(weight)
         for room in self.rooms:
             of = self._of[room]
             expected = [of[k] for k in z]
-            middle = sum(expected) / len(expected)
-            size = sum((q - middle) ** 2 for q in expected)
-            out.append(sum(q * v for q, v in zip(expected, z.values()))
-                       / math.sqrt(size + ROUND_OFF * len(z)))
+            middle = sum(w * q for w, q in zip(weight, expected)) / whole
+            size = sum(w * (q - middle) ** 2 for w, q in zip(weight, expected))
+            out.append(sum(w * q * v for w, q, v in zip(weight, expected, z.values()))
+                       / math.sqrt(size + ROUND_OFF * whole))
         return out
 
 
@@ -226,11 +230,20 @@ def _usual(looks: Sequence[Look]) -> Tuple[Dict[str, float], Dict[str, float]]:
     return middle, spread
 
 
-def _beside(values: Mapping[str, Optional[float]]) -> Dict[str, float]:
+def _beside(values: Mapping[str, Optional[float]], one: Mapping[str, str] = MappingProxyType({})
+            ) -> Dict[str, float]:
     """Those that are known, less their mean: a loud second is loud on all lines."""
     known = {k: v for k, v in values.items() if v is not None}
-    middle = sum(known.values()) / len(known) if known else 0.0
+    weight = _weights(known, one)
+    middle = sum(w * v for w, v in zip(weight, known.values())) / sum(weight) if known else 0.0
     return {k: v - middle for k, v in known.items()}
+
+
+def _weights(lines: Collection[str], one: Mapping[str, str]) -> List[float]:
+    """The lines of one device to one ear cross the home in the same place, so all of them together count as
+    much as one line of another device."""
+    many = Counter(one.get(k, k) for k in lines) if one else {}
+    return [1 / many[one.get(k, k)] for k in lines] if many else [1.0] * len(lines)
 
 
 class Track:
@@ -401,6 +414,7 @@ class Rooms:
         self._spelt: Dict[str, str] = {}   # one spelling for each room, the first that came
         self.ears: Dict[str, str] = {k: name for k, v in _pairs(said.get("ears"))
                                      if (name := clean(v))}
+        self.one: Mapping[str, str] = {}   # ident -> its device, for those that are bound together
         self._homes: Dict[str, str] = {k: clean(v) for k, v in _pairs(said.get("homes"))}
         self._hears: Dict[str, str] = {k: v for k, v in _pairs(said.get("hears")) if v != BOX}
         self._looks: List[Look] = [x._replace(room=self._name(x.room))
@@ -503,9 +517,12 @@ class Rooms:
 
     def _renew(self) -> None:
         """The model and its examination, when somebody has said something new."""
-        places = Places(self._homes, self._hears, {k: self._name(v) for k, v in self.ears.items()})
+        one = {k: f"{self._hears.get(k, BOX)} {self.one[plain(k)]}" for k in
+               {*self._homes, *self._hears} if plain(k) in self.one} if self.one else {}
+        places = Places(self._homes, self._hears, {k: self._name(v) for k, v in self.ears.items()},
+                        one)
         made = ({k: v for k, v in self._homes.items() if v},
-                {k: v for k, v in self._hears.items() if v != BOX}, places.ears, id(self._looks))
+                {k: v for k, v in self._hears.items() if v != BOX}, places.ears, one, id(self._looks))
         if made == self._made:
             return
         self._made = made
@@ -518,7 +535,7 @@ class Rooms:
         if len(self._track.p) != len(rooms):
             self._track, self._past = Track(len(rooms)), []
         judged = ({k: self._homes.get(k) for k in used}, {k: self._hears.get(k, BOX) for k in used},
-                  places.ears, rooms, id(self._looks))
+                  places.ears, rooms, id(self._looks), {k: v for k, v in one.items() if k in used})
         if judged != self._judged:
             self._judged = judged
             known = Places({k: v for k, v in self._homes.items() if k in used}, *places[1:])
