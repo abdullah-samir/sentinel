@@ -11,6 +11,10 @@ was connected to it (that needs the password), the settings list it, or it is a 
 router or of a scanned access point. Its name says nothing, because an impostor announces the
 same one. And a lamp that opens a hotspot of its own is no access point of the network: that
 is what the feature "Side doors" is about.
+
+A router has an address for each band, and a channel on each. The numbers tell the bands apart
+(``core.bands``); a channel of None means "not known" and nothing else. What the board hears is
+2.4 GHz: whoever compares something with *its* channel asks :attr:`Link.low` or :attr:`Point.low`.
 """
 from __future__ import annotations
 
@@ -26,10 +30,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from core import device_names, vantage
+from core import bands, device_names, vantage
 from core.baseline import RunRecord
 from core.device_kinds import ROUTERS, called, kind_of, radio_owner, same_device, short_name
-from core.esp_link import wifi_channel
 from core.oui import is_private_mac, mac_key
 from core.provisioning_iface import stable_mac
 from core.radio import files, places as _places, protocol, record, settings
@@ -92,6 +95,8 @@ class Known:
     #                                        "router" or "through"): access points of this
     #                                        network, as earlier runs found them
     ready: bool = False                    # False: not read yet, so it says nothing at all
+    # BSSID -> (when, channel) of the newest run that heard on which channel it is
+    channels: Mapping[str, Tuple[float, int]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         by = {"_mac": {}, "_ip": {}, "_key": {}, "_near": {}}
@@ -234,12 +239,13 @@ def _dbm(value) -> Optional[int]:
 
 
 def _announced(ap: Optional[dict]) -> Optional[int]:
-    """An access point's channel, but only from airodump-ng: Kismet stores the one on which
-    it caught the last frame, which is often a neighbour of the real one."""
+    """An access point's channel, but only from airodump-ng or an ordinary search: Kismet stores
+    the one on which it caught the last frame, which is often a neighbour of the real one."""
     extra = ap.get("extra") if ap and isinstance(ap.get("extra"), dict) else {}
     text = str((ap or {}).get("channel") or "").strip()
-    return protocol.channel(int(text)) if extra.get("observed_by") == "airodump-ng" \
-        and text.isascii() and text.isdigit() else None
+    number = int(text) if text.isascii() and text.isdigit() and len(text) < 5 else None
+    return number if extra.get("observed_by") in ("airodump-ng", "search") \
+        and bands.valid(number) else None
 
 
 def _beside(radio: str, mac: str) -> bool:
@@ -325,12 +331,15 @@ def _join(runs: Sequence[Digest], names: Dict[str, str], stand: Dict[str, dict],
     newest = next(iter(done), None)
     census = next((r for r in here if r.whole), None)
     radios: Dict[str, Tuple[str, str, Optional[int], str]] = {}
+    channels: Dict[str, Tuple[float, int]] = {}
     for run in runs:
         if _same_lan(run.lan, router) is not False:
             for bssid, ssid, channel, how in run.radios:
                 old = radios.get(bssid, (bssid, "", None, how))
                 radios[bssid] = (bssid, old[1] or ssid, old[2] or channel,
                                  "router" if "router" in (old[3], how) else how)
+                if channel:
+                    channels.setdefault(bssid, (run.at, channel))
         for host in run.hosts:
             row = rows.setdefault(host["key"], {
                 "at": run.at, "runs": set(), "here": _same_lan(run.lan, router), **host,
@@ -354,7 +363,8 @@ def _join(runs: Sequence[Digest], names: Dict[str, str], stand: Dict[str, dict],
                               stand.get(key, {}).get("place", ""), r["first"], r["at"], last,
                               r["answered"], bool(name), r["here"], r["air"]))
     devices.sort(key=lambda d: (-d.last_seen, d.name.lower(), d.key))
-    return Known(tuple(devices), _about(newest), _about(census), tuple(radios.values()), True)
+    return Known(tuple(devices), _about(newest), _about(census), tuple(radios.values()), True,
+                 channels)
 
 
 def _about(run: Optional[Digest]) -> dict:
@@ -386,28 +396,52 @@ def runs(config) -> List[Digest]:
 # --------------------------------------------------------------------------- #
 # the own network now
 # --------------------------------------------------------------------------- #
+class _Placed:
+    """Something that has a ``channel`` (of 2.4 or 5 GHz) and a frequency, ``mhz``."""
+    channel: Optional[int]
+    mhz: Optional[int]
+
+    @property
+    def band(self) -> Optional[str]:
+        """"2.4", "5", or "6" (which has no channel here). None: not known."""
+        return bands.band(self.channel) or bands.band(frequency=self.mhz)
+
+    @property
+    def low(self) -> Optional[int]:
+        """Its channel where the sensor board can hear it, on 2.4 GHz; None: on another band, or
+        not known."""
+        return protocol.channel(self.channel)
+
+    @property
+    def high(self) -> bool:
+        """Is it surely where no ear for 2.4 GHz hears it?"""
+        return self.band in ("5", "6")
+
+
 @dataclass(frozen=True)
-class Link:
+class Link(_Placed):
     """The Pi's own Wi-Fi connection."""
     iface: str
     bssid: str
     ssid: str = ""
-    channel: Optional[int] = None          # None on 5 GHz
+    channel: Optional[int] = None          # on either band; None: not known
     mhz: Optional[int] = None
     signal: Optional[int] = None
     uplink: bool = False                   # it carries the way to the internet
 
 
 @dataclass(frozen=True)
-class Point:
-    """An access point of the own network. ``how`` we know: "linked" (the Pi is connected to it
-    now), "marked" (its owner has said so), "listed" (in the configuration), "joined" (the Pi
-    was connected before), "router" (a radio of a router or access point that was scanned),
-    "through" (devices that answered a scan were connected through it)."""
+class Point(_Placed):
+    """An access point of the own network: one radio, on one band. ``how`` we know: "linked" (the
+    Pi is connected to it now), "marked" (its owner has said so), "listed" (in the
+    configuration), "joined" (the Pi was connected before), "router" (a radio of a router or
+    access point that was scanned), "through" (devices that answered a scan were connected
+    through it)."""
     bssid: str
     ssid: str = ""
-    channel: Optional[int] = None
+    channel: Optional[int] = None          # on either band; None: not known
     how: str = "linked"
+    mhz: Optional[int] = None              # only where no channel says it: 6 GHz
 
     @property
     def linked(self) -> bool:
@@ -442,11 +476,24 @@ class Home:
     elsewhere: FrozenSet[str] = frozenset()    # own access points of other places
     not_mine: FrozenSet[str] = frozenset()     # its owner has said: not one of ours
 
-    def main(self, channel: Optional[int]) -> Optional[Point]:
+    def main(self, channel: Optional[int] = None, *, band: str = "") -> Optional[Point]:
         """The one access point to measure how well the own network can be heard on this
-        channel: the one the Pi is connected to, else the first that is surely ours."""
-        here = [p for p in self.points.values() if p.channel == channel and p.how in _CERTAIN]
+        channel, or anywhere on this ``band``: the one the Pi is connected to, else the first
+        that is surely ours."""
+        here = [p for p in self.points.values() if p.how in _CERTAIN
+                and (p.band == band if band else p.channel == channel)]
         return next((p for p in here if p.linked), here[0] if here else None)
+
+    def points_on(self, band: str) -> List[Point]:
+        """The own access points on this band: the one the Pi is connected to first, then those
+        that are surely ours."""
+        return sorted((p for p in self.points.values() if p.band == band),
+                      key=lambda p: (not p.linked, p.how not in _CERTAIN))
+
+    def channels(self, band: str) -> Tuple[int, ...]:
+        """The channels of the own network on this band, the most important one first. () when
+        none is known, which is not the same as "it has none there"."""
+        return tuple(dict.fromkeys(p.channel for p in self.points_on(band) if p.channel))
 
     def tie(self, bssid) -> str:
         """``"own"``: certainly one of the own access points. ``"through"``: devices of ours use
@@ -475,7 +522,7 @@ def wifi_ifaces(net: Path = Path("/sys/class/net")) -> List[str]:
         return []
 
 
-def _unescape(name: str) -> str:
+def unescape(name: str) -> str:
     """iw prints a network name byte by byte: anything but plain ASCII appears as \\xNN."""
     raw = re.sub(rb"\\x([0-9A-Fa-f]{2})", lambda m: bytes([int(m[1], 16)]),
                  name.encode("utf-8", "replace"))
@@ -491,8 +538,8 @@ def parse_link(iface: str, said: str) -> Optional[Link]:
     if not bssid:
         return None
     mhz, signal = find(r"^\s*freq: ([0-9]+)"), find(r"^\s*signal: (-?[0-9]+)")
-    return Link(iface, bssid, protocol.text(_unescape(find(r"^\s*SSID: (.*)$"))),
-                wifi_channel(mhz) if mhz else None, int(mhz) if mhz else None,
+    return Link(iface, bssid, protocol.text(unescape(find(r"^\s*SSID: (.*)$"))),
+                bands.channel(mhz) if mhz else None, int(mhz) if mhz else None,
                 protocol.strength(int(signal)) if signal else None)
 
 
@@ -517,9 +564,11 @@ def points_path(config) -> Path:
 
 
 def _remembered(config, now: float) -> dict:
-    """``{"points": {BSSID: {"ssid", "channel", "how", "at", "lan"}}, "uplink": MAC}``: the own
-    access points of the last weeks, also when the runs that found them are gone, each with
-    the router they belong to; and the adapter that last carried the Pi's connection."""
+    """``{"points": {BSSID: {"ssid", "channel", "mhz", "how", "at", "lan", "heard"}}, "uplink":
+    MAC}``: the own access points of the last weeks, also when the runs that found them are gone,
+    each with the router they belong to; and the adapter that last carried the Pi's connection.
+    ``heard``: when the connection or a search has told the channel. Files of before 5 GHz have
+    neither this nor ``mhz``, and there an access point on 5 GHz has no channel."""
     data = files.read_json(points_path(config), {})
     data = data if isinstance(data, dict) else {}
     points = data.get("points") if isinstance(data.get("points"), dict) else {}
@@ -533,6 +582,46 @@ def uplink_mac(config) -> str:
     """The address of the adapter that carried the Pi's own connection last, "" when unknown.
     Names like wlan0 change at every start."""
     return _remembered(config, time.time())["uplink"]
+
+
+def learn(config, found: Iterable, now: float, book: Optional[Known] = None,
+          router: Optional[Tuple[str, str]] = None) -> List[Point]:
+    """What a search (``core.airsearch``, its rows) tells about the own network: the other radios
+    of our router and access points, and where they are now. Only the address counts, by the rule
+    that holds for scans: it stands beside that of a router of the address book, or was ours
+    before. A name alone never makes one ours. Returns those that were recognised; :func:`home`
+    knows them from its next call on."""
+    ip, mac = _router() if router is None else router
+    book = known(config, (ip, mac)) if book is None else book
+    mac = mac_key(mac) or (book.by_ip(ip).mac if book.by_ip(ip) else "")
+    old = _remembered(config, now)
+    points, said, out, new = dict(old["points"]), settings.load(config), [], False
+    routers = {mac, *(d.mac for d in book.devices if d.kind in ROUTERS and d.here)} - {""}
+    ours = {b: how for b, _ssid, _channel, how in book.radios}
+    ours.update((b, v["how"]) for b, v in points.items() if v.get("lan") == mac)
+    for row in found if mac else ():
+        bssid = mac_key(row.bssid)
+        if not bssid or bssid in said.not_mine or not (
+                bssid in ours or any(_beside(bssid, m) for m in routers)):
+            continue
+        before, how = points.get(bssid, {}), ours.get(bssid, "router")
+        ssid = protocol.text(row.ssid) or str(before.get("ssid") or "")
+        out.append(Point(bssid, ssid, row.channel, how, row.mhz))
+        if (before.get("ssid"), before.get("channel"), before.get("mhz")) != (
+                ssid, row.channel, row.mhz) \
+                or now - files.number(before.get("heard"), 0.0) > 86400:
+            points[bssid], new = {"ssid": ssid, "channel": row.channel, "mhz": row.mhz, "how": how,
+                                  "at": now, "lan": mac, "heard": now}, True
+    if new:
+        _keep(config, points, old["uplink"])
+    return out
+
+
+def _keep(config, points: Dict[str, dict], uplink: str) -> None:
+    try:
+        files.write_json(points_path(config), {"points": points, "uplink": uplink}, durable=True)
+    except OSError as e:
+        log.warning("the own access points could not be remembered: %s", e)
 
 
 def remember(config, home_: Home, now: float) -> None:
@@ -551,17 +640,21 @@ def remember(config, home_: Home, now: float) -> None:
         if (before.get("ssid"), before.get("channel"), before.get("how"), before.get("lan")) \
                 != (p.ssid, p.channel, how, lan) \
                 or now - files.number(before.get("at"), 0.0) > 86400:
-            points[bssid], new = {"ssid": p.ssid, "channel": p.channel, "how": how, "at": now,
-                                  "lan": lan}, True
+            points[bssid], new = {
+                "ssid": p.ssid, "channel": p.channel, "mhz": bands.mhz(p.channel) or p.mhz,
+                "how": how, "at": now, "lan": lan,
+                "heard": now if p.linked else files.number(before.get("heard"), 0.0)}, True
     uplink = old["uplink"]
     if home_.link and home_.link.uplink:
         uplink = stable_mac(home_.link.iface).upper() or uplink
     if new or uplink != old["uplink"]:
-        try:
-            files.write_json(points_path(config), {"points": points, "uplink": uplink},
-                             durable=True)
-        except OSError as e:
-            log.warning("the own access points could not be remembered: %s", e)
+        _keep(config, points, uplink)
+
+
+def _place(kept: dict) -> Tuple[Optional[int], Optional[int]]:
+    """(channel, MHz where no channel says it) of a remembered access point."""
+    channel, mhz = kept.get("channel"), protocol.whole(kept.get("mhz"))
+    return (channel, None) if bands.valid(channel) else (bands.channel(mhz), mhz)
 
 
 def home(config, book: Optional[Known] = None, *, now: Optional[float] = None,
@@ -578,18 +671,20 @@ def home(config, book: Optional[Known] = None, *, now: Optional[float] = None,
     points: Dict[str, Point] = {}
     names, said = set(), settings.load(config)
 
-    def add(how: str, bssid: str, ssid: str = "", channel: Optional[int] = None) -> None:
+    def add(how: str, bssid: str, ssid: str = "", channel: Optional[int] = None,
+            mhz: Optional[int] = None) -> None:
         if bssid in said.not_mine:
             return
         old = points.get(bssid)
         if bssid:                              # the surest way to know it comes first
-            points[bssid] = Point(bssid, ssid, channel, how) if old is None else \
-                replace(old, ssid=old.ssid or ssid, channel=old.channel or channel)
+            points[bssid] = Point(bssid, ssid, channel, how, mhz) if old is None else \
+                replace(old, ssid=old.ssid or ssid, channel=old.channel or channel,
+                        mhz=old.mhz or mhz)
         if ssid and how != "through":
             names.add(ssid)
 
     for link in connected:
-        add("linked", link.bssid, link.ssid, link.channel)
+        add("linked", link.bssid, link.ssid, link.channel, None if link.channel else link.mhz)
     for bssid in said.mine:
         add("marked", bssid)
     for entry in str(getattr(config, "wifi_own_networks", "") or "").split(","):
@@ -599,13 +694,20 @@ def home(config, book: Optional[Known] = None, *, now: Optional[float] = None,
             names.add(protocol.text(entry.strip()))
     mac, before = mac_key(mac), _remembered(config, now)["points"]
     known_before = [(str(v["how"]), b, protocol.text(v.get("ssid")),
-                     protocol.channel(v.get("channel")))
+                     *_place(v))
                     for b, v in before.items() if not mac or v.get("lan") == mac]
-    from_runs = [(how, b, ssid, channel) for b, ssid, channel, how in book.radios]
+    from_runs = [(how, b, ssid, channel, None) for b, ssid, channel, how in book.radios]
     for how in ("joined", "router", "through"):
         for row in (*from_runs, *known_before):
             if row[0] == how:
                 add(*row)
+    # Routers move. Of what a run has heard and what a search or the connection has told since
+    # then, the later one is true.
+    for b, v in before.items():
+        channel, _mhz = _place(v)
+        if b in points and not points[b].linked and channel \
+                and files.number(v.get("heard"), 0.0) > book.channels.get(b, (0.0, 0))[0]:
+            points[b] = replace(points[b], channel=channel, mhz=None)
     return Home(points, frozenset(names), (ip, mac),
                 frozenset(own_macs() if own is None else own),
                 connected[0] if connected else None, True,

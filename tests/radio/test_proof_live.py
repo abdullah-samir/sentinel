@@ -352,13 +352,13 @@ def test_a_walk_with_the_box_raises_nothing(tmp_path):
     kept.forger = {"to": sim.PHONE, "number": lambda n: 0}
     lab.run(130)
     lab.engine._carried_until = lab.steady + 1e6
-    fits = part(lab).habits[sim.ROUTER].fits
+    fits = part(lab).near.habits[sim.ROUTER].fits
     lab.air.scene("router_off")
     lab.reading = LOST
     lab.run(70)
     twin(lab, sim.TWIN, 30)
     assert events(lab) == [] and cases(lab, "gone") == []
-    assert part(lab).habits[sim.ROUTER].fits == fits   # and teaches nothing
+    assert part(lab).near.habits[sim.ROUTER].fits == fits   # and teaches nothing
 
 
 # --------------------------------------------------------------------------- #
@@ -389,7 +389,7 @@ def test_a_frame_only_collects_and_nothing_is_judged_in_it(tmp_path, monkeypatch
     lab.engine.said = None
     for _ in range(1000):
         p.frame(air.alarm("kick", sim.ROUTER), lab.time)
-    assert judged == [] and len(p._parts) <= 4
+    assert judged == [] and len(p.near.parts) <= 4
     before = len(judged)
     p.tick(lab.time)
     assert len(judged) - before == 1                   # one at a time
@@ -742,8 +742,8 @@ def test_what_is_in_the_way_is_said(tmp_path):
     v = lab.view("proof")
     assert (v["state"], v["headline"]) == ("waiting", "Wrong channel: Wi-Fi 11, board 6")
     assert v["limits"] == ""
-    five = Link("wlan9", sim.ROUTER, sim.OWN_NAME, None, 5180, -50, True)
-    lab.home = replace(home, link=five, points={sim.ROUTER: Point(sim.ROUTER, sim.OWN_NAME)})
+    five = Link("wlan9", sim.ROUTER, sim.OWN_NAME, 36, 5180, -50, True)
+    lab.home = replace(home, link=five, points={sim.ROUTER: Point(sim.ROUTER, sim.OWN_NAME, 36)})
     lab.engine.presence.forget()
     lab.engine._due["facts"] = 0
     lab.run(3)

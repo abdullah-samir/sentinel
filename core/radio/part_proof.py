@@ -17,20 +17,20 @@ proven: an attacker uses exactly the router's address.
 """
 from __future__ import annotations
 
-from collections import deque
-from typing import Any, Deque, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from core import deauth
 from core.device_kinds import same_device
 from core.radio import history, protocol, record, settings
 from core.radio import proof_words as words
-from core.radio.beacons import Meter
+from core.radio.far_ear import Ear
 from core.radio.files import number
 from core.radio.link import Reading
 from core.radio.parts import Answer, Part, part
 from core.radio.proof_incidents import (AGAIN, ATTACK, AWAY, DAY, DEVICES, JOIN, NAMES, NETWORKS,
                                         OWN, PAUSE, SECOND, TRIES, TWINS, UNCLEAR, Book, Incident)
-from core.radio.proof_passport import BoardClock, Passport
+from core.radio.proof_passport import Passport
+from core.radio.proof_side import CROWD, QUIET, Side, alarms
 
 COLLECT = 3.0                              # seconds for the parts of one proof to come in
 ROWS_MAX = 128                             # frames of one proof that are judged ...
@@ -45,7 +45,6 @@ WELL = .5                                  # of the router's calls: fewer, and a
 ROUND = 10.0                               # seconds between two reports about their calls
 NAMED = 3600.0                             # an alarm in its name shows that it is in reach
 POINTS_MAX, HABITS_MAX = 16, 16
-SILENCES = 200
 ROWS_ANSWER, CASES_ANSWER = 32, 20         # for a scan
 _NOTHING_YET = deauth.Habit()              # of an access point that is new here
 
@@ -53,40 +52,30 @@ _NOTHING_YET = deauth.Habit()              # of an access point that is new here
 @part
 class ProofPart(Part):
     key, title, order = "proof", "Wi-Fi alarms", 30
+    ears = ("2.4", "5")
 
     def __init__(self, box) -> None:
         super().__init__(box)
-        self.book = Book(self.tie, self.mine, lambda: self.box.home().names)
-        self.habits: Dict[str, deauth.Habit] = {}
+        self.book = Book(self.tie, self.mine, lambda: self.box.home().names, self.where)
+        self.sides = {"2.4": Side("2.4"), "5": Side("5")}      # the board, the stick
+        self.near, self.far = self.sides["2.4"], self.sides["5"]
+        self._ear = Ear("5")                           # what the engine says of the stick
         self.offset = 0.0                              # time of day minus steady seconds
-        self._started = 0.0                            # steady: this part ...
-        self.began: Optional[float] = None             # ... and the first line of the board
-        self._silences: Deque[List[float]] = deque(maxlen=SILENCES)    # [from, to]
-        self._talking = False
-        # what came from the board
-        self._board = BoardClock()
+        self._started = 0.0                            # steady: this part
+        # what is asked of the board
         self._restarts = 0
-        self._parts: Dict[int, dict] = {}              # id -> a proof that is coming in
         self._wanted: Optional[Tuple[float, float]] = None    # (the alarm, seconds between)
         self._last_proof = -1e9
         # the own access points
-        self._meter = Meter()
-        self._passports: Dict[str, Passport] = {}
-        self._beacons_at: Optional[float] = None       # the last line about them ...
-        self._beacons_on: Optional[int] = None         # ... and the channel it spoke of
         self._linked = ""                              # the one the Pi used last
         self._link_asked = False
         self._connected: Optional[bool] = None         # ... and now, when somebody looked
-        self._silent: List[Tuple[Passport, dict]] = []     # lines that wait for the link
-        self._look_again: Dict[str, float] = {}        # address -> two senders? asked when
         # what is worked out only now and then
         self._ties: Dict[str, str] = {}
         self._ties_of: Optional[tuple] = None
         self._marked: set = set()                      # just answered with "It is mine"
-        self._heard: Dict[float, float] = {}           # ten minutes -> seconds heard well
         self._counted = (0.0, 0.0)                     # of the diary's row: which, how much
         self._named = -1e9                             # the last alarm in an own name
-        self._deaf_since: Optional[float] = None       # lines without any own access point
         self._scan_run = ""                            # the run whose record was read last
         self._scan_used = ""                           # ... and gave its cases to the list
         self._due = {"turn": 0.0, "numbers": 0.0, "link": 0.0}
@@ -116,6 +105,11 @@ class ProofPart(Part):
     def mine(self, mac: str) -> bool:
         device = self.box.known().exact(mac)
         return device is not None and device.here is not False
+
+    def where(self, mac: str) -> str:
+        """The band of an own access point."""
+        point = self.box.home().points.get(mac)
+        return "5" if point is not None and point.band == "5" else "2.4"
 
     def whose(self, mac: str) -> str:
         """The router is the one that the Pi uses, or used last: when it is gone, so is the
@@ -151,39 +145,66 @@ class ProofPart(Part):
         data = data if isinstance(data, dict) and data.get("v") == 1 else {}
         self.book.load(data.get("incidents"), self.offset, mono)
         self.book.next = max(self.book.next, protocol.whole(data.get("next"), 1) or 1)
-        self.habits = _habits(data.get("habits"))
+        self.near.habits = _habits(data.get("habits"))
+        self.far.habits = _habits(data.get("habits5"))
         self._scan_used = str(data.get("scan") or "")[:200]
         self.box.job("proof diary", lambda: history.diary(self.box.config, now - DAY),
                      self._have_diary)
 
     def frame(self, f: dict, at: float) -> None:
         mono = self.box.mono()
-        board = self.box.board
+        side, board = self.sides[self.box.ear], self.box.board
+        side.at = mono
+        if side.began is None:
+            side.began = mono
+        if side is self.far:
+            self._from_far(self.box.said, mono)
+            return
         if board.restarts != self._restarts:
             self._restarts = board.restarts
             self._new_connection()
         up = protocol.whole(f.get("uptime_ms", f.get("up")), 1)
         if up is not None:
-            self._board.feed(mono, up)
-        if self.began is None:
-            self.began = mono
+            side.clock.feed(mono, up)
         said = self.box.said
         if said is None:
             if f.get("t") == "detection" and self.box.home().ready:
                 self._alarm(f, mono)
         elif isinstance(said, protocol.Proof):
-            self._collect(said, mono)
+            self._last_proof = mono
+            self._collect(said, mono, side)
         elif isinstance(said, protocol.Beacons):
-            self._beacons(said, mono)
+            self._beacons(said, mono, side)
+
+    def _from_far(self, said: Optional[protocol.Line], mono: float) -> None:
+        """The stick raises no alarms: they are worked out from what it heard. It sends the
+        messages themselves with it, so nobody has to ask for them."""
+        side = self.far
+        if not self.box.home().ready or not isinstance(said, (protocol.Proof, protocol.Beacons)):
+            return
+        side.clock.feed(mono, said.uptime_ms)
+        if isinstance(said, protocol.Proof):
+            for source in alarms(said.rows):
+                self._raise("deauth_flood_src" if source else "deauth_flood_aggregate", mono,
+                            mac=source)
+            self._collect(said, mono, side)
+            return
+        self._beacons(said, mono, side)
+        names = self.box.home().names
+        for p in said.points:
+            if p.heard and p.ssid in names and self.tie(p.bssid) != "own":
+                self._raise("evil_twin", mono, mac=p.bssid, ssid=p.ssid, channel=said.channel)
+        if len(said.points) + said.more >= CROWD:
+            self._raise("beacon_flood", mono)
+
+    def _raise(self, kind: str, mono: float, **more: Any) -> None:
+        self.book.alarm({"type": kind, **more}, mono, self.box.scanning(), "5")
 
     def _new_connection(self) -> None:
         """The board has started again, or another cable was plugged in: its clock began at
         zero, its rings are empty."""
-        self._board.forget()
-        self._meter.forget()
-        self._parts.clear()
-        self._silent.clear()
-        self._wanted = self._deaf_since = None
+        self.near.forget()
+        self._wanted = None
 
     def _alarm(self, f: dict, mono: float) -> None:
         if self.tie(protocol.address(f.get("mac"))) == "own":
@@ -198,13 +219,12 @@ class ProofPart(Part):
             wait = min(wait, self._wanted[1])
         self._wanted = mono, wait
 
-    def _collect(self, p: protocol.Proof, mono: float) -> None:
-        self._last_proof = mono
-        proof = self._parts.get(p.id)
+    def _collect(self, p: protocol.Proof, mono: float, side: Side) -> None:
+        proof = side.parts.get(p.id)
         if proof is None:
-            while len(self._parts) >= 4:
-                del self._parts[next(iter(self._parts))]
-            proof = self._parts[p.id] = {"at": mono, "of": p.of, "rows": {}}
+            while len(side.parts) >= 4:
+                del side.parts[next(iter(side.parts))]
+            proof = side.parts[p.id] = {"at": mono, "of": p.of, "rows": {}}
         if sum(map(len, proof["rows"].values())) < ROWS_MAX:
             proof["rows"].setdefault(p.part, p.rows)
 
@@ -215,24 +235,18 @@ class ProofPart(Part):
         mono, board = self.box.mono(), self.box.board
         if abs(now - mono - self.offset) > 1:          # else rounding would make times flicker
             self.offset = now - mono
-        if board.talking != self._talking:
-            self._heard_or_not(board, mono)
+        if board.talking != self.near.talking:
+            self.near.talks(board.talking, mono)
+            if not board.talking and not board.open:
+                self._new_connection()
         if self._wanted is not None:
             self._ask(mono)
-        if self._parts:
-            self._judge_one(mono)
+        for side in self.sides.values():
+            if side.parts:
+                self._judge_one(mono, side)
         if mono >= self._due["turn"]:
             self._due["turn"] = mono + TURN
             self._turn(mono)
-
-    def _heard_or_not(self, board, mono: float) -> None:
-        self._talking = board.talking
-        if not self._talking:
-            self._silences.append([mono, float("inf")])
-            if not board.open:
-                self._new_connection()
-        elif self._silences:
-            self._silences[-1][1] = mono
 
     def _ask(self, mono: float) -> None:
         at, wait = self._wanted
@@ -248,58 +262,58 @@ class ProofPart(Part):
         addition = self.box.board.addition
         return addition is not None and addition.on
 
-    def _judge_one(self, mono: float) -> None:
+    def _judge_one(self, mono: float, side: Side) -> None:
         """Hand over one proof that is complete. Its arithmetic takes some milliseconds, so it
         is done on a thread, like a file."""
-        done = next((n for n, p in self._parts.items() if len(p["rows"]) >= p["of"]
+        done = next((n for n, p in side.parts.items() if len(p["rows"]) >= p["of"]
                      or mono - p["at"] >= COLLECT), None)
-        start = self._board.start
+        start = side.clock.start
         if done is None or start is None:
             return
-        parts, carried = self._parts[done]["rows"], self.box.carried()
+        parts, carried = side.parts[done]["rows"], self.box.carried()
         # On the box's steady clock. While somebody walks with the box a strength says nothing.
         rows, late = _fresh([(at + start, None if carried else dbm, dlt, raw)
                              for n in sorted(parts) for at, dbm, dlt, raw in parts[n]][:ROWS_MAX],
-                            self._parts[done]["at"] - FRESH)
-        usual = self._usual()
-        look = [b for b, asked in self._look_again.items() if mono - asked <= JOIN]
-        if self.box.job("proof judge", lambda: (
+                            side.parts[done]["at"] - FRESH)
+        usual = self._usual(side)
+        look = [b for b, asked in side.look_again.items() if mono - asked <= JOIN]
+        if self.box.job(f"proof judge {side.band}", lambda: (
                 deauth.judge(rows, usual), deauth.same_address(rows) if look else {}),
-                lambda said, error: self._judged(said, error, carried, look, late)):
-            del self._parts[done]
+                lambda said, error: self._judged(said, error, side, carried, look, late)):
+            del side.parts[done]
 
-    def _judged(self, said: Optional[tuple], error: Optional[Exception], carried: bool,
-                look: List[str], late: Set[str]) -> None:
+    def _judged(self, said: Optional[tuple], error: Optional[Exception], side: Side,
+                carried: bool, look: List[str], late: Set[str]) -> None:
         if error is not None:
             raise error                                # the engine writes it into the log
         mono, hour = self.box.mono(), int(self.box.now() // 3600)
         verdicts, senders = said
-        self.book.proof(verdicts, mono, late=late)
+        self.book.proof(verdicts, mono, by="stick" if side is self.far else "board", late=late)
         if not carried:                                # nothing that is "usual" is learned then
             for source, v in verdicts.items():
                 if self.tie(source):
-                    self._learn(source, v, hour)
+                    self._learn(side, source, v, hour)
         for bssid in look:
             if senders.get(bssid):
                 self.book.same_address(bssid, self.ssid(bssid), senders[bssid], mono,
-                                       self._channel(bssid))
+                                       self._channel(bssid, side.band), side.band)
 
-    def _usual(self) -> Dict[str, deauth.Usual]:
+    def _usual(self, side: Side) -> Dict[str, deauth.Usual]:
         """What is known of the own access points; also of one that nothing is known of yet:
         there a break in its row of numbers is only a hint."""
-        seen, out = self.box.presence.seen, {}
-        for bssid in {*self.box.home().points, *self.book.episodes, *self.habits,
+        seen, out = self.box.presence.ears[side.band].seen, {}
+        for bssid in {*self.box.home().points, *self.book.episodes, *side.habits,
                       *self.box.settings.mine}:
             there = seen.get(bssid)
-            out[bssid] = self.habits.get(bssid, _NOTHING_YET).usual(there.rssi if there else None)
+            out[bssid] = side.habits.get(bssid, _NOTHING_YET).usual(there.rssi if there else None)
         return out
 
-    def _learn(self, source: str, v: deauth.Verdict, hour: int) -> None:
-        habit = self.habits.get(source)
+    def _learn(self, side: Side, source: str, v: deauth.Verdict, hour: int) -> None:
+        habit = side.habits.get(source)
         if habit is None:
-            if len(self.habits) >= HABITS_MAX or self.tie(source) != "own":
+            if len(side.habits) >= HABITS_MAX or self.tie(source) != "own":
                 return
-            habit = self.habits[source] = deauth.Habit()
+            habit = side.habits[source] = deauth.Habit()
         before = habit.usual()
         habit.learn(v, hour)
         habit.fits = min(habit.fits, 1000)
@@ -308,52 +322,50 @@ class ProofPart(Part):
     # ----------------------------------------------------------------------- #
     # the beacons of the own access points
     # ----------------------------------------------------------------------- #
-    def _beacons(self, said: protocol.Beacons, mono: float) -> None:
-        if said.channel != self._beacons_on:           # other access points are heard there
-            self._beacons_on = said.channel
-            self._meter.forget()
-            self._passports.clear()
-        self._beacons_at = mono
-        tallies = self._meter.feed(said)
-        for passport, waiting in self._silent:         # no answer about the link in time
-            self._line(passport, waiting, None)
-        self._silent.clear()
-        home, start = self.box.home(), self._board.start
+    def _beacons(self, said: protocol.Beacons, mono: float, side: Side) -> None:
+        if said.channel != side.beacons_on:
+            side.elsewhere(said.channel)
+        side.beacons_at = mono
+        tallies = side.meter.feed(said)
+        for passport, waiting in side.silent:          # no answer about the link in time
+            self._line(side, passport, waiting, None)
+        side.silent.clear()
+        home, start = self.box.home(), side.clock.start
         if not home.ready or not tallies:
             return
         if self.box.carried():                         # then a silence means nothing
-            for passport in self._passports.values():
+            for passport in side.passports.values():
                 passport.silent = 0
         own = [t for b, t in tallies.items() if self.tie(b) == "own"]
         if any(t.heard and t.share >= WELL for t in own):
-            self._hear(ROUND)
+            side.hear(self.box.now(), ROUND)
         if said.more or any(t.heard for t in own):
-            self._deaf_since = None
-        elif self._deaf_since is None:
-            self._deaf_since = mono
+            side.deaf_since = None
+        elif side.deaf_since is None:
+            side.deaf_since = mono
         for p in said.points:
             tally = tallies.get(p.bssid)
             if tally is None or self.tie(p.bssid) != "own":
                 continue
-            passport = self._passports.get(p.bssid)
+            passport = side.passports.get(p.bssid)
             if passport is None:
-                if len(self._passports) >= POINTS_MAX:
+                if len(side.passports) >= POINTS_MAX:
                     continue
-                passport = self._passports[p.bssid] = Passport(p.bssid)
+                passport = side.passports[p.bssid] = Passport(p.bssid)
             line = {"at": mono, "heard": tally.heard, "sent": tally.sent, "clock_us": p.clock_us,
                     "beacon_at": p.at_ms / 1000 + start
                     if p.at_ms is not None and start is not None else None,
                     "jumps": getattr(p, "jumps", None) or 0, "double": tally.double,
                     "others": sum(t.heard for b, t in tallies.items() if b != p.bssid)}
             if tally.heard:
-                self._line(passport, line, None)
+                self._line(side, passport, line, None)
             elif self.box.carried():
                 continue
             elif p.bssid == self._linked:              # ask the second witness first
-                self._silent.append((passport, line))
+                side.silent.append((passport, line))
                 self._ask_link()
             else:
-                self._line(passport, line, None)
+                self._line(side, passport, line, None)
 
     def _ask_link(self) -> None:
         if not self._link_asked:                       # another part may be asking just now
@@ -361,14 +373,16 @@ class ProofPart(Part):
 
     def _have_link(self, reading: Reading) -> None:
         self._link_asked, self._connected = False, reading.connected
-        for passport, line in self._silent:
-            self._line(passport, line, reading.connected and reading.bssid == passport.bssid)
-        self._silent.clear()
+        for side in self.sides.values():
+            for passport, line in side.silent:
+                self._line(side, passport, line,
+                           reading.connected and reading.bssid == passport.bssid)
+            side.silent.clear()
         away = self.book.away(reading.bssid) if reading.connected else None
         if away is not None and self.box.mono() - away.first > 2 * PAUSE:
             self.book.back(reading.bssid, "back", self.box.mono())     # on another channel?
 
-    def _line(self, passport: Passport, line: dict, linked: Optional[bool]) -> None:
+    def _line(self, side: Side, passport: Passport, line: dict, linked: Optional[bool]) -> None:
         bssid, mono = passport.bssid, line["at"]
         happened = passport.line(linked=linked, **line)
         if line["heard"]:
@@ -376,25 +390,28 @@ class ProofPart(Part):
                 self.book.back(bssid, happened or "back", mono)
             if happened == "other":
                 self.book.same_address(bssid, self.ssid(bssid), [deauth.CLOCKS], mono,
-                                       self._channel(bssid))
-                self._look(bssid, mono)
+                                       self._channel(bssid, side.band), side.band)
+                self._look(side, bssid, mono)
             elif passport.two_senders():
-                self._look(bssid, mono)
+                self._look(side, bssid, mono)
                 for c in self.book.cases:
                     if c.how == "same_address" and c.source == bssid and c.ended is None:
                         c.last = mono
         elif happened == "gone":
-            self.book.gone(bssid, self.ssid(bssid), passport.gone_since or mono, mono)
+            self.book.gone(bssid, self.ssid(bssid), passport.gone_since or mono, mono, side.band)
             self._watch_the_absent(mono)
 
-    def _look(self, bssid: str, mono: float) -> None:
+    def _look(self, side: Side, bssid: str, mono: float) -> None:
         """Two may be using this address: look at the frames."""
-        if mono - self._look_again.get(bssid, -1e9) >= SENDERS_EVERY:
-            self._look_again[bssid] = mono
-            self._want(mono, 10.0)
+        if mono - side.look_again.get(bssid, -1e9) >= SENDERS_EVERY:
+            side.look_again[bssid] = mono
+            if side is self.far:
+                self.box.prove()
+            else:
+                self._want(mono, 10.0)
 
-    def _channel(self, bssid: str) -> Optional[int]:
-        there = self.box.presence.seen.get(bssid)
+    def _channel(self, bssid: str, band: str = "2.4") -> Optional[int]:
+        there = self.box.presence.ears[band].seen.get(bssid)
         return there.channel if there else None
 
     # ----------------------------------------------------------------------- #
@@ -405,18 +422,31 @@ class ProofPart(Part):
         if home.ready and home.link:
             self._linked = home.link.bssid
         self._count_hours(mono)
-        if self._silent:
-            self._ask_link()
-        if not self._talking:
-            self.book.hold(mono)
+        self._hear_far(mono)
+        for side in self.sides.values():
+            if side.silent:
+                self._ask_link()
+            if not side.talking:
+                self.book.hold(mono, side.band)
         if home.ready:
             self.book.look(mono, self.box.presence.seen, self._own_open)
             self._watch_the_absent(mono)
-            self._passports = {b: p for b, p in self._passports.items() if self.tie(b) == "own"}
+            for side in self.sides.values():
+                side.passports = {b: p for b, p in side.passports.items() if self.tie(b) == "own"}
         self.book.turn(mono, self.box.settings.keep_days * DAY)
         self._read_scan(mono)
         self._tell(mono)
         self._save(mono)
+
+    def _hear_far(self, mono: float) -> None:
+        """The stick: is it there, and has it learned what is usual on 5 GHz? Before that nothing
+        there is called an attack, and nobody is told."""
+        side, self._ear = self.far, self.box.ears()["5"]
+        side.talks(side.at is not None and mono - side.at <= QUIET, mono)
+        if self._ear.stretch != side.stretch:          # another stick, or another place
+            side.stretch = self._ear.stretch
+            side.forget()
+        self.book.young = () if self._ear.learned else ("5",)
 
     def _own_open(self, ssid: str) -> Optional[bool]:
         """Does the own network with this name want no password? None: nobody has heard."""
@@ -432,18 +462,20 @@ class ProofPart(Part):
         may have moved. When all are gone, the last to go tells it."""
         absent = [c for c in self.book.cases if c.kind == AWAY and c.ended is None]
         away = {c.source for c in absent}
+        # The stick's line comes every 10 s: a router that is switched off falls silent on both.
         rest = (self.box.home().link is not None if self._connected is None else
                 self._connected) or any(
-            p.last is not None and mono - p.last <= PAUSE
-            for b, p in self._passports.items() if b not in away)
-        listened = self._beacons_at if self._beacons_at is not None else \
-            self.began if self.began is not None else self._started
+            p.last is not None and mono - p.last <= (PAUSE if side is self.near else 2 * ROUND)
+            for side in self.sides.values() for b, p in side.passports.items() if b not in away)
         for c in sorted(absent, key=lambda c: -c.first):
             copy = any(x.kind == SECOND and x.running(mono) and x.level != "note"
                        for x in self.book.cases)
             jam = str(self.box.view_of("jam").get("verdict") or "")
             c.judged = {"jam": jam, "copy": copy or bool(c.judged.get("copy")), "rest": rest}
-            c.level, rest = "note" if rest else "warn", True
+            c.level, rest = "note" if rest or c.band in self.book.young else "warn", True
+            side = self.sides[c.band]
+            listened = next(at for at in (side.beacons_at, side.began, self._started)
+                            if at is not None)
             if self.tie(c.source) != "own" or mono - listened > AGAIN:
                 self.book.lose(c, listened)
             elif mono >= self._due["link"]:            # the Pi may find it before the board
@@ -451,14 +483,6 @@ class ProofPart(Part):
                 self._ask_link()
         if not absent:
             self._connected = None                     # an old look says nothing
-
-    def _hear(self, seconds: float) -> None:
-        """So long the own network was heard well enough to notice an attack."""
-        now = self.box.now()
-        slot = now - now % history.SLOT
-        self._heard[slot] = self._heard.get(slot, 0.0) + seconds
-        while len(self._heard) > 150:
-            del self._heard[min(self._heard)]
 
     def _count_hours(self, mono: float) -> None:
         """Without the addition nobody counts the router's calls. Then the time counts in which
@@ -468,14 +492,15 @@ class ProofPart(Part):
             at, before = self._counted
             self._counted = row["at"], row["own_s"]
             if not self._judges() and mono - self._named <= NAMED:
-                self._hear(max(0.0, row["own_s"] - (before if at == row["at"] else 0.0)))
+                self.near.hear(self.box.now(), max(
+                    0.0, row["own_s"] - (before if at == row["at"] else 0.0)))
 
     def _have_diary(self, rows: Optional[List[dict]], error: Optional[Exception]) -> None:
         """The hours before this start: those in which most of the router's calls were heard."""
         for r in rows or ():
             heard, sent = r["own_beacons"]
             if heard and heard >= WELL * sent:
-                self._heard[r["at"]] = self._heard.get(r["at"], 0.0) + r["own_s"]
+                self.near.hear(r["at"], r["own_s"])
 
     def _read_scan(self, mono: float) -> None:
         """A scan with Kismet has recorded such frames as well."""
@@ -520,6 +545,7 @@ class ProofPart(Part):
                 said = words.case(c, around)
                 against = [s["long"] for s in said["signs"] if s["fits"] is False]
                 self.box.event("proof", kind, level, title, detail, id=c.id, source=c.source,
+                               band=c.band,
                                first=said["first"], last=None, verdict=c.verdict,
                                words=said["words"], signs=against)
 
@@ -531,9 +557,8 @@ class ProofPart(Part):
         self._saved, self.book.dirty, self.book.urgent = mono, False, False
         return self.box.store("proof", {
             "v": 1, "next": self.book.next, "incidents": self.book.dump(self.offset),
-            "scan": self._scan_used, "habits": {
-                b: {"fits": h.fits, "gaps": {str(k): v for k, v in h.gaps.items()}}
-                for b, h in self.habits.items()}})
+            "scan": self._scan_used, "habits": _plain(self.near.habits),
+            "habits5": _plain(self.far.habits)})
 
     def stop(self) -> None:
         self._store(self.box.mono())
@@ -550,9 +575,11 @@ class ProofPart(Part):
         change of a view travels to every open page."""
         mono = self.box.mono()
         hindrance, why = self._in_the_way()
+        far = self._far_view(mono)
         cases = self.book.listed(mono)
         jam = str(self.box.view_of("jam").get("verdict") or "")
-        key = (hindrance, why, self._talking, self.offset, jam, self.box.scanning(), self._judges(),
+        key = (hindrance, why, far, self.near.talking, self.far.talking, self.offset, jam,
+               self.box.scanning(), self._judges(),
                frozenset((b, e.asked_too_late) for b, e in self.book.episodes.items()),
                frozenset(self.book.sent_itself),
                tuple(self.book.by_scan.items()), len(self.book.cleared()),
@@ -562,7 +589,9 @@ class ProofPart(Part):
                      for c in cases))
         if self._shown is None or key != self._shown_for or mono >= self._due["numbers"]:
             self._due["numbers"] = mono + MINUTE
-            self._shown_for, self._shown = key, self._build(cases, hindrance, why, mono)
+            self._shown_for = key
+            self._shown = {**self._build(cases, hindrance, why, mono), "far": far and {
+                **far, "heard_s": round(self._heard_far(mono))}}
         last = self.box.board.last
         return {**self._shown, "at": int((mono if last is None else last) + self.offset)}
 
@@ -574,23 +603,45 @@ class ProofPart(Part):
         return words.view(
             [words.case(c, around) for c in cases], self._router(mono, around),
             others=self.book.ledger.others(mono - DAY), cleared=self.book.cleared(),
-            today=today, heard_s=self._heard_s(mono + self.offset, today["last"]),
+            today=today, heard_s=self._heard_s(mono, today["last"]),
             hindrance=hindrance, why=why,
             can_clear=any(c.over(mono) for c in cases), a=around)
 
     def _around(self, mono: float, last_attack: Optional[float] = None) -> words.Around:
         board = self.box.board
         return words.Around(
-            mono, self.offset, self._talking, board.channel, self._own_channel(),
+            mono, self.offset, self.near.talking, board.channel, self._own_channel(),
             str(self.box.view_of("jam").get("verdict") or ""), self.box.scanning(), self.whose,
-            self.ssid, self.device, self.began if self.began is not None else mono,
-            last_attack if last_attack is not None else 0.0, self.box.home().not_mine)
+            self.ssid, self.device, self._first_side().began or mono,
+            last_attack if last_attack is not None else 0.0, self.box.home().not_mine,
+            (self.far.talking, self._ear.channel, next(iter(self.box.home().channels("5")), None)))
 
-    def _heard_s(self, now: float, last_attack: Optional[int]) -> float:
+    def _first_side(self) -> Side:
+        """The ear on which "no attack seen" rests: the board, or on a box that never had one the
+        stick."""
+        return self.far if self._alone() else self.near
+
+    def _alone(self) -> bool:
+        """Is there only the stick, and never was a board?"""
+        return self.near.began is None and self.far.talking \
+            and self.box.view_of("guard").get("begun") is None
+
+    def _heard_s(self, mono: float, last_attack: Optional[int]) -> float:
         """Seconds of the last day in which the own network was heard, after the last attack.
         The hours before a restart of the dashboard count as well."""
-        begin = max(now - DAY, last_attack or 0.0)
-        return min(DAY, sum(s for at, s in self._heard.items() if at >= begin))
+        begin = max(mono + self.offset - DAY, last_attack or 0.0)
+        return min(DAY, self._first_side().heard_s(begin))
+
+    def _heard_far(self, mono: float) -> float:
+        return min(DAY, self.far.heard_s(mono + self.offset - DAY))
+
+    def _far_view(self, mono: float) -> Optional[dict]:
+        """What the pages say of the stick; None on a box that never had one."""
+        ear = self._ear
+        if ear.begun is None and not ear.on:
+            return None
+        return {"on": ear.on, "channel": ear.channel, "learning": ear.on and not ear.learned,
+                "words": words.far(ear)}
 
     def _router(self, mono: float, around: words.Around) -> Optional[dict]:
         """Everything the own access points sent themselves, in one row."""
@@ -615,9 +666,9 @@ class ProofPart(Part):
         return [p for p in self.box.home().points.values() if self.tie(p.bssid) == "own"]
 
     def _own_channel(self) -> Optional[int]:
-        """The channel of the own network: where the Pi is connected, else any."""
+        """The channel of the own network on 2.4 GHz: where the Pi is connected, else any."""
         points = sorted(self._own_points(), key=lambda p: (not p.linked, p.bssid))
-        return next((c for p in points if (c := p.channel or self._channel(p.bssid))), None)
+        return next((c for p in points if (c := p.low or self._channel(p.bssid))), None)
 
     def _in_the_way(self) -> Tuple[dict, str]:
         """({state, why, headline, level} of what is in the way or {}, what is half there)."""
@@ -626,34 +677,40 @@ class ProofPart(Part):
             return {"state": "waiting", "why": words.NOT_READY, "headline": "Waiting",
                     "level": "none"}, ""
         missing = self.missing()
+        if missing and self._alone():
+            return {"state": "ok", "level": "note", "why": words.only_5(missing["why"])}, ""
         if missing:
             return {k: missing[k] for k in ("state", "why", "headline", "level")}, ""
         points = self._own_points()
         if not points:
             return {"state": "waiting", "why": words.WHICH, "headline": "Which Wi-Fi is yours?",
                     "level": "note"}, ""
-        channels = {p.channel or self._channel(p.bssid) for p in points}
+        channels = {p.low or self._channel(p.bssid) for p in points}
         if board.channel and board.channel not in channels:
             if channels - {None}:
                 return {"state": "waiting",
                         **words.wrong_channel(self._own_channel() or 0, board.channel)}, ""
-            if len(points) == 1 and home.link and (home.link.mhz or 0) > 3000:
+            if self.far.talking and len(points) == 1 and home.link and home.link.high:
+                return {"state": "ok", "level": "note", "why": words.ONLY_5_HEARD}, ""
+            if len(points) == 1 and home.link and home.link.high:
                 return {"state": "waiting", "why": words.ONLY_5_GHZ, "level": "note",
                         "headline": "The box uses 5 GHz, the board 2.4"}, ""
         main = home.main(board.channel)
-        passport = self._passports.get(main.bssid) if main else None
+        passport = self.near.passports.get(main.bssid) if main else None
         share = passport.usual_share() if passport else None
         if share is not None and share < WELL:
             return {"state": "ok", **words.heard_little(share)}, ""
         mono, linked = self.box.mono(), self._own_channel() if home.link else None
         if self._judges():
-            if self._deaf_since is not None and mono - self._deaf_since >= PAUSE and not any(
-                    c.kind == AWAY and c.ended is None and not c.seen for c in self.book.cases):
+            deaf = self.near.deaf_since
+            if deaf is not None and mono - deaf >= PAUSE and not any(
+                    c.kind == AWAY and c.ended is None and not c.seen and c.band == "2.4"
+                    for c in self.book.cases):
                 return {"state": "ok", **words.not_heard(board.channel)}, ""
-        elif self.began is not None and mono - self.began >= history.SLOT \
-                and mono - self._named > NAMED and sum(self._heard.values()) < history.SLOT:
+        elif self.near.began is not None and mono - self.near.began >= history.SLOT \
+                and mono - self._named > NAMED and self.near.heard_s() < history.SLOT:
             return {"state": "ok", **words.nobody_knows(self._half_there())}, ""
-        if board.channel and linked and linked <= 14 and linked != board.channel:
+        if board.channel and linked and linked != board.channel:
             return {"state": "ok", "level": "note", "why": words.other_channel(linked)}, ""
         return {}, self._half_there()
 
@@ -704,10 +761,8 @@ class ProofPart(Part):
 
     def _during(self, since: float, until: float, mono: float) -> dict:
         """What was heard and judged in this time, from memory."""
-        begin = max(since, self.began if self.began is not None else mono)
-        end = min(until, mono)
-        heard = max(0.0, end - begin) - sum(
-            max(0.0, min(end, b) - max(begin, a)) for a, b in self._silences)
+        begin, heard = self._first_side().listened(since, until, mono)
+        _, heard_5 = self.far.listened(since, until, mono)
         around, book = self._around(mono), self.book
         cases = [c for c in book.cases if c.first <= until
                  and (c.last >= since or c.running(mono))]
@@ -716,7 +771,8 @@ class ProofPart(Part):
             odd = [c for c in cases if c.apart and c.source == r.source and r.source]
             worst = next((c for c in odd if c.verdict == ATTACK), odd[0] if odd else None)
             rows.append({
-                "source": r.source, "alarms": r.alarms, "checks": r.checks,
+                "source": r.source, "band": self.where(r.source), "alarms": r.alarms,
+                "checks": r.checks,
                 "stretches": r.stretches, "covered": r.covered, "first": around.epoch(r.first),
                 "last": around.epoch(r.last), "verdict": worst.verdict if worst else
                 OWN if r.own else UNCLEAR, "words": words.reasons(worst.judged, worst.signs)
@@ -724,8 +780,11 @@ class ProofPart(Part):
         rows.sort(key=lambda r: (r["verdict"] != ATTACK, -r["alarms"]))
         others = book.ledger.others(since, until)
         cases.sort(key=lambda c: (c.level != "bad", -c.last))
-        return {"since": around.epoch(begin), "heard_s": int(max(0.0, heard)),
-                "addition": self._judges(), "rows": rows[:ROWS_ANSWER],
+        return {"since": around.epoch(begin), "heard_s": int(heard),
+                "far": None if self.far.began is None else {
+                    "heard_s": int(heard_5), "channel": self._ear.channel,
+                    "learning": not self._ear.learned, "alone": self._alone()},
+                "addition": self._judges() or self._alone(), "rows": rows[:ROWS_ANSWER],
                 "cases": [words.case(c, around) for c in cases[:CASES_ANSWER]],
                 "others": {k: others[k] for k in (DEVICES, NETWORKS)}}
 
@@ -757,6 +816,11 @@ def _habits(data: Any) -> Dict[str, deauth.Habit]:
             int(hour): dB for hour, value in list(gaps.items())[:5] if hour.isascii()
             and hour.isdigit() and (dB := protocol.whole(value, -100, 100)) is not None})
     return out
+
+
+def _plain(habits: Dict[str, deauth.Habit]) -> Dict[str, dict]:
+    return {b: {"fits": h.fits, "gaps": {str(k): v for k, v in h.gaps.items()}}
+            for b, h in habits.items()}
 
 
 def _verdicts(data: Any, offset: float) -> Dict[str, deauth.Verdict]:

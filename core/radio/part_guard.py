@@ -21,10 +21,13 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from core import device_names
 from core.device_kinds import KINDS, called, maker
+from core.ears_words import LISTENED, NONE
 from core.esp_link import last_recorded, link_dir
 from core.oui import load_oui, mac_key, maker_lists, vendor_for
 from core.radio import beacons, files, guard_store, guard_words as words, history, protocol, \
     settings
+from core.radio.far_ear import Ear
+from core.radio.guard_far import FarSide, missed
 from core.radio.guard_list import NOW_S, Here
 from core.radio.guard_rules import (BEAT_MAX, DEAF_S, GAP_S, GAPS_MAX, LEARN_S, MOVED_S, POINT_S,
                                     UNHEARD_S, Channel, Listening, Newcomers, Steady, channel,
@@ -44,6 +47,7 @@ LIST_S = 30.0                              # the list is put together again at l
 SHOWN, NEW_FIRST = 64, 16                  # devices in the view, and how many new ones of them
 GAPS_SHOWN = 64
 NAME_MAX = 64                              # letters
+_LISTENED = {True: LISTENED, False: NONE}  # in every record: core/ears_words.py
 CLOCK_SET = "/run/systemd/timesync/synchronized"       # there once the time of day is right
 OURS = ("own", "through")                  # not "beside": that is often the guest network
 
@@ -69,6 +73,7 @@ class Listed(NamedTuple):
 @part
 class GuardPart(Part):
     key, title, order = "guard", "Radio guard", 10
+    ears = ("2.4", "5")
 
     def start(self) -> None:
         now, mono = self.box.now(), self.box.mono()
@@ -98,7 +103,8 @@ class GuardPart(Part):
         self._silent_from: Optional[float] = None      # None: from before this start
         self._quiet = mono                             # silence counts from here at the earliest
         self._silence_due = 0.0
-        self._newcomers = Newcomers(self._kept.met, self._kept.learned)
+        self._newcomers = Newcomers(self._kept.met, self._kept.learned, self._kept.young)
+        self._far, self._ear = FarSide(), Ear("5")     # the stick for 5 GHz
         self._here = Here()
         self._counted = 0.0                            # seconds that are learned already
         self._full_since: Optional[float] = None       # the addition has been on since then ...
@@ -115,7 +121,8 @@ class GuardPart(Part):
         self._book: Optional[Known] = None
         self._in_book: frozenset = frozenset()
         self._believed: Optional[Tuple[object, bool]] = None
-        self._listed, self._listed_for = Listed([]), None
+        self._listed: Listed = Listed([])
+        self._listed_for: Optional[Tuple[str, ...]] = None
         self._listed_book: Optional[Known] = None
         self._list_due = 0.0                           # 0: put it together again
         self._rate: Tuple[float, Optional[int]] = (-1e9, None)
@@ -126,6 +133,9 @@ class GuardPart(Part):
     # ----------------------------------------------------------------------- #
     def frame(self, f: dict, at: float) -> None:
         mono, said = self.box.mono(), self.box.said
+        if self.box.ear == "5":
+            self._from_far(said, mono)
+            return
         self._last = mono
         if self._first is None:
             self._first = mono
@@ -144,6 +154,15 @@ class GuardPart(Part):
             mac = protocol.address(f.get("mac"))
             if mac and self._tie(mac) in OURS:
                 self._points[mac] = mono
+
+    def _from_far(self, said: Optional[protocol.Line], mono: float) -> None:
+        """The same from the stick for 5 GHz. How long it listened it writes down itself."""
+        if isinstance(said, protocol.Roster):
+            self._roster(said, mono)
+        elif isinstance(said, protocol.Beacons):
+            for p in said.points:
+                if p.heard and self._tie(p.bssid) in OURS:
+                    self._far.points[p.bssid] = mono
 
     def _block(self) -> str:
         """Why listening is worth nothing now."""
@@ -182,18 +201,24 @@ class GuardPart(Part):
         self._here.feed(said, mono)
         if said.part != said.of - 1:
             return
-        book, home, seen = self.box.known(), self.box.home(), self.box.presence.seen
+        far, book, home = self.box.ear == "5", self.box.known(), self.box.home()
+        # Each list is held against what its own ear has heard: the other one has its own turn.
+        seen = self.box.presence.ears[self.box.ear].seen
+        points = self._far.points if far else self._points
         for bssid in home.points:
             if bssid in seen and seen[bssid].ap:
-                self._points[bssid] = max(seen[bssid].last, self._points.get(bssid, -1e9))
-        listened = self._listening.heard - self._counted
-        self._counted = self._listening.heard
-        if not (book.ready and home.ready) or self._verdict.right is False:
+                points[bssid] = max(seen[bssid].last, points.get(bssid, -1e9))
+        if far:
+            listened = self._far.listed(mono)
+        else:
+            listened = self._listening.heard - self._counted
+            self._counted = self._listening.heard
+        if not (book.ready and home.ready) or (not far and self._verdict.right is False):
             return
         # Somebody who walks around with the box meets devices that do not belong here.
         learns = not self.box.carried() and self._makers is not None
         if learns:
-            self._newcomers.listened([b for b in home.points if mono - self._points.get(
+            self._newcomers.listened([b for b in home.points if mono - points.get(
                 b, -1e9) <= ROSTER_S], min(listened, POINT_S))
         told, now = [], round(self.box.now())
         for s in seen.values():
@@ -211,14 +236,16 @@ class GuardPart(Part):
             what = self._newcomers.look(
                 s.mac, s.bssid, now, mono, joined=joined is not False,
                 in_book=known, book=bool(book.devices), private=private(s.mac),
-                keep=self._keeps) if learns else ""
+                keep=self._keeps, far=far) if learns else ""
             if what:
                 told.append((what, s.mac, joined is True, (point and point.ssid) or s.ssid
                              or home.points[s.bssid].ssid))
         self._here.trim(mono, self._keeps)
-        self._lists_since = self._lists_since or mono
         self._list_due = 0.0
-        self.box.diary().note(self.box.now(), mode="full", stations=len(self._here.now(mono)))
+        if not far:
+            self._lists_since = self._lists_since or mono
+            self.box.diary().note(self.box.now(), mode="full", stations=len(
+                [m for m in self._here.now(mono) if self._here.rows[m].band == "2.4"]))
         if told:
             self._tell_new(told, mono)
 
@@ -265,7 +292,7 @@ class GuardPart(Part):
         self._tell_silence(mono)
         if not self._settled:
             self._settle(mono)
-        if mono >= self._save_due and self._begun_at() is not None:
+        if mono >= self._save_due and (self._begun_at() is not None or self._newcomers.learned):
             self._save(mono)
 
     def _have_makers(self, lists: Optional[List[dict]], _error: Optional[Exception]) -> None:
@@ -279,11 +306,11 @@ class GuardPart(Part):
         if not home.ready:
             return
         link, lis = home.link, self._listening
-        if lis.why not in ("", "unheard") or (link and link.channel == board.channel):
+        if lis.why not in ("", "unheard") or (link and link.low == board.channel):
             self._could = mono
         seen = self.box.presence.seen
         self._verdict = v = channel(
-            board.channel, link.channel if link else None, link.bssid if link else "",
+            board.channel, link.low if link else None, link.bssid if link else "",
             self._points, mono, mono - self._own_heard(),
             {b: seen[b].channel for b in self._points if b in seen and seen[b].channel})
         before = self._right_at
@@ -374,6 +401,7 @@ class GuardPart(Part):
         kept = replace(
             self._kept, boot=self._boot, begun=self._begun_at(),
             alive=alive if self._settled else self._kept.alive, met=self._newcomers.met,
+            young=self._newcomers.young,
             learned={b: round(s) for b, s in self._newcomers.learned.items()},
             gaps=join([*([self._open] if self._open else ()), *self._gaps(mono)])
             [-GAPS_MAX:]).dump()
@@ -389,7 +417,7 @@ class GuardPart(Part):
             if self._ended is None:
                 self._have_end(self._look_back(self._first is not None), None)
             self._clear_up(self.box.mono())
-        if self._begun_at() is not None or self._kept.off:
+        if self._begun_at() is not None or self._kept.off or self._newcomers.learned:
             self._save(self.box.mono(), alive=round(self.box.now(), 1))
 
     # ----------------------------------------------------------------------- #
@@ -545,22 +573,34 @@ class GuardPart(Part):
         mono, board, verdict = self.box.mono(), self.box.board, self._verdict
         gaps, home = self._gaps(mono), self.box.home()
         deaf = bool(gaps) and gaps[-1]["to"] is None
+        self._ear = ear = self.box.ears()["5"]
         name, since, values = self._in_the_way(mono, gaps)
-        listed = self._list(now, mono, not name and not deaf and self._lists_since is not None)
-        if not name:
-            name, values = self._how_it_goes(mono, listed)
-            since = None if name == "starting" else self._since(gaps)
+        # Does the ear for 5 GHz tell who is there? A scan may have the stick for some minutes.
+        there = self._on() and self._far.listing(mono, NOW_S)
+        # A box that never had a board is a guard all the same, with that ear alone.
+        alone = there and name in ("no_board", "not_connected") and self._begun_at() is None
+        counting = (("2.4",) if not name and not deaf and self._lists_since is not None else ()) \
+            + (("5",) if there else ())
+        listed = self._list(now, mono, counting)
+        missing = words.ONLY_5.format(why=values["why"]) if alone else ""
+        if not name or alone:
+            name, values = self._how_it_goes(mono, listed, alone)
+            since = None if name == "starting" else round(ear.since) if alone and ear.since \
+                else self._since(gaps)
         state, level = STATES[name]
         said = words.state(name, **values)
-        half = self._half(mono) if level == "good" else ""
+        half = missing or self._half(mono, now) if level == "good" else ""
         if half:
             level, said["why"] = "note", half
+        elif ear.on and state == "unavailable" and name != "off":
+            said["why"] = f"{said['why']} {words.ALSO_5}"
         first = now - self.box.settings.keep_days * DAY
         return {
             "state": state, "level": "note" if level == "good" and deaf else level,
             **said,
             "at": self._epoch(self._began if self._last is None else self._last),
-            "on": self._on(), "mode": "full" if self._full() and name != "starting" else "basic",
+            "on": self._on(),
+            "mode": "full" if (self._full() or alone) and name != "starting" else "basic",
             "since": since, "by": (self._kept.off or {}).get("by", "") if name == "off" else "",
             "channel": board.channel if board.open else None, "own_channel": verdict.own,
             "right_channel": verdict.right if board.open else None, "net": self._net(home),
@@ -572,6 +612,10 @@ class GuardPart(Part):
             "crowd": self._newcomers.crowded(mono), "neighbours_now": listed.others,
             "more": listed.now is not None and self.box.presence.more > 0,
             "frames_s": self._frames_s(mono) if name == "basic" else None,
+            "far": self._far.view(ear, self._newcomers.learned, now, mono),
+            "bands": {"2.4": _LISTENED[board.talking and not deaf], "5": _LISTENED[ear.on]},
+            "not_heard": words.not_heard(("2.4", "5") if ear.on and not alone else
+                                         ("5",) if alone else ("2.4",)),
             "alarms_day": self._alarms()}
 
     def _in_the_way(self, mono: float, gaps: List[dict]) -> Tuple[str, Optional[int], dict]:
@@ -616,16 +660,20 @@ class GuardPart(Part):
         why = self._listening.why
         return bool(gaps) and gaps[-1]["to"] is None and why not in ("nothing", self._block())
 
-    def _how_it_goes(self, mono: float, listed: Listed) -> Tuple[str, dict]:
-        """The state of a guard that has nothing in its way, and the values for its words."""
+    def _how_it_goes(self, mono: float, listed: Listed, alone: bool = False
+                     ) -> Tuple[str, dict]:
+        """The state of a guard that has nothing in its way, and the values for its words.
+        ``alone``: it has only the ear for 5 GHz."""
         hours = self._learned_hours()
         if hours is not None:
             return "learning", {"hours": hours}
-        if self._lists_since is None and mono - (self._full_since or mono) < ROSTER_S:
+        if not alone and self._lists_since is None \
+                and mono - (self._full_since or mono) < ROSTER_S:
             return "starting", {}                      # the first list is on its way
         if self._newcomers.crowded(mono):
             return "crowd", {}
-        listening = min(mono - (self._full_since or mono), mono - (self._listening.since or mono))
+        listening = mono - (self._far.lists_since or mono) if alone else \
+            min(mono - (self._full_since or mono), mono - (self._listening.since or mono))
         if not listed.now and listening >= NOBODY_S:
             return "nobody", {}                        # before a new one that left days ago
         if self._kept.new:
@@ -634,14 +682,18 @@ class GuardPart(Part):
             return "listening", {"devices": words.many(listed.now, "device")}
         return "nobody_yet", {}
 
-    def _half(self, mono: float) -> str:
+    def _half(self, mono: float, now: float) -> str:
         """What a guard that has nothing in its way still misses, "" for nothing."""
-        home, on = self.box.home(), self.box.board.channel
-        if on and home.link and home.link.channel not in (None, on):
+        home, on, ear = self.box.home(), self.box.board.channel, self._ear
+        if on and home.link and home.link.low not in (None, on):
             return words.ELSEWHERE.format(channel=home.link.channel)
-        return words.STILL_LEARNS if any(
-            self._newcomers.learned.get(b, 0.0) < LEARN_S for b in home.points
-            if mono - self._points.get(b, -1e9) <= UNHEARD_S) else ""
+        learned = self._newcomers.learned
+        if any(learned.get(b, 0.0) < LEARN_S for b in home.points
+               if mono - self._points.get(b, -1e9) <= UNHEARD_S):
+            return words.STILL_LEARNS
+        if ear.on and self._far.hours(learned) is not None:
+            return words.STILL_LEARNS_5
+        return words.MISSED_5.format(why=ear.why) if missed(ear, now) else ""
 
     def _since(self, gaps: List[dict]) -> Optional[int]:
         """Since when it has been listening."""
@@ -698,10 +750,10 @@ class GuardPart(Part):
         return day if day["attack"] or (proof.get("state") == "ok" and self._full()) else None
 
     # --- the devices ----------------------------------------------------------
-    def _list(self, now: float, mono: float, counting: bool) -> Listed:
+    def _list(self, now: float, mono: float, counting: Tuple[str, ...]) -> Listed:
         """The devices and their numbers. Put together only when something has come, and every
-        30 seconds, because "now" runs out. Not ``counting``: only the new ones that wait for
-        an answer."""
+        30 seconds, because "now" runs out. ``counting``: the bands on which somebody listens;
+        without any only the new ones that wait for an answer."""
         book = self.box.known()
         if mono >= self._list_due or counting != self._listed_for \
                 or book is not self._listed_book:
@@ -712,16 +764,21 @@ class GuardPart(Part):
             for mac in [m for m, n in new.items() if now - n["first"] > NEW_DAYS * DAY
                         or m.lower() in self._names]:
                 del new[mac]                           # a name given elsewhere is an answer too
-            self._listed = self._put_together(book, mono) if counting else Listed(
+            self._listed = self._put_together(book, mono, counting) if counting else Listed(
                 [self._device(mac, book, mono, False) for mac in self._latest_new()])
         return self._listed
 
     def _latest_new(self) -> List[str]:
         return sorted(self._kept.new, key=lambda m: self._kept.new[m]["first"], reverse=True)
 
-    def _put_together(self, book: Known, mono: float) -> Listed:
-        rows, new = self._here.rows, self._latest_new()
-        here = set(self._here.now(mono))
+    def _put_together(self, book: Known, mono: float, bands: Tuple[str, ...]) -> Listed:
+        """Of who was heard last where nobody listens now, nothing can be said: neither that it
+        is here nor that it is quiet."""
+        there = self._far.listing(mono)
+        rows = {m: r for m, r in self._here.rows.items() if r.band in bands
+                and (there or r.band != "5" or mono - r.last <= NOW_S)}
+        new = self._latest_new()
+        here = {m for m in self._here.now(mono) if m in rows}
         known = {m for m in rows if self._is_known(m)}
         hidden = {m for m in rows if private(m) and m not in known}
         rest = sorted((m for m in rows if m not in hidden and m not in self._kept.new),
@@ -730,7 +787,7 @@ class GuardPart(Part):
                  *(m for m in rest if m not in known)][:SHOWN]
         devices = [self._device(m, book, mono, m in here) for m in shown]
         devices.sort(key=lambda d: (-(d["first"] or 0), d["name"].lower(), d["mac"]))
-        others = self._others(here, mono)
+        others = self._others(here, mono, bands)
         return Listed(devices, len(here), len(here & hidden),
                       others if others < 10 else (others + 5) // 10 * 10)
 
@@ -754,15 +811,17 @@ class GuardPart(Part):
             "joined": True if (row and row.joined) or (new and new["joined"]) else None,
             "near": protocol.text(beside.name, NAME_MAX) if beside else "",
             "rssi": rssi, "signal": signal_word(rssi) if rssi is not None else "", "now": now,
+            "band": row.band if row else "",
             "first": new["first"] if new else None,
             "last": self._epoch(row.last) if row and not now else None}
 
-    def _others(self, here: set, mono: float) -> int:
+    def _others(self, here: set, mono: float, bands: Tuple[str, ...]) -> int:
         """How many devices and access points of other people were heard lately. Not counted:
         the Pi itself, who is on its own hotspot, and who is on an access point beside the own
         ones, which is most likely the guest network."""
         own = self.box.home().own
-        return sum(mono - s.last <= NOW_S and s.mac not in here and s.mac not in own
+        return sum(mono - s.last <= NOW_S and s.band in bands
+                   and s.mac not in here and s.mac not in own
                    and s.bssid not in own and not self._tie(s.mac)
                    and self._tie(s.bssid) != "beside" for s in self.box.presence.seen.values())
 

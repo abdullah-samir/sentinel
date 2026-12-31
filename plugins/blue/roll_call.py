@@ -7,9 +7,10 @@ against each other, asks the silent ones once more, and hands over who answers n
 follow-up checks of the scan's depth reach them.
 
 It uses every ear there is: the board's big antenna, if the dashboard runs and the board has the
-radio addition; what Kismet and the Wi-Fi scan of this run noted; and unless the board has
-listened for ten minutes, one more minute of the USB adapter on the own channel, because those
-two hop over all channels and spend only seconds there. Whatever is missing, the rest goes on.
+radio addition, and the stick for 5 GHz that listens beside it; what Kismet and the Wi-Fi scan of
+this run noted; and on a band where neither has listened for ten minutes, one more minute of a
+USB adapter on the own channel, because those two hop over all channels and spend only seconds
+there. Whatever is missing, the rest goes on.
 
 What it is careful about. A device is asked only at an address that this run or the address book
 ties to it, inside the scope, and only if nobody else has that address now. An answer counts only
@@ -23,11 +24,12 @@ from __future__ import annotations
 
 import ipaddress
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Collection, Dict, List, Sequence, Tuple
 
-from core import airodump, hostdisc
+from core import airodump, bands, ears_words, hostdisc
 from core.baseline import RunRecord
 from core.device_kinds import maker
 from core.module import Manifest, Module
@@ -43,7 +45,7 @@ from core.schema import Severity, moment
 from core.scope import in_scope
 
 KEY, TITLE = "rollcall", "Roll call"
-LAP_S = 60                                 # of the adapter, on the own channel alone
+LAP_S = 60                                 # of an adapter, on the own channel of a band alone
 LAP_CHANNELS = 2                           # own access points on more share the minute badly
 ASK_FEW = 3                                # asked again when nearly nobody answered
 ASK_S = 20.0                               # after which no further call begins
@@ -76,11 +78,16 @@ class _Book(hostdisc.KnownHosts):
 @dataclass
 class _Ear:
     """What one ear heard on the own access points (or all of them together), and how long it
-    was on their channel."""
+    was on their channel on each band."""
     rows: List[Heard] = field(default_factory=list)
-    seconds: float = 0.0
+    each: Dict[str, float] = field(default_factory=dict)
     more: bool = False                     # there were more devices than it could list
     by: str = ""                           # "board", "adapter", "both"; "": nobody listened
+    bands: Dict[str, str] = field(default_factory=dict)    # what was done on each
+
+    @property
+    def seconds(self) -> float:
+        return max(self.each.values(), default=0.0)
 
 
 @register
@@ -125,7 +132,7 @@ class RollCall(Module):
             return
         ear = self._listen(ctx, lists, home, points, searched)
         call = call_of(ear.rows, lists, home, book)
-        said = {"seconds": ear.seconds, "by": ear.by, "more": ear.more,
+        said = {"seconds": ear.seconds, "by": ear.by, "more": ear.more, "bands": ear.bands,
                 "first": not book.census, "maker": lambda mac: maker(maker_for(mac, ctx.config))}
         facts = words.facts_of(call, lists, book, home, **said)
         if not searched or not ear.by:
@@ -150,18 +157,22 @@ class RollCall(Module):
                 searched: bool) -> _Ear:
         """All ears together. For a run that asked nobody, what it has noted is enough."""
         board = self._board(ctx, lists) if searched else _Ear()
-        lap = self._lap(ctx, home, points) if searched and board.seconds < words.LEARN_S \
-            else _Ear()
-        seconds, by = listened(lists)
+        laps = self._laps(ctx, home, points, board.each) if searched else []
+        run, by = listened(lists)
         ears = {"board", "adapter"} if by == "both" else {by} - {""}
-        ears |= {name for name, ear in (("board", board), ("adapter", lap)) if ear.seconds}
-        # The board listens at the same time as the adapter, so their times are not added.
-        return _Ear(merge(ours(lists, points), board.rows, lap.rows),
-                    max(board.seconds, seconds + lap.seconds), board.more,
-                    "both" if len(ears) > 1 else next(iter(ears), ""))
+        ears |= {"board"} if board.each.get("2.4") else set()
+        ears |= {"adapter"} if board.each.get("5") or any(lap.seconds for lap in laps) else set()
+        # Those who listen all day do it at the same time as the others: not added.
+        each = {b: max(board.each.get(b, 0.0),
+                       run[b] + sum(lap.each.get(b, 0.0) for lap in laps)) for b in bands.BANDS}
+        did = {b: ears_words.LISTENED if board.each.get(b) or any(lap.each.get(b) for lap in laps)
+               else lists.bands[b] for b in bands.BANDS}
+        return _Ear(merge(ours(lists, points), board.rows, *(lap.rows for lap in laps)),
+                    each, board.more, "both" if len(ears) > 1 else next(iter(ears), ""), did)
 
     def _board(self, ctx, lists: Lists) -> _Ear:
-        """Everybody the big antenna has heard since this scan began to ask."""
+        """Everybody that the big antenna, and the stick for 5 GHz, have heard since this scan
+        began to ask."""
         if not lists.asked:
             return _Ear()
         said = client.ask(ctx.config, KEY, "heard", {"asked": [list(t) for t in lists.asked]},
@@ -169,16 +180,35 @@ class RollCall(Module):
         if not said.ok:
             ctx.log.info("roll_call: no list from the sensor board: %s", said.words)
             return _Ear()
-        return _Ear(from_rows(said.data.get("rows")), _seconds(said.data.get("seconds")),
-                    said.data.get("more") is True)
+        each = said.data.get("each")       # a dashboard from before 5 GHz does not say it
+        each = {b: _seconds(each.get(b)) for b in bands.BANDS} if isinstance(each, dict) \
+            else {"2.4": _seconds(said.data.get("seconds"))}
+        return _Ear(from_rows(said.data.get("rows")), each, said.data.get("more") is True)
 
-    def _lap(self, ctx, home: known.Home, points: Collection[str]) -> _Ear:
-        """One more minute of the USB adapter where the own devices are."""
-        channels = _channels(home, points)
-        if not channels or ctx.should_stop():
-            return _Ear()
-        ctx.log.info("roll_call: listening for %d s on channel %s", LAP_S,
+    def _laps(self, ctx, home: known.Home, points: Collection[str],
+              heard: Dict[str, float]) -> List[_Ear]:
+        """One more minute where the own devices are, on each band that nobody has listened to
+        for long enough. Two adapters do it at the same time; one for both takes two minutes, so
+        that 2.4 GHz has its whole one."""
+        want = {b: there for b in bands.BANDS if heard.get(b, 0.0) < words.LEARN_S
+                and (there := _channels(home, points, b))}
+        if not want or ctx.should_stop():
+            return []
+        low, high = want.get("2.4"), want.get("5")
+        if low and high:
+            first = [next(iter(adapter.choose(ctx.config, there[:1])[0]), "")
+                     for there in (low, high)]
+            if first[0] == first[1] != "":
+                return [self._lap(ctx, [*low, *high], points, 2 * LAP_S)]
+        with ThreadPoolExecutor(2, "roll-call") as pool:
+            return list(pool.map(lambda there: self._lap(ctx, there, points, LAP_S),
+                                 want.values()))
+
+    def _lap(self, ctx, channels: List[int], points: Collection[str], wanted: int) -> _Ear:
+        ctx.log.info("roll_call: listening for %d s on channel %s", wanted,
                      " and ".join(map(str, channels)))
+        # Only for 5 GHz it matters which adapter that is.
+        high = next((c for c in channels if bands.band(c) == "5"), None)
 
         def stopping() -> bool:
             return ctx.should_stop() or adapter.wanted_back(ctx.config)
@@ -186,14 +216,16 @@ class RollCall(Module):
         try:
             table, seconds = adapter.borrow(
                 ctx.config, KEY, TITLE,
-                lambda iface: airodump.listen(iface, LAP_S, channels, stopping)), float(LAP_S)
+                lambda iface: airodump.listen(iface, wanted, channels, stopping),
+                **({"channel": high} if high else {})), float(wanted)
         except airodump.Stopped as e:
             table, seconds = e.table, e.seconds
         except (RuntimeError, OSError, ValueError) as e:       # also NoAdapter
             ctx.log.info("roll_call: the USB adapter did not listen: %s", e)
             return _Ear()
         # Two channels share the time: on each one it has listened for half of it.
-        return _Ear(from_table(table, seconds, points, time.time()), seconds / len(channels))
+        return _Ear(from_table(table, seconds, points, time.time()),
+                    {bands.band(c): seconds / len(channels) for c in channels})
 
     # --- asking once more ---------------------------------------------------
     def _whom(self, ctx, call: Call, lists: Lists, book: known.Known, apart: bool
@@ -337,11 +369,11 @@ def _seconds(value: Any) -> float:
     return float(value) if isinstance(value, (int, float)) and value > 0 else 0.0
 
 
-def _channels(home: known.Home, points: Collection[str]) -> List[int]:
-    """Where the own access points send, the one of the Pi's own connection first."""
-    own = sorted((p for p in home.points.values() if p.bssid in points and p.channel),
-                 key=lambda p: not p.linked)
-    return list(dict.fromkeys(p.channel for p in own))[:LAP_CHANNELS]
+def _channels(home: known.Home, points: Collection[str], band: str) -> List[int]:
+    """Where the own access points send on this band, the one of the Pi's own connection
+    first."""
+    return list(dict.fromkeys(p.channel for p in home.points_on(band) if p.bssid in points
+                              and p.channel and airodump.takes(p.channel)))[:LAP_CHANNELS]
 
 
 def _called(row: Dict[str, Any]) -> str:
@@ -351,4 +383,6 @@ def _called(row: Dict[str, Any]) -> str:
 
 def _listening(facts: Dict[str, Any]) -> str:
     said = facts["listened"]
-    return f"listened={words.heard_for(said)}; by={words.EARS[said['by']]}"
+    there = [b for b in bands.BANDS if facts["bands"][b] == ears_words.LISTENED]
+    return f"listened={words.heard_for(said)}; by={words.EARS[said['by']]}" + (
+        f"; on={' and '.join(there)} GHz" if "5" in there else "")

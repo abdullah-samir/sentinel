@@ -3,13 +3,14 @@
 
 "No alarm" means something only where the ears work, and a deaf ear is as quiet as a peaceful
 one. A router calls about ten times a second, so its calls are the ruler. The board counts them
-all day (that needs the addition), the free USB adapter for a minute when somebody asks for a
-check. The Pi's own connection knows a strength only, and the small radios only that something
-strong is there.
+all day (that needs the addition), a stick for 5 GHz does the same there, and the free USB
+adapter counts for a minute when somebody asks for a check. The Pi's own connection knows a
+strength only, and the small radios only that something strong is there.
 
 This file keeps what was counted and decides which case it is. The counting is in
 ``ears_math.py``, the check of a minute in ``ears_check.py`` and ``ears_checks.py``, what is
-usual here in ``ears_usual.py``, the small radios in ``ears_radios.py``, the words in
+usual here in ``ears_usual.py``, the small radios in ``ears_radios.py``, the stick for 5 GHz in
+``ears_far.py``, the words in
 ``ears_view.py`` and ``hearing.py``. It never raises an alarm and never touches one.
 """
 from __future__ import annotations
@@ -18,9 +19,11 @@ from collections import deque
 from statistics import median
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
+from core import bands
 from core.radio import ears_view as views
 from core.radio import hearing, history, protocol, record
 from core.radio.ears_checks import Checks
+from core.radio.ears_far import FarCount
 from core.radio.ears_math import KNOWN, SILENT_S, Ear, Round, Row, share, shown, who_is_silent
 from core.radio.ears_radios import Radios
 from core.radio.ears_usual import SLOT_S, Usual, Weaker
@@ -51,11 +54,12 @@ STORE_EVERY, HOUR = 6 * 3600.0, 3600.0
 @part
 class EarsPart(Part):
     key, title, order = "ears", "Ear check", 50
+    ears = bands.BANDS
 
     def __init__(self, box) -> None:
         super().__init__(box)
         self.ear, self._round = Ear(), Round()
-        self.usual, self.radios = Usual(), Radios()
+        self.usual, self.radios, self.far = Usual(), Radios(), FarCount(box)
         self.checks = Checks(box, self.key, self._router_talks, self._new_check,
                              lambda: self.link)
         self.weaker: Optional[Weaker] = None
@@ -90,6 +94,7 @@ class EarsPart(Part):
             if isinstance(kept, dict) and kept.get("v") == 1:
                 self.checks.load(kept.get("checks"))
                 self.usual.load(kept.get("usual"))
+                self.far.usual.load(kept.get("usual_far", []))
         except (ValueError, TypeError, KeyError):
             pass                                   # damaged: begin empty
 
@@ -98,7 +103,10 @@ class EarsPart(Part):
     # ----------------------------------------------------------------------- #
     def frame(self, f: dict, at: float) -> None:
         said, kind = self.box.said, f.get("t")
-        if isinstance(said, protocol.Beacons):
+        if self.box.ear != "2.4":
+            if isinstance(said, protocol.Beacons):
+                self.far.feed(said, self.box.mono())
+        elif isinstance(said, protocol.Beacons):
             whole = self._round.add(said)
             if whole:
                 self._count(whole, self.box.mono())
@@ -227,6 +235,7 @@ class EarsPart(Part):
                              "seconds": number(r.get("seconds"), 0.0), "at": newest[1]}
 
     def _ten_minutes(self) -> None:
+        self.far.ten_minutes(self.box.carried())
         if self._case is not None or self.main is None or self.box.carried():
             self.usual.skip()
             self.weaker = None
@@ -238,19 +247,26 @@ class EarsPart(Part):
     # which case it is
     # ----------------------------------------------------------------------- #
     def _target(self) -> Optional[Point]:
-        """The access point whose calls a check counts."""
+        """The access point whose calls a check counts: on 2.4 GHz, where two ears can be
+        compared. Only when the own network is not there, on 5 GHz, if an ear may hear it."""
+        low = self._on_two()
+        high = [] if low or self.box.ears()["5"].state == "none" else self.box.home().points_on("5")
+        found = Point(self.far.main, "", self.far.channel, "router") if self.far.main else None
+        return low or next((p for p in high if p.bssid not in self.box.home().own),
+                           None if low or self.box.ears()["5"].state == "none" else found)
+
+    def _on_two(self) -> Optional[Point]:
         home = self.box.home()
-        there = home.link.channel if home.link else None
+        there = home.link.low if home.link else None
         return (None if self._elsewhere() else self.main) or (
             home.main(there) if there else None) or next(
-            (p for p in home.points.values() if p.channel and 1 <= p.channel <= 14
-             and p.bssid not in home.own), None)
+            (p for p in home.points.values() if p.low and p.bssid not in home.own), None)
 
     def _elsewhere(self) -> Optional[int]:
         """The channel of the Pi's connection, when it is another one than the board's and the
         own access point that should be on the board's was never heard: an old one."""
         link = self.box.home().link
-        there = link.channel if link else None
+        there = link.low if link else None
         return there if there and there != self.box.board.channel and self.main \
             and self.whose in ("router", "unclear") \
             and self.ear.last_heard(self.main.bssid) is None else None
@@ -260,7 +276,8 @@ class EarsPart(Part):
         home = self.box.home()
         if self._target():
             return None
-        return views.FIVE_GHZ if home.link and (home.link.mhz or 0) > 3000 else views.NO_ROUTER
+        return views.no_ear(self.box.ears()["5"].why) if home.points_on("5") \
+            or home.link and home.link.high else views.NO_ROUTER
 
     def _wanted(self) -> bool:
         """Is the addition switched on, or about to be?"""
@@ -270,6 +287,9 @@ class EarsPart(Part):
         """Why there is no number (the first reason that is true), or what was counted."""
         if not self.box.home().ready:
             return views.START, None
+        target = self._target()
+        if target and target.high:
+            return views.FIVE_ONLY, None               # the state of the board matters to nobody
         case = self._board_case() or self._nowhere()
         if case:
             return case, None
@@ -335,12 +355,14 @@ class EarsPart(Part):
         checked, fresh = self.checks.adapter()
         ear = views.adapter(checked, fresh, self.scan, self.checks.refused, now)
         ears = [self._shown["board"], ear, self._shown["link"], self._shown["radios"]]
+        ears += [self.far.shown] if self.far.shown else []
         less = self._less()
         if self._row and less:
             ears[0] = {**ears[0], "weaker": views.weaker(less)}
         counted = views.of_board(self._number(), less, self._advice()) if self._row else None
         nowhere = self._nowhere() if self.box.home().ready else None
-        front = views.front(nowhere or self._case, counted, checked, fresh, ear, kind, words)
+        front = views.front(nowhere or self._case, counted, checked, fresh, ear, kind, words,
+                            self.far.shown)
         if self.checks.running:
             front = views.running(front)
         main = next((e for e in ears if e["key"] == front.main), None)
@@ -364,6 +386,7 @@ class EarsPart(Part):
             self._case, self._row, turn = case, row, True
             self._due["show"] = mono + MINUTE
             self._shown["board"] = self._board_row(mono)
+        self.far.take_over(mono, turn, self._epoch)
         a, b = self.link, self._link_shown
         if turn or (a is None) != (b is None) or a and (
                 (a.connected, a.bssid) != (b.connected, b.bssid)
@@ -382,7 +405,7 @@ class EarsPart(Part):
                              channel=channel)
         heard = share(row)
         words = [f"{hearing.words(heard)}."] + (
-            [] if PROVEN else ["This count is new and not proven yet."])
+            [] if PROVEN else [views.UNPROVEN])
         for bssid in self.own[1:]:
             second = hearing.of_100(share(self.ear.count(bssid, mono, WINDOW)))
             if second is not None:
@@ -436,31 +459,39 @@ class EarsPart(Part):
         if since is None or until is None or until <= since:
             return Answer(False, "No such time.")
         self._find_own()
-        mono, now, rows = self.box.mono(), self.box.now(), []
+        mono, now = self.box.mono(), self.box.now()
         end = min(mono, mono - (now - until))
         seconds = max(0.0, end - (mono - (now - since)))
-        weaker = views.weaker(self._less())
-        for bssid in self.own:
-            row, worst = self.ear.count(bssid, end, seconds), self._hole(bssid, end, seconds)
-            low = share(worst) if worst else None
-            rows.append({
-                "bssid": bssid, "channel": self.box.board.channel, "heard": shown(row),
-                "wanted": row.sent, "share": _short(share(row)), "seconds": round(row.seconds),
-                "signal": row.signal, "weaker": weaker if self.main and bssid == self.main.bssid
-                else "", "worst": None if low is None else {
-                    "from": self._epoch(worst.mono - worst.seconds),
-                    "to": self._epoch(worst.mono), "share": _short(low)}})
+        less = None if self.box.carried() else self.far.weaker
+        rows = [self._counted(self.ear, bssid, self.box.board.channel, end, seconds,
+                              self._less() if self.main and bssid == self.main.bssid else None)
+                for bssid in self.own]
+        far = [self._counted(self.far.ear, bssid, self.far.channel, end, seconds,
+                             less if bssid == self.far.main else None)
+               for bssid in self.far.own]
         known = [t for t in map(self.ear.since, self.own) if t is not None]
         return Answer(True, "", {"from": self._epoch(min(known)) if known else None,
-                                 "rows": rows})
+                                 "rows": rows, "far": far})
 
-    def _hole(self, bssid: str, end: float, seconds: float) -> Optional[Row]:
+    def _counted(self, by: Ear, bssid: str, channel: Optional[int], end: float, seconds: float,
+                 less: Optional[Weaker]) -> dict:
+        """What this ear has heard of an own access point in these seconds."""
+        row, worst = by.count(bssid, end, seconds), self._hole(by, bssid, end, seconds)
+        low = share(worst) if worst else None
+        return {"bssid": bssid, "channel": channel, "heard": shown(row), "wanted": row.sent,
+                "share": _short(share(row)), "seconds": round(row.seconds), "signal": row.signal,
+                "weaker": views.weaker(less), "worst": None if low is None else {
+                    "from": self._epoch(worst.mono - worst.seconds),
+                    "to": self._epoch(worst.mono), "share": _short(low)}}
+
+    @staticmethod
+    def _hole(by: Ear, bssid: str, end: float, seconds: float) -> Optional[Row]:
         """The worst ten minutes. When they are no hole, a shorter time in which it was as good
         as deaf: that disappears in the average of ten minutes."""
-        worst = self.ear.worst(bssid, end, seconds)
+        worst = by.worst(bssid, end, seconds)
         if worst and (hearing.of_100(share(worst)) or 0) >= hearing.HALF:
             for span in SHORT_HOLES:
-                short = self.ear.worst(bssid, end, seconds, span)
+                short = by.worst(bssid, end, seconds, span)
                 n = hearing.of_100(share(short)) if short else None
                 if n is not None and n < hearing.HARDLY:
                     return short
@@ -472,8 +503,9 @@ class EarsPart(Part):
     def _store(self, mono: float) -> None:
         self._due["store"] = mono + STORE_EVERY
         if self._news:
-            self._news = not self.box.store(self.key, {"v": 1, "usual": list(self.usual.slots),
-                                                       "checks": self.checks.last})
+            self._news = not self.box.store(self.key, {
+                "v": 1, "usual": list(self.usual.slots), "checks": self.checks.last,
+                "usual_far": list(self.far.usual.slots)})
 
     def _new_check(self) -> None:
         self._news = True

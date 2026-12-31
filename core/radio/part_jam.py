@@ -18,9 +18,11 @@ from __future__ import annotations
 from collections import deque
 from typing import Deque, List, Optional, Tuple
 
+from core.radio import jam_far_words as far_words
 from core.radio import jam_book, jam_rules as rules, jam_signs, jam_words as W
 from core.radio.jam_band import BandEye
 from core.radio.jam_ear import Ear
+from core.radio.jam_far import FarJam
 from core.radio.jam_spells import KEEP, PROVEN, Spells
 from core.radio.parts import Answer, Part, part
 
@@ -39,6 +41,7 @@ MEASURED = ("", "carried", "channel")      # here "Look now" works; the last two
 @part
 class JamPart(Part):
     key, title, order = "jam", "Jamming alarm", 80
+    ears = ("2.4", "5")                        # what the stick for 5 GHz says goes to self.far
 
     def __init__(self, box) -> None:
         super().__init__(box)
@@ -68,13 +71,17 @@ class JamPart(Part):
         self._linked: Optional[float] = None   # steady: when the box was connected last
         self.at: Optional[float] = None        # epoch of the last look
         self.signs: List[dict] = []
+        self.far = FarJam(box)                 # 5 GHz: it learns and judges apart from this
 
     def start(self) -> None:
+        self.far.start()
         self.book = jam_book.clean(self.box.load(jam_book.NAME, {}))
         self.spells = Spells(self.box, self.book["spells"], self.book["at"])
 
     def frame(self, f: dict, at: float) -> None:
-        if f.get("t") == "scan_result":
+        if self.box.ear == "5":
+            self.far.frame(f)
+        elif f.get("t") == "scan_result":
             self.band.frame(f, self.box.mono())
         else:
             self.ear.frame(f, self.box.mono())
@@ -112,6 +119,7 @@ class JamPart(Part):
             self._show(mono)
         if not self.scan and self.spells.tell_ends():
             self._save(mono)
+        self.far.tick(now, self.scan)
 
     def _why_not(self, mono: float) -> str:
         """What keeps us from judging now, "" for nothing."""
@@ -125,7 +133,7 @@ class JamPart(Part):
             return "start"
         if self.box.carried():
             return "carried"
-        own = {p.channel for p in home.points.values()} | {home.link and home.link.channel}
+        own = {p.low for p in home.points.values()} | {home.link and home.link.low}
         own.discard(None)                      # 5 GHz, or not known
         return "channel" if own and board.channel not in own else ""
 
@@ -318,11 +326,16 @@ class JamPart(Part):
         verdict = spell["verdict"] if spell else \
             "clear" if judged and name in (*W.QUIET, "partly") else None
         told = self._told if self._told and self.box.mono() - self._told[0] < TOLD else None
-        point = home.main(channel) or next((p for p in home.points.values() if p.channel), None)
-        own = home.link and home.link.channel or point and point.channel
-        signs = self.signs if self.held in MEASURED else []
+        point = home.main(channel) or next((p for p in home.points.values() if p.low), None)
+        own = home.link and home.link.low or point and point.low
+        signs, far = self.signs if self.held in MEASURED else [], self.far.view(now)
+        head = missing or self._head(name, now, own)
+        if far and far["verdict"] and not spell and head["level"] in ("none", "good", "note"):
+            head = {**head, **{k: far[k] for k in ("state", "level", "why")},
+                    "headline": far_words.ALONE.format(headline=far["headline"])}
+            far = {**far, "headed": True}            # its own headline would only say it again
         return {
-            "verdict": verdict, "since": spell["from"] if spell else None,
+            "far": far, "verdict": verdict, "since": spell["from"] if spell else None,
             "channel": channel, "own_channel": own, "can_look": not self._refusal(),
             "checking": self._checking is not None, "looked_at": self.band.looked_at,
             "learned_h": int(self.learned), "need_h": NEED_H, "signs": signs,
@@ -332,7 +345,7 @@ class JamPart(Part):
             "looked": told[1] if told else "", "quiet_since": self._quiet,
             "hindered": missing["why"] if missing else self._hindered(now, own),
             "last_alarm": None if spell else self._last_alarm(now),
-            **(missing or self._head(name, now, own))}
+            **head}
 
     def _todo(self, name: str, verdict: str) -> List[str]:
         if verdict == "unclear" and name != "again":
@@ -472,6 +485,7 @@ class JamPart(Part):
         return Answer(True, W.ANSWERS["ok"])
 
     def clock_moved(self, seconds: float) -> None:
+        self.far.clock_moved(seconds)
         if self.band.looked_at is not None:
             self.band.looked_at += seconds
         if self._quiet is not None:
@@ -485,5 +499,6 @@ class JamPart(Part):
         self._begin_anew(self.box.mono())
 
     def stop(self) -> None:
+        self.far.stop()
         self._keep_row(rules.HALF)
         self._save(self.box.mono())

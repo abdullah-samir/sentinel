@@ -58,7 +58,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
-from core import airodump, esp_link
+from core import airodump, ears_words, esp_link
 from core.device_kinds import radio_owner, same_device
 from core.esp_link import CommandReply, FrameWindow, Occupancy, Record
 from core.module import Manifest, Module
@@ -1214,7 +1214,7 @@ class EspSensor(Module):
             rf["other_devices"] = strangers
         if air.lost_seconds(got.started):
             rf["overwritten_before"] = esp_link.iso_utc(air.missing_until)
-        rf["notes"] = _coverage_notes(rf, got, lab, occ)
+        rf["notes"] = [*_coverage_notes(rf, got, lab, occ), _on_five(ctx.config, said.far)]
         ctx.store.annotate("rf", rf)
         self._record_source(ctx, got, len(rows), rf, occ)
         if _radio_on(ctx.config) and (air.frames or air.status):
@@ -1409,7 +1409,8 @@ class EspSensor(Module):
             "rows": rows[:_RECORD_ROWS], "others": _others(groups, lab),
             "cases": [_short_case(c) for c in cases[:_RECORD_CASES]],
             "more": max(0, len(cases) - _RECORD_CASES),
-            "kismet": dict(list(kismet.items())[:_RECORD_ROWS])})
+            "kismet": dict(list(kismet.items())[:_RECORD_ROWS]),
+            **({"far": said.far} if said.far else {})})
 
     # --- findings ---------------------------------------------------------
     def _report_skipped(self, ctx, port: str, reason: str, error: str) -> None:
@@ -1927,6 +1928,16 @@ def _not_believed(ctx, rf: dict) -> str:
     usual = hearing.usual_rate(history.diary(ctx.config, _now() - 86400))
     said = hearing.sweep(ctx.store.get("rf.sweeps") or [], None, rate, usual)
     return said.words if said.believe is False and said.kind in ("everywhere", "differ") else ""
+
+
+def _on_five(config, far: Optional[dict]) -> str:
+    """The sensor hears 2.4 GHz. Who has watched for attacks on 5 GHz, or what is missing for
+    that? ``far``: what the radio features say about the stick for 5 GHz."""
+    if far and far["heard_s"] >= 1:
+        return "On 5 GHz a USB stick has watched for attacks" + (
+            f", on channel {far['channel']}." if far["channel"] else ".")
+    why = ears_words.missing("listen", "5", config)
+    return f"The sensor hears 2.4 GHz. {why or 'On 5 GHz nobody has watched for attacks.'}"
 
 
 def _coverage_notes(rf: dict, got: _Reading, lab: _Lab, occ: Occupancy) -> List[str]:

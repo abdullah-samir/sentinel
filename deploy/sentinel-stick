@@ -1,0 +1,78 @@
+#!/usr/bin/python3 -I
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Gives a Wi-Fi stick for 5 GHz its driver, after the box's own adapters have their names.
+
+The kernel numbers Wi-Fi adapters in the order in which their drivers are ready: wlan0, wlan1 and so
+on. The box is connected with wlan0. At a start all drivers come up within the same second, and a new
+stick could be the first: then the box would wait for its network on the wrong adapter, and nobody
+could reach it any more.
+
+So the system does not load the drivers of such sticks by itself (deploy/stick/modprobe.d says which
+ones). When something is plugged in that could be one, udev starts sentinel-stick.service, at a start
+of the Pi only after everything else. This program then loads the one driver that fits. It takes no
+arguments and no orders, and without such a stick it does nothing.
+"""
+import fnmatch
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+CONFIG = Path("/etc/modprobe.d/sentinel-stick.conf")
+USB = Path("/sys/bus/usb/devices")
+MODPROBE, MODINFO = "/usr/sbin/modprobe", "/usr/sbin/modinfo"
+NAME = re.compile(r"[a-z0-9_]{2,40}")
+
+
+def drivers(config):
+    """The drivers that are left to this program, in the order of the file."""
+    words = [line.split() for line in config.read_text(encoding="utf-8").splitlines()]
+    return [w[1] for w in words if len(w) == 2 and w[0] == "blacklist" and NAME.fullmatch(w[1])]
+
+
+def waiting(usb):
+    """What is plugged in and has no driver yet, as the kernel names it."""
+    out = []
+    for place in sorted(usb.glob("*:*")):
+        try:
+            if not (place / "driver").exists():
+                out.append((place / "modalias").read_text(encoding="ascii").strip())
+        except (OSError, UnicodeError):                    # pulled out just now
+            continue
+    return out
+
+
+def aliases(driver):
+    """The devices that a driver knows; [] when this system does not have it."""
+    got = subprocess.run([MODINFO, "-F", "alias", driver], capture_output=True, text=True,
+                         timeout=20, check=False)
+    return got.stdout.split()
+
+
+def fitting(devices, names, known=aliases):
+    """The drivers for these devices, each once."""
+    out = []
+    for name in names if devices else ():
+        if any(fnmatch.fnmatchcase(d, a) for a in known(name) for d in devices):
+            out.append(name)
+    return out
+
+
+def main():
+    try:
+        names = drivers(CONFIG)
+    except OSError as e:
+        print(f"no list of drivers: {e}", file=sys.stderr)
+        return 0
+    bad = 0
+    for name in fitting(waiting(USB), names):
+        done = subprocess.run([MODPROBE, name], timeout=60, check=False).returncode
+        print(f"{name}: {'loaded' if done == 0 else 'could not be loaded'}")
+        bad |= done != 0
+    return int(bad)
+
+
+if __name__ == "__main__":
+    os.environ.clear()
+    sys.exit(main())

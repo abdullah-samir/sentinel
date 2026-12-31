@@ -35,6 +35,17 @@
 </details>
 <p class="r-note" data-jam="missing"{{ ' hidden' if not v.not_measured }}>{{ v.not_measured or '' }}</p>
 <p class="jam-last" data-jam="last"{{ ' hidden' if not last }}>{{ 'Last alarm: ' ~ last if last }}</p>
+{% set far = v.far or {} %}
+{% set far_signs = far.signs or [] %}
+{% set far_todo = far.todo or [] %}
+<div class="jam-far" data-jam="far"{{ ' hidden' if not far }}>
+  <p class="jam-head" data-jam="farline"{{ ' hidden' if far.headed }}><span class="r-dot lv-{{ far.level or 'none' }}" data-jam="fardot" aria-hidden="true"></span><span><b>On 5 GHz: <span data-jam="farhead">{{ far.headline or '' }}</span></b> <span data-jam="farwhy">{{ far.why or '' }}</span></span></p>
+  <ul class="jam-todo" data-jam="fartodo"{{ ' hidden' if not far_todo }}>{% for t in far_todo %}<li>{{ t }}</li>{% endfor %}</ul>
+  <details class="jam-fold" data-jam="farhears"{{ ' hidden' if not far_signs }}><summary>What the stick hears: <span data-jam="farsummary">{{ far.summary or '' }}</span></summary>
+    <ul class="r-list jam-signs" data-jam="farsigns">{% for s in far_signs %}<li><b>{{ s.name or '' }}</b><span class="pill{{ ' jam-odd' if s.bad }}"{{ ' hidden' if not s.word }}>{{ s.word or '' }}</span><span>{{ about(s) }}</span></li>{% endfor %}</ul>
+  </details>
+  <p class="jam-last" data-jam="farlast"{{ ' hidden' if not far.last }}>{{ far.last or '' }}</p>
+</div>
 <details class="jam-fold" data-jam="limits"{{ ' hidden' if v.state not in ('ok', 'learning') }}><summary>What it can and cannot tell</summary>
-  <p class="r-note">It watches 2.4 GHz only, not 5 GHz, and only where the box stands: a camera in another room can be disturbed while nothing is noticed here. It can tell that something disturbs the Wi-Fi, not what or who, and not whether it is done on purpose. Short disturbances can be missed. It was tried with made-up disturbances only, so nobody knows yet how many it notices.</p>
+  <p class="r-note"><span data-jam="only24"{{ ' hidden' if far }}>It watches 2.4 GHz only, because nobody listens on 5 GHz here.</span><span data-jam="both"{{ ' hidden' if not far }}>On 5 GHz it notices a silence, but not its cause: no radio here can measure strong signals there.</span> It hears only where the box stands: a camera in another room can be disturbed while nothing is noticed here. It can tell that something disturbs the Wi-Fi, not what or who, and not whether it is done on purpose. Short disturbances can be missed. It was tried with made-up disturbances only, so nobody knows yet how many it notices.</p>
 </details>

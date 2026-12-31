@@ -406,8 +406,7 @@ def test_a_router_on_another_channel_is_named_with_both_numbers(tmp_path):
 
 def test_a_wifi_on_5_ghz_only_and_no_wifi_at_all(tmp_path):
     lab = _lab(tmp_path)
-    five = replace(home().link, channel=None, mhz=5500)
-    lab.home = replace(home(), points={sim.ROUTER: Point(sim.ROUTER, "Lab-WiFi", None)}, link=five)
+    lab.home = home(100)
     lab.run(40)
     assert lab.view("ears")["headline"] == "Your Wi-Fi is on 5 GHz only"
     assert lab.view("ears")["busy"]["short"] == "5 GHz only"

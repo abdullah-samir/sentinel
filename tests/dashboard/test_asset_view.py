@@ -342,3 +342,18 @@ def test_the_page_of_one_entry():
     assert d["dev"]["title"] == "TP-Link router" and d["owner"] is None
     own, other = (view.detail(w, inv, NOW) for w in inv["wireless"])
     assert own["dev"] is None and own["owner"]["key"] == ROUTER["key"] and other["owner"] is None
+
+
+def test_a_router_on_both_bands_is_one_access_point():
+    """It has an address of its own on each band. Two of them with one name are two."""
+    def net(*channels):
+        p, _ = show(ROUTER, wireless=[ap(f"02:00:00:00:00:{n:02x}", "Lab-WiFi", channel=c)
+                                      for n, c in enumerate(channels, 0x10)])
+        (n,) = p["wifi"]["networks"]
+        return n["channels"], n["bands"], n["points"]
+    assert net("36", "6") == (["6", "36"], ["2.4", "5"], 1)
+    assert net("149") == (["149"], ["5"], 1)
+    assert net("6", "149", "11", "36", "") == (["6", "11", "36", "149"], ["2.4", "5"], 3)
+    # on 2.4 GHz as ever: no word about bands, and every address is one
+    assert net("6", "11", "") == (["6", "11"], [], 3) and net("") == ([], [], 1)
+    assert net("36HT80")[1:] == (["5"], 1) and net("odd")[1:] == ([], 1)

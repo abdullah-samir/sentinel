@@ -37,9 +37,14 @@ def _reading(view, **more):
     return {**copy.deepcopy(view), **more}
 
 
+FAR = {"on": True, "channel": 36, "learning": False, "heard_s": 5000,
+       "words": "5 GHz is watched too, on channel 36."}
 SHOWN = {**VIEWS, "hostile": _hostile(VIEWS["several"]),
          "scan runs": _reading(VIEWS["unclear"], scanning=True),
          "no room": _reading(VIEWS["several"], more=3),
+         "5 GHz too": _reading(VIEWS["attack_now"], limits=words.limits(6, 36), far=FAR),
+         "5 GHz gone": _reading(VIEWS["quiet"], far={**FAR, "on": False, "words":
+                                                    "No ear for 5 GHz."}),
          "many others": _reading(VIEWS["quiet"], others={"devices": 0, "networks": 63_999})}
 
 
@@ -493,3 +498,14 @@ def test_a_read_only_page_gets_no_button_from_the_script(section):
 def test_the_script_never_writes_html():
     js = (STATIC / "js/radio/proof.js").read_text("utf-8")
     assert not re.search(r"innerHTML|outerHTML|insertAdjacent|document\.write|eval|\$\{", js)
+
+
+def test_what_is_watched_on_5_ghz_stands_below_the_limits(site):  # noqa: F811
+    def lines(view):
+        site.app.state.radio = _Proof(view)
+        html = site.get("/radio").text
+        return re.findall(r'<p class="pf-limits" data-(limits|far)( hidden)?>([^<]*)</p>', html)
+    assert lines(VIEWS["quiet"])[1] == ("far", " hidden", "")
+    assert lines(SHOWN["5 GHz too"]) == [
+        ("limits", "", "On channels 6 and 36 only. A slow or careful attack can go unnoticed."),
+        ("far", "", FAR["words"])]

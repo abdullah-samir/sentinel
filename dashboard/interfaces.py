@@ -16,7 +16,7 @@ import subprocess
 from pathlib import Path
 from typing import List, Optional
 
-from core import provisioning_iface
+from core import adapters, bands, ears_words, provisioning_iface
 from core import state as core_state
 
 
@@ -131,6 +131,42 @@ def iw_mode(iface: str) -> str:
     return ""
 
 
+def ability_words(a: adapters.Ability) -> str:
+    """What this Wi-Fi adapter can do, for somebody who does not know the words for it."""
+    if not a.channels:
+        return "The system does not say what it can do."
+    high = [c for c in a.channels if bands.band(c) == "5" and c not in a.quiet]
+    does = [words for can, words in (
+        (a.listen, "listens to everything in the air"), (a.search, "searches for networks"),
+        (a.hotspot, "can open a hotspot"
+         + (", also on 5 GHz" if any(adapters.may_send(a.iface, c) for c in high) else "")))
+        if can]
+    text = f"{' and '.join(a.bands())} GHz: " + (
+        ", ".join(does[:-1]) + (" and " if len(does) > 1 else "") + does[-1] if does
+        else "only connects to networks") + "."
+    if a.listen and not (a.search or a.hotspot):
+        return text + " It is kept for that alone and never sends."
+    return text + ("" if a.listen else " It cannot listen.")
+
+
+def adapter_rows(config, registry) -> List[dict]:
+    """Every Wi-Fi adapter in plain words: what it can do and who has it now. Asks the kernel's
+    lists only, never the adapter, so also one that is at work."""
+    there = adapters.abilities()
+    own, held = adapters.taken(config, there, in_use=False), registry.reservations()
+    out = []
+    for iface, a in sorted(there.items()):
+        by = held.get(iface, {}) if held.get(iface, {}).get("alive") else {}
+        now = "In use by " + str(by.get("label") or f"run {by.get('run_id', '?')}") \
+            + (", gives it back when a scan starts" if is_lent(by) else "") + "." if by else \
+            "Carries the box's own connection." if iface in own else "Free."
+        out.append({"iface": iface, "kind": "USB" if a.usb else "built-in", "driver": a.driver,
+                    "bands": list(a.bands()), "listen": a.listen, "search": a.search,
+                    "hotspot": a.hotspot, "words": ability_words(a), "now": now,
+                    "free": now == "Free."})
+    return out
+
+
 def interfaces_panel(config, registry) -> dict:
     """Build the panel view-model from cached registry state + sysfs, touching
     the host as little as possible. Pure read."""
@@ -183,22 +219,15 @@ def interfaces_panel(config, registry) -> dict:
         "default_iface": default_if,
         "ssh_iface": ssh_if,
         "count": len(rows),
+        "adapters": adapter_rows(config, registry),
+        "missing": ears_words.missing("listen", "5", config),
     }
 
 
 def supports_monitor(iface: str) -> bool:
-    """True if the adapter's phy advertises monitor mode (via `iw`). Only called
-    for FREE Wi-Fi interfaces — never one mid-capture. Never raises."""
-    try:
-        phy = (_sys_net() / iface / "phy80211" / "name").read_text(encoding="utf-8").strip()
-    except OSError:
-        phy = ""
-    args = ["iw", "phy", phy, "info"] if phy else ["iw", "dev", iface, "info"]
-    try:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=6, check=False)
-        return "monitor" in ((p.stdout or "") + (p.stderr or "")).lower()
-    except Exception:  # noqa: BLE001
-        return False
+    """Can this adapter listen (monitor mode)? Never raises."""
+    a = adapters.abilities().get(iface)
+    return a is not None and a.listen
 
 
 def is_lent(held: Optional[dict]) -> bool:
@@ -263,7 +292,7 @@ def mgmt_ap_interface_choices(config, registry, selected: str = "",
     reservations = registry.reservations()
     default_if = core_state.default_route_iface() or ""
     ssh_if = core_state.ssh_iface()
-    info = iface_info or {}
+    info, there = iface_info or {}, adapters.abilities()
 
     out = []
     for iface in present_interfaces():
@@ -280,6 +309,9 @@ def mgmt_ap_interface_choices(config, registry, selected: str = "",
         is_onboard = iface == "wlan0" and not mac
         # AP-capability: honour live discovery when present; unknown (None) otherwise.
         cap = info.get(iface, {}).get("ap_capable") if iface in info else None
+        a = there.get(iface)
+        ear = a is not None and a.listen and not a.hotspot     # it could, and yet never sends
+        cap = False if ear else cap
         ap_capable = (cap is not False)        # unknown is treated as "maybe"
         holder = ""
         if busy:
@@ -295,7 +327,7 @@ def mgmt_ap_interface_choices(config, registry, selected: str = "",
         elif busy:
             note = "busy — in use by " + holder
         elif cap is False:
-            note = "not AP-capable"
+            note = "kept for listening on 5 GHz" if ear else "not AP-capable"
         elif not usb:
             note = "onboard — free, usable as the AP"
         else:
@@ -305,6 +337,7 @@ def mgmt_ap_interface_choices(config, registry, selected: str = "",
             "usb": usb, "busy": busy, "holder": holder, "unsafe": unsafe,
             "onboard": is_onboard, "ap_capable": ap_capable, "selectable": selectable,
             "selected": iface == selected, "note": note,
+            "five": bool(info.get(iface, {}).get("five")),       # a hotspot on 5 GHz, now
         })
     return out
 

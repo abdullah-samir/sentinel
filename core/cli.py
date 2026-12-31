@@ -537,6 +537,8 @@ def cmd_wifi_check(args) -> int:
     print(f"  default-route interface (never the scan target): {r['default_iface'] or '(none)'}")
     print(f"  detected USB adapter: {r['adapter_iface'] or '(none detected)'}")
     print(f"  monitor mode available: {yn(r['monitor_ok'])}")
+    for band, who in r["ears"].items():
+        print(f"  listens on {band} GHz: {who or '(nobody)'}")
     if getattr(config, "radio_enabled", True) is not False:
         from core.radio import shell
         heard = shell.adapter_heard(config)

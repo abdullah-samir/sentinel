@@ -279,7 +279,7 @@ def test_a_device_that_leaves_ends_its_part(radar):
 def test_nothing_of_devices_of_other_networks_is_ever_written(radar):
     """The radar leaves them out before it calls. If that ever fails, nothing leaks anyway."""
     stranger = {"key": "n7", "id": "02:00:00:00:77:77", "name": "Neighbour-TV", "kind": "light",
-                "x": .5, "y": .5, "known": False, "ring": 3}
+                "x": .5, "y": .5, "known": False, "ring": 3, "band": "2.4"}
     radar.scene.append(stranger)
     radar.run(70, shares={"router": .1, "n7": .9}, still=["n7"])
     radar.run(20, "m", shares={"n7": 1.0, "d1": .9}, still=["n7"]).off()

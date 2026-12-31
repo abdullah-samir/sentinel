@@ -53,7 +53,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 
 import numpy as np
 
-from core.radio.signals.rows import CARRIERS, NUMBER, Row, waves
+from core.radio.signals.rows import CARRIERS, NUMBER, WAVE, Row, waves
 from core.radio.signals.shelf import BOARD, ODD, Shelf, Thing
 
 CHANNELS = 2 * CARRIERS                    # strength and phase of each carrier
@@ -71,6 +71,8 @@ HEAPS_N, HEAP_N, APART = 40, 6, 4.5        # two pictures: of so many waves, eac
 OTHER = .2                                 # many, so many sigmas from the middle between them,
 #                                            and so much of a wave another one. Less is just noise
 #                                            in one direction, which the white streams leave out
+OTHER_FIVE = .03                           # ... on 5 GHz: a router's calls came from two antennas in
+#                                            turns, their pictures .08 and 32 sigmas from each other
 JUMPS = 1.5                                # who walks jumps less, he remembers
 HEAPS_S = 1.0                              # it is looked for so often. In recordings people who
 #                                            walk came to 3.9 sigmas, two antennas had 10 to 60
@@ -217,7 +219,7 @@ def picture(a: np.ndarray, weight: np.ndarray, begin: Optional[np.ndarray] = Non
     return still
 
 
-def heaps(a: np.ndarray, still: np.ndarray) -> Optional[np.ndarray]:
+def heaps(a: np.ndarray, still: np.ndarray, least: float = OTHER) -> Optional[np.ndarray]:
     """Do these waves (in the order of time) form two heaps, and do they jump between them without
     memory? Then which one belongs to the second heap. That the gain goes with the heaps says
     nothing against it: one picture is often stronger than the other. What the gain itself does to a
@@ -239,7 +241,7 @@ def heaps(a: np.ndarray, still: np.ndarray) -> Optional[np.ndarray]:
     within = np.concatenate([c[second] - c[second].mean(), c[~second] - c[~second].mean()])
     share = np.mean(second)
     if middle[best] ** 2 < max((2 * APART * np.std(within)) ** 2,
-                               OTHER ** 2 * np.sum(np.abs(still) ** 2)):
+                               least ** 2 * np.sum(np.abs(still) ** 2)):
         return None
     jumps = np.mean(second[1:] != second[:-1])
     if jumps < JUMPS * share * (1 - share):                        # without memory: twice that
@@ -381,6 +383,7 @@ class Stream:
     other: Optional["Stream"] = None       # of a sender with two antennas: the waves of its second
     #                                        picture. The same line, the same moments, but another
     #                                        look at what moves: never mix the two
+    wave: float = WAVE                     # metres: the same step shows more on a shorter wave
 
     def slow(self, seconds: float = SLOW_S) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(t, x, n)``: eight a second, evenly. ``n`` waves are in each, 0 marks a gap (x is 0
@@ -461,6 +464,7 @@ class _Line:
         self.above: Optional[float] = None                         # dB above the dBm, usually
         self.begun = self.next = self.away = self.learned = self.looked = 0.0
         self.split = 0.0                                           # when heaps are looked for again
+        self.least = OTHER                                         # ... so far from each other
         self.heat = self.clear = 0.0
         self.breaks: List[float] = []
         self.good = self.spoilt = 0.0                              # waves, of the last ones
@@ -633,7 +637,7 @@ class _Line:
             i = i[(self.slow.n[i] == 1) & (age < NEWER_S)][-3 * HEAPS_N:]
             if len(i) > len(a):
                 a = fit(self.slow.a[i], self.still)
-        other = heaps(a, self.still)
+        other = heaps(a, self.still, self.least)
         if other is None:
             return False
         self._split([picture(a[mine], np.ones(np.count_nonzero(mine))) for mine in (~other, other)],
@@ -709,13 +713,13 @@ class _Line:
         self.x, self.slow.x[i] = self._channels(self.a), self._channels(a) * n
 
     # --- streams out --------------------------------------------------------------------
-    def stream(self, now: float) -> Stream:
+    def stream(self, now: float, wave: float = WAVE) -> Stream:
         """Of two pictures the one that had more waves when they were found, always the same one,
         and the other one beside it."""
-        one = self._stream(now)
-        return one if self.twin is None else replace(one, other=self.twin._stream(now))
+        one = self._stream(now, wave)
+        return one if self.twin is None else replace(one, other=self.twin._stream(now, wave))
 
-    def _stream(self, now: float) -> Stream:
+    def _stream(self, now: float, wave: float) -> Stream:
         begin = int(np.searchsorted(self.t, now - QUICK_S, "right"))
         rate = (len(self.t) - int(np.searchsorted(self.t, now - 3.0, "right"))) / 3.0
         # Half of it is how large the noise is, half in which directions.
@@ -725,7 +729,7 @@ class _Line:
         return Stream(self.line, self.how, now, self.t[begin:], self.x[begin:], rate,
                       self.spoilt / max(1.0, self.good + self.spoilt), round(learned, 3),
                       round(seen, 1), min(1.0, max(0.0, (-seen - 20) / 40)) if rate else 0.0,
-                      tuple(self.breaks), self.still, self.back, self.slow)
+                      tuple(self.breaks), self.still, self.back, self.slow, wave=wave)
 
 
 def kind(row: Row) -> str:
@@ -735,10 +739,12 @@ def kind(row: Row) -> str:
 
 class Front:
     """All lines. ``ident`` says who a line is, "" when nobody finds him again: what was learned of
-    him lies on the ``shelf`` by that name (see ``shelf.py``)."""
+    him lies on the ``shelf`` by that name (see ``shelf.py``). ``wave`` says how long its waves
+    are."""
 
-    def __init__(self, ident: Callable[[str], str] = lambda key: "") -> None:
-        self.shelf, self.ident = Shelf(), ident
+    def __init__(self, ident: Callable[[str], str] = lambda key: "",
+                 wave: Callable[[str], float] = lambda key: WAVE) -> None:
+        self.shelf, self.ident, self.wave = Shelf(), ident, wave
         self.knew: Set[str] = set()        # lines that went on where they had stopped
         self.gains = Gains()
         self._lines: Dict[Tuple[str, str], _Line] = {}
@@ -768,6 +774,7 @@ class Front:
         for a, b in zip(begins, begins[1:] + [len(rows)]):
             part = slice(a, b)
             line = self._line(kinds[a], t[part], y[part])
+            line.least = OTHER if self.wave(line.line) == WAVE else OTHER_FIVE
             keep[a] = True
             if len(line.t):
                 keep[part] &= t[part] > line.t[-1] + 1e-5
@@ -858,7 +865,7 @@ class Front:
                 self._put_by((name, how))
                 del self._lines[name, how]
             else:
-                kinds.setdefault(name, {})[how] = line.stream(now)
+                kinds.setdefault(name, {})[how] = line.stream(now, self.wave(name))
         for name, some in kinds.items():
             most = max(some, key=lambda how: some[how].rate)
             old = some.get(self._shown.get(name, ""))

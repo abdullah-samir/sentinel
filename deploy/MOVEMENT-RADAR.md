@@ -147,6 +147,32 @@ at even times the hum of a lamp would look like something slow. After every paus
   a device is, it gets one a second for at most 20 seconds, then a pause of two minutes.
 - Devices of other networks are only listened to.
 
+## Both bands
+
+The sensor board hears 2.4 GHz only. The Pi has a Wi-Fi chip of its own, which nobody uses when the box
+is connected over a USB adapter. With another firmware it measures the waves on 5 GHz. How to make, try
+and install that firmware stands in [`measure/README.md`](measure/README.md). Without it nothing changes,
+and the page says so in one sentence.
+
+- **Both ears at once** is the rule. Above the picture stands a switch: *Both*, *2.4 GHz*, *5 GHz*; on the
+  panel it is the row *Bands*. Every line says its band. In the picture a line on 5 GHz is dashed.
+- **One never stops the other.** When the sensor board restarts, or hangs, or is pulled out, the lines on
+  5 GHz go on, and the radar says no "Paused". When the other ear falls, or is missing, the board goes on as
+  before. A microwave oven silences only 2.4 GHz.
+- **A scan comes first.** When something else needs the chip, the radar gives it back with its usual
+  firmware, which takes some seconds, and takes it again afterwards. It goes back, too, when the radar is
+  switched off, when the program stops and when it falls.
+- It listens on the channel of your own network, wherever the box is connected. When nobody knows that
+  channel, or your network has left it, the chip looks for it with a search that sends nothing, every
+  quarter of an hour at most.
+- A device on 5 GHz gets pings as the others do, and from the same amount.
+- One device can have two lines, when it changes between the bands. Each has its own picture and noise.
+- The waves are half as long (5.6 cm). So a small movement changes them more. But the noise of this chip is
+  not known well: until a line knows its own noise, only a very clear change counts. In the first half minute
+  a line on 5 GHz sees less than one on 2.4 GHz.
+- A percentage beside the word comes from lines on 2.4 GHz only. When only lines on 5 GHz show something, the
+  page says that instead.
+
 ## Privacy
 
 The box notes on its card what the radar noticed, so that a restart loses nothing and you can look back:
@@ -195,7 +221,9 @@ depends on how small a change each line shows, and only lines count that know th
 Who presses *Test it* gets a result of their own beside it, and it counts more: one step of the test weighs twice as
 much as all recordings. Where, how quickly, at least 2 and *something turns steadily* have no
 percentage, because they were only tried with invented people. Nor has movement that only the simple
-measure of the board shows.
+measure of the board shows, or only lines on 5 GHz.
+
+All figures here are for 2.4 GHz; only your own test counts every line. For 5 GHz there are none yet: there it was only tried in invented rooms, and with one recording of 5 seconds that others made with the same Wi-Fi chip.
 
 The same table stands on the page, under *How exact is it?*:
 
@@ -244,9 +272,10 @@ your side in more than half of the seconds, and stay away for an hour when nobod
 
 ## For developers
 
-`core/radio/part_motion.py` holds it together; the files `motion_*.py` beside it each do one thing and say
+`core/radio/part_motion.py` holds it together, `motion_five.py` has the ear for 5 GHz and `measure.py`
+reads what root's helper sends; the files `motion_*.py` beside it each do one thing and say
 it in their first lines. `tests/radio/simworlds.py` has whole invented places to try it in,
-`tests/radio/simwaves.py` rooms by physics, and `tests/radio/simsignals.py` puts the two together. The
+`tests/radio/simwaves.py` rooms by physics, `simfive.py` the second ear, and `tests/radio/simsignals.py` puts the two together. The
 board's lines are `guard_motion` (the router, every addition), `guard_who`, `guard_lines` and
 `guard_shape` or, from the newest one, `guard_raw` (everybody; asked for with `guard waves on` for 20
 seconds at a time, and `guard beam` for more waves of up to three lines). `motion_signals.py` is the only

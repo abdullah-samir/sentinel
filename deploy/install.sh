@@ -1004,8 +1004,8 @@ do_services() {
     u="${f##*/}"
     if [ -n "$A" ] && [ ! -e "$A/system/systemd/$u" ]; then continue; fi        # was not installed
     # The Tripwire only waits until somebody switches it on, on its page. The witness of the scan
-    # receipt is only a socket until a scan begins.
-    if [ -z "$A" ]; then case "$u" in sentinel-dashboard.service|sentinel-tripwire.service|sentinel-witness*) ;; *) continue ;; esac; fi
+    # receipt is only a socket until a scan begins, and the stick's unit waits for a stick.
+    if [ -z "$A" ]; then case "$u" in sentinel-dashboard.service|sentinel-tripwire.service|sentinel-witness*|sentinel-stick.service) ;; *) continue ;; esac; fi
     if [ -n "$A" ] && ! git_repo show "$commit:deploy/systemd/$u" 2>/dev/null | cmp -s - "$A/system/systemd/$u"; then
       f="$A/system/systemd/$u"
       if ! cmp -s "$f" "$REPO/deploy/systemd/$u"; then log "$u: as it was on the old Pi, not as in the code"; fi
@@ -1052,6 +1052,15 @@ do_services() {
     if [ ! -e "$to/$u" ]; then continue; fi
     install -D -m 0644 -o root -g root "$f" "$path"; log "OK: the rule ${f##*/}"
   done
+
+  # A stick for 5 GHz: its driver comes last, its name is its own, and nobody joins a network with
+  # it. They belong to the unit that loads the driver, and are renewed with it.
+  if [ -e "$to/sentinel-stick.service" ]; then
+    while IFS= read -r f; do
+      install -D -m 0644 -o root -g root "$REPO/deploy/stick/$f" "$SYS/etc/$f"
+    done < <(cd "$REPO/deploy/stick" && find . -type f -printf '%P\n' | sort)
+    log "OK: what a stick for 5 GHz needs (counts after a restart)"
+  fi
 
   # Capturing without root, for the programs that need it.
   { printf 'setcap cap_net_admin,cap_net_raw=eip %s\n' /usr/bin/dumpcap /usr/bin/suricata /usr/sbin/p0f /opt/zeek/bin/zeek

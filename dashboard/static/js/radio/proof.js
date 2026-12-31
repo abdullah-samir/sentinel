@@ -110,6 +110,8 @@
     Radio.text(at(box, "headline"), v.headline);
     Radio.text(at(box, "limits"), v.limits);
     show(at(box, "limits"), v.limits);
+    Radio.text(at(box, "far"), v.far ? v.far.words : "");
+    show(at(box, "far"), v.far);
     arrange(at(box, "cases"), list, "row", row);
     show(at(box, "look"), list.length);
     Radio.text(at(box, "more").lastElementChild, v.more || 0);

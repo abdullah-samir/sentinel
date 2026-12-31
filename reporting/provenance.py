@@ -843,6 +843,14 @@ def _radio(run: dict, module_label) -> tuple:
                  f"{during}Whether something disturbed it or all was switched off cannot be "
                  "told.", warn=bool(hit))
         gaps.append({**gap, "hit": hit})
+    far = _dict(jam.get("far"))              # 5 GHz: only a silence is ever noticed there
+    quiet = number(far.get("silent_s"), 0.0) + number(far.get("reserved_s"), 0.0)
+    if quiet >= 60:
+        gaps.append(_gap("radio_silent_5",
+                         f"Almost nothing was heard on 5 GHz for {jam_words.took(quiet)}",
+                         "Devices there may be missing, and an attack there may have gone "
+                         "unnoticed. Whether something disturbed it or it was switched off "
+                         "cannot be told.", warn=False))
     shown = hearing.shown(ears)
     if shown and shown[0] == "bad":
         # An alarm wins: beside a proven attack nobody asks whether there was one.

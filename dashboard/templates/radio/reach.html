@@ -11,12 +11,13 @@
 {% set spot = run.spots[-1] if run and run.spots else none %}
 {% set listens = spot and spot.state == "listening" %}
 {% set rows = (run.spots if run else last.spots if last else []) | rejectattr("state", "equalto", "listening") | list %}
-{% set empty = {"n": "", "label": "", "tone": "plain", "word": "", "strength": "", "big": "", "signal": none} %}
+{% set empty = {"n": "", "label": "", "tone": "plain", "word": "", "strength": "", "big": "", "five": "", "only": "", "signal": none} %}
 
 {# "3 days ago", only for readers without JavaScript: the others see the time on their clock #}
 {% macro ago(at) %}{% set m = ([live.at - at, 0] | max / 60) | int %}<noscript>{{ m ~ " min" if m < 120 else (m // 60) ~ " h" if m < 2880 else (m // 1440) ~ " days" }} ago</noscript>{% endmacro %}
 
-{% macro big(s) %}{{ ("Only the big antenna: " if s.state == "heard" and s.signal is none else "Big antenna: ") ~ s.big if s.big }}{% endmacro %}
+{% macro big(s) %}{{ ("Only the big antenna: " if s.only == "big" else "Big antenna: ") ~ s.big if s.big }}{% endmacro %}
+{% macro five(s) %}{{ "5 GHz: " ~ s.five if s.five }}{% endmacro %}
 
 {% macro row(s) %}
 <li class="t-{{ s.tone }}">
@@ -27,6 +28,7 @@
   <span class="w">{{ s.word }}</span>
   <span class="db">{{ s.strength }}</span>
   <span class="big"{{ " hidden" if not s.big }}>{{ big(s) }}</span>
+  <span class="big five"{{ " hidden" if not s.five }}>{{ five(s) }}</span>
 </li>
 {% endmacro %}
 
@@ -64,8 +66,9 @@
           <bdi data-rt="label">{{ spot.label if spot }}</bdi></span><span class="mono" data-rt="aside">{% if listens %}<noscript>Listening</noscript>{% elif spot %}{{ spot.strength }}{% endif %}</span></div>
         <div class="rt-word"><b data-rt="word">{{ "Turn round slowly" if listens else spot.word if spot else "Ready" }}</b><span class="rt-bars" data-rt="bars" aria-hidden="true"{{ " hidden" if not spot or spot.state in ("listening", "failed") }}>{% for i in range(4) %}<i{{ ' class="on"' | safe if spot and i < spot.bars }}></i>{% endfor %}</span></div>
         <div class="rt-prog" data-rt="progress" aria-hidden="true"{{ " hidden" if not listens }}><i></i></div>
-        <p data-rt="about">{% if listens or (spot and spot.state == "heard" and spot.signal is none) %}{% elif spot %}{{ spot.why or spot.about[:1] | upper ~ spot.about[1:] ~ "." }}{% else %}{{ "Begin at your door." if run and run.outside else "Begin at the router." }}{% endif %}</p>
+        <p data-rt="about">{% if listens or (spot and spot.only == "big") %}{% elif spot %}{{ spot.why or spot.about[:1] | upper ~ spot.about[1:] ~ "." }}{% else %}{{ "Begin at your door." if run and run.outside else "Begin at the router." }}{% endif %}</p>
         <p data-rt="big"{{ " hidden" if not spot or not spot.big }}>{{ big(spot) if spot }}</p>
+        <p data-rt="five"{{ " hidden" if not spot or not spot.five }}>{{ five(spot) if spot }}</p>
       </div>
       {% if not readonly %}
       <div class="r-acts rt-acts">
@@ -78,6 +81,7 @@
       <p class="r-note rt-reason" data-rt="blocked"{{ " hidden" if not run or not run.blocked or run.blocked == v.why or (spot and run.blocked == spot.why) }}>{{ run.blocked if run }}</p>
       <p class="r-note">{{ "Read-only mode: a test is started with the keys on the box." if readonly else "The box measures, not your phone. Turn round once, slowly, while it listens." }}</p>
       <p class="r-note" data-rt="note"{{ " hidden" if not run or not run.note }}>{{ run.note if run }}</p>
+      <p class="r-note" data-rt="nofive"{{ " hidden" if not run or not run.no_five }}>{{ run.no_five if run }}</p>
       {% if not readonly %}
       <form class="rt-name" data-rt="name"{{ " hidden" if not spot or spot.state == "failed" }}>
         <label for="rt-label" data-rt="nameof">Name of spot {{ spot.n if spot }}</label>
@@ -105,7 +109,8 @@
     <details class="rt-more-of">
       <summary>About this test</summary>
       <ul class="rt-about">
-        <li>It listens for your own access points at 2.4 GHz. 5 GHz reaches less far.</li>
+        <li>It listens for your own access points at 2.4 GHz. The word and the bars are for that band: it reaches farther.</li>
+        <li>With an adapter for 5 GHz each spot has a second value. 5 GHz is faster, and walls weaken it more.</li>
         <li>Very strong: from -50 dBm. Strong: from -65. Fair: from -78. Weak: below that.</li>
         <li>It listens with the small antenna of the USB Wi-Fi adapter or, without one, with the box's own connection. Outside, the big antenna listens too, if the board has the radio addition.</li>
         <li>A phone or a camera can hear more or less than this box.</li>

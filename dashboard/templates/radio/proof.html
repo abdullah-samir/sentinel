@@ -48,6 +48,7 @@
 <div class="pf" data-proof>
   <p class="pf-now"><span class="r-dot lv-{{ v.level }}" data-dot aria-hidden="true"></span><b tabindex="-1" data-headline>{{ v.headline }}</b></p>
   <p class="pf-limits" data-limits{{ ' hidden' if not v.limits }}>{{ v.limits }}</p>
+  <p class="pf-limits" data-far{{ ' hidden' if not v.far }}>{{ v.far.words if v.far }}</p>
 
   <div data-look{{ ' hidden' if not cases }}>
     <h3>Needs a look</h3>
@@ -78,9 +79,9 @@
   </details>
   <details><summary>How this is judged</summary>
     <ul class="pf-how">
-      <li>The board raises an alarm when it hears 10 or more disconnect messages in a second. Routers send such messages themselves, attackers send them in a router's name.</li>
+      <li>An alarm is 10 or more disconnect messages in a second. Routers send such messages themselves, attackers send them in a router's name.</li>
       <li>An attack is only named when at least two signs do not fit your router.</li>
-      <li>The board hears one channel from one place. A careful attacker can copy the numbers.</li>
+      <li>The board hears one channel from one place, and so does the stick for 5 GHz. A careful attacker can copy the numbers.</li>
       <li>Tried only with made-up messages, never with a real attack.</li>
     </ul>
   </details>

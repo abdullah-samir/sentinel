@@ -30,6 +30,7 @@ class Live:
     parts: Dict[str, dict] = field(default_factory=dict)
     titles: Dict[str, str] = field(default_factory=dict)
     carried: bool = False                  # somebody walks around with the box, or just did
+    far: Dict[str, Any] = field(default_factory=dict)        # the ear for 5 GHz: far_ear.Ear
 
     def part(self, key: str) -> dict:
         """The view of one feature; it always has state, why, headline, level and at."""
@@ -58,7 +59,7 @@ def live(config, now: Optional[float] = None) -> Live:
                 at, _dict(data.get("board")), _dict(data.get("slot")),
                 {str(k): complete(v, at) for k, v in _dict(data.get("parts")).items()},
                 {str(k): str(v) for k, v in _dict(data.get("titles")).items()},
-                data.get("carried") is True)
+                data.get("carried") is True, _dict(data.get("far")))
 
 
 def pulses(config) -> Dict[str, dict]:

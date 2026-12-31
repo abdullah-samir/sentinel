@@ -13,7 +13,7 @@ import logging
 import re
 from typing import List, Optional, Tuple
 
-from core import registry
+from core import bands, listening, registry
 from core.enrichment import (ALL_CATEGORIES, NSE_CATEGORY_CHOICES, PROFILES,
                              RETIRED_CATEGORIES, option_notes, profile_wants_fingerprint,
                              profile_wants_thorough_discovery,
@@ -29,6 +29,14 @@ log = logging.getLogger("sentinel.dashboard.launcher")
 # "unticked" would look the same as "not submitted", so "off" could never be told apart
 # from "leave it alone". `_resolve` rewrites the first label when the setting is off.
 _DEFAULT_ON_OFF = [("", "Default (on)"), ("on", "On"), ("off", "Off")]
+
+# Both Wi-Fi steps listen on the same bands: one choice, shown once in a workflow with both.
+_WIFI_BANDS = {
+    "key": "wifi_bands", "label": "Wi-Fi bands", "kind": "choice", "default": "",
+    "choices": [("", "2.4 and 5 GHz"), ("2.4", "Only 2.4 GHz"), ("5", "Only 5 GHz")],
+    "help": "With an adapter for each band both are heard at the same time. One that hears both "
+            "takes turns. A band without an adapter that can listen is only searched for "
+            "networks."}
 
 # Per-module option groups. `key` is the form field and the Config attribute.
 # kind: bool|int|choice|text. The one scan-scope control is `nmap_preset`; the
@@ -206,14 +214,19 @@ OPTION_GROUPS = {
                  "as extra evidence."},
     ],
     "red.wifi_scan": [
+        _WIFI_BANDS,
         {"key": "wifi_scan_seconds", "label": "Duration (s)", "kind": "int",
-         "default": 30, "min": 1, "max": 3600, "help": "How long to listen (airodump-ng)."},
+         "default": 0, "min": 0, "max": 3600,
+         "help": "How long to listen. 0 = automatic: 30 seconds, 60 with a second adapter for "
+                 "5 GHz, 90 when one adapter does both bands."},
         {"key": "wifi_scan_channel", "label": "Channel", "kind": "text", "default": "",
-         "maxlen": 4, "pattern": r"^[0-9]+$",
-         "help": "Blank = channel-hop; else lock to this 2.4/5 GHz channel number."},
+         "maxlen": 4, "pattern": "^(%s)$" % "|".join(map(str, listening.wanted(None))),
+         "help": "Blank = all channels of the bands, in turn. A single one is heard all the "
+                 "time: 1 to 13 are on 2.4 GHz, 36 to 165 on 5 GHz."},
         {"key": "wifi_iface", "label": "Adapter interface", "kind": "text", "default": "",
          "maxlen": 32, "pattern": r"^[A-Za-z0-9._:-]+$",
-         "help": "Blank = auto-detect the RTL8188EUS USB adapter by driver/chipset."},
+         "help": "Blank = chosen by what the adapters can do. A chosen one listens on the bands "
+                 "that it hears."},
         {"key": "wifi_own_networks", "label": "Your own networks", "kind": "text",
          "default": "", "maxlen": 500, "pattern": r"^[^\x00-\x1f\x7f]*$",
          "help": "Names or BSSIDs of the Wi-Fi networks that belong to your lab, separated by "
@@ -303,10 +316,12 @@ OPTION_GROUPS = {
                  "the radio guard anyway."},
     ],
     "blue.kismet_monitor": [
+        _WIFI_BANDS,
         {"key": "kismet_duration_seconds", "label": "Duration (s)", "kind": "int",
-         "default": 90, "min": 1, "max": 3600, "impact": "higher → slower",
-         "help": "How long Kismet listens with the USB Wi-Fi adapter. Longer hears more quiet "
-                 "devices, and how well the adapter hears is known more exactly."},
+         "default": 0, "min": 0, "max": 3600, "impact": "higher → slower",
+         "help": "How long Kismet listens. 0 = automatic: 90 seconds, twice as long when one "
+                 "adapter does both bands. Longer hears more quiet devices, and how well the "
+                 "adapter hears is known more exactly."},
     ],
 }
 
@@ -322,6 +337,7 @@ _CONFIG_KEYS = ("nmap_pn", "nmap_timeout", "nmap_broad_timeout_floor",
                 "passive_intel_interface", "passive_intel_pcap", "passive_intel_scope",
                 "ids_interface", "ids_pcap", "ids_scope",
                 "wifi_scan_seconds", "wifi_scan_channel", "wifi_iface", "wifi_own_networks",
+                "wifi_bands",
                 "esp_listen_seconds", "esp_scan_sweeps", "esp_search_sweeps",
                 "esp_lookback_seconds", "kismet_duration_seconds",
                 "pd_enabled", "baseline_enabled")    # (both: only for a check after a repair)
@@ -451,6 +467,7 @@ _DEFAULT_FROM_CONFIG = {
     "ids_interface": "ids_interface", "ids_pcap": "ids_pcap", "ids_scope": "ids_scope",
     "wifi_scan_seconds": "wifi_scan_seconds", "wifi_scan_channel": "wifi_scan_channel",
     "wifi_iface": "wifi_iface", "wifi_own_networks": "wifi_own_networks",
+    "wifi_bands": "wifi_bands", "kismet_duration_seconds": "kismet_duration_seconds",
     "esp_listen_seconds": "esp_listen_seconds", "esp_scan_sweeps": "esp_scan_sweeps",
     "esp_search_sweeps": "esp_search_sweeps",
     "esp_lookback_seconds": "esp_lookback_seconds",
@@ -464,6 +481,8 @@ def _resolve(spec: dict, config) -> dict:
         s["default"] = getattr(config, attr)
         if s["kind"] == "int":       # the configured value can always be submitted
             s["min"], s["max"] = min(s["min"], s["default"]), max(s["max"], s["default"])
+    if s["key"] == "wifi_iface":     # a name that nobody has chosen is no choice
+        s["default"] = listening.pinned(config)
     if s.get("config_bool") and not getattr(config, s["key"], True):
         s["choices"] = [("", "Default (off)")] + list(s["choices"][1:])
     return s
@@ -471,9 +490,41 @@ def _resolve(spec: dict, config) -> dict:
 
 def workflow_option_groups(config, workflow: str) -> List[Tuple[str, list]]:
     """[(module, specs)] for the modules whose options matter to `workflow`, with
-    each spec's default resolved from the current config."""
-    return [(mod, [_resolve(s, config) for s in OPTION_GROUPS[mod]])
-            for mod in _option_modules(config, workflow)]
+    each spec's default resolved from the current config. An option that two of them share
+    is shown with the first one."""
+    out, seen = [], set()
+    for mod in _option_modules(config, workflow):
+        out.append((mod, [_resolve(s, config) for s in OPTION_GROUPS[mod]
+                          if s["key"] not in seen]))
+        seen.update(s["key"] for s in OPTION_GROUPS[mod])
+    return out
+
+
+# The channels that the page offers as buttons; any other one can be typed.
+_CHANNEL_CHIPS = (1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161)
+
+
+def wifi_view(config, workflow: str) -> dict:
+    """What a Wi-Fi step of this workflow would do now, for the page: who listens on which band
+    or what is missing there, and which channels an adapter can be put on. {} without such a
+    step, or when it cannot be told."""
+    steps = _steps(config, workflow)
+    module = next((m for m in (listening.WIFI_SCAN, listening.KISMET) if m in steps), "")
+    if not module:
+        return {}
+    try:
+        channels = listening.wanted(config)
+        held = listening.expected(config, channels, module)
+        ears = {b: p for p in held.posts for b in p.bands}
+        return {
+            "bands": [{"band": b, "iface": ears[b].iface if b in ears else "",
+                       "why": held.missing.get(b, "")} for b in listening.chosen_bands(config)],
+            "chips": [{"channel": c, "why": "" if any(c in p.channels for p in held.posts) else
+                       f"nobody can listen on {bands.words(c)} now, it is only searched"}
+                      for c in _CHANNEL_CHIPS]}
+    except Exception as e:  # noqa: BLE001 - the page works without it
+        log.warning("could not tell who would listen to the Wi-Fi: %s", e)
+        return {}
 
 
 def _in_range(spec: dict, value) -> Optional[int]:

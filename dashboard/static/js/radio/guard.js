@@ -45,6 +45,8 @@
       Math.floor(s / DAY) + " days" + (h % 24 ? " " + h % 24 + " h" : "");
   }
 
+  function far() { return v.state === "off" ? null : v.far || null; }      /* the ear for 5 GHz */
+
   /* --- the state ------------------------------------------------------------------ */
   function sign() {
     return v.state === "ok" ? "check" : v.state === "learning" ? "eye" :
@@ -59,8 +61,10 @@
   function say() {
     if (v.state === "ok" || v.state === "learning") {
       if (v.mode === "basic") return "Works already: attack reports, and this record of when it listened.";
-      return !v.channel ? "" : (v.net ? "To " + v.net + " on" : "On") + " channel " + v.channel +
-        ", with the big antenna of the sensor board.";
+      var there = far() && far().on && far().channel, to = (v.net ? "To " + v.net + " on" : "On") + " channel ";
+      return v.channel ? to + v.channel + ", with the big antenna of the sensor board" +
+        (there ? ", and on channel " + there + " with the stick for 5 GHz" : "") + "." :
+        there ? to + there + ", with the stick for 5 GHz." : "";
     }
     return v.right_channel === false && v.channel && v.own_channel ? "Your Wi-Fi is on channel " +
       v.own_channel + ", the board listens on channel " + v.channel + "." : "";
@@ -75,30 +79,32 @@
   }
 
   /* --- the last 24 hours, one unit a minute ------------------------------------------ */
-  function share() {                             /* "" when it cannot be said, as in guard.html */
-    if (!v.begun || !v.since || v.level === "none" || v.heard_day === null) return "";
-    var heard = v.heard_day * Math.min(DAY, now() - v.begun);
+  function share(d, ok) {                        /* "" when it cannot be said, as in guard.html */
+    if (!d || !d.begun || !ok || d.heard_day === null) return "";
+    var heard = d.heard_day * Math.min(DAY, now() - d.begun);
     return heard >= 0.9 * DAY ? "listened " + Math.floor(heard / DAY * 100 + 0.001) + "%" :
       heard >= 3600 ? "listened " + Math.floor(heard / 3600 + 0.001) + " of 24 hours" :
       "listened less than 1 hour";
   }
-  function drawDay(gaps) {
-    var words = share(), start = now() - DAY, begun;
-    show(get("day"), words);
+  function listened() { return share(v, v.since && v.level !== "none"); }
+  function drawDay(name, title, d, words, gaps) {
+    var box = el.querySelector('[data-day="' + name + '"]'), start = now() - DAY, begun;
+    show(box, words);
     if (!words) return;
-    begun = Math.min(1440, Math.max(0, Math.round((v.begun - start) / 60)));
-    R.text(get("share"), words);
-    set(get("day").querySelector("svg"), "aria-label", "Last 24 hours: " + words);
-    set(get("heard"), "x", begun);
-    set(get("heard"), "width", 1440 - begun);
-    set(get("holes"), "d", gaps.map(function (g) {
+    begun = Math.min(1440, Math.max(0, Math.round((d.begun - start) / 60)));
+    R.text(get("title", box), title);
+    R.text(get("share", box), words);
+    set(box.querySelector("svg"), "aria-label", title + ": " + words);
+    set(get("heard", box), "x", begun);
+    set(get("heard", box), "width", 1440 - begun);
+    set(get("holes", box), "d", gaps.map(function (g) {
       var from = Math.max(g.from, start), to = g.to === null ? start + DAY : Math.min(g.to, start + DAY);
       if (to <= from) return "";
       var x = Math.min(1439, Math.round((from - start) / 60));
       var w = Math.min(1440 - x, Math.max(1, Math.round((to - from) / 60)));
       return "M" + x + " 0h" + w + "v16h-" + w + "z";
     }).join(""));
-    R.each(get("axis").children, function (node, i) {
+    R.each(get("axis", box).children, function (node, i) {
       R.text(node, i === 4 ? "now" : hour(start + i * DAY / 4));
     });
   }
@@ -201,7 +207,8 @@
     R.text(name, d.name);
     link(name, d.known ? "/assets/" + encodeURIComponent(d.key) : "");
     R.text(get("about", li), about.join(", "));
-    R.text(get("when", li), d.now ? d.signal : d.last ? R.ago(d.last) : "");
+    R.text(get("when", li), [d.now ? d.signal : d.last ? R.ago(d.last) : "", d.band === "5" ? "5 GHz" : ""]
+      .filter(Boolean).join(", "));
   }
   function drawHeard(devices, lists) {
     var here = devices.filter(function (d) { return d.now; }), hidden = v.hidden_now || 0;
@@ -225,11 +232,15 @@
     set(long, "class", open ? "open" : "");
     R.text(get("why-gap", li), g.words);
   }
-  function drawGaps(gaps) {
+  function drawGaps(name, gaps, on) {
     var lost = gaps.reduce(function (s, g) { return s + (g.to === null ? now() : g.to) - g.from; }, 0);
-    row("no-gaps", !gaps.length && share());
-    row("gaps", v.begun && gaps.length, (gaps.length >= 64 ? "the last " : "") + gaps.length + ", " + length(lost) + " in all");
-    sync(get("gaps"), gaps, "rg-gap", function (g) { return Math.floor(g.from); }, fillGap);
+    var node = row(name, on && gaps.length, (gaps.length >= 64 ? "the last " : "") + gaps.length + ", " + length(lost) + " in all");
+    sync(get("gaps", node), gaps, "rg-gap", function (g) { return Math.floor(g.from); }, fillGap);
+  }
+  function drawFar(f) {
+    var hours = f && f.learned_h, taught = hours === null || hours === undefined;
+    row("far", f && (f.on || f.said), !f ? "" : !f.on ? f.said : taught ? "listening" : hours + " of 24 hours learned");
+    drawGaps("gaps5", f && f.gaps || [], true);
   }
 
   /* --- the other rows ------------------------------------------------------------------------ */
@@ -251,6 +262,7 @@
     row("nobody-new", lists && v.state !== "learning" && !news.length && !v.crowd);
     row("rate", rate !== null && rate !== undefined, many(rate, "Wi-Fi message") + " a second");
     show(get("foot"), lists);
+    R.text(get("not-heard"), v.not_heard);
     R.text(get("others"), !known ? "" : !n ? "Neighbours: none heard." :
       "Neighbours: " + (n >= 10 ? "about " : "") + n + (n === 1 ? " address" : " addresses") + ", only counted. One phone can use many.");
   }
@@ -261,12 +273,16 @@
     var lists = v.devices_now !== null && v.devices_now !== undefined;
     var news = devices.filter(function (d) { return d["new"]; });
     drawState();
-    drawDay(gaps);
+    var f = far(), words5 = share(f, true);
+    drawDay("2.4", "Last 24 hours" + (words5 ? " on 2.4 GHz" : ""), v, listened(), gaps);
+    drawDay("5", "Last 24 hours on 5 GHz", f, words5, f && f.gaps || []);
     /* The engine starts again: without a list, keep the cards, somebody may be writing. */
     if (v.devices) drawNew(news); else show(get("news"), false);
     drawAlarms();
     drawHeard(devices, lists);
-    drawGaps(gaps);
+    row("no-gaps", !gaps.length && listened());
+    drawGaps("gaps", gaps, v.begun);
+    drawFar(f);
     drawRest(lists, news);
     if (!R.readonly) drawButtons();
   }

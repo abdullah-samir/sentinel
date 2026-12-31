@@ -61,7 +61,7 @@ window.RadarScene = (function () {
         q.name = String(p.name || "");
         q.known = p.known === true || p.known === undefined && (p.how === "round" || p.how === "hand");
         q.kind = KINDS.indexOf(p.kind) < 0 ? "fixed" : p.kind;
-        q.ring = ringOf(p); q.used = p.used !== false; q.hand = p.on === false; q.on = !q.hand && p.watched !== false;
+        q.five = p.band === "5"; q.ring = ringOf(p); q.used = p.used !== false; q.hand = p.on === false; q.on = !q.hand && p.watched !== false;
         q.carried = p.carried === true; q.near = String(p.near || "");
         known[key] = q;
         return q;

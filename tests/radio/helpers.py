@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Type
 
-from core import airodump, ear
+from core import airodump, bands, ear
 from core.config import Config
 from core.radio import known as known_, settings
 from core.radio.engine import Engine, NoAdapter
@@ -25,6 +25,8 @@ from core.radio.link import Reading
 from core.radio.motion_ask import Pace
 from core.radio.parts import NO_BOARD, Answer, Part
 from tests.radio import simboard as sim
+from tests.radio.simfar import HIGH, SimFar
+from tests.radio.simfive import SimMeasurer
 from tests.radio.simsignals import SimWorker
 
 START = 1_800_000_000.0                    # a moment on a round ten minutes
@@ -46,7 +48,7 @@ def home(channel: int = 6, signal: int = -53) -> Home:
     point = Point(sim.ROUTER, sim.OWN_NAME, channel)
     return Home({sim.ROUTER: point}, frozenset({sim.OWN_NAME}), ("192.0.2.1", sim.ROUTER),
                 frozenset({sim.PI}),
-                Link("wlan9", sim.ROUTER, sim.OWN_NAME, channel, 2407 + 5 * channel, signal, True),
+                Link("wlan9", sim.ROUTER, sim.OWN_NAME, channel, bands.mhz(channel), signal, True),
                 True)
 
 
@@ -69,13 +71,14 @@ class LabEngine(Engine):
         return super().job(name, work, done)
 
     def _borrow(self, key: str, work: Callable, channel=None):
-        """The work runs at once and hears the simulated air."""
-        if not self.lab.adapter:
+        """The work runs at once and hears the simulated air. Only the stick hears 5 GHz."""
+        iface = self.lab.stick if bands.band(channel) == "5" else self.lab.adapter
+        if not iface:
             raise NoAdapter("There is no second USB Wi-Fi adapter.")
         real, self.lab.tuned = (airodump.listen, ear.tap), channel or self.lab.board.channel
         airodump.listen, ear.tap = self.lab.listen, self.lab.tap
         try:
-            return work(self.lab.adapter)
+            return work(iface)
         finally:
             airodump.listen, ear.tap = real
 
@@ -209,6 +212,7 @@ class Lab:
         self.port_why = NO_BOARD               # ... and if not, what the bridge says
         self.wired, self.resets = True, 0      # does the cable reach the board's reset? how often used
         self.adapter = "wlan8"                 # the free USB adapter, "" for none
+        self.stick = ""                        # that of the ear for 5 GHz: see plug()
         run = {"id": "run-1", "at": START - 3600, "end": START - 3000}
         self.known = Known(tuple(devices()), run, run, ready=True)
         self.home = home()
@@ -220,6 +224,7 @@ class Lab:
         self.hold: set = set()                 # jobs that stay open ("adapter find") ...
         self.held: Dict[str, tuple] = {}       # ... until finish() runs them
         self.signals = SimWorker(self)         # the radar's signal chain
+        self.five = SimMeasurer(self)          # ... and its ear for 5 GHz, which is not installed
         self.engine = self._engine(parts)
 
     def _engine(self, parts) -> LabEngine:
@@ -228,9 +233,11 @@ class Lab:
                            parts=parts or None)
         engine.lab = self
         engine.pinger = _Pinger(self)
+        engine.far = SimFar(self, engine)
         if "motion" in engine.parts:
             engine.parts["motion"].make_asker = lambda _mono: SimAsker(self)
             engine.parts["motion"].make_worker = lambda mono: self.signals
+            engine.parts["motion"].make_measurer = lambda mono, chip: self.five
             engine.parts["motion"].neighbours = lambda: dict(self.table)
         engine._allowed = ["192.0.2.0/24"]
         return engine
@@ -354,6 +361,17 @@ class Lab:
             self.reading = Reading(signal >= -88, sim.ROUTER if signal >= -88 else "",
                                    signal=signal if signal >= -88 else None, inactive_ms=20)
             self.run(seconds)
+
+    def plug(self, channel: int = 36) -> None:
+        """The router has a second radio, on 5 GHz, and the box gets a stick that hears it."""
+        self.stick, self.engine.far._next = "wlan7", 0.0
+        self.air.radios.setdefault(HIGH, sim.Radio(
+            HIGH, sim.OWN_SIGNAL - 5, channel, ssid=sim.OWN_NAME, ap=True, clock_from=-9e5))
+        self.engine.home = self.home = replace(self.home, points={
+            **self.home.points, HIGH: Point(HIGH, sim.OWN_NAME, channel, "router")})
+
+    def unplug(self) -> None:
+        self.stick = ""
 
     def set_clock(self, seconds: float) -> None:
         """Somebody sets the time of day forward (or back)."""

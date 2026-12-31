@@ -841,7 +841,7 @@ def test_sending_on_5_ghz_is_not_beside_the_radios(tmp_path, scene, own):
     lab = running(tmp_path, **scene)
     part = lab.engine.parts["air"]
     part.sending = Still(own)
-    _at_home(lab, link=Link("wlan9", sim.ROUTER, sim.OWN_NAME, None, 5180, -50, True))
+    _at_home(lab, link=Link("wlan9", sim.ROUTER, sim.OWN_NAME, 36, 5180, -50, True))
     lab.watch("air", 40)
     assert part.watch.reason not in ("deaf", "own")
     assert "with this box" not in json.dumps(lab.view("air"))

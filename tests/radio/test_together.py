@@ -158,6 +158,20 @@ def test_two_channels_are_not_made_one():
     assert dict(next(b for b in got["blocks"] if b["key"] == "jam")["facts"])["Channel"] == "11"
 
 
+def test_both_bands_and_both_ears_are_named_and_never_one_that_did_not_listen():
+    def top(jam: dict, board=None) -> str:
+        r = {"jam": jam, "proof": {"heard_s": 600, "channel": board}}
+        return together.arrange([block("jam")], r)["top"][0]
+    both = {"bands": {"2.4": "listened", "5": "listened"}, "far": {"channel": 36}}
+    assert top(both, 6).startswith("What the box heard on 2.4 and 5 GHz, from where it stood. The "
+                                   "board listened on channel 6, the stick for 5 GHz on channel 36. ")
+    for board in (None, 36):                                    # the board never hears channel 36
+        assert " stood. The stick for 5 GHz listened on channel 36. Not heard" in top(both, board)
+    for bands in (None, {"2.4": "listened", "5": "none"}, {"2.4": "listened", "5": "searched"}):
+        said = top({**both, "bands": bands})
+        assert "heard on 2.4 GHz, " in said and "stick" not in said
+
+
 def test_a_missing_addition_is_only_said_when_it_was_missing():
     assert together.WITHOUT in told(run(False))["top"]
     assert together.WITHOUT not in told(run(True))["top"]

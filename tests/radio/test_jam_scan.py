@@ -15,7 +15,7 @@ import pytest
 from core import registry
 from core.config import Config
 from core.findings import finding_class, severity_counts
-from core.radio import client, files, jam_book, record
+from core.radio import client, files, jam_book, jam_far, record
 from core.radio import jam_words as words
 from core.radio.link import Reading
 from core.schema import SEVERITY_RANK
@@ -585,3 +585,63 @@ def test_the_record_is_small_and_has_what_the_report_needs(box):
     data = record.of(run)["jam"]
     assert len(data["spells"]) == 20 and len(json.dumps(data)) < 12_000
     assert {"state", "why", "headline", "level", "since", "until"} <= set(data)
+
+
+# --------------------------------------------------------------------------- 5 GHz
+def far_view(**more):
+    return {"state": "ok", "headline": "Nothing noticed", "why": "", "channel": 36,
+            "learned_h": 9, "need_h": 6, "quiet_since": QUIET, **more}
+
+
+def with_far(box, *rows, heard=600.0, **view):
+    """A stick has listened on 5 GHz as well."""
+    files.write_json(jam_book.path(box.config, jam_far.NAME),
+                     {"v": 1, "at": NOW, "places": {}, "spells": list(rows)}, durable=True)
+    book = files.Log(files.folder(box.config) / "diary-5.jsonl", 10**6)
+    for minute in range(-60, 70, 10) if heard else ():
+        book.add({"at": START + minute * MIN, "heard_s": heard, "ch": 36, "own_s": heard})
+    return box.live(far=far_view(**view)).diary()
+
+
+def test_a_box_without_a_stick_says_nothing_about_5_ghz(box):
+    run = box.live().diary().run()
+    told = run["stats"]["radio"]["jam"]
+    assert told["far"] is None and told["bands"] == {"2.4": "listened", "5": "none"}
+    part, _, _ = shown(run)
+    assert "5 GHz" not in part["lead"] and not any("5 GHz" in k for k, _ in part["facts"])
+    assert words.NOTES[0] in part["notes"]
+
+
+def test_a_quiet_scan_on_both_bands(box):
+    run = with_far(box).run()
+    assert run["stats"]["radio"]["jam"]["bands"] == {"2.4": "listened", "5": "listened"}
+    part, html, _ = shown(run)
+    assert part["lead"].endswith("On 5 GHz nothing was noticed either, on channel 36.")
+    assert part["level"] == "none" and dict(part["facts"])["Listened on 5 GHz"].endswith("36")
+    assert words.NOTES[0] not in part["notes"]
+    assert "What the box heard on 2.4 and 5 GHz" in html or len(sections(run)) == 1
+
+
+def test_a_silence_on_5_ghz_is_told_without_a_cause_and_makes_no_finding(box):
+    spell = {"from": NOW - 900, "to": NOW - 300, "verdict": "unclear", "cut": False,
+             "told": False, "over": False, "scan": False, "pauses": [], "signs": []}
+    run = with_far(box, spell).run()
+    part, _, _ = shown(run)
+    assert "On 5 GHz your Wi-Fi was silent for 10\u00a0min while this scan ran. Why cannot be " \
+        "told." in part["lead"] and part["level"] == "warn"
+    assert run["findings"] == [] and run["stats"]["radio"]["jam"]["disturbed_s"] == 0
+
+
+def test_5_ghz_that_nobody_heard_or_that_still_learns_is_not_called_quiet(box):
+    run = with_far(box, heard=0).run()
+    assert "Nobody listened on 5 GHz during this scan." in shown(run)[0]["lead"]
+    assert run["stats"]["radio"]["jam"]["bands"]["5"] == "none"
+    learns = with_far(box, learned_h=2, state="learning", quiet_since=None).run()
+    assert "still learned what is usual" in shown(learns)[0]["lead"]
+
+
+def test_nonsense_about_5_ghz_in_a_run_file(box):
+    run = with_far(box).run()
+    for far in ("x", [], {"silent_s": "x", "channel": 6, "listened_s": 5}, {"reserved_s": 1e300}):
+        run["stats"]["radio"]["jam"]["far"] = far
+        shown(run)

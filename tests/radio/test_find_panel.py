@@ -596,7 +596,7 @@ def test_the_panel_shows_what_the_real_engine_says(tmp_path, monkeypatch):
     """The whole way with the simulated board: choose, listen, warm words, stop, and the end."""
     from core.radio import adapter, part_find
     monkeypatch.setattr(part_find, "neighbours", lambda: [])        # both look at the real Pi
-    monkeypatch.setattr(adapter, "choose", lambda config: ([], "There is none."))
+    monkeypatch.setattr(adapter, "choose", lambda config, *_more: ([], "There is none."))
     lab = Lab(tmp_path, FindPart, addition=True)
     lab.run(40)
 
@@ -613,7 +613,10 @@ def test_the_panel_shows_what_the_real_engine_says(tmp_path, monkeypatch):
         lab.watch(KEY, .25)
         seen |= set(texts(sheet.draw(now(), CLOCK, 0.0)))
     assert seen & set(WARMTH) and "One moment" not in seen
-    assert "big antenna" in said(sheet, now())
+    assert "big antenna" in said(sheet, now()) and "5 GHz" not in said(sheet, now())
+    far = lab.view(KEY)
+    far.update(source="adapter", band="5")
+    assert "USB adapter, 5 GHz" in said(sheet, model(far, lab.engine.pulses.get(KEY)))
     lab.air.radios[sim.LAMP].on = False
     lab.watch(KEY, 12)
     quiet = written_on(sheet, now())

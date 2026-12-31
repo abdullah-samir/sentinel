@@ -1916,3 +1916,26 @@ def test_two_sensors_agree(tmp_path, serial, on_lab_wifi, mac, confirmed):
 def test_plugin_never_imports_the_dashboard():
     for path in (ROOT / "plugins/blue/esp_sensor.py", ROOT / "core/esp_link.py"):
         assert not re.search(r"^\s*(from|import)\s+(dashboard|plugins)", path.read_text(), re.M)
+
+
+# --- who watches 5 GHz -----------------------------------------------------------
+def _five(tmp_path, serial, monkeypatch, far):
+    monkeypatch.setattr(EspSensor, "_ask_engine",
+                        lambda self, ctx, got, ended: mod.verdicts.Window(addition=True, far=far))
+    ctx = make_ctx(tmp_path, esp_active_sweep=False)
+    serial([HB, HB_LATE])
+    EspSensor().run(ctx)
+    return rf(ctx)["notes"][-1], mod.record.of(ctx.store.to_dict())["proof"]
+
+
+def test_what_is_missing_for_5_ghz_is_one_sentence(tmp_path, serial, monkeypatch):
+    note, kept = _five(tmp_path, serial, monkeypatch, None)
+    assert note == ("The sensor hears 2.4 GHz. No ear for 5 GHz. To listen there, plug in a USB "
+                    "stick for 5 GHz.") and "far" not in kept
+
+
+def test_the_stick_that_watched_5_ghz_is_named_and_kept(tmp_path, serial, monkeypatch):
+    far = {"heard_s": 300.0, "channel": 36, "learning": False, "alone": False}
+    note, kept = _five(tmp_path, serial, monkeypatch, far)
+    assert note == "On 5 GHz a USB stick has watched for attacks, on channel 36."
+    assert kept["far"] == far

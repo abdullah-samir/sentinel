@@ -29,6 +29,7 @@ class Reading:
     tx_failed: Optional[int] = None
     beacon_rx: Optional[int] = None        # its growth can be held against the time
     beacon_loss: Optional[int] = None      # NOT lost beacons: how often a whole row was missing
+    mhz: Optional[int] = None              # where the access point is; None: not known
 
 
 def _ask(*words: str) -> str:
@@ -58,7 +59,7 @@ def read(link: Optional[Link]) -> Reading:
     more = parse_station(_ask(link.iface, "station", "get", now.bssid))
     if more["signal"] is None or not -127 <= more["signal"] < 0:
         more["signal"] = now.signal
-    return Reading(True, now.bssid, **more)
+    return Reading(True, now.bssid, **more, mhz=now.mhz)
 
 
 def here(proc: Path = Path("/proc/net")) -> Optional[int]:

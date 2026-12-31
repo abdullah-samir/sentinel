@@ -15,6 +15,7 @@ from core import provisioning_state as pstate
 from core.config import Config
 from core.provisioning_backend import MockBackend
 from core.provisioning_monitor import ProvisioningMonitor
+from tests.core.iw_world import CHIP, NANO, STICK_24, World
 
 
 class Clock:
@@ -232,6 +233,17 @@ def test_phones_are_counted_where_the_hotspot_is(tmp_path):
     mon, _, clk, _ = _up(tmp_path, be)
     clk.tick(M.RETRY_SAVED_SECONDS)
     assert mon.step()["action"] == "offline_ap_up" and asked == ["wlan2"]
+
+
+def test_when_the_chosen_one_fails_the_least_capable_other_one_helps(tmp_path, monkeypatch):
+    """NetworkManager names the built-in chip first; that one stays free to look on 5 GHz."""
+    pi = World(tmp_path, monkeypatch)
+    for iface, model in (("wlan0", STICK_24), ("wlan1", CHIP), ("wlan2", STICK_24),
+                         ("wlan3", NANO)):
+        pi.plug(iface, model)
+    be = MockBackend(online=False, spare=["wlan1", "wlan3", "wlan2"], ap_up_bad={"wlan0"})
+    _up(tmp_path, be)
+    assert [c for c in be.calls if c[0] == "ap_up"] == [("ap_up", "wlan0"), ("ap_up", "wlan2")]
 
 
 def _aside(tmp_path, **over):

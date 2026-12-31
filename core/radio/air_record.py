@@ -11,6 +11,8 @@ one step: a power cut costs the recording that runs and never one that is there.
     <id>.about.json   its name, and what a list needs to know without opening the big one
     <id>.study.json   what the box made of it (``air_study``)
 
+One of 5 GHz has ``"band": "5"`` and other contents (``air_five_record``), but the same files.
+
 A look is one bit: "stronger than about -64 dBm", yes or no. No wave form, no contents. Names are
 only those of the own network's devices.
 
@@ -31,7 +33,7 @@ import zlib
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from core.radio import files, protocol
+from core.radio import air_five_record, files, protocol
 from core.state import make_folder, new_file
 
 log = logging.getLogger("sentinel.radio")
@@ -83,6 +85,7 @@ def _quarter(places: int) -> int:
 class Recorder:
     """What is being recorded. The engine's thread alone writes to it, and every call only adds a
     small row. All times are steady seconds; a recording counts milliseconds from its start."""
+    band = "2.4"
 
     def __init__(self, id_: str, at: float, mono: float, *, most: Optional[float] = None,
                  name: str = "", own_channel: Optional[int] = None, by: str = "",
@@ -210,7 +213,8 @@ def save(config, contents: dict) -> int:
 
 def _tell(config, contents: dict) -> None:
     about = {"v": VERSION, "name": contents["name"], "at": contents["at"],
-             "seconds": contents["seconds"], "adapter": bool(contents["air"])}
+             "seconds": contents["seconds"], "adapter": bool(contents["air"]),
+             "band": contents.get("band", "2.4")}
     files.write_json(_file(config, contents["id"], "about.json"), about, durable=True)
 
 
@@ -242,7 +246,7 @@ def shown(config, id_: str) -> Optional[Dict[str, Any]]:
             "state": "ready" if study else "failed" if failed else "studying",
             "line": study["sentence"] if study else protocol.text(failed, 200) if failed else "",
             "level": study["level"] if study else "none", "adapter": about["adapter"],
-            "bytes": size}
+            "band": about["band"], "bytes": size}
 
 
 def _about(config, id_: str) -> Dict[str, Any]:
@@ -256,7 +260,8 @@ def _about(config, id_: str) -> Dict[str, Any]:
     return {"name": protocol.text(got.get("name"), NAME_MAX),
             "at": files.number(got.get("at"), 0.0),
             "seconds": round(files.number(got.get("seconds"), 0.0)),
-            "adapter": bool(got.get("adapter", got.get("air")))}
+            "adapter": bool(got.get("adapter", got.get("air"))),
+            "band": "5" if got.get("band") == "5" else "2.4"}
 
 
 def load(config, id_: Any) -> Optional[Dict[str, Any]]:
@@ -354,6 +359,8 @@ def _each(value: Any, make: Callable[[Any], Any], most: int = ROWS_MAX) -> List[
 def checked(got: Any, id_: str) -> Optional[Dict[str, Any]]:
     """The contents without anything that cannot be. None when nothing is left of them."""
     got = _dict(got)
+    if got.get("band") == "5":
+        return air_five_record.checked(got, id_)
     first, total = _whole(got.get("first"), 0, 83), _whole(got.get("channels"), 1, 126)
     seconds = files.number(got.get("seconds"))
     if got.get("v") != VERSION or None in (first, total, seconds) \
@@ -402,7 +409,8 @@ def checked(got: Any, id_: str) -> Optional[Dict[str, Any]]:
                 "from_ms": begin, "to_ms": stop, "lo": lo, "hi": hi}
 
     rows = sorted(_each(got.get("rows"), row), key=lambda x: x[0])
-    return {"v": VERSION, "id": id_, "name": protocol.text(got.get("name"), NAME_MAX),
+    return {"v": VERSION, "band": "2.4", "id": id_,
+            "name": protocol.text(got.get("name"), NAME_MAX),
             "at": files.number(got.get("at"), 0.0), "seconds": seconds,
             "own_channel": _whole(got.get("own_channel"), 1, 13),
             "known": [c for c in got.get("known") or () if _whole(c, 1, 13)]

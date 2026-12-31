@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from statistics import median
 from typing import Deque, List, Optional, Sequence, Tuple
 
+from core import bands
+
 WORDS = ("Very cold", "Cold", "Cool", "Warm", "Hot", "Very hot")
 
 BAR_S = 2.0                     # the word follows the mean of what was heard in this time
@@ -20,9 +22,16 @@ NEED = 5                        # values needed in both: with two a second it wo
 RISE_DB = 5.0                   # so much more is "warmer"; it stays until half of it is gone
 STEP_DB, HOLD_DB = 8.0, 3.0     # width of a step; it is left only so far beyond its edge
 WORD_S, WAY_S = 5.0, 3.0        # so old may the newest value be for a word, for a direction
-NEAR = {"board": -34.0, "adapter": -39.0, "link": -39.0}               # "Very hot" from here
+# "Very hot" from here, on 2.4 GHz. On 5 GHz the same spot is 6 to 10 dB weaker: another scale.
+NEAR = {"board": -34.0, "adapter": -39.0, "link": -39.0, "search": -39.0}
+FIVE_DB = 8.0
 
 Value = Tuple[float, float]     # (when, dBm)
+
+
+def near(ear: str, channel: Optional[int]) -> float:
+    """From how many dBm on is it "Very hot" for this ear on this channel?"""
+    return NEAR[ear] - (FIVE_DB if bands.band(channel) == "5" else 0.0)
 
 
 def usable(dbm) -> bool:

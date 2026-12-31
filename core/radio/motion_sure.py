@@ -104,21 +104,23 @@ class Sure:
         self._most, self._sees = max(self._most, evidence or 0.0), self._sees or moving
 
     def second(self, now: str, lines: Sequence[Sequence[float]], breaths: int, least: int,
-               trials: Trials) -> None:
-        """One second is over. ``now``: "moving", "still", or anything else: nothing is said."""
+               trials: Trials, five: bool = False) -> None:
+        """One second is over. ``now``: "moving", "still", or anything else: nothing is said.
+        ``five``: only lines of 5 GHz say something. No recording tells how often they are right, so
+        there is no percentage; ``lines`` and ``breaths`` are without them."""
         self._last.append((self._most, self._sees))
         self._most, self._sees = 0.0, False
         begins, self.now = now != self.now, now
         word, still, say = None, None, []
         if now == "moving":
             word = self._moves(begins, trials)
-            say.append(f"About {word} % for movement, estimated." if word else NO_PERCENT)
+            say.append(f"About {word} % for movement, estimated." if word else NO_FIVE if five else NO_PERCENT)
         elif now == "still":
             percent, many = of_walks(lines)
             word = self._quiet(begins, with_own(percent, trials, "still")) if many else None
             these = f"these {many} lines" if many > 1 else "this one line"
             say.append(f"A walk near {these} would show in about {word // 10} of 10 cases, "
-                       "estimated." if word else NO_LINE)
+                       "estimated." if word else FIVE_ALONE if five else NO_LINE)
             if breaths:                    # beside a movement it was only tried in invented rooms
                 still = with_own(BREATH, trials, "breath")
                 say.append(f"That somebody keeps still: about {still} %.")
@@ -145,6 +147,8 @@ class Sure:
 
 
 NO_PERCENT = "Only the simple measure of the board shows it, so there is no percentage."
+NO_FIVE = "Only lines on 5 GHz show it. How often they are right has not been measured yet."
+FIVE_ALONE = "Only lines on 5 GHz count now. How often they are right has not been measured yet."
 NO_LINE = "It still learns the noise here, so it cannot say how sure that is."
 
 
@@ -244,8 +248,11 @@ KNOWN: Tuple[Known, ...] = (
           "board", "sessions/README.md and done/whose.md, 27 Dec 2026"),
 )
 # What it cannot do at all, below the table.
+MEASURED_ON = ("All figures here are for 2.4 GHz; only your own test counts every line. For 5 GHz "
+               "there are none yet: there it was only tried in invented rooms, and with one recording of 5 seconds that others made "
+               "with the same Wi-Fi chip.")
 CANNOT = ("It is blind while a scan runs, and for some seconds when the sensor board restarts by "
           "itself, which happens now and then while it measures. With one line only it sees who walks "
           "near that one way. It never knows who it is.")
 
-__all__ = ["CANNOT", "CURVE", "KNOWN", "Known", "PROOF", "Sure", "of_walks", "step_of", "with_own"]
+__all__ = ["CANNOT", "CURVE", "KNOWN", "Known", "MEASURED_ON", "PROOF", "Sure", "of_walks", "step_of", "with_own"]

@@ -69,6 +69,18 @@ def test_a_calm_line_is_straight_and_a_disturbed_one_is_as_rough_as_it_was_measu
     assert bends[0] == 0 and bends[1] < .06 and bends[3] > bends[2] and max(bends) <= .9
 
 
+def test_a_line_on_5_ghz_is_dashed_and_its_name_says_so():
+    out = drawn("""
+      return ["2.4", "5"].map(band => {
+        const said = [], labels = M.labels;
+        M.labels = (h, all, ...more) => { said.push(...all.map(w => w.words)); return labels(h, all, ...more); };
+        const s = place("sonar", { map: { points: [point("lamp", .8, 0, { band })] } });
+        s.pulse({ waves: steady(100, [0]) }); s.go(); M.labels = labels; clear(); s.go();
+        return [count.setLineDash, said]; });""")
+    assert [o[1] for o in out] == [["This box", "lamp"], ["This box", "lamp, 5 GHz"]]
+    assert out[1][0] == out[0][0] + 1
+
+
 def test_a_line_carries_its_own_last_three_seconds_from_the_box_outwards():
     out = drawn("""
       less = true;                                   // then the newest row is at the edge at once

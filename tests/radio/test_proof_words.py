@@ -42,7 +42,8 @@ def test_every_view_has_what_the_screens_read(name):
 
 @pytest.mark.parametrize("name, c", CASES, ids=[f"{n}-{c['id']}" for n, c in CASES])
 def test_every_case_has_all_fields_and_plain_words(name, c):
-    assert set(c) == FIELDS
+    # The row of the own access points is one for both bands.
+    assert set(c) == FIELDS | ({"band"} if c["id"] else set())
     assert isinstance(c["first"], int) and isinstance(c["last"], int) and c["first"] <= c["last"]
     assert c["level"] in ("good", "note", "warn", "bad") and c["words"].endswith(".")
     assert not c["do"] or c["do"].endswith(".")

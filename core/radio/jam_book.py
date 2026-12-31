@@ -15,6 +15,8 @@ the quiet minutes in it.
 
 The part writes the file, a scan reads it. Both take it through :func:`clean`, so a damaged
 row costs only itself and a damaged file is an empty one. No address of a stranger is in it.
+
+What was learned on 5 GHz stands in a file of its own, ``jam-five.json`` (``jam_far``), made alike.
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ import re
 from pathlib import Path
 from typing import Any, List, Optional
 
+from core import bands
 from core.radio import files, jam_rules as rules, jam_words as W
 from core.radio.protocol import text, whole
 
@@ -29,11 +32,11 @@ NAME = "jam"                               # of the file, for box.load and box.s
 PLACES, SPELLS, CALM, PAUSES = 6, 50, 8, 60       # so many are kept
 LATEST = 4e9                               # epoch; no time of ours is after the year 2096
 VERDICTS = ("strong", "reserved", "router_off", "unclear")
-_PLACE = re.compile(r"((?:[0-9A-F]{2}:){5}[0-9A-F]{2}|-)/([1-9]|1[0-4])")
+_PLACE = re.compile(r"(?:(?:[0-9A-F]{2}:){5}[0-9A-F]{2}|-)/([1-9][0-9]{0,2})")
 
 
-def path(config) -> Path:
-    return files.folder(config) / f"{NAME}.json"
+def path(config, name: str = NAME) -> Path:
+    return files.folder(config) / f"{name}.json"
 
 
 def empty() -> dict:
@@ -53,7 +56,8 @@ def clean(raw: Any) -> dict:
     spells = [s for s in map(_spell, _list(raw.get("spells"))) if s]
     book = {"v": 1, "at": files.number(raw.get("at"), 0.0),
             "places": {k: _place(v) for k, v in places.items()
-                       if _PLACE.fullmatch(k) and isinstance(v, dict)},
+                       if (m := _PLACE.fullmatch(k)) and bands.valid(int(m[1]))
+                       and isinstance(v, dict)},
             "spells": spells}                  # in the order in which they happened: the clock
     #                                            may have been set back meanwhile
     return trim(book)

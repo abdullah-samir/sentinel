@@ -1,10 +1,10 @@
 # The ten radio features
 
-Sentinel listens to the 2.4 GHz radio around it, day and night, and tells you about your own
-network: whether an attack alarm came from your own router, who is there, where a device stands, where
-the Wi-Fi is weak. It hears with the ESP32-S3 board, the USB Wi-Fi adapter and the box's own Wi-Fi
-connection. The features run inside the dashboard's service, because it owns the cable to the board; the
-front panel, the scans and the command line read what they show.
+Sentinel listens to the radio around it, day and night, and tells you about your own network: whether an
+attack alarm came from your own router, who is there, where a device stands, where the Wi-Fi is weak. It hears
+2.4 GHz with the ESP32-S3 board, the USB Wi-Fi adapter and the box's own Wi-Fi connection, and 5 GHz with a
+USB stick for it: [`FIVE-GHZ.md`](FIVE-GHZ.md). The features run inside the dashboard's service, because it
+owns the cable to the board; the front panel, the scans and the command line read what they show.
 
 **They only listen.** There are two exceptions, both gentle and only in your own network. *Find it*
 and the *Movement radar* send ordinary pings while they are used, the radar up to 200 a second. The
@@ -25,13 +25,14 @@ and the *Movement radar* send ordinary pings while they are used, the radar up t
 | Find it | Where in the house is this device? | the USB adapter or the radio addition |
 | Ear check | What is "nothing heard" worth here? | the board, the USB adapter or Wi-Fi; a number for the big antenna needs the radio addition |
 | Side doors | Did one of my devices open a hotspot of its own? | scans that listen to Wi-Fi; between scans the radio addition |
-| Live picture of the air | What is sending on 2.4 GHz right now? | the board |
+| Live picture of the air | What is sending right now? | the board; for 5 GHz the stick |
 | Jamming alarm | Is something disturbing the Wi-Fi? | the board; with the radio addition it notices more |
 | Reach test | In which room is my Wi-Fi weak? | the USB adapter or the box's own Wi-Fi |
 | Movement radar | Does something move around the box, and on which side? An experiment | the radio addition; the newer one hears all devices |
 
-You find all of them on the page **Radio** of the dashboard and of the front panel. An opened page
-starts nothing, except the live picture on the panel, which listens while it is open.
+With the stick for 5 GHz the first nine work there too; without it one sentence says what is missing. You find
+all of them on the page **Radio** of the dashboard and of the front panel. An opened page starts nothing,
+except the live picture on the panel, which listens while it is open.
 
 ## What works today
 
@@ -57,8 +58,8 @@ With the addition it knows after 24 hours who belongs here. From then on it tell
 that no scan and no earlier day has met, and asks whether you know it. It also tells when the board
 falls silent and when your router moves to another channel.
 
-It cannot stop anybody. Phones that hide their address are only counted, and whoever is there in the
-first 24 hours is not reported.
+It cannot stop anybody. Phones that hide their address are only counted, and whoever is there in the first 24
+hours is not reported. On 5 GHz these 24 hours begin when the stick is plugged in.
 
 ### Roll call
 
@@ -67,7 +68,7 @@ heard on your Wi-Fi. Who was heard but gave no answer is named, with a careful r
 sleep"). In a scan it asks these devices once more, at most 16 of them. Who answers then becomes an
 ordinary host and is checked like the others.
 
-A scan of a single address compares nothing. It hears no cable and no 5 GHz.
+A scan of a single address compares nothing. It hears no cable, and 5 GHz only with the stick.
 
 ### Wi-Fi alarms
 
@@ -77,8 +78,8 @@ router? It says "attack" only when at least two signs do not fit, "normal" only 
 and otherwise "not proven". It also tells of a second access point with the name of your Wi-Fi, and
 when your router is gone and back.
 
-It cannot say who or where the sender is. A careful attacker can copy the numbers. Slow attacks and
-attacks on other channels go unnoticed.
+It cannot say who or where the sender is. A careful attacker can copy the numbers. Slow attacks go unnoticed,
+and so do those on a channel where nobody listens.
 
 ### Find it
 
@@ -87,8 +88,8 @@ cold* to *Very hot*. At the device press OK and choose room and spot: this place
 device's page, on the map and in the reports. A search ends by itself after 10 minutes, and a minute
 after the last person has stopped looking at it.
 
-It says nearer or farther, never a direction or a distance: walls and your own body change what is
-heard. It does not follow phones, strangers or devices on 5 GHz.
+It says nearer or farther, never a direction or a distance: walls and your own body change what is heard. It
+does not follow phones or strangers, and devices on 5 GHz only with the stick.
 
 ### Ear check
 
@@ -96,8 +97,7 @@ A router calls "I am here" about ten times a second. The box counts how many of 
 heard: from 80 of 100 on it hears well, under 50 it hears badly. This number says what "No alarm" is
 worth. *Check all ears* lets all of them count in the same minute.
 
-Calls are slow and easy to hear, so the number is the best case. Fast or distant devices are lost
-earlier.
+Calls are slow and easy to hear, so the number is the best case. Fast or distant devices are lost earlier.
 
 ### Side doors
 
@@ -106,38 +106,38 @@ a password. This feature compares the hotspots that scans heard with your known 
 device and says how sure that is and what to do. When several of your devices use an access point that
 it does not know, it asks whether that one is yours.
 
-It hears no hotspot on 5 GHz and tries no password. A hotspot that nobody hears any more is not proven
-to be closed.
+It tries no password. Hotspots on 5 GHz it hears only with an adapter for it, and one that nobody hears any
+more is not proven to be closed.
 
 ### Live picture of the air
 
-While you look, the two small radios sweep the band three to nine times a second, the oftener the
-calmer the air is, and the picture moves with them. With the radio addition the Wi-Fi that the big
-antenna hears is counted ten times a second as well; without it there is a new number every five
-seconds. Beside the picture stands what is probably sending: Wi-Fi on a channel, Bluetooth, a
-microwave oven, a steady signal or something unknown, each with *sure*, *likely* or *maybe*. The names
-come after 15 to 40 seconds. You can save examples of a minute and train a model from them on a
-computer: [`docs/command-line.md`](../docs/command-line.md#other-commands).
+While you look, the two small radios sweep the band three to nine times a second, the oftener the calmer the
+air is. With the radio addition the Wi-Fi that the big antenna hears is counted ten times a second as well;
+without it there is a new number every five seconds. Beside the picture stands what is probably sending: Wi-Fi
+on a channel, Bluetooth, a microwave oven, a steady signal or something unknown, each with *sure*, *likely* or
+*maybe*. The names come after 15 to 40 seconds. You can save examples of a minute and train a model from them
+on a computer: [`docs/command-line.md`](../docs/command-line.md#other-commands).
 
-It is slower while an example is saved and when the whole band is full. *Looking closer:* quick looks
-do not show that an oven follows the mains, so when something could be one, longer looks follow for
-about eight seconds. *Slower for ten minutes:* the board lost Wi-Fi frames, was late, or is hot. If
-that does not help, the picture ends. A scan stops it at once, and it goes on afterwards.
+It is slower while an example is saved and when the whole band is full. *Looking closer:* for about eight
+seconds the looks are longer, because something could be an oven. *Slower for ten minutes:* the board lost
+Wi-Fi frames, was late, or is hot. A scan stops the picture at once, and it goes on afterwards.
 
-*Show* enlarges one Wi-Fi channel, the places where Bluetooth devices call, or a range of your own. It
-is the same picture larger: the board always listens to the whole band. *Listen closer* lends the free
-USB Wi-Fi adapter to one channel, for five minutes at most: how much of the time is used, and by which
-of your devices. All others are one number, and only the first bytes of each frame are read.
+*Show* enlarges one Wi-Fi channel, the places where Bluetooth devices call, or a range of your own; the board
+always listens to the whole band. *Listen closer* lends the free USB Wi-Fi adapter to one channel, for five
+minutes at most, with the stick also on 5 GHz: how much of the time is used, and by which of your devices. All
+others are one number, and only the first bytes of each frame are read.
 
-*Record* keeps every look for 1, 5 or 10 minutes, also when nobody has the page open. Then the box
-studies it: how busy each channel was, what was there from when to when, what changed, what comes back
-in a steady beat (every 0.3 to 30 seconds) and, with the USB adapter, who used the air. Two recordings
-can be held side by side, before and after you move something. It rather says nothing than something
-wrong. A recording is no recording of the signals: for each place it holds a yes or a no, about ten
-times a second. A scan ends it, a power cut costs only the one that runs, and 30 are kept.
+*Record* keeps every look for 1, 5 or 10 minutes, also when nobody has the page open. Then the box studies it:
+how busy each channel was, what was there from when to when, what changed, what comes back in a steady beat
+(every 0.3 to 30 seconds) and, with the USB adapter, who used the air. Two recordings can be held side by
+side, before and after you move something. It rather says nothing than something wrong, and it holds no
+signals, only a yes or a no for each place. A scan ends it, and 30 are kept.
 
-Only strong senders close by show. Brighter means more often, not stronger. The names tell the kind of
-sender, never which device, and a video over Wi-Fi can look like an oven.
+Only strong senders close by show. Brighter means more often, not stronger. The names tell the kind of sender,
+never which device, and a video over Wi-Fi can look like an oven. *5 GHz* is a picture of its own, made by the
+stick: it goes from channel to channel and shows how much of the time each one was in use, as wide as it was
+used, and by which of your devices. It knows only Wi-Fi frames, so nothing there is called Bluetooth or an
+oven. While it runs, nobody watches your own channel there.
 
 ### Jamming alarm
 
@@ -145,39 +145,38 @@ It learns in 6 hours what is usual at this place. Later, when Wi-Fi falls silent
 that can be measured at the same time. Only silence together with strong signals is an alarm. If the
 cause is not clear, it says so.
 
-It can tell that something disturbs the Wi-Fi, not what or who, and not whether it is done on purpose.
-A microwave oven can look the same.
+It can tell that something disturbs the Wi-Fi, not what or who, and not whether it is on purpose. A microwave
+oven can look the same. On 5 GHz it tells nothing on the first day, and later only of a silence: no radio here
+can measure strong signals there, so the cause stays unknown and nothing is called an alarm.
 
 ### Reach test
 
-Walk through your home with the box, press OK at each spot and turn round once. Each spot gets one
-word, from *Very strong* to *Nothing heard*. *Outside* shows where your Wi-Fi can still be heard
-around the house. The last 20 walks are kept. A planned scan waits while somebody walks, for 40
-minutes at most.
+Walk through your home with the box, press OK at each spot and turn round once. Each spot gets one word, from
+*Very strong* to *Nothing heard*. *Outside* shows where your Wi-Fi can still be heard around the house. The
+last 20 walks are kept. A planned scan waits while somebody walks, for 40 minutes at most.
 
-It measures what this box hears on 2.4 GHz, not what a phone gets, and strength, not speed. Only the
-measured spots count.
+It measures what this box hears, not what a phone gets, and strength, not speed. 5 GHz has a word of its own
+at each spot if an adapter hears it. Only the measured spots count.
 
 ### Movement radar
 
-An experiment. A moving body changes the radio waves from the devices around, and the board measures that
-for everybody on its channel: every device is a line from the box, and where lines tremble, something moves.
+An experiment. A moving body changes the radio waves from the devices around, and the board measures that for
+everybody on its channel: every device is a line from the box, and where lines tremble, something moves.
 Switch it on, on the page **Radar**, and walk about: within seconds it says *Movement now*, and over whose
-lines. It stays on until you switch it off; a scan pauses it, and after a restart it goes on by itself with
-all that it had learned. With the newest addition it also finds who keeps still, by their breath. You choose
-which lines count: Near, Middle and Far (strength, not metres), or single devices. The page looks back up to
-seven days, saves the time span that you choose, and plays it again.
+lines. It stays on until you switch it off, also after a restart; a scan pauses it. With the newest addition
+it also finds who keeps still, by their breath. You choose which lines count. With the
+[ear for 5 GHz](measure/README.md) the built-in Wi-Fi measures, too, and when one of the two fails the
+other goes on. The page looks back up to seven days, saves the time span that you choose, and plays it again.
 
 It is no alarm system. A cloud is where waves change, not a person: two who walk look like one, a pet counts
-too, who keeps still is found only now and then. Tell people that it is on. More:
-[`MOVEMENT-RADAR.md`](MOVEMENT-RADAR.md).
+too, who keeps still is found only now and then. Tell people. [More](MOVEMENT-RADAR.md).
 
 ## How warm the board is
 
-With the radio addition the board tells the temperature inside its chip. The dashboard and the panel
-show it beside that of the Pi, as *Sensor board*. It is always higher than that of the air around.
-From 75 °C on it is warm, from 90 °C on hot: that is told like an alarm until it is below 87 °C, and
-the live picture becomes slower. By its maker the chip has to stay below 125 °C.
+With the radio addition the board tells the temperature inside its chip, shown beside that of the Pi as
+*Sensor board*. It is always higher than that of the air around. From 75 °C on it is warm, from 90 °C on hot:
+that is told like an alarm until it is below 87 °C, and the live picture becomes slower. By its maker the chip
+has to stay below 125 °C.
 
 ## The ears
 
@@ -190,6 +189,8 @@ These words mean the same everywhere in Sentinel:
 | its big antenna | hears Wi-Fi, on one channel of 2.4 GHz at a time |
 | its two small radios | notice strong signals on the whole 2.4 GHz band, but cannot read them |
 | the USB adapter | hears Wi-Fi on every 2.4 GHz channel, when no scan and no other feature uses it |
+| the stick for 5 GHz | the same on 5 GHz; day and night it stays on the channel of your own network there |
+| the built-in Wi-Fi | when it is free and the firmware for it is installed, it measures the waves on 5 GHz for the movement radar |
 | the box's own connection | the Wi-Fi link of the Pi: one strength, that of its access point |
 | calls (beacons) | what an access point sends about ten times a second |
 
@@ -213,14 +214,13 @@ weak place. Of devices that it cannot name the report holds only the number.
 
 ## Settings and files
 
-The switches are on the dashboard's Settings page, *Radio*. `SENTINEL_RADIO=0` switches everything
-off: then no feature runs, and the scans leave these steps out.
+The switches are on the dashboard's Settings page, *Radio*; *Listen on 5 GHz too* is the one of the stick.
+`SENTINEL_RADIO=0` switches everything off: then no feature runs, and the scans leave these steps out.
 
-**Messages are off at first.** Switched on, they tell of an attack, of a second access point with your
-name that looks bad, and of an open hotspot of your own device, at most three times a day and not in
-the quiet hours. They go through the ways that are set up for [alerts](../docs/settings.md#alerts).
-The Settings page counts how many there would have been in the last seven days. Wait for a week
-without a false one before you switch them on.
+**Messages are off at first.** Switched on, they tell of an attack, of a second access point with your name
+that looks bad, and of an open hotspot of your own device, at most three times a day and not in the quiet
+hours, by the ways that are set up for [alerts](../docs/settings.md#alerts). The Settings page counts how many
+there would have been in the last seven days. Wait for a week without a false one before you switch them on.
 
 Everything lasting is in `data/state/radio/`, readable only for the user of Sentinel:
 
@@ -230,22 +230,22 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 | `places.json` | where your devices stand | yes |
 | `air/` | the examples you saved for the live picture: numbers only | yes |
 | `air/recordings/` | recordings of the live picture and what they showed | no, nor in the full one |
-| `guard.json` | devices it has met, new ones, gaps | no |
+| `guard.json`, `ear5.json` | devices it has met, new ones, gaps; how long the stick has listened, and its gaps | no |
 | `proof.json` | the cases of the last days | no |
 | `doors.json` | the hotspots that were told already | no |
 | `ears.json` | how strong each ear usually hears, the last checks | no |
-| `jam.json` | what is usual at each place, disturbances | no |
+| `jam.json`, `jam-five.json` | what is usual at each place, disturbances; the same on 5 GHz | no |
 | `reach.json` | the last 20 walks | no |
 | `motion-teach.json`, `motion-watch.json`, `motion-place.json`, `motion-records.json` | the examples of the radar's *Teach*; which lines it watches; where the devices stand around the box; how long its days are kept | yes |
 | `radar/`, `moving.json` | the radar's days, and in `saved/` the time spans that you saved; a note while days get the right time, after the clock was wrong | no |
 | `learned/`, `motion-on.json` | what the radar has learned about the waves of your devices; whether it goes on after a restart | no |
 | `points.json` | the access points of your own network | no |
 | `notices.json` | which messages wait or were sent | no |
-| `events.jsonl`, `diary.jsonl` | what happened, and when the box really listened | no |
+| `events.jsonl`, `diary.jsonl`, `diary-5.jsonl` | what happened, and when the box really listened on 2.4 and on 5 GHz | no |
 | `fault.json` | why the radio addition was switched off | no |
 
-The full backup holds all but the recordings. What the box noted by itself it learns again: the usual
-in 6 hours, who belongs here in a day. A model of your own is `data/models/air.json`.
+The full backup holds all but the recordings. What the box noted by itself it learns again: the usual in 6
+hours, who belongs here in a day. A model of your own is `data/models/air.json`.
 
 ## Privacy
 
@@ -259,12 +259,12 @@ in 6 hours, who belongs here in a day. A model of your own is `data/models/air.j
 
 ## Not proven
 
-Everything that needs the radio addition runs on the real board since 26 December 2026, but no real attack
-and no real disturbance has been heard yet. The times of the steps in a scan are estimates. The quick
-picture ran there for some minutes, ten looks a second, without a lost frame; the chip said 45 °C. An hour
-of it has not been measured, nor how exact that number is. The closer look and the study of recordings have
-only met invented air. The USB adapter has not yet counted the air time of real frames: by the source of its
-driver, big downloads count up to a sixth too much. Look at these on the first evenings:
+Everything that needs the radio addition runs on the real board since 26 December 2026, but no real attack and
+no real disturbance has been heard yet, and on 5 GHz nothing at all: no stick was there. The times of the
+steps in a scan are estimates. The quick picture ran for some minutes without a lost frame, with the chip at
+45 °C, but not for an hour. The closer look and the study of recordings have only met invented air. The USB
+adapter has not yet counted the air time of real frames: by the source of its driver, big downloads count up
+to a sixth too much. Look at these on the first evenings:
 
 - [ ] `radio_check` ends in about a minute, and nothing in its report sounds like an alarm.
 - [ ] The guard counts its hours, and the board does not restart more often than before.
@@ -281,10 +281,11 @@ driver, big downloads count up to a sixth too much. Look at these on the first e
 
 ## For developers
 
-- **A feature** is one file `core/radio/part_<key>.py`, found by itself. `core/radio/engine.py` runs
-  all of them in one thread and lends them the radios. Everybody else goes through
-  `core/radio/client.py`. The sentences are in the feature's own word file and are written nowhere a
-  second time.
+- **A feature** is one file `core/radio/part_<key>.py`, found by itself. `core/radio/engine.py` runs all of
+  them in one thread and lends them the radios. Everybody else goes through `core/radio/client.py`. The
+  sentences are in the feature's own word file and are written nowhere a second time.
+- **Two ears.** A part gets the lines of the ears that it names (`ears = ("2.4", "5")`); the stick's come from
+  `far_ear.py`, in the form the board uses. `core/ears_words.py` says what is missing.
 - **What moves quickly.** The answer to a sweep and the lines `guard_live` and `guard_track` wake the
   engine between its four turns a second. Rows that move are a *flow* (`core/radio/flow.py`), of which
   a page gets only the new ones. Single sweeps go only to the feature that asked; everybody else gets
@@ -295,6 +296,5 @@ driver, big downloads count up to a sixth too much. Look at these on the first e
 - **Its places**, found by themselves too: `dashboard/templates/radio/<key>.html` with
   `static/js/radio/<key>.js` (Radar: `js/radar/`), `display/radio_<key>.py`, `reporting/radio/<key>.py`.
 - **In a scan** a module writes `stats["radio"][<key>]` with `core/radio/record.py`.
-- **Tests** are in `tests/radio/`. `simboard.py` is a simulated board with simulated air and
-  `helpers.py` a whole engine around it, with a clock that the test moves. Nothing is sent, and no
-  hardware is needed.
+- **Tests** are in `tests/radio/`. `simboard.py` is a simulated board with simulated air and `helpers.py` a
+  whole engine around it, with a clock that the test moves. Nothing is sent, and no hardware is needed.

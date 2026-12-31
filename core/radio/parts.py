@@ -23,7 +23,7 @@ import logging
 import pkgutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Type
 
 if TYPE_CHECKING:
     from core.radio.engine import Box
@@ -50,6 +50,9 @@ class Part:
     key = ""                               # one of core.radio.KEYS, and the file's name
     title = ""
     order = 1000
+    # Whose lines it gets: "2.4" is the sensor board, "5" the stick for 5 GHz. A part that names
+    # both asks ``self.box.ear`` for each line whose it is.
+    ears: Tuple[str, ...] = ("2.4",)
 
     def __init__(self, box: "Box") -> None:
         self.box = box
@@ -60,7 +63,8 @@ class Part:
     def frame(self, f: dict, at: float) -> None:
         """A line of the board has arrived at ``at`` (epoch). If it is one of the addition's,
         ``self.box.said`` is what ``protocol.parse`` made of it (else None): do not parse it
-        again, every part gets the same line."""
+        again, every part gets the same line. Those of the ear for 5 GHz come as
+        ``{"t": "far"}``."""
 
     def tick(self, now: float) -> None:
         """Four times a second."""

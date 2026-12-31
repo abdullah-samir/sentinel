@@ -124,7 +124,9 @@ def seconds_table(rec: Mapping[str, Any]) -> Iterator[str]:
     columns: Dict[Tuple[str, int], int] = {}           # a name, and which one of that name
     places = []                                        # for each part: its keys' columns
     for part in rec["parts"]:
-        names, seen = {p["key"]: p["name"] for p in part["points"]}, {}
+        names = {p["key"]: p["name"] + (" (5 GHz)" if p["band"] == "5" else "")
+                 for p in part["points"]}
+        seen: Dict[str, int] = {}
         mine = []
         for key in part["keys"]:
             name = names.get(key)

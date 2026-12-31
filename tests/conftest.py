@@ -102,6 +102,13 @@ def _no_processes_of_the_machine(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_wifi_adapters_of_this_machine(monkeypatch):
+    """Which ones are plugged in here, and what they can do, is not for a test to depend on.
+    ``tests/core/iw_world.py`` has invented ones."""
+    monkeypatch.setattr("core.adapters.SYS_NET", Path("/proc/none"))
+
+
+@pytest.fixture(autouse=True)
 def _no_witness_of_this_machine(monkeypatch):
     """A scan of a test must not be counted by the witness of the machine it runs on. (In the
     environment, so that it also holds for programs that a test starts.)"""

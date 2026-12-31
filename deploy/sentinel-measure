@@ -1,0 +1,722 @@
+#!/usr/bin/python3 -I
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Lets the Pi's own Wi-Fi chip measure waves on 5 GHz for the movement radar, and puts it back.
+
+The chip can do that only with another firmware (nexmon_csi, made by deploy/measure). The driver
+stays the kernel's own. How it goes:
+
+1. The radar connects to the socket of this service and names a channel.
+2. The chip is looked for by its driver, never by a name such as wlan2. It is taken only when
+   nobody uses it: no connection, no way to the internet, no hotspot, nobody who listens.
+3. NetworkManager is told to leave it alone. The kernel is told where the other firmware lies, the
+   driver is loaded again, and the kernel looks at the usual place again. Nothing on the card is
+   changed, and nothing is burnt into the chip: a restart of the Pi ends all of it.
+4. The chip goes to the channel and measures every frame that it hears there. It only listens.
+   Each measurement comes out of the driver as a packet, and goes on to the radar.
+5. When nothing comes for a while, or the chip falls, it is loaded again, some times, and then
+   it says why it gives up.
+6. However it ends (the radar hangs up, an error, `systemctl stop`, killed), the usual firmware is
+   loaded, and NetworkManager may use the chip again. `put-back`, which systemd calls after every
+   end, does it when this process no longer could.
+
+It runs as root, because loading a driver needs that. It reads one line from the other side, with
+one number in it, and takes no other orders. What the chip says comes from the air, so nothing of
+it is believed. The box's own connection runs over another adapter and is never touched. It has to
+be installed as a file that only root can change (deploy/measure/README.md).
+
+What it sends: messages of a kind (one letter), a length and the content. "J" is a line of JSON,
+"M" one measurement: MEASURED, and then the numbers of the chip as they are.
+"""
+
+import errno
+import fcntl
+import json
+import os
+import select
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+VERSION = 1
+ROOT = Path("/")                        # the tests put a made-up folder here
+PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+OWNER = 0                               # whose the firmware has to be
+FIRMWARE = "usr/local/lib/sentinel/measure/cyfmac43455-7.45.189-csi.bin"
+RUN = "run/sentinel-measure"            # systemd makes it, for root alone
+NO_MANAGER = "run/NetworkManager/conf.d/90-sentinel-measure.conf"
+SEARCH = "sys/module/firmware_class/parameters/path"    # where the kernel looks first
+BUILT_IN, CHIP = "brcmfmac", (0x4345, 6)        # the driver; the chip of the Pi 3B+, 4 and 400
+MARK = "nexmon.org/csi"                 # what the measuring firmware says of itself
+
+ADAPTER_BACK = 20                       # seconds until an adapter is there after its driver
+TAKE_OUT = 60                           # a driver whose firmware hangs is slow to go
+SILENT_S = 20.0                         # nothing measured for so long: it has fallen
+TRIES, LASTED_S = 3, 600.0              # so often it is loaded again; what lasted counts anew
+TURN_S = .04                            # the measurements go on so often
+APART_S = .008                          # two of one sender are at least so far apart
+SENDERS, AT_ONCE = 200, 1000            # so many senders in a second, so many frames in one turn
+WAITING = 1 << 20                       # bytes that wait for a radar that does not read
+PATIENCE = 30.0                         # ... and for so long
+ASKS_S = 3.0                            # so long the question may take
+
+now, sleep = time.monotonic, time.sleep
+
+
+class NoMeasuring(Exception):
+    """Why not, in words for the owner. It is not tried again."""
+
+
+class Fallen(Exception):
+    """The same, but loading it again may help."""
+
+
+def note(text):
+    """It never fails: the terminal of a trial may have gone, and the way back has to go on."""
+    try:
+        print(text, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+# ---------------------------------------------------------------------------------------------
+# What is asked of the system
+# ---------------------------------------------------------------------------------------------
+def run(*argv, limit=15):
+    """(status, output) of a command. Never raises, never waits much longer than `limit`: a
+    command that hangs in the kernel does not even end when it is killed."""
+    try:
+        work = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True, errors="replace",
+                                env={"PATH": PATH, "LC_ALL": "C.UTF-8"})
+    except OSError:
+        return 127, ""
+    try:
+        out = work.communicate(timeout=limit)[0]
+        return work.returncode, out
+    except subprocess.TimeoutExpired:
+        work.kill()
+        try:
+            work.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        return 124, ""
+    except BaseException:
+        # Told to end meanwhile. An `rmmod` that is left behind would take the driver away after
+        # the way back had found it in its place, so nothing goes on before it is over.
+        work.kill()
+        try:
+            work.communicate(timeout=limit)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+
+
+def until(there, limit):
+    end = now() + limit
+    while not (found := there()) and now() < end:
+        sleep(.2)
+    return found
+
+
+def text(path):
+    try:
+        return (ROOT / path).read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def adapters():
+    """The adapters that the driver of the built-in chip has made."""
+    out = []
+    try:
+        names = sorted(os.listdir(ROOT / "sys/class/net"))
+    except OSError:
+        names = []
+    for name in names:
+        try:
+            at = ROOT / "sys/class/net" / name / "device/driver/module"
+            if at.resolve(strict=True).name == BUILT_IN:
+                out.append(name)
+        except OSError:
+            pass
+    return out
+
+
+def built_in():
+    """The adapter of the built-in chip, "" while it is not there."""
+    return next(iter(adapters()), "")
+
+
+def number(name):
+    """The number of an adapter; every adapter that comes gets a new one. 0: it is not there."""
+    said = text(f"sys/class/net/{name}/ifindex") if name else ""
+    return int(said) if said.isdigit() else 0
+
+
+def manager():
+    """Does NetworkManager run?"""
+    return run("nmcli", "-t", "-f", "RUNNING", "general")[1].strip() == "running"
+
+
+def state_of(name):
+    """What NetworkManager does with it: 10 nothing, 20 and 30 it waits, above that it is used."""
+    said = run("nmcli", "-g", "GENERAL.STATE", "device", "show", name)[1].split()
+    return int(said[0]) if said and said[0].isdigit() else 0
+
+
+def has_address(name):
+    """An IPv4 address."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            fcntl.ioctl(s, 0x8915, struct.pack("16s24x", name.encode()))         # SIOCGIFADDR
+            return True
+        except OSError:
+            return False
+
+
+def somebody_listens(index):
+    """Does a program have a socket for every kind of packet on this adapter?"""
+    rows = (line.split() for line in text("proc/net/packet").splitlines()[1:])
+    return any(len(r) > 4 and r[3] == "0003" and r[4] == str(index) for r in rows)
+
+
+def in_the_way(name):
+    """Why the chip may not be taken now, "" when nobody uses it."""
+    at = f"sys/class/net/{name}"
+    routes = [line.split() for line in text("proc/net/route").splitlines()[1:]]
+    if any(len(r) > 1 and r[0] == name and r[1] == "00000000" for r in routes):
+        return "The built-in Wi-Fi is the box's way to the internet."
+    kind = Radio(name).kind()
+    if kind == AS_HOTSPOT:
+        return "The built-in Wi-Fi is a hotspot now."
+    if text(f"{at}/type") != "1" or kind not in (None, AS_USUAL) \
+            or somebody_listens(number(name)):
+        return "The built-in Wi-Fi is lent to something else now."
+    if text(f"{at}/carrier") == "1" or text(f"{at}/operstate") == "up" or has_address(name) \
+            or (ROOT / at / "master").exists() or state_of(name) > 30:
+        return "The built-in Wi-Fi carries a connection."
+    return ""
+
+
+# ---------------------------------------------------------------------------------------------
+# Talking to the chip: "vendor commands" of the driver, over netlink
+# ---------------------------------------------------------------------------------------------
+GENERIC, CONTROL = 16, 0x10             # netlink's family for others, and who names them
+ERROR, DONE = 2, 3
+GET_INTERFACE, VENDOR = 5, 103          # commands of nl80211
+A_INDEX, A_KIND, A_MAKER, A_COMMAND, A_DATA = 3, 5, 195, 196, 197       # ... and its attributes
+AS_USUAL, AS_HOTSPOT = 2, 3
+BROADCOM, TO_FIRMWARE = 0x001018, 1
+WHICH_CHIP, GET_NAMED = 98, 262          # orders to the program in the chip
+SET_POWER_SAVING, SET_MONITOR, SET_MEASURING = 86, 108, 500
+SETUP = struct.Struct("<HBBBBH24sH")    # channel, on, one antenna and stream, no filters
+
+
+def attribute(kind, data):
+    raw = struct.pack("=HH", 4 + len(data), kind) + data
+    return raw + b"\0" * (-len(raw) % 4)
+
+
+def attributes(raw):
+    out, at = {}, 0
+    while at + 4 <= len(raw):
+        length, kind = struct.unpack_from("=HH", raw, at)
+        if length < 4:
+            break
+        out[kind & 0x3fff] = raw[at + 4:at + length]
+        at += length + (-length % 4)
+    return out
+
+
+class Radio:
+    """One adapter, as the kernel's Wi-Fi part knows it."""
+
+    def __init__(self, name):
+        self.index = number(name)
+
+    @staticmethod
+    def _ask(family, command, body, version=0):
+        """The attributes of all answers. OSError when the kernel or the chip says no."""
+        out = []
+        with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, GENERIC) as s:
+            s.settimeout(5)
+            s.bind((0, 0))
+            body = struct.pack("=BBH", command, version, 0) + body
+            s.send(struct.pack("=IHHII", 16 + len(body), family, 1 | 4, 1, 0) + body)
+            while True:
+                got = s.recv(65536)
+                while len(got) >= 16:
+                    length, kind = struct.unpack_from("=IH", got)
+                    if length < 16:
+                        raise OSError(errno.EPROTO, "the kernel's answer makes no sense")
+                    if kind == ERROR:
+                        code = -struct.unpack_from("=i", got, 16)[0]
+                        if code:
+                            raise OSError(code, os.strerror(code))
+                        return out                               # all is said
+                    if kind != DONE:
+                        out.append(attributes(got[20:length]))
+                    got = got[length + (-length % 4):]
+
+    def _wifi(self, command, body):
+        family = self._ask(CONTROL, 3, attribute(2, b"nl80211\0"), 1)[0][1]
+        return self._ask(struct.unpack("=H", family[:2])[0], command,
+                         attribute(A_INDEX, struct.pack("=I", self.index)) + body)
+
+    def kind(self):
+        """What it is used as; None: not known."""
+        try:
+            return struct.unpack("=I", self._wifi(GET_INTERFACE, b"")[0][A_KIND])[0]
+        except (OSError, LookupError, struct.error):
+            return None
+
+    def firmware(self, command, data, change=False):
+        """One command to the program in the chip. Gives what it answers, as long as ``data``."""
+        order = struct.pack("<IiIII", command, len(data), 20, int(change), 0) + data
+        said = self._wifi(VENDOR, attribute(A_MAKER, struct.pack("=I", BROADCOM))
+                          + attribute(A_COMMAND, struct.pack("=I", TO_FIRMWARE))
+                          + attribute(A_DATA, order))
+        return b"".join(attributes(x.get(A_DATA, b"")).get(2, b"") for x in said)
+
+    def version(self):
+        """What the firmware says of itself; "" when it does not answer."""
+        try:
+            said = self.firmware(GET_NAMED, b"ver".ljust(256, b"\0"))
+        except OSError:
+            return ""
+        return said.split(b"\0")[0].decode("ascii", "replace")
+
+    def chip(self):
+        """(number, revision) of the chip itself, (0, 0) when it does not answer."""
+        try:
+            about = struct.unpack("<17I", self.firmware(WHICH_CHIP, bytes(68))[:68])
+        except (OSError, struct.error):
+            return 0, 0
+        return about[11], about[3]
+
+    def channel(self):
+        """The channel that it is on, as it writes it."""
+        said = self.firmware(GET_NAMED, b"chanspec".ljust(12, b"\0"))
+        return struct.unpack_from("<H", said)[0] if len(said) >= 2 else 0
+
+
+# ---------------------------------------------------------------------------------------------
+# The driver
+# ---------------------------------------------------------------------------------------------
+def holders():
+    """The modules that build on the driver, which have to be taken out before it."""
+    try:
+        return sorted(os.listdir(ROOT / "sys/module" / BUILT_IN / "holders"))
+    except OSError:
+        return []
+
+
+def search_in(folder):
+    """The kernel looks for firmware there first. "": only where it always does."""
+    with open(ROOT / SEARCH, "wb", buffering=0) as file:
+        file.write(folder.encode() or b"\0")             # nothing at all would not even arrive
+
+
+def own_folder():
+    """A folder in which the driver finds the measuring firmware under the names it asks for:
+    first that of this very model, then that of the chip. All else comes from its usual place."""
+    folder = ROOT / RUN / "firmware"
+    (folder / "brcm").mkdir(parents=True, exist_ok=True)
+    model = text("proc/device-tree/compatible").split("\0")[0].replace("/", "-")
+    for name in {"brcmfmac43455-sdio", f"brcmfmac43455-sdio.{model}"}:
+        link = folder / "brcm" / f"{name}.bin"
+        link.unlink(missing_ok=True)
+        link.symlink_to(ROOT / FIRMWARE)
+    return str(folder)
+
+
+def load(folder="", usual=""):
+    """The driver goes and comes again, with the firmware out of `folder`. Gives the name of the
+    adapter, "" when it did not come. It asks for the firmware only after `modprobe` has ended, so
+    the kernel looks there until the adapter is there."""
+    try:
+        search_in(folder or usual)
+        run("rmmod", *holders(), BUILT_IN, limit=TAKE_OUT)
+        run("modprobe", BUILT_IN, limit=30)
+        return until(built_in, ADAPTER_BACK)
+    finally:
+        search_in(usual)
+
+
+def firmware_there():
+    """Is the measuring firmware installed, as a file that only root can change?"""
+    try:
+        for at in (ROOT / FIRMWARE, (ROOT / FIRMWARE).parent):
+            about = at.lstat()
+            if about.st_uid != OWNER or about.st_mode & 0o022:
+                raise NoMeasuring("The measuring firmware is not safe: others than root can "
+                                  "change it.")
+        return (ROOT / FIRMWARE).is_file()
+    except OSError:
+        return False
+
+
+# ---------------------------------------------------------------------------------------------
+# What was changed, and the way back
+# ---------------------------------------------------------------------------------------------
+class Notes:
+    """What has to be put back, written down before it is changed: it outlives this process."""
+
+    def __init__(self):
+        self.at = ROOT / RUN / "state.json"
+
+    def write(self, **what):
+        new = self.at.with_suffix(".new")
+        new.write_text(json.dumps(what), encoding="utf-8")
+        os.replace(new, self.at)
+
+    def read(self):
+        try:
+            said = json.loads(self.at.read_text(encoding="utf-8"))
+            return said if isinstance(said, dict) else {}
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            return {}
+
+
+def only_one():
+    """Nobody else measures, or puts back, as long as this file is open. None: somebody does."""
+    (ROOT / RUN).mkdir(parents=True, exist_ok=True)
+    file = os.open(ROOT / RUN / "lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return file
+    except OSError:
+        os.close(file)
+        return None
+
+
+def leave_alone(name):
+    """NetworkManager lets go of the chip, and does not take it when it comes back after its
+    driver: that is a new adapter, and only the file speaks of it."""
+    if not manager():
+        return
+    at = ROOT / NO_MANAGER
+    at.parent.mkdir(parents=True, exist_ok=True)
+    at.write_text("# The movement radar measures with this chip. sentinel-measure removes this.\n"
+                  f"[device-sentinel-measure]\nmatch-device=driver:{BUILT_IN}\nmanaged=0\n",
+                  encoding="ascii")
+    run("nmcli", "general", "reload", "conf")
+    run("nmcli", "device", "set", name, "managed", "no")
+
+
+def put_back():
+    """The usual firmware, and NetworkManager may use the chip. True when all is as it was. It may
+    be called at any time, also twice."""
+    was = Notes().read()
+    if was is None:
+        return True
+    usual = was.get("path") if isinstance(was.get("path"), str) else ""
+    search_in(usual)
+    (ROOT / NO_MANAGER).unlink(missing_ok=True)
+    if manager():
+        run("nmcli", "general", "reload", "conf")
+    for last in (False, False, True):
+        name = built_in()
+        said = Radio(name).version() if name else ""
+        good = bool(said) and MARK not in said
+        if good or last:
+            break
+        load(usual=usual)
+    if name and was.get("managed", True) and manager():
+        until(lambda: state_of(name), 5)
+        if state_of(name) == 10:
+            run("nmcli", "device", "set", name, "managed", "yes")
+    if good:
+        shutil.rmtree(ROOT / RUN / "firmware", ignore_errors=True)
+        Notes().at.unlink(missing_ok=True)
+        note("the built-in Wi-Fi is as it was")
+    else:
+        note("the usual firmware of the built-in Wi-Fi did not come back: restart the Pi")
+    return good
+
+
+# ---------------------------------------------------------------------------------------------
+# Channels and measurements
+# ---------------------------------------------------------------------------------------------
+CHANNELS = (*range(36, 65, 4), *range(100, 145, 4), *range(149, 166, 4))
+BLOCKS = {80: (42, 58, 106, 122, 138, 155), 40: (38, 46, 54, 62, 102, 110, 118, 126, 134, 142,
+                                                 151, 159)}
+WIDE = {20: 2, 40: 3, 80: 4}
+MEASURED = struct.Struct("<dbBB6s")     # when (CLOCK_MONOTONIC), dBm, how it was sent (1 the old
+#                                         way, 2 802.11n, 3 802.11ac), its first byte, the sender
+FROM, TO = socket.inet_aton("10.10.10.10"), socket.inet_aton("255.255.255.255")
+HEAD = struct.Struct("<HbB6sHHHH")      # mark, dBm, first byte, sender, number, core, channel, chip
+
+
+def spec(channel, width):
+    """A channel on 5 GHz as the chip writes it, None: it has no channel so wide there."""
+    if width == 20:
+        return 0xc000 | WIDE[20] << 11 | channel
+    half = width // 10 - 2                               # to the outermost channels of the block
+    for middle in BLOCKS[width]:
+        if abs(channel - middle) <= half:
+            return 0xc000 | WIDE[width] << 11 | (channel - middle + half) // 4 << 8 | middle
+    return None
+
+
+def measurement(packet, wanted, many):
+    """What an IP packet of the chip says, for the radar; None when it is something else.
+    ``wanted``: the channel as the chip writes it; ``many``: carriers in it."""
+    if len(packet) < 46 + 4 * many or packet[0] != 0x45 or packet[9] != 17 \
+            or packet[12:16] != FROM or packet[16:20] != TO or packet[22:24] != b"\x15\x7c":
+        return None
+    mark, dbm, first, sender, _number, core, channel, _chip = HEAD.unpack_from(packet, 28)
+    if mark != 0x1111 or core or channel != wanted:
+        return None
+    numbers = packet[46:46 + 4 * many]
+    # The chip writes how a frame was sent over three carriers that carry nothing.
+    how = numbers[28 * 4 if many == 64 else 0] & 3
+    return dbm, how, first, bytes([sender[0] & 0xfe]) + sender[1:], numbers
+
+
+def packets(name):
+    """What the driver hands to the kernel on this adapter, from the IP header on."""
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 0)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, 33, 4 << 20)     # SO_RCVBUFFORCE: some seconds of waves
+        s.setsockopt(socket.SOL_SOCKET, 35, 1)           # SO_TIMESTAMPNS: when each one came
+        s.bind((name, 0x0800))
+        return s
+    except OSError:
+        s.close()
+        raise
+
+
+def go_up(name):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        what = struct.pack("16sH22x", name.encode(), 0)
+        flags = struct.unpack_from("H", fcntl.ioctl(s, 0x8913, what), 16)[0]     # SIOCGIFFLAGS
+        fcntl.ioctl(s, 0x8914, struct.pack("16sH22x", name.encode(), flags | 1))
+
+
+# ---------------------------------------------------------------------------------------------
+# The conversation
+# ---------------------------------------------------------------------------------------------
+class Measuring:
+    def __init__(self, line):
+        self.line, self.left, self.stuck = line, b"", None
+        self.name, self.channel, self.width, self.spec = "", 0, 0, 0
+        self.usual, self.folder = "", ""
+        self.sent = {}                                   # sender -> when his last one went on
+
+    # --- to the radar ---------------------------------------------------------------------
+    def say(self, what):
+        self.pass_on(message(b"J", json.dumps(what, separators=(",", ":")).encode("ascii")))
+
+    def pass_on(self, data):
+        """Never waits: measurements that nobody fetches are left out, whole ones."""
+        if len(self.left) < WAITING:
+            self.left += data
+        try:
+            while self.left:
+                self.left = self.left[self.line.send(self.left, socket.MSG_DONTWAIT):]
+                self.stuck = None
+        except BlockingIOError:
+            self.stuck = self.stuck or now()
+            if now() - self.stuck > PATIENCE:
+                raise BrokenPipeError(errno.EPIPE, "the radar does not listen") from None
+
+    def asked_for(self):
+        """The only thing that is asked of the other side: the channel."""
+        said, end = b"", now() + ASKS_S
+        try:
+            while not said.endswith(b"\n"):
+                self.line.settimeout(max(.01, end - now()))
+                piece = self.line.recv(200 - len(said)) if len(said) < 200 else b""
+                if not piece:
+                    raise NoMeasuring("The question was not understood.")
+                said += piece
+        finally:
+            # With a limit every `send` would wait so long for a radar that does not read.
+            self.line.settimeout(None)
+        try:
+            channel = json.loads(said)["channel"]
+        except (ValueError, TypeError, KeyError, RecursionError):
+            channel = None
+        if type(channel) is not int or channel not in CHANNELS:
+            raise NoMeasuring("The question was not understood.")
+        self.channel = channel
+
+    # --- the chip ---------------------------------------------------------------------------
+    def begin(self):
+        """Everything that speaks against it, before anything is changed."""
+        if not firmware_there():
+            raise NoMeasuring("The measuring firmware is not installed.")
+        there = adapters()
+        if not there:
+            raise NoMeasuring("The built-in Wi-Fi is not there.")
+        why = in_the_way(there[0]) if len(there) == 1 else \
+            "Two adapters use the driver of the built-in Wi-Fi."
+        if why:
+            raise NoMeasuring(why)
+        self.name = there[0]
+        if Radio(self.name).chip() != CHIP:
+            raise NoMeasuring("The Wi-Fi chip of this model cannot measure.")
+        self.usual = text(SEARCH)
+        Notes().write(path=self.usual, managed=state_of(self.name) != 10)
+        self.folder = own_folder()
+        leave_alone(self.name)
+
+    def start(self):
+        """The measuring firmware, and the channel. Gives how many seconds it took."""
+        begun = now()
+        self.name = load(self.folder, self.usual)
+        if not self.name:
+            raise Fallen("The built-in Wi-Fi did not come back after its driver was loaded.")
+        radio = Radio(self.name)
+        if MARK not in radio.version():
+            raise Fallen("The built-in Wi-Fi did not take the measuring firmware.")
+        try:
+            go_up(self.name)
+            radio.firmware(SET_POWER_SAVING, struct.pack("<I", 0), change=True)
+            self.width = self.tune(radio)
+            radio.firmware(SET_MONITOR, struct.pack("<I", 1), change=True)
+        except OSError as error:
+            note(f"the chip does not obey: {error}")
+            raise Fallen("The built-in Wi-Fi did not begin to measure.") from None
+        return round(now() - begun, 1)
+
+    def tune(self, radio):
+        """As wide as the chip can go there: in a wide channel it hears the narrow frames, too."""
+        for turn in range(3 * 3):                        # it may need a moment after its start
+            width = (80, 40, 20)[turn % 3]
+            self.spec = spec(self.channel, width)
+            if self.spec is None:
+                continue
+            try:
+                radio.firmware(SET_MEASURING, SETUP.pack(self.spec, 1, 0x11, 0, 0, 0, bytes(24), 0),
+                               change=True)
+                if radio.channel() == self.spec:
+                    return width
+            except OSError as error:
+                note(f"channel {self.channel} at {width} MHz: {error}")
+            sleep(.3)
+        raise NoMeasuring(f"The built-in Wi-Fi cannot listen on channel {self.channel} here.")
+
+    # --- measuring --------------------------------------------------------------------------
+    def go_on(self):
+        """Until the other side hangs up; whatever it still says is an end, too."""
+        tries = 0
+        while True:
+            begun = now()
+            try:
+                took = self.start()
+                begun = now()
+                self.listen(took)
+                return
+            except Fallen as error:
+                why = str(error)
+            tries = 1 if now() - begun > LASTED_S else tries + 1
+            note(f"{why} ({tries} of {TRIES})")
+            if tries > TRIES:
+                raise NoMeasuring(why)
+            self.say({"again": tries, "why": why})
+            if select.select([self.line], [], [], 0)[0]:     # it has hung up meanwhile: a scan
+                return                                       # may be waiting for the chip
+
+    def listen(self, took):
+        try:
+            with packets(self.name) as stream:
+                self.say({"ready": True, "channel": self.channel, "width": self.width,
+                          "took": took})
+                heard, second, seen = now(), now(), 0
+                while True:
+                    if self.line in select.select([self.line, stream], [], [], 1)[0]:
+                        return
+                    count = self.fetch(stream)
+                    seen += count
+                    heard = now() if count else heard
+                    if now() - second >= 1:
+                        lost = struct.unpack("=II", stream.getsockopt(263, 6, 8))[1]
+                        self.say({"seen": seen, "lost": lost})
+                        second, seen = now(), 0
+                        self.sent = {k: t for k, t in self.sent.items() if second - t < 1}
+                    if now() - heard > SILENT_S:
+                        raise Fallen(f"Nothing was heard on channel {self.channel}.")
+                    sleep(TURN_S)
+        except ConnectionError:                              # the radar's end, not the chip's
+            raise
+        except OSError as error:
+            note(f"the chip: {error}")
+            raise Fallen("The built-in Wi-Fi went away while it measured.") from None
+
+    def fetch(self, stream):
+        """Everything that lies there. Gives how many frames were measured."""
+        out, seen, many = [], 0, 64 * self.width // 20
+        apart = time.time() - now()
+        for _ in range(AT_ONCE):
+            try:
+                packet, about, _flags, _from = stream.recvmsg(4096, 64)
+            except BlockingIOError:
+                break
+            got = measurement(packet, self.spec, many)
+            if got is None:
+                continue
+            seen += 1
+            dbm, how, first, sender, numbers = got
+            at = next((struct.unpack("=qq", x) for level, kind, x in about
+                       if kind == 35 and len(x) == 16), None)
+            at = now() if at is None else at[0] + at[1] / 1e9 - apart
+            if not 0 <= now() - at <= 5:                 # somebody has set the clock meanwhile
+                at = now()
+            before = self.sent.get(sender)
+            if (len(self.sent) >= SENDERS) if before is None else (0 <= at - before < APART_S):
+                continue
+            self.sent[sender] = at
+            out.append(message(b"M", MEASURED.pack(at, dbm, how, first, sender) + numbers))
+        if out:
+            self.pass_on(b"".join(out))
+        return seen
+
+
+def message(kind, body):
+    return struct.pack("<cH", kind, len(body)) + body
+
+
+def serve(line):
+    """One connection, from the question to the moment when all is as before."""
+    measuring, mine = Measuring(line), only_one()
+    try:
+        try:
+            measuring.asked_for()
+            if mine is None:
+                raise NoMeasuring("The built-in Wi-Fi measures for something else already.")
+            if not put_back():                               # what somebody has left behind
+                raise NoMeasuring("The built-in Wi-Fi does not come back. Restart the Pi.")
+            measuring.begin()
+            measuring.go_on()
+        except NoMeasuring as why:
+            note(why)
+            measuring.say({"no": str(why)})
+    except (ConnectionError, TimeoutError):
+        pass                                                 # it is gone, or does not listen
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if mine is not None:
+            put_back()
+            os.close(mine)
+
+
+def main():
+    if sys.argv[1:] == ["put-back"]:
+        # Somebody else measures already: then it is theirs, and they put it back.
+        return 0 if only_one() is None or put_back() else 1
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    serve(socket.socket(fileno=3))                           # systemd hands it over as file 3
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

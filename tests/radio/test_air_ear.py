@@ -10,6 +10,8 @@ import pytest
 
 from core import ear
 from core.radio import air_ear, air_study, air_words, part_air
+from core.adapters import NO_EAR
+from core.radio.adapter import Free
 from core.radio.air_ear import Heard
 from core.radio.engine import NoAdapter
 from core.radio.part_air import AirPart
@@ -90,7 +92,7 @@ def test_everything_means_also_answers_without_a_sender_and_damaged_frames(tmp_p
         if everything:
             assert [(f.sender, f.receiver) for f in heard] == [
                 (sim.LAMP, sim.ROUTER), ("", sim.LAMP), ("", "")]
-            assert "-f" not in asked and asked[asked.index("-s") + 1] == "64"
+            assert "-f" not in asked and asked[asked.index("-s") + 1] == "128"
         else:
             assert [f.sender for f in heard] == [sim.LAMP, sim.STRANGER] and "-f" in asked
 
@@ -264,7 +266,7 @@ def test_a_scan_ends_it(radio):
 @pytest.mark.parametrize("channel", [None, 0, 14, "6", True, 6.0, [6]])
 def test_an_odd_channel_is_refused(radio, channel):
     a = radio.lab.ask("air", "closer", channel=channel)
-    assert not a.ok and a.words == air_words.NO_CHANNEL
+    assert not a.ok and a.words == air_words.NO_SUCH
 
 
 def test_without_an_adapter_it_is_refused_with_the_reason(tmp_path, monkeypatch):
@@ -286,6 +288,76 @@ def test_a_loan_that_does_not_come_back_is_told(radio):
     radio.goes(25)
     v = lab.view("air")
     assert v["closer"] is None and v["adapter"]["why"] == air_words.NEAR["back"]
+
+
+# --------------------------------------------------------------------------- on 5 GHz
+@pytest.fixture
+def five(tmp_path, monkeypatch):
+    """The own router is on 36 as well; ``.can``: what the look for an ear there says."""
+    lab = Lab(tmp_path, AirPart, addition=True)
+    lab.plug()
+    lab.run(6)
+    lab.engine.watch("air")
+    r = Radio(lab, monkeypatch)
+    r.can = Free(True)
+    monkeypatch.setattr(air_ear.adapter, "free", lambda config, key, channels=(): (
+        r.can if channels == (36,) else pytest.fail(f"asked for {channels}")))
+    r.goes(1.5)
+    return r
+
+
+def test_a_closer_look_on_5_ghz(five):
+    lab = five.lab
+    assert lab.view("air")["far"] == {"channel": 36, "free": True, "why": ""}
+    assert lab.ask("air", "closer", channel=36).ok
+    five.goes(12, CAMERA, OTHERS)
+    c = lab.view("air")["closer"]
+    assert (c["channel"], c["listens"], c["others"]) == (36, True, pytest.approx(.2, abs=.01))
+    assert [x["name"] for x in c["who"]] == ["camera"]
+    assert lab.ask("air", "closer", channel=149).ok, "also where the own network is not"
+
+
+def test_without_an_ear_there_5_ghz_says_so_and_2_4_ghz_goes_on(five):
+    lab = five.lab
+    five.can = Free(False, "", NO_EAR["5"])
+    five.goes(35)
+    v = lab.view("air")
+    assert v["far"] == {"channel": 36, "free": False, "why": NO_EAR["5"]}
+    assert v["adapter"] == {"free": True, "why": ""}
+    a = lab.ask("air", "closer", channel=36)
+    assert not a.ok and a.words == NO_EAR["5"]
+    assert lab.ask("air", "closer", channel=6).ok
+
+
+def test_an_adapter_that_is_not_there_for_5_ghz_leaves_2_4_ghz_free(five):
+    lab = five.lab
+    lab.ask("air", "closer", channel=36)
+    five.goes(2, CAMERA)
+    five.ends(NoAdapter(NO_EAR["5"], "5"))
+    v = lab.view("air")
+    assert v["closer"] is None and v["far"]["why"] == NO_EAR["5"] and not v["far"]["free"]
+    assert v["adapter"]["free"] and lab.ask("air", "closer", channel=6).ok
+
+
+def test_a_recording_on_2_4_ghz_and_a_closer_look_on_5_ghz_share_one_adapter(five):
+    lab = five.lab
+    assert lab.ask("air", "record", minutes=1, adapter=True).ok
+    a = lab.ask("air", "closer", channel=36)
+    assert not a.ok and a.words == air_words.near_recording(6)
+    assert air_words.near_recording(36).endswith("channel 36 (5 GHz) for the recording.")
+
+
+def test_the_adapter_listens_on_that_channel(tmp_path):
+    """That the standing ear lends its stick for it: test_far_ear.py."""
+    lab, heard = Lab(tmp_path, AirPart, addition=True), []
+    lab.plug()
+    lab.run(6)
+    lab.engine.watch("air")
+    lab.tap = lambda iface, *_a, **_more: heard.append((iface, lab.tuned))
+    lab.hold = {"adapter air"}
+    assert lab.ask("air", "closer", channel=36).ok
+    lab.finish("adapter air")
+    assert heard == [(lab.stick, 36)]
 
 
 # --------------------------------------------------------------------------- beside a recording

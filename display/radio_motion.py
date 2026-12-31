@@ -64,6 +64,7 @@ ROUND = {"ready": ("Get ready", "box at your chest"), "first": ("Turn right", "f
          "second": ("Turn back", "just as slowly"), "done": ("Done", ""),
          "failed": ("Not clear", "")}
 ENDS = ("done", "failed")
+BANDS = {"both": "both", "2.4": "2.4 GHz", "5": "5 GHz"}
 RINGS = {1: "near", 2: "middle", 3: "far"}
 
 # The rows: what is asked for, title, line below it, the word after "hold OK", icon.
@@ -173,7 +174,7 @@ class MotionPanel(RadioPart):
                       sure=_sure(pulse, "word") if moves else ""),
                 picture, parts.text("note", note),
                 _where(disturbed or where or _helping(v)),
-                *_rows(m, self._lines(m, watch), self._row(m, "look", busy=busy),
+                *_rows(m, self._lines(m, watch), *self._bands(m, v), self._row(m, "look", busy=busy),
                        self._row(m, "test", busy=busy, sub=_next(v)),
                        self._row(m, "anew", busy=busy), self._row(m, "off")),
                 *([parts.text("tested", said)] if said else []),
@@ -234,6 +235,18 @@ class MotionPanel(RadioPart):
         return parts.row("lines", "Lines", value=which, ok="next",
                          sub="One moment" if asked else f"{on:.0f} of {of:.0f} watched",
                          on_ok=lambda app: self.ask(app, "watch", next=True))
+
+    def _bands(self, m: Model, v: dict) -> List[Block]:
+        """Which bands count, where there is an ear for 5 GHz. OK goes to the next choice."""
+        bands = v["bands"] if isinstance(v.get("bands"), dict) else {}
+        five, on = (bands[k] if isinstance(bands.get(k), dict) else {} for k in ("five", "lines"))
+        if five.get("there") is not True and bands.get("of") not in ("2.4", "5"):   # as on the page
+            return []
+        asked = m.job and m.job.what == "radio bands"
+        return [parts.row("bands", "Bands", value=BANDS.get(str(bands.get("of")), ""), ok="next",
+                          sub="One moment" if asked else
+                          f"{number(on.get('2.4'), 0):.0f} on 2.4, {number(on.get('5'), 0):.0f} on 5",
+                          on_ok=lambda app: self.ask(app, "bands", next=True))]
 
     def _row(self, m: Model, name: str, busy: str = "", sub: str = "") -> Block:
         """``busy``: why it cannot be used now. ``sub``: another line below the title."""

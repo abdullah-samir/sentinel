@@ -59,6 +59,10 @@ def add(show, over) -> None:
         name="", uuid="", networks=()), network=Network(internet="no"), online=False, fault="link"),
         offset=60)
     over("wifi", listed, m)
+    both = (SavedWifi("u1", HOME, 78, True, ("2.4", "5")), SavedWifi("u2", LAB, 64, False, ("5",),
+            "the built-in Wi-Fi chip (wlan2)"), SavedWifi("u3", HALL, 31, False, ("2.4", "5")))
+    over("wifi-bands", listed, having(networks=both))
+    over("wifi-bands-ask", ask, having(networks=both))
     over("wifi-looking", listed, having(looking=True))
     over("wifi-first-look", listed, having(networks=SAVED[:1], looked=None, looking=True))
     over("wifi-reading", listed, replace(m, wifi=Wifi()))

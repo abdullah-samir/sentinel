@@ -128,14 +128,19 @@ def _rows(v: Dict[str, Any], lists: Lists, run: dict, extra: dict) -> List[tuple
         _dict(h).get("target"): _dict(h) for h in extra.get("hosts") or ()}
     unknown, signal = v["unknown"], {s.mac: signal_word(s.rssi) for s in lists.heard}
     out = [(f"Unknown device {r['mac']}" + (f" ({r['maker']})" if r["maker"] else ""), "",
-            words.unknown_why(1, unknown["proven"]), r["signal"]) for r in unknown["list"]]
-    out += [(names.get(r["key"]) or r["name"], r["ip"], r["why"], r["signal"])
+            words.unknown_why(1, unknown["proven"]), _signal(r)) for r in unknown["list"]]
+    out += [(names.get(r["key"]) or r["name"], r["ip"], r["why"], _signal(r))
             for r in v["missing"]]
     for r in v["asked"]["back"]:
         out.append((names.get(r["key"]) or r["name"], r["ip"],
                     f"It answered when asked again. {_ports(cards.get(r['ip'], {}), run)}",
                     signal.get(r["mac"], "")))
     return out
+
+
+def _signal(row: Dict[str, Any]) -> str:
+    where = "on 5\u00a0GHz" if row.get("band") == "5" else ""
+    return f"{row['signal']}, {where}" if row["signal"] and where else row["signal"] or where
 
 
 def _ports(card: dict, run: dict) -> str:
