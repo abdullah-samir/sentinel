@@ -341,11 +341,10 @@ def test_no_word_promises_or_counts_what_nobody_measured(section):
         words = text(part) + json.dumps(json.loads(next(find(part, mo="top"))[1]["data-words"]))
         words = words.replace("not a person", "").replace("1 person", "")
         words = re.sub(r"\{\w+\} %", "", words)             # how much of the noise is known: measured
-        [list_] = find(part, mo="rooms-page")               # how strong a line arrives is measured, too: in the opened row of a device
-        list_[1]["data-words"] = list_[1]["data-words"].replace("{dbm} dBm, ", "")
         assert not re.search(r"\b(nobody|no one|intruder|person|safe|all clear|score|the Pi)\b|%|!",
                              words, re.I), name
-        assert not re.search(r"837|841|843|\bdBm?\b", str(part)), name
+        # how strong a line arrives is measured, too: in the opened row of a device, and in its card
+        assert not re.search(r"837|841|843|\bdBm?\b", str(part).replace("{dbm} dBm, ", "")), name
 
 
 ODD = [{}, {"state": "ok"}, {"now": "off", "can": "yes"}, {"now": ["still"]}, {"now": "reading"},
