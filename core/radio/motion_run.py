@@ -59,13 +59,15 @@ if TYPE_CHECKING:
     from core.radio.motion_ask import Asker
     from core.radio.motion_ears import Ears
     from core.radio.motion_five import FiveEar
+    from core.radio.motion_kept import Kept
     from core.radio.motion_more import More
     from core.radio.motion_people import Teacher
     from core.radio.motion_place import Place, Places, Wish
     from core.radio.motion_record import Records
     from core.radio.motion_signals import Signals
     from core.radio.motion_test import Trial
-    from core.radio.motion_walk import Homes, RoomWalk
+    from core.radio.motion_things import Things
+    from core.radio.motion_walk import RoomWalk
     from core.radio.motion_watch import Watch
 
 log = logging.getLogger("sentinel.radio")
@@ -91,6 +93,7 @@ SHORT_S = 20.0                             # a restart that took no longer chang
 PLACE_S, SLOWLY_S = 300.0, 1800.0          # the place is written: when somebody new has come, else
 ROUTER_S = 60.0                            # so long after a start it waits for the router's address
 BROKEN_S = 60.0                            # it goes on so long after something went wrong
+AGAIN_S = 10.0                             # what could not be written is tried again
 FIVE_S = .2                                # what the ear for 5 GHz has is fetched at every turn
 NAMES_S = 5.0                              # ... and what the networks are called is looked up
 ROOM_FOR = .8                              # less of what it is to get, and the page says so
@@ -150,6 +153,13 @@ class Run:
     heard: Deque[bool] = field(default_factory=lambda: deque(maxlen=3600))         # each second: did
     #                                                    it listen, or was it paused?
     who: Optional[tuple] = None                        # who had which line at the last turn, for _lines_*
+    # What a subject keeps for one run stands behind its name (SUBJECTS).
+    # one
+    # stands
+    # walk
+    # rooms
+    # plan
+    # more
 
     def is_due(self, what: str, mono: float, every: float) -> bool:
         if mono < self.due.get(what, 0.0):
@@ -169,9 +179,10 @@ class Orders:
     extra: "Ears"                          # the small boards in other rooms
     places: "Places"                       # where the box stands, in each network that it has been in ...
     place: "Place"                         # ... and in the one of now
-    homes: "Homes"                         # in which room each device stands
+    things: "Things"                       # the devices of the home: who is who, and in which room each stands
     walk: "RoomWalk"                       # the walk, and what it has taught
     watch: "Watch"                         # which lines count
+    kept: "Kept"                           # whom it asks more often, watched rooms, questions that were put away
     more: "More"                           # who is asked more often now, and how that goes
     teacher: "Teacher"                     # how many people
     trial: "Trial"                         # "Test it"
@@ -197,16 +208,21 @@ def join(into: Dict[str, Any], more: Iterable[Mapping[str, Any]]) -> Dict[str, A
     the walk, the rooms and the watching all have something there. Who came first keeps a field."""
     for fields in more:
         for name, value in fields.items():
-            deeper = name == "rooms" and isinstance(into.get(name), dict) and isinstance(value, dict)
-            for to, key, x in [(into[name], k, x) for k, x in value.items()] if deeper else [(into, name, value)]:
-                if key not in to:
-                    to[key] = x
-                    continue
-                field_ = f"rooms.{key}" if deeper else key
-                if field_ not in twice:
-                    log.error("movement radar: two parts of it give the field %s", field_)
-                twice.add(field_)
+            if name == "rooms" and isinstance(into.get(name), dict) and isinstance(value, dict):
+                for key, x in value.items():
+                    _put(into[name], key, x, f"rooms.{key}")
+            else:
+                _put(into, name, value, name)
     return into
+
+
+def _put(into: Dict[str, Any], key: str, value: Any, called: str) -> None:
+    if key not in into:
+        into[key] = value
+        return
+    if called not in twice:
+        log.error("movement radar: two parts of it give the field %s", called)
+    twice.add(called)
 
 
 class Question(NamedTuple):
@@ -214,7 +230,7 @@ class Question(NamedTuple):
     id: str                                # a name of RANKS, or "one:a7" where there are several of a kind
     say: str
     yes: str                               # the words on the buttons
-    no: str = ""                           # "": there is only one. ``words.LATER`` puts the question away
+    no: str = ""                           # "": there is only one. ``LATER`` puts the question away
     opens: str = ""                        # what the page opens after "yes"; "": it sends the answer, and is done
     answer: Callable[[bool], Answer] = lambda yes: Answer(True)            # what follows, when nothing opens
 
@@ -222,12 +238,14 @@ class Question(NamedTuple):
         return {"id": self.id, "say": self.say, "yes": self.yes, "no": self.no, "opens": self.opens}
 
 
+LATER = "Not now"                          # as the word for "no": the question comes again after thirty days
 # The first of them that applies is asked.
 RANKS = {name: rank for rank, name in enumerate((
     "unsaved", "home", "moved", "same", "draft", "box-room", "faces", "walk", "plan", "one", "two", "look"), 1)}
 
 
-__all__ = ["BEAM_S", "BEGINS_S", "BOARD", "BROKEN_S", "FIND_S", "FIVE_S", "HOOKS", "LEASE_S", "LINES_S", "MISSED",
-           "MISSED_OF", "MISSED_TIMES", "MORE_MOST", "NAMES_S", "Orders", "PLACE_S", "PLAN_S", "Question",
-           "RANKS", "RATE", "REPAIR_S", "ROOM_FOR", "ROUTER_S", "Run", "SCENE", "SHORT_S", "SKIPS", "SLOWLY_S",
-           "SUBJECTS", "SURELY", "TAUGHT", "TOP", "TRIES", "TURN_RATE", "join", "twice"]
+__all__ = ["AGAIN_S", "BEAM_S", "BEGINS_S", "BOARD", "BROKEN_S", "FIND_S", "FIVE_S", "HOOKS", "LATER",
+           "LEASE_S", "LINES_S", "MISSED", "MISSED_OF", "MISSED_TIMES", "MORE_MOST", "NAMES_S", "Orders",
+           "PLACE_S", "PLAN_S", "Question", "RANKS", "RATE", "REPAIR_S", "ROOM_FOR", "ROUTER_S", "Run", "SCENE",
+           "SHORT_S", "SKIPS", "SLOWLY_S", "SUBJECTS", "SURELY", "TAUGHT", "TOP", "TRIES", "TURN_RATE", "join",
+           "twice"]

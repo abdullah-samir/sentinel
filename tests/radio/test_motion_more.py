@@ -11,10 +11,8 @@ from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_more import (AFTER_FALL_S, CALM_S, DAY_S, FREE_S, MOST, OF_PHONE, RESTS_S,
                                     STEP_S, STEPS, More, Seen)
 from core.radio.motion_plan import FULL, Turns
-from core.radio.motion_watch import Watch
 from tests.radio.test_motion_watch import begun, lines, view
 
-A, B = "02:00:00:00:00:0a", "02:00:00:00:00:0b"
 GOOD = Seen(1.0, 0, 0.0, MOST, asked=MOST)
 
 
@@ -247,7 +245,7 @@ def test_the_choice_is_kept_and_shown_and_can_be_taken_back(lab, tmp_path):
     assert p["more"]["on"] and p["more"]["is"] in ("more", "up", "little", "fewer")
     assert "answers a second" in p["more"]["say"]
     ident = lines(lab)[key].ident
-    kept = json.loads((tmp_path / "data/state/radio/motion-watch.json").read_text())
+    kept = json.loads((tmp_path / "data/state/radio/motion-more.json").read_text())
     assert any(ident in n["more"] for n in kept["nets"].values())
     assert lab.ask("motion", "more", key=key, on=False).ok
     lab.run(2)
@@ -292,11 +290,3 @@ def test_odd_wishes_and_who_is_left_alone(lab):
     assert not said.ok and "already" in said.words
     assert lab.ask("motion", "device", key=key, on=False).ok
     assert not lab.ask("motion", "more", key=key, on=True).ok
-
-
-def test_an_old_file_knows_nothing_of_it():
-    w = Watch({"nets": {"n": {"rings": [1, 2, 3], "only": False, "chosen": [], "off": [A]}}})
-    w.enter("n")
-    assert w.now.more == set() and w.now.off == {A}
-    w.now.more = {B, A}
-    assert w.written()["nets"]["n"]["more"] == [A, B]

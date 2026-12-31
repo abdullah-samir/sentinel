@@ -194,6 +194,12 @@ def load(config) -> Bonds:
     return read(files.read_json(path(config)))
 
 
+def readable(config) -> bool:
+    """False: there is a file, but nobody can read what stands in it. Then nothing may be bound that a person
+    has not asked for: he may have said no."""
+    return files.readable(path(config), {"v": VERSION})
+
+
 def change(config, how, *args: Any, **more: Any) -> Bonds:
     """``change(config, Bonds.bind, keys)``: read, change, write. OSError when it could not be written and ValueError
     with a sentence when it makes no sense; then nothing has changed."""
@@ -201,7 +207,7 @@ def change(config, how, *args: Any, **more: Any) -> Bonds:
         now = load(config)
         new = how(now, *args, **more)
         if new != now:
-            files.write_json(path(config), new.written(), durable=True)
+            files.keep(path(config), new.written())            # one that cannot be read is put aside
         return new
 
 
@@ -214,4 +220,4 @@ def move(config, moves: Mapping[str, str]) -> Bonds:
         return load(config).follow(moves)
 
 
-__all__ = ["BOX", "Bond", "Bonds", "YOU", "change", "load", "move", "path", "read", "stamp"]
+__all__ = ["BOX", "Bond", "Bonds", "YOU", "change", "load", "move", "path", "read", "readable", "stamp"]

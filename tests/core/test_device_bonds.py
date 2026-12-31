@@ -90,6 +90,18 @@ def test_a_damaged_file_is_as_if_nothing_were_bound(config, raw):
     assert load(config) == Bonds()
 
 
+def test_a_file_that_cannot_be_read_is_kept_with_every_no_of_the_owner(config):
+    """Else the first bond that the box makes by itself would cost all of them."""
+    assert bonds.readable(config)
+    change(config, Bonds.bind, [LOW, HIGH])
+    change(config, Bonds.never, [CABLE, SECOND])
+    whole = bonds.path(config).read_text()
+    bonds.path(config).write_text(whole[:-4])
+    assert not bonds.readable(config) and load(config) == Bonds()
+    change(config, Bonds.bind, [CABLE, LOW], BOX)
+    assert bonds.path(config).with_name("device_bonds.damaged").read_text() == whole[:-4] and bonds.readable(config)
+
+
 def test_whatever_somebody_does_everybody_is_in_one_bond_at_most():
     r, keys = random.Random(3), [f"02:00:00:00:00:{i:02x}" for i in range(9)]
     b = Bonds()

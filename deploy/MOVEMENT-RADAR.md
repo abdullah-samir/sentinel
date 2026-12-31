@@ -388,7 +388,9 @@ your side in more than half of the seconds, and stay away for an hour when nobod
 
 ## For developers
 
-`core/radio/part_motion.py` holds it together, `motion_five.py` has the ear for 5 GHz and `measure.py`
+`core/radio/part_motion.py` holds it together. What a person can ask of it stands by subject in the files
+`motion_do_*.py`, and `motion_run.py` says what these share and when each is called. Who is who and in which
+room everybody stands is in `motion_things.py`, the list of rooms in `room_book.py`. `motion_five.py` has the ear for 5 GHz and `measure.py`
 reads what root's helper sends; `motion_ears.py` has the extra ears, `outposts.py` talks to them,
 `outpost_kit.py` sets one up, and `ear/README.md` describes the board's side; the files `motion_*.py` beside it each do one thing and say
 it in their first lines. `tests/radio/simworlds.py` has whole invented places to try it in,
@@ -397,8 +399,8 @@ board's lines are `guard_motion` (the router, every addition), `guard_who`, `gua
 `guard_shape` or, from the newest one, `guard_raw` (everybody; asked for with `guard waves on` for 20
 seconds at a time, and `guard beam` for more waves of up to three lines). `motion_signals.py` is the only
 file that talks to the process; `inside.py` there collects how it calculated on one line. What stays on
-the card has five files of its own: `motion_place.py` (who had which key, where each stands, and that
-somebody wants the radar on), `signals/shelf.py` (what the waves of each device look like; the process
+the card has six files of its own: `motion_place.py` (who had which key, where each stands, and that
+somebody wants the radar on), `motion_kept.py` (whom it asks more often, watched rooms), `signals/shelf.py` (what the waves of each device look like; the process
 writes it), `motion_walk.py` (the walk through the rooms; the arithmetic is in `motion_rooms.py`),
 `motion_record.py` (the writer of the days) and `motion_book.py` (the files and how to read
 them). `GET /api/radar/log?from=...&to=...` gives a stretch of time, `POST /api/radio/motion/record_save`

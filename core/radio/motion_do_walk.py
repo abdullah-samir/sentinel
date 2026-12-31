@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.radio import motion_words as words
 from core.radio.motion_one import Row
-from core.radio.motion_run import LINES_S, Orders, Question, Run
+from core.radio.motion_run import Orders, Question, Run
 from core.radio.motion_walk import FILE as WALK, seconds_ago
 from core.radio.parts import Answer
 
@@ -112,18 +112,18 @@ class WalkOrders(Orders):
 
     def _in_rooms(self, run: Run, moves: bool) -> None:
         """One more second for "which room", and for the walk."""
-        if run.is_due("homes", self.box.mono(), LINES_S):
-            self.homes.look()
         found = self.walk.check(self.places.net, self._strengths(run))
         if found == "same":
-            self.place.room = self.place.room or self.walk.box_room
+            if not self.place.room:
+                self.place.room = self.walk.box_room
+                self.place.room_id = self._room_meant(self.place.room)
         elif found:
             self.box.store(WALK, {})
         if self.walk.follow(self.extra.rooms) and self.walk.taught and not self.walk.walking:
             self.box.store(WALK, self.walk.written())
         levels = self.signals.levels(run.lines.all)
         self.walk.second(run.at, moves, levels,
-                         {x.ident: self.homes.of(x.ident) for x in run.lines.all.values()
+                         {x.ident: self.things.of(x.ident) for x in run.lines.all.values()
                           if x.kind in ("router", "fixed")},
                          self.place.room, [x.ident for x in run.lines.all.values()
                                            if x.kind == "phone" and x.ident])

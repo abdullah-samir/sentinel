@@ -11,7 +11,7 @@ after a longer rest; so it finds what the device bears. A device that falls sile
 more is left at its usual share for a day.
 
 No clock, no network and no words of its own. ``motion_ask`` says how each device answers,
-``motion_plan`` shares the pings out, ``motion_watch`` keeps the choice."""
+``motion_plan`` shares the pings out, ``motion_kept`` keeps the choice."""
 from __future__ import annotations
 
 from dataclasses import dataclass

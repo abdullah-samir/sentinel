@@ -33,7 +33,7 @@ from core.radio.guard_rules import (BEAT_MAX, DEAF_S, GAP_S, GAPS_MAX, LEARN_S, 
                                     UNHEARD_S, Channel, Listening, Newcomers, Steady, channel,
                                     epoch, heard, join, previous_end)
 from core.radio.known import Home, Known, private
-from core.radio.parts import NO_BOARD, SILENT, Answer, Part, part
+from core.radio.parts import CLOCK_SET, NO_BOARD, SILENT, Answer, Part, part
 from core.radio.words import signal_word
 from core.state import boot_id
 
@@ -48,7 +48,6 @@ SHOWN, NEW_FIRST = 64, 16                  # devices in the view, and how many n
 GAPS_SHOWN = 64
 NAME_MAX = 64                              # letters
 _LISTENED = {True: LISTENED, False: NONE}  # in every record: core/ears_words.py
-CLOCK_SET = "/run/systemd/timesync/synchronized"       # there once the time of day is right
 OURS = ("own", "through")                  # not "beside": that is often the guest network
 
 # How the view calls each state of guard_words, and its colour.

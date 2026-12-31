@@ -4,7 +4,7 @@ the waves change, not a person, and who keeps still is found only now and then, 
 from __future__ import annotations
 
 import math
-from typing import Dict, Mapping, Optional, Sequence, Tuple
+from typing import Dict, Iterable, Mapping, Optional, Sequence, Tuple
 
 from core.radio.motion_cloud import Cloud
 from core.radio.motion_lines import ROUTER, Line
@@ -110,6 +110,10 @@ def falls(n: int, share: int) -> str:
     """How well the radar gets on with a board that restarts."""
     return f"The board restarted {'once' if n == 1 else f'{n} times'} in the last hour. The radar " \
            f"listened {share} % of that time."
+
+
+def unread(files: Iterable[str]) -> str:
+    return " ".join(f"{LISTS[name]} could not be read. It was kept." for name in files if name in LISTS)
 
 
 def kept(knew: int, here: bool, saved: Optional[int]) -> str:
@@ -324,6 +328,14 @@ def tested(trial: Trial) -> str:
 SIMPLE_ON = "The board's simple measure helps out again. That brings more false movement."
 SIMPLE_OFF = "Only the signal processing decides now."
 NOT_SAVED = "That could not be saved."
+# Files that could not be read when they were to be written: they were put aside (``files.spare``).
+LISTS = {"device_names": "The list of names", "places": "The list of places", "rooms": "The list of rooms",
+         "device_bonds": "The list of devices with several entries", "outposts": "The list of extra ears",
+         "floor-plan": "The plan", "motion-place": "What was known of the place of the box",
+         "motion-stands": "The list of places of the box", "motion-watch": "Your choice of devices",
+         "motion-more": "Your choice of rooms and devices"}
+ANSWERED = "That question is gone."
+NO_ANSWER = "Answer it with one of its buttons."
 # Without the simple score, for as long as nothing can be said:
 LEARNING = ("Still learning, {n} %", "The signal processing gets to know the noise of each line "
             "first, for a minute or two. A line counts as soon as it is known.")

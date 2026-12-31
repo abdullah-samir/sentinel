@@ -464,9 +464,9 @@ def test_the_room_of_a_device_is_its_place_everywhere(lab):
 def test_the_spot_stays_while_the_room_does(lab):
     key = {p["name"]: p["key"] for p in lab.view("motion")["map"]["points"]}["lamp"]
     ident = lab.part.run.lines.all[key].ident
-    places.set_place(lab.config, lab.part.homes._key(ident), "Kitchen, On a shelf")
+    places.set_place(lab.config, lab.part.things.entry(ident), "Kitchen, On a shelf")
     lab.run(12)
-    assert lab.part.homes.of(ident) == "Kitchen"               # somebody has written it on Assets
+    assert lab.part.things.of(ident) == "Kitchen"              # somebody has written it on Assets
     lab.ask("motion", "room", key=key, room="Kitchen")
     assert "Kitchen, On a shelf" in [v["place"] for v in places.places(lab.config).values()]
     lab.ask("motion", "room", key=key, room="Lab")

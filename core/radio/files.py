@@ -147,8 +147,7 @@ def spare(path: Path, value: Any) -> None:
     now = stamp(path)
     if not now or now == _sound.get(str(path)):
         return
-    there = read_json(path, _NOTHING)
-    if type(there) is type(value) and _version(there) <= _version(value):
+    if readable(path, value):
         _sound[str(path)] = now
         return
     day, n, to = time.strftime("%Y-%m-%d"), 1, path.with_suffix(".damaged")
@@ -162,8 +161,15 @@ def spare(path: Path, value: Any) -> None:
 _NOTHING = object()
 
 
+def readable(path: Path, like: Any) -> bool:
+    """Is there no file, or one that this program can read: whole, of the same kind as ``like``, and not from a
+    later program?"""
+    there = read_json(path, _NOTHING)
+    return not stamp(path) or type(there) is type(like) and _version(there) <= _version(like)
+
+
 def _version(value: Any) -> float:
-    return number(value.get("v"), 0) if isinstance(value, dict) else 0
+    return number(value.get("v", value.get("version")), 0) if isinstance(value, dict) else 0
 
 
 def unread(config) -> List[str]:

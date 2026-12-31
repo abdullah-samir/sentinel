@@ -1,18 +1,17 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Movement radar: devices that a person wants to be asked more often. How much one of them bears is found
-out in ``motion_more.py``."""
+out in ``motion_more.py``; whom he has chosen, ``motion_kept.py`` keeps."""
 # While the house view is built this file belongs to part O.
 from __future__ import annotations
 
 from dataclasses import replace
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.radio import motion_plan as plan, motion_words as words
+from core.radio import motion_plan as plan, motion_words as words, room_book
 from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_more import ASLEEP_MS, MOST, OF_PHONE, Seen
 from core.radio.motion_one import Row
 from core.radio.motion_run import MORE_MOST, ROOM_FOR, Orders, Question, Run
-from core.radio.motion_watch import FILE as CHOSEN
 from core.radio.motion_words import NOT_NOW
 from core.radio.parts import Answer
 
@@ -62,8 +61,10 @@ class MoreOrders(Orders):
             return Answer(False, NOT_NOW)
         if on and (why := self._cannot_more(line)):
             return Answer(False, why)
-        (self.watch.now.more.add if on else self.watch.now.more.discard)(line.ident)
-        self.box.store(CHOSEN, self.watch.written())
+        if not self.places.net:
+            return Answer(False, room_book.NO_NET)
+        if not self.kept.ask_more(self.places.net, [line.ident], on):
+            return Answer(False, words.NOT_SAVED)
         self.more.forget(line.key)
         if self.run:
             self.run.due.pop("plan", None)
@@ -78,8 +79,8 @@ class MoreOrders(Orders):
             return words.MORE_NO_IP.format(name=line.name)
         if self._is_alone(line.ident) or not self._may(line.ip):
             return words.MORE_ALONE.format(name=line.name)
-        others = sum(x.ident in self.watch.now.more for x in self.run.lines.all.values()
-                     if x is not line)
+        chosen = self.kept.more(self.places.net)
+        others = sum(x.ident in chosen for x in self.run.lines.all.values() if x is not line)
         return words.MORE_MANY.format(n=MORE_MOST) if others >= MORE_MOST else ""
 
     def _frames(self, run: Run) -> Optional[float]:
@@ -93,8 +94,8 @@ class MoreOrders(Orders):
 
     def _more(self, run: Run, mono: float) -> Dict[str, float]:
         """The devices that the owner wants to hear more often: key -> pings a second now."""
-        mine = {k: x for k, x in run.lines.all.items() if x.ident in self.watch.now.more
-                and x.watched and x.ip}
+        chosen = self.kept.more(self.places.net)
+        mine = {k: x for k, x in run.lines.all.items() if x.ident in chosen and x.watched and x.ip}
         self.more.air(self._frames(run), mono, self.asker.suffers(mine))
         if not mine:
             return self.more.turn(mono, {}, {}, 0.0)
@@ -112,7 +113,7 @@ class MoreOrders(Orders):
         the owner is told before it is switched on. None: a light, which nobody can ask."""
         if x.kind == "light":
             return None
-        on, usual = x.ident in self.watch.now.more, how.get(x.key, Seen()).usual
+        on, usual = x.ident in self.kept.more(self.places.net), how.get(x.key, Seen()).usual
         s = self.more.state(x.key, self.box.mono()) if on else {"is": "off", "why": "", "left": 0}
         if s["is"] == "more" and run.turns.fewer < ROOM_FOR:
             s["is"] = "fewer"                          # the others need the rest

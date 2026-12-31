@@ -254,6 +254,7 @@ class Lab:
             engine.parts["motion"].reached = lambda: {ip: "wlan9" for ip in self.table}
             engine.parts["motion"].make_ears = self.make_ears
         engine._allowed = ["192.0.2.0/24"]
+        engine.clock_set = self.config.root         # the time of day is right, whatever this machine says
         return engine
 
     def make_ears(self, box) -> Ears:

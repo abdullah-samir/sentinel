@@ -5,6 +5,7 @@ import types
 
 import pytest
 
+from core import device_names
 from core.radio import files
 from core.radio.motion_place import PLACE
 from tests.radio.helpers import Lab
@@ -44,6 +45,17 @@ def test_what_can_be_read_is_simply_replaced(config):
     assert beside(path) == ["motion-more.json"] and files.unread(config) == []
 
 
+@pytest.mark.parametrize("name", ["outposts", "device_bonds"])
+def test_a_file_of_a_later_program_is_never_written_over(config, name):
+    """Each says in its own word of which kind it is."""
+    path = files.folder(config) / f"{name}.json"
+    files.write_json(path, {"v" if name == "device_bonds" else "version": 2, "ears": []}, durable=True)
+    before = path.read_bytes()
+    assert not files.readable(path, {"v": 1}) and files.readable(path.with_name("none.json"), {})
+    files.keep(path, {"v" if name == "device_bonds" else "version": 1, "ears": []})
+    assert path.with_name(f"{name}.damaged").read_bytes() == before
+
+
 def test_every_damaged_file_stays(config, monkeypatch):
     path = files.folder(config) / "places.json"
     path.parent.mkdir(parents=True)
@@ -77,6 +89,21 @@ def test_when_it_cannot_be_put_aside_nothing_is_written(config, monkeypatch):
     with pytest.raises(OSError):
         files.keep(path, {})
     assert path.read_text() == "damaged" and beside(path) == ["rooms.json"]
+
+
+def test_the_page_says_once_what_could_not_be_read(tmp_path):
+    lab = Lab(tmp_path)
+    lab.run(2)
+    assert lab.view("motion")["unread"] == ""
+    device_names.path(lab.config).write_text("{")
+    device_names.save(lab.config, "02:00:00:00:00:0a", "Lamp")
+    lab.run(2)
+    assert lab.view("motion")["unread"] == "The list of names could not be read. It was kept."
+    guard = files.folder(lab.config) / "guard.json"
+    guard.write_text("{")
+    files.keep(guard, {})                                  # of another feature
+    lab.run(2)
+    assert lab.view("motion")["unread"] == "The list of names could not be read. It was kept."
 
 
 def test_the_engine_lends_the_same_to_every_part(tmp_path):

@@ -12,7 +12,7 @@ by the router's hardware address, and in it the devices as in the address book. 
 networks have a number that ends with the run, so they are not kept."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
 
 from core.radio.motion_lines import Line
@@ -33,7 +33,6 @@ class Choice:
     only: bool = False                     # do only the chosen ones count?
     chosen: Tuple[str, ...] = ()           # one by one; kept while the rings decide
     off: Set[str] = field(default_factory=set)             # left out by hand
-    more: Set[str] = field(default_factory=set)            # to be asked more often
 
     def takes(self, x: Line) -> Optional[bool]:
         """Does it count? None: that cannot be said before its strength is known. Leaving out by
@@ -106,11 +105,21 @@ class Watch:
     def enter(self, net: str) -> None:
         self.net, self.now = net, self._nets.get(net) or Choice()
 
+    def copy(self, old: str, new: str) -> None:
+        """The network behind the router ``new`` is one of the same home: it begins with the choice that was made
+        behind ``old``. Where somebody has chosen already, that stays."""
+        if new in self._nets or old not in self._nets:
+            return
+        c = self._nets[old]
+        self._nets[new] = replace(c, off=set(c.off))
+        if self.net == new:
+            self.now = self._nets[new]
+
     def written(self) -> Dict[str, Any]:
         """After a change: the network where it was made is the newest."""
         now = self.now
         self._nets.pop(self.net or "", None)
-        if not now.every or now.chosen or now.off or now.more:
+        if not now.every or now.chosen or now.off:
             self._nets[self.net or ""] = now
         while len(self._nets) > NETS_MAX:
             del self._nets[next(iter(self._nets))]
@@ -120,7 +129,7 @@ class Watch:
 def _written(c: Choice) -> Dict[str, Any]:
     kept = [k for k in c.chosen if not is_stranger(k)]
     return {"rings": sorted(c.rings), "only": c.only and bool(kept), "chosen": kept,
-            "off": sorted(c.off)[:LINES_MAX], "more": sorted(c.more)[:LINES_MAX]}
+            "off": sorted(c.off)[:LINES_MAX]}
 
 
 def _read(said: Mapping[str, Any]) -> Choice:
@@ -128,7 +137,7 @@ def _read(said: Mapping[str, Any]) -> Choice:
     rings, chosen = said.get("rings"), tuple(_idents(said.get("chosen")))
     good = isinstance(rings, list) and all(type(r) is int and r in EVERY for r in rings)
     return Choice(frozenset(rings) if good else EVERY, said.get("only") is True and bool(chosen),
-                  chosen, set(_idents(said.get("off"))), set(_idents(said.get("more"))))
+                  chosen, set(_idents(said.get("off"))))
 
 
 def _idents(value: Any) -> List[str]:

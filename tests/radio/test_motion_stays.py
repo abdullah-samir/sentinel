@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import random
 from collections import deque
+from dataclasses import replace
 
 import pytest
 
@@ -16,6 +17,7 @@ from core.radio.motion_map import Directions, Together
 from core.radio.motion_place import (KEYS_MAX, LASTED_S, NETS_MAX, PLACE, WAITS, WISH, Places,
                                      Wish)
 from core.radio.part_motion import BROKEN_S, MotionPart
+from tests.radio import helpers
 from tests.radio.helpers import sim
 from tests.radio.simsignals import SimWorker, answer, line
 from tests.radio.test_motion_live import facts, lab_, now, on, part, view
@@ -295,10 +297,12 @@ def test_another_network_is_another_place_for_it(tmp_path):
     assert [p and p["net"] for p in lab.signals.places] == [sim.ROUTER, sim.STRANGER]
 
 
-def test_without_a_known_router_nothing_is_kept_and_later_it_is(tmp_path):
-    lab = lab_(tmp_path)
-    facts(lab, router=("192.0.2.1", ""))
-    on(lab, 5)
+def test_without_a_known_router_nothing_is_kept_and_later_it_is(tmp_path, monkeypatch):
+    """It never was known since the start: a network that was known a moment ago goes on counting, also when the radar was
+    off then (``test_motion_net.py``)."""
+    here = helpers.home()
+    monkeypatch.setattr(helpers, "home", lambda *a, **k: replace(here, router=("192.0.2.1", "")))
+    lab = on(lab_(tmp_path), 5)
     assert lab.signals.place is None and not stored(lab, PLACE)
     was = names(lab)
     facts(lab, router=("192.0.2.1", sim.ROUTER))

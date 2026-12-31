@@ -6,7 +6,8 @@ device had which key, so that "Device 3" is the same one tomorrow and the days o
 readable; where somebody has shown that the devices stand; how often two lines were restless
 together, which makes them neighbours on the picture; in which room the box stands, if somebody has
 said so; and how strong each one arrived, by which a box that was put somewhere else meanwhile gives
-itself away. Of other networks there is nothing.
+itself away. Of other networks there is nothing. The networks stand in the order of use, the one used
+last at the end.
 
 **The wish** (``motion-on.json``): somebody has switched the radar on. Then it goes on by itself when
 the program or the whole box has started again, until somebody switches it off.
@@ -20,11 +21,12 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, Optional
 
 from core import device_names
+from core.radio import room_book
 from core.radio.files import number
 from core.radio.motion_map import Directions, Together, is_stranger, point
 
 PLACE, WISH = "motion-place", "motion-on"  # for box.load and box.store
-NETS_MAX, KEYS_MAX, IDENT_MAX = 12, 200, 64
+NETS_MAX, KEYS_MAX, IDENT_MAX = 12, 400, 64
 # It may be the radar that makes a weak power supply give way. When it has gone on by itself and the
 # box or the program started again within LASTED_S, it waits so long before the next try.
 LASTED_S = 600.0
@@ -40,12 +42,14 @@ class Place:
     north: Optional[float] = None          # the compass angle of the box's front
     beside: Together = field(default_factory=Together)
     stood: Dict[str, int] = field(default_factory=dict)    # dBm of all when it was last on
-    room: str = ""                         # where the box stands, in the owner's word
+    room: str = ""                         # where the box stands, in the owner's word ...
+    room_id: str = ""                      # ... and which room of the list that is, as it was written down
 
     def moved(self) -> None:
         """The box stands somewhere else now: only who is who still holds."""
         self.directions, self.north = Directions(), None
-        self.beside, self.stood, self.room = Together(), {}, ""
+        self.beside, self.stood = Together(), {}
+        self.room = self.room_id = ""
 
 
 class Places:
@@ -58,21 +62,33 @@ class Places:
             if isinstance(said, dict) and 0 < len(net) <= IDENT_MAX:
                 self._nets[net] = _read(said)
         self.net, self.now = "", Place()
+        self._ran = self.last              # where the radar has run last
 
-    def enter(self, net: str) -> Place:
+    @property
+    def last(self) -> str:
+        """The network that was used last, "" when the box has not been in any."""
+        return next(reversed(self._nets), "")
+
+    def enter(self, net: str, runs: bool = True) -> Place:
         """The box is in this network. Who has just come from another one was carried, so nobody knows
-        which way the box faces now, also when it stands where it stood before."""
-        last, before = next(reversed(self._nets), ""), self.now
+        which way the box faces now, also when it stands where it stood before. While the radar does not
+        run (``runs``) nothing is thrown away: the strengths will tell when it does."""
         place = self._nets.pop(net, None)
-        if place is not None and last != net:
+        if place is None:                      # new here: what is known since a moment ago holds
+            place = self.now if not self.net else Place()
+        elif runs and self._ran != net:
             place.moved()
-        elif place is None:                    # new here: what is known since a moment ago holds
-            place = before if not self.net else Place()
         self.net, self.now = net, place
         self._nets[net] = place
         while len(self._nets) > NETS_MAX:
             del self._nets[next(iter(self._nets))]
+        if runs:
+            self.begins()
         return place
+
+    def begins(self) -> None:
+        """The radar runs here now."""
+        self._ran = self.net or self._ran
 
     def written(self) -> Dict[str, Any]:
         return {"nets": {net: _written(p) for net, p in self._nets.items()}}
@@ -83,7 +99,8 @@ def _written(p: Place) -> Dict[str, Any]:
     return {"keys": dict(list(p.keys.items())[-KEYS_MAX:]), "north": p.north, "looked": d.looked,
             "angles": {k: round(a, 1) for k, a in d.angles.items()},
             "hand": {k: list(xy) for k, xy in d.hand.items()},
-            "beside": p.beside.written(), "stood": p.stood, "room": p.room}
+            "beside": p.beside.written(), "stood": p.stood, "room": p.room,
+            **({"in": p.room_id} if p.room_id else {})}
 
 
 def _read(said: Mapping[str, Any]) -> Place:
@@ -99,7 +116,8 @@ def _read(said: Mapping[str, Any]) -> Place:
     return Place(keys, Directions(angles, hand, said.get("looked") is True and bool(angles)),
                  None if north is None else north % 360, Together.read(said.get("beside")),
                  {k: s for k, s in _table(said, "stood") if type(s) is int and -127 <= s < 0},
-                 device_names.clean(room) if isinstance(room, str) else "")
+                 device_names.clean(room) if isinstance(room, str) else "",
+                 said["in"] if room and room_book.is_id(said.get("in")) else "")
 
 
 def _table(said: Mapping[str, Any], name: str) -> list:
