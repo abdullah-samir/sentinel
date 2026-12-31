@@ -232,6 +232,19 @@ def test_a_place_that_was_taken_for_the_home_gets_its_own_rooms(box):
     assert {n: box.id(n) for n in box.names()} == ids and box.room("Kitchen")["things"] == 2
 
 
+def test_a_wrong_tap_costs_the_place_of_the_box_at_home_nothing(box):
+    """With "It is the same home" the place where the box stands comes along behind the other router."""
+    study = box.id("Study")
+    box.part._stands_so(box.part.run) if box.part.run else box.part.stand.stood.update({LAMP: -52})
+    box.part.stand.walk = "w1a2b3c"                        # as if somebody had walked through the rooms
+    assert box.part._keep_stand()
+    goes(box, OFFICE, DESK)
+    assert box.do("home_same").ok and box.rooms["box"] == "Study"
+    assert box.do("home_new").ok and box.names() == [] and box.rooms["box"] == "" and box.part.stand.walk == ""
+    goes(box, HOME, LAMP, CAMERA, PLUG)
+    assert box.rooms["box_id"] == study and box.part.stand.walk == "w1a2b3c"
+
+
 def test_the_only_network_of_a_home_has_rooms_of_its_own_already(box):
     before = room_book.load(box.config)
     answer = box.do("home_new")
