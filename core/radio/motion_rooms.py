@@ -63,8 +63,8 @@ LIMITS = (.5, .6, .7, .8, .9)              # how sure it must be before it names
 RIGHT, OF_MIN = .7, 10                     # then it was right so often, in so many looks at least
 CLEARLY, VISITS_OF = 1.645, 5              # sigmas (one side), in so many visits at least. Five
 #                                            limits are tried, so one alone must do better than 9 of
-#                                            10: with lines that say nothing 1 walk of 10 passed at
-#                                            most (invented, 2 rooms), with 3 rooms 1 of 15
+#                                            10. With lines that say nothing 1 walk of 8 still passed
+#                                            (invented, 2 rooms; 1 of 11 with 3), before 1 of 5
 DB_MIN, DB_MAX = -120.0, 60.0              # what a stored number may be
 
 

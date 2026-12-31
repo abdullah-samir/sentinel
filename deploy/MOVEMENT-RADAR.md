@@ -111,7 +111,8 @@ in the picture, and a second room is told when it is close. When it is not sure 
 room". When the examination is not passed it never names one. After a short walk it says that this was not enough
 to tell your rooms apart, after twenty visits that the box alone cannot. Both will happen often: one box hears the
 home from one place only. In 44 invented flats it passed 29 times after two walks with about 20 visits in all, but
-only 8 times after 7 short visits. So a second walk helps: it is added to the first. On other days it is right
+only 8 times after 7 short visits. Luck passes, too: with invented lines that say nothing, one walk of eight did in
+a home of two rooms, one of eleven with three. So a second walk helps: it is added to the first. On other days it is right
 less often than on the walk: after about 20 visits in 63 to 67 of 100 looks in which it named a room, where the
 examination had said 78 to 82. A room in which nobody walked is never named. "Kitchen" and "kitchen" are one room.
 
