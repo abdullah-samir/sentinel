@@ -15,7 +15,7 @@ import uvicorn
 from core.config import Config
 from dashboard.auth import hash_password
 from dashboard.config import load_dash_config, save_dash_config
-from dashboard.lan import Lan
+from dashboard.lan import Lan, limited
 
 _LOCAL = {"127.0.0.1", "localhost", "::1", ""}
 
@@ -101,12 +101,13 @@ class DashboardServer(uvicorn.Server):
 
     async def listen(self, sock: socket.socket):
         """Answer at one more socket, the way uvicorn's own start does it: its connections
-        are this server's, so they end with the service like all others. Returns what
-        closes it again."""
+        are this server's, so they end with the service like all others. One device gets
+        only so many of them. Returns what closes the socket again."""
         config = self.config
+        visit = limited(config.http_protocol_class)
         more = await asyncio.get_running_loop().create_server(
-            lambda: config.http_protocol_class(config=config, server_state=self.server_state,
-                                               app_state=self.lifespan.state),
+            lambda: visit(config=config, server_state=self.server_state,
+                          app_state=self.lifespan.state),
             sock=sock, backlog=config.backlog)
         self.servers.append(more)
 

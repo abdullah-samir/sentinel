@@ -75,7 +75,7 @@ def test_what_a_tunnel_means_in_words():
            for state in (True, False, None)}
     assert [r["label"] for r in row.values()] == ["on", "off", "unknown"]
     assert "from the internet" in row[True]["notes"][0]
-    assert "nobody can open the dashboard from the internet" in row[False]["notes"][0]
+    assert "there is no public address" in row[False]["notes"][0]
     assert "on the Pi itself only" in health.services(False, {})[0]["notes"][0]
     assert health.services(True, {})[0]["notes"] == []              # the tunnel's row says how
     assert "could not be read" in row[None]["notes"][0]

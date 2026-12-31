@@ -157,10 +157,11 @@ venv/bin/sentinel wifi-check            # the Wi-Fi adapter
 systemctl --failed                      # should list nothing
 ```
 Open the dashboard from a phone or computer in the same network: <http://sentinel.local>, with
-the name of your Pi. If that finds nothing, your backup is older than this address:
-[The dashboard in your network](README.md#the-dashboard-in-your-network) says which line is
-missing. The public address works as before. The password is the one of the old Pi. Under
-*Reports* are its old reports.
+the name of your Pi, or `http://` and its number. If neither works, your backup may be older than
+this way in: [The dashboard in your network](README.md#the-dashboard-in-your-network) says which
+line is missing. Until then take the public address, or from your computer
+`ssh -L 8000:127.0.0.1:8000 sentinel@<address of the Pi>` and then <http://127.0.0.1:8000>.
+The password is the one of the old Pi. Under *Reports* are its old reports.
 
 ## When something does not work
 | What you see | What to do |

@@ -104,19 +104,19 @@ def _ftp_user_only(cli="10.0.0.16", sport=40004, user="orphan"):
         ("s", "220 FTP ready\r\n"), ("c", f"USER {user}\r\n"), ("s", "331 need password\r\n")])
 
 
-def _http_basic(cli="10.0.0.5", sport=40010, user="admin", pw="secret123"):
+def _http_basic(cli="10.0.0.5", sport=40010, user="admin", pw="secret123", srv="10.0.0.80"):
     tok = base64.b64encode(f"{user}:{pw}".encode()).decode()
     req = f"GET /secret HTTP/1.1\r\nHost: web.lab\r\nAuthorization: Basic {tok}\r\n\r\n"
-    return _tcp_stream(cli, sport, "10.0.0.80", 80, [("c", req), ("s", "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")])
+    return _tcp_stream(cli, sport, srv, 80, [("c", req), ("s", "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")])
 
 
-def _http_post_split(cli="10.0.0.5", sport=40011, pw="hunter2"):
+def _http_post_split(cli="10.0.0.5", sport=40011, pw="hunter2", srv="10.0.0.80"):
     body = f"user=admin&password={pw}"
     headers = ("POST /login HTTP/1.1\r\nHost: web.lab\r\n"
                "Content-Type: application/x-www-form-urlencoded\r\n"
                f"Content-Length: {len(body)}\r\n\r\n")
     # headers and body in SEPARATE client packets (same stream)
-    return _tcp_stream(cli, sport, "10.0.0.80", 80,
+    return _tcp_stream(cli, sport, srv, 80,
                        [("c", headers), ("c", body), ("s", "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")])
 
 
@@ -335,6 +335,24 @@ def test_secret_field_names(name, secret):
 
 def test_short_secret_gives_nothing_away():
     assert "1" not in cap._mask("1234") and cap._mask("longsecret").startswith("l")
+
+
+def test_a_sign_in_at_the_dashboard_is_no_weakness_of_the_network(tmp_path):
+    """Whoever follows a scan at http://sentinel.local would else find a serious finding about
+    the box in the report. That the file holds the password is worth a line."""
+    pcap = tmp_path / "own.pcap"
+    _write(pcap, _http_post_split(srv=OWN) + _http_post_split(srv=OWN, sport=40013, pw="other-one")
+           + _http_basic(cli="10.0.0.6", srv=OWN) + _http_post_split(sport=40014, pw="of-a-device"))
+    ctx, module = make_ctx(tmp_path), CaptureTshark()
+    module.analyze(pcap, ctx)
+    logins = [f for f in ctx.store.findings() if f.type == "cleartext_cred"]
+    assert [f.target for f in logins] == ["10.0.0.80"]             # a device's is one, as ever
+    own, = (f for f in ctx.store.findings() if f.type == "capture_own_pages")
+    assert (own.severity, own.target) == ("info", "(appliance)")
+    assert set(own.evidence.removeprefix("from ").split(", ")) == {"10.0.0.5", "10.0.0.6"}
+    assert not any(secret in _blob(ctx) for secret in ("hunter2", "other-one", "secret123"))
+    module.analyze(tmp_path / "gone.pcap", again := make_ctx(tmp_path))
+    assert "capture_own_pages" not in {f.type for f in again.store.findings()}
 
 
 def test_who_a_login_is_filed_under(tmp_path):

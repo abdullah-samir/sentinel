@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import http.client
 import logging
+import os
 import re
 import socket
 import threading
@@ -119,8 +120,21 @@ def box(tmp_path, monkeypatch):
         assert not thread.is_alive()
         return time.monotonic() - began
     until(lambda: server.started)
-    yield SimpleNamespace(app=app, here=here, port=port, lan=app.state.lan, server=server, stop=stop)
+    yield SimpleNamespace(app=app, here=here, port=port, lan=app.state.lan, server=server, stop=stop,
+                          main=str(tmp_path / "main"))
     stop()
+
+
+def more_looks(box, n=5):
+    """Until it has looked at the addresses again and again."""
+    seen, real = [], box.lan.look
+
+    async def look(listen):
+        await real(listen)
+        seen.append(1)
+    box.lan.look = look
+    until(lambda: len(seen) >= n)
+    box.lan.look = real
 
 
 def test_it_moves_along_with_the_box(box):
@@ -170,7 +184,7 @@ def test_a_port_that_is_taken_is_said_once_and_tried_again(box, caplog):
     with caplog.at_level(logging.INFO, logger="sentinel.dashboard"):
         box.here[:] = ["127.0.0.2", "127.0.0.3"]
         until(lambda: box.lan.why and box.lan.open)
-        time.sleep(0.2)                                  # ten more looks
+        more_looks(box)
         assert set(box.lan.open) == {"127.0.0.3"} and answers("127.0.0.3", box.port)
         assert box.lan.why == {"127.0.0.2": f"another program uses port {box.port}"}
         said = [r.getMessage() for r in caplog.records if "127.0.0.2" in r.getMessage()]
@@ -183,18 +197,70 @@ def test_a_port_that_is_taken_is_said_once_and_tried_again(box, caplog):
 def test_a_look_that_fails_ends_nothing(box, monkeypatch, caplog):
     box.here.append("127.0.0.2")
     until(lambda: box.lan.open)
-    real = lan.addresses
+    real, tried = lan.addresses, []
 
     def broken(config=None):
+        tried.append(1)
         raise OSError("no such thing")
     with caplog.at_level(logging.WARNING, logger="sentinel.dashboard"):
         monkeypatch.setattr(lan, "addresses", broken)
-        time.sleep(0.2)
-    assert answers("127.0.0.2", box.port)
+        until(lambda: len(tried) >= 5)
+    assert answers("127.0.0.2", box.port) and box.lan.fault == "no such thing"
     assert sum("no such thing" in r.getMessage() for r in caplog.records) == 1
     monkeypatch.setattr(lan, "addresses", real)
     box.here[:] = ["127.0.0.3"]
-    until(lambda: set(box.lan.open) == {"127.0.0.3"})
+    until(lambda: set(box.lan.open) == {"127.0.0.3"} and not box.lan.fault)
+
+
+def test_the_system_asks_whether_a_silent_visitor_is_still_there(box):
+    """A phone that has left the Wi-Fi says nothing. Without this its connections stay for good."""
+    box.here.append("127.0.0.2")
+    until(lambda: box.lan.open)
+    with socket.create_connection(("127.0.0.2", box.port), timeout=10):
+        until(lambda: box.server.server_state.connections)
+        one, = box.server.server_state.connections
+        with socket.socket(fileno=os.dup(one.transport.get_extra_info("socket").fileno())) as s:
+            assert s.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) == 1
+            silent, pause, times = (s.getsockopt(socket.IPPROTO_TCP, o) for o in (
+                socket.TCP_KEEPIDLE, socket.TCP_KEEPINTVL, socket.TCP_KEEPCNT))
+    assert silent + pause * times <= 180
+
+
+def test_one_device_does_not_keep_the_others_out(box, monkeypatch, caplog):
+    """The files that the process may have open are shared with the main port and the tunnel."""
+    monkeypatch.setattr(lan, "MOST_OF_ONE", 4)
+    monkeypatch.setattr(lan, "MOST", 6)
+    monkeypatch.setattr(lan.limited(box.server.config.http_protocol_class), "told", float("-inf"))
+    box.here.append("127.0.0.2")
+    until(lambda: box.lan.open)
+    there = box.server.server_state.connections
+
+    def visit(device):
+        return socket.create_connection(("127.0.0.2", box.port), timeout=10, source_address=(device, 0))
+
+    def refused(s):
+        try:
+            return s.recv(1) == b""
+        except ConnectionResetError:
+            return True
+    with caplog.at_level(logging.WARNING, logger="sentinel.dashboard"):
+        greedy = [visit("127.0.0.5") for _ in range(4)]
+        until(lambda: len(there) == 4)
+        assert all(refused(visit("127.0.0.5")) for _ in range(3))
+        assert answers("127.0.0.2", box.port)                      # another device
+        others = [visit(f"127.0.0.{n}") for n in (6, 7)]
+        until(lambda: len(there) == 6)
+        assert refused(visit("127.0.0.8"))                         # all together
+        assert len([r for r in caplog.records if "too many connections" in r.getMessage()]) == 1
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:   # the main port has no limit
+        s.settimeout(10)
+        s.connect(box.main)
+        s.sendall(b"GET /login HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        assert s.recv(64).startswith(b"HTTP/1.1 200")
+    for s in (*greedy, *others):
+        s.close()
+    until(lambda: not there)
+    assert answers("127.0.0.2", box.port)
 
 
 def test_a_server_that_takes_no_more_sockets_leaves_none_behind(monkeypatch):
@@ -234,7 +300,8 @@ def shut():
      "that name."),
     (80, NAMED, [], {"192.0.2.10": "another program uses port 80"}, "warn",
      "It cannot be opened in your network: another program uses port 80."),
-    (80, NAMED, [], {}, "ok", "The box is in no network now, so only the Pi itself reaches it.")])
+    (80, NAMED, [], {}, "ok",
+     "The box has no address in a private network now, so it cannot be opened in one.")])
 def test_in_words(monkeypatch, port, named, opened, why, level, note):
     monkeypatch.setattr(lan, "name", lambda: named)
     door = lan.Lan(port)
@@ -242,7 +309,14 @@ def test_in_words(monkeypatch, port, named, opened, why, level, note):
     assert door.words() == {"level": level, "note": note}
     row, tunnel = health.services(False, {}, lan=door.words())[:2]
     assert (row["name"], row["label"], row["level"], row["notes"]) == ("Dashboard", "running", level, [note])
-    assert "Pi itself" not in tunnel["notes"][0]
+    assert tunnel["notes"] == ["No tunnel is running, so there is no public address."]
+
+
+def test_addresses_that_cannot_be_read_are_no_empty_network():
+    door = lan.Lan(80)
+    door.fault = "Too many open files"
+    assert door.words() == {"level": "warn", "note": "It cannot be opened in your network: its "
+                                                     "addresses are not known (Too many open files)."}
 
 
 def test_a_port_that_only_root_may_use_leads_to_the_guide():
@@ -252,12 +326,31 @@ def test_a_port_that_only_root_may_use_leads_to_the_guide():
     assert f"\n## {heading}\n" in (REPO / "deploy" / "README.md").read_text(encoding="utf-8")
 
 
-def test_the_name_is_the_one_that_is_announced(tmp_path, monkeypatch):
-    monkeypatch.setattr(lan.socket, "gethostname", lambda: "Sentinel.home")
-    monkeypatch.setattr(lan, "AVAHI", tmp_path / "socket")
-    assert lan.name() == ""                              # nobody would find it
-    (tmp_path / "socket").touch()
-    assert lan.name() == "sentinel.local"
+@pytest.mark.parametrize("said,name", [
+    ('s "Sentinel.local"\n', "sentinel.local"),
+    ('s "Sentinel-2.local"\n', "sentinel-2.local"),              # the name was taken
+    ("", ""), ('s "x y"\n', ""), ('s "<b>.local"\n', "")])      # nobody would find it
+def test_the_name_is_the_one_that_is_announced(monkeypatch, said, name):
+    asked = []
+    monkeypatch.setattr(lan.subprocess, "run", lambda args, **kw: (
+        asked.append(args), SimpleNamespace(stdout=said))[1])
+    assert lan.name() == name and "--auto-start=no" in asked[0]
+
+
+def test_no_name_where_avahi_cannot_be_asked(monkeypatch):
+    def gone(*a, **kw):
+        raise FileNotFoundError("busctl")
+    monkeypatch.setattr(lan.subprocess, "run", gone)
+    assert lan.name() == ""
+
+
+def test_who_is_beside_the_box(monkeypatch):
+    """Whoever came by the address of an adapter is in the network which that adapter is in."""
+    monkeypatch.setattr(lan, "address_of", {"wlan0": ("192.0.2.10", ""), "wlan1": ("", "")}.get)
+    assert lan.beside(("192.0.2.10", 80), "wlan0")
+    assert not lan.beside(("127.0.0.1", 8000), "wlan0")           # the tunnel, a forwarder
+    assert not lan.beside(("", 80), "wlan1") and not lan.beside(None, "wlan0")
+    assert not lan.beside(("192.0.2.10", 80), "")
 
 
 def test_the_health_page_says_where_it_is(tmp_path, monkeypatch):
