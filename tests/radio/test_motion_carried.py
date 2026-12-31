@@ -415,6 +415,18 @@ def test_beside_its_place_after_a_trip_the_owner_is_asked_and_nothing_counts_bef
     assert study.id in yes and box.rooms() == ["Study"]
 
 
+def test_a_scan_in_the_first_minutes_does_not_count_as_waiting(box):
+    """Ten minutes in which nothing was heard say nothing of who does not come."""
+    box.behind(OFFICE)
+    box.lab.scan = {"id": 1}
+    box.behind(HOME).run(LATE + 10)
+    box.lab.scan = None
+    box.until(lambda: box.stand.stood or box.stand.room, 20)
+    assert not asks(box, "same") and not asks(box, "box-room")
+    box.back()
+    assert box.stand.room == "Study"
+
+
 def test_beside_its_place_after_a_trip_and_the_owner_says_yes(box):
     study = box.stand
     box.behind(OFFICE)

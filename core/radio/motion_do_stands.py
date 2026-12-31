@@ -62,7 +62,9 @@ class StandOrders(Orders):
         if run and in_hand and not self._in_hand:      # he has put it down, and the strengths decide as after a start
             self._strengths_anew(run)
             run.stood = dict(self.stand.stood)
-        if run and mono >= self._place_due and self.places.net and not self._pause() and not self._turning(run):
+        if run and self._pause():
+            self._since, self._asks_from = self._since + 1, self._asks_from + 1        # it hears nothing in a scan
+        elif run and mono >= self._place_due and self.places.net and not self._turning(run):
             self._place_due = mono + (SOON_EACH if mono - self._since < LATE_S else LATE_EACH)
             self._measure_here(run)
             self._look_here(run)
