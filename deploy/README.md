@@ -608,9 +608,10 @@ master switch unlocks once a password is set. All settings persist to
   it takes that one back. It may also put another working link first in the routes. Never
   deletes a pre-existing profile; only ever creates the dedicated `sentinel-ap` profile and
   the one network you submit.
-- Only devices on this hotspot reach the setup page. A rule in an nftables table of its own,
-  `sentinel_setup_ap`, refuses everybody else, such as a computer in your home network. If
-  that rule cannot be set, the hotspot comes up all the same and the service's log says so.
+- Only devices on this hotspot reach the setup page, and they reach the Pi at this one address:
+  not the dashboard at an address it has in another network. Rules in an nftables table of their
+  own, `sentinel_setup_ap`, see to both. If they cannot be set, the hotspot comes up all the same
+  and the service's log says so.
 - Hysteresis: AP rises only after offline persists past `grace_seconds`; it drops only
   after internet is confirmed stable — flapping connectivity can't flap the AP.
 - Fail-safe: any error/timeout re-raises the AP, so the device is not left with neither

@@ -234,15 +234,18 @@ def dns_answers(name: str, ip: str, port: int = 53, timeout: float = 0.5) -> boo
 # ── who may reach a hotspot's address, and where its clients may go ─────────────
 def nft_ruleset(table: str, ifname: str, ap_ip: str, share: bool) -> str:
     """nftables input that closes the hotspot's address to everybody but its own clients and
-    the Pi itself: the kernel would take a packet to it on any adapter. Unless the internet
-    is shared, those clients reach the Pi and nothing behind it.
+    the Pi itself: the kernel would take a packet to it on any adapter. For the same reason
+    those clients reach the Pi at this address only: at its others it may offer what this
+    hotspot does not, such as the dashboard. Unless the internet is shared, they reach
+    nothing behind the Pi either.
 
     A table of our own: a refusal in any table is final, so NetworkManager's rules for the
     shared connection stay as they are and nothing else on the Pi is affected. The first two
     lines make it replace an older one."""
     if not iface_mod.valid_ifname(ifname):
         raise ValueError(f"not an interface name: {ifname!r}")
-    others = f"ip daddr {ipaddress.IPv4Address(ap_ip)} iifname != {{ \"{ifname}\", \"lo\" }}"
+    here = ipaddress.IPv4Address(ap_ip)
+    others = f"ip daddr {here} iifname != {{ \"{ifname}\", \"lo\" }}"
     return (f"table inet {table}\n"
             f"delete table inet {table}\n"
             f"table inet {table} {{\n"
@@ -250,6 +253,7 @@ def nft_ruleset(table: str, ifname: str, ap_ip: str, share: bool) -> str:
             "    type filter hook input priority -10; policy accept;\n"
             f"    {others} meta l4proto tcp reject with tcp reset\n"
             f"    {others} reject\n"
+            f"    iifname \"{ifname}\" ip daddr != {here} meta l4proto tcp reject with tcp reset\n"
             "  }\n"
             + ("" if share else
                "  chain forward {\n"
