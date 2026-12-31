@@ -429,8 +429,8 @@ class WalkOrders(Orders):
             self.walk.drop()
             self._clear_draft(draft.about.id)
             return Answer(True, "")
-        if self.walk.busy or self._over:
-            return Answer(False, walk_words.ONE_MOMENT)
+        if self._just_made():
+            return Answer(False, self._just_made())
         if do == "finish":
             if draft.twice < ROOMS_MIN:
                 return Answer(False, walk_words.TOO_LITTLE)
@@ -458,6 +458,12 @@ class WalkOrders(Orders):
             return words.FIRST_ON
         return "" if self._can_walk(run) else words.WALK_NO_LINES
 
+    def _just_made(self) -> str:
+        """What was learned here before is just being fetched or made, or could not be saved: until then nothing else begins."""
+        if self._over and "keep" in self._desk.failed:
+            return walk_words.UNSAVED
+        return walk_words.ONE_MOMENT if self.walk.busy or self._over or self._heads is None else ""
+
     def _only_the_walk(self) -> None:
         self.teacher.lesson = None
         self.trial.stop()
@@ -466,7 +472,7 @@ class WalkOrders(Orders):
         """The walk through these ``rooms`` begins; each by its id, or by a word that somebody has typed."""
         why = self._why_not_walk() or (words.WALK_FIRST if self.walk.walking else "") or (
             "" if self.places.net and self.stand.id else room_book.NO_NET) or (
-            walk_words.ONE_MOMENT if self.walk.busy or self._over or self._heads is None else "")
+            self._just_made())
         if why:
             return Answer(False, why)
         run, draft = self.run, self._draft_shown(self.run)
@@ -547,7 +553,7 @@ class WalkOrders(Orders):
         """What the walk at this place has taught is deleted, for good."""
         stand, id_ = self.stand, self.stand.walk
         if self._over or self._heads is None or not stand.id:
-            return Answer(False, walk_words.ONE_MOMENT if stand.id else room_book.NO_NET)
+            return Answer(False, self._just_made() if stand.id else room_book.NO_NET)
         if id_:
             stand.walk = ""
             if not self._keep_stand():

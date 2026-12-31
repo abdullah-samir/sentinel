@@ -339,8 +339,10 @@ class Desk:
             if task.keeps:
                 try:
                     task.done(task.work())
+                except OSError as why:
+                    log.warning("movement radar: work on the walk (%s) could not be saved at the end: %s", name, why)
                 except Exception:  # noqa: BLE001 - one of them must not cost the others
-                    log.exception("movement radar: %s could not be kept at the end", name)
+                    log.exception("movement radar: work on the walk (%s) went wrong", name)
 
 
 __all__ = ["AGAIN_S", "DRAFT", "Desk", "Head", "MOST", "OLD", "VERSION", "Walks", "head", "id_of_old", "is_id", "new_id",
