@@ -32,7 +32,8 @@ asked, in no answer, only a faint sign in the picture. But it stays known, so no
 back. Single lines beat the rings, and what was left out by hand stays out. The box keeps the choice for each
 network. On the panel the row *Lines* goes from all to near, near and middle, and the chosen ones.
 
-**Begin anew**, at the end of *Set up*, forgets the directions and the curve: press it when you have put the box somewhere else.
+**Begin anew**, at the end of *Set up*, learns again what is usual on each line: press it when something runs now that belongs to
+the place, a fan for example. The room of the box, the directions, the walk and everything else stay.
 
 It stays on until you switch it off. After a restart of the program or of the whole box, also after a
 power cut, it goes on by itself, with the same names, places and directions, with the last ten minutes, and
@@ -73,10 +74,14 @@ backup, a camera.
 | Kitchen, likely | only after a walk through your rooms: how loud all lines are now, each beside what is usual on it, against how loud they were in every room. See *Which room* |
 | A phone that moves | its changing strength. Its direction only when one phone is carried and something moves in one place. With the page open on it, its steps and compass, when *Look round* was done with such a phone |
 
-When many devices suddenly arrive with quite another strength for a minute, the box was moved: then
-directions and examples are thrown away, and it says so. That is also noticed when it was moved while the
-radar was off. In another network the directions are forgotten at once, and the examples wait until the
-devices arrive as they did when it was taught.
+**Where the box stands.** The room of the box, the directions, the walk, the lessons of *Teach* and the results of *Test it*
+belong to the place where they were made. When many devices suddenly arrive with quite another strength for a
+minute, the box was moved: nothing is thrown away, all of it waits at the old place, and the page asks whether that
+is so. *No* brings all of it back with one tap. A box that was moved while the radar was off is noticed, too.
+When the box is back at a place that it knows, it finds that out by itself, a minute or two after it was put there, by
+how strong the devices arrive (three at least, and more than half of those of that place). In doubt it asks. Only
+one thing nobody can measure: whether it still faces the same way. So the directions wait for that answer. In another
+network it is the same; behind a new router at home the place goes along. Ten places of a home are kept.
 
 **What the page shows** is measured, all of it. A light that runs along a line is a wave that has arrived (a
 slow computer shows one for several). A line that trembles is disturbed. The wreath around a device is its
@@ -98,7 +103,7 @@ Nobody draws a plan, and nobody types metres. Without any of this the radar says
 
 **The rooms of the devices.** In the list under *Devices*, and on a device that you tap in the picture, stands
 the room it is in. It is the same place as on *Assets* and in *Find it*. The room of the box stands above the
-list; it belongs to the place, and is forgotten when the box is moved. Both help, neither is needed.
+list; it belongs to the place where the box stands, and comes back with it. Both help, neither is needed.
 
 **The walk** (*Set up*). Leave the box where it is and take a phone with this page along. Choose your rooms (2 to 12),
 press *Begin*, and tap each room when you go in. Walk about there as usual for half a minute. Three visits of
@@ -162,7 +167,7 @@ Nobody teaches it, and no number in it was made for one home:
    network are written to the card after two minutes, then every 20 minutes and at the end
    (`data/state/radio/learned/`, a file of less than a megabyte for each network, the last 12 networks).
    After a restart a line goes on with them at once when it still looks the same, else it is learned
-   anew. *Begin anew* throws them away.
+   anew. *Begin anew* throws them away, and nothing else.
 
 Movement is seen after half a second to five seconds, a breath after one to two minutes. The page says how
 long is left.

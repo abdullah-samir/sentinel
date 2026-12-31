@@ -41,6 +41,7 @@ class StandOrders(Orders):
         self._place_due = 0.0                           # when it looks again whether it knows the place
         self._new = ""                                 # the place that has begun since the program started
         self._perhaps = ""                             # the place of which the owner is asked: does it stand there?
+        self._in_hand = False                          # does somebody walk about with it ("Find it", Reach test)?
         self._carried_from: Optional[Tuple[float, Stand]] = None       # "I carried it", and when that was
         self._rooms_of: Tuple[int, room_book.Book] = (-1, room_book.Book())        # see _book
         # What could not be written although nobody has asked for it: a name, and what tries it again. True: it is on
@@ -57,6 +58,10 @@ class StandOrders(Orders):
         if self.unsaved and mono >= self._unsaved_due:
             self._unsaved_due = mono + AGAIN_S
             self._write_again()
+        in_hand, self._in_hand = self._in_hand, run is not None and self._carried()
+        if run and in_hand and not self._in_hand:      # he has put it down, and the strengths decide as after a start
+            self._strengths_anew(run)
+            run.stood = dict(self.stand.stood)
         if run and mono >= self._place_due and self.places.net and not self._pause() and not self._turning(run):
             self._place_due = mono + (SOON_EACH if mono - self._since < LATE_S else LATE_EACH)
             self._knows_strengths(run)
@@ -245,11 +250,16 @@ class StandOrders(Orders):
                 and (s.net == here.net or home is not None and book.home_of(s.net) is home)
                 and (not room or room == (book.now(s.in_) or s.room))]
 
+    def _learned_here(self) -> bool:
+        """Is there more than the room of the box and the strengths?"""
+        here = self.stand
+        return bool(here.shown or here.walk or here.tests or self.teacher.taught)
+
     def _look_here(self, run: Run) -> None:
         """Does the box stand at a place that it knows? As long as this one is new, or nothing was learned here."""
         here, waited = self.stand, self.box.mono() - self._since
-        learned = here.shown or here.tests or self.teacher.taught
-        if here.walk or self.walk.walking or learned and not (here.id == self._new and waited < LATE_S):
+        new = here.id == self._new and waited < LATE_S
+        if here.walk or self.walk.walking or self._learned_here() and not new:
             self._perhaps = ""
             return
         places, now, lead = self._known_here(here), self._strengths(run), self.things.lead
@@ -317,8 +327,13 @@ class StandOrders(Orders):
     def _box_moved(self, run: Run) -> None:
         """Many arrive quite differently now. The place rests, and a new one begins. It is only what the strengths
         say, so the owner is asked, and until he has answered he can have all of it back."""
-        log.info("movement radar: the box stands somewhere else now")
         here, now = self.stand, self.box.now()
+        said, _ = self._carried_from or (-1e9, None)
+        if self.box.mono() - said < LATE_S and not self._learned_here():
+            here.stood = {}                            # he said "I carried it" and does it now: he is not asked again
+            self._measure_anew(run)
+            return
+        log.info("movement radar: the box stands somewhere else now")
         run.was_moved, just_now = run.was_moved or here.shown, self._just_now(run)
         if here.worth or self.teacher.taught:
             left, asks = here.id, True
@@ -338,10 +353,16 @@ class StandOrders(Orders):
                        {x.ident: x.rssi for x in lines}) is not False
 
     def _measure_anew(self, run: Run) -> None:
-        """The way of every line through the rooms is another one."""
+        """The box stands somewhere else, so the way of every line through the rooms is another one."""
+        self._strengths_anew(run)
+        for x in run.lines.all.values():
+            x.hour = maths.Hour()
+
+    def _strengths_anew(self, run: Run) -> None:
+        """What is usual now is not what was usual on the way here."""
         self._since, self._place_due = self.box.mono(), 0.0
         for x in run.lines.all.values():
-            x.fit, x.hour = maths.Fit(), maths.Hour()
+            x.fit = maths.Fit()
             x.strengths.clear()
 
     # --- what the owner says ------------------------------------------------------------------------------
