@@ -152,7 +152,7 @@
       f["teach-rooms"].addEventListener("click", function () { close(); el.dispatchEvent(new CustomEvent("walk-open")); });
       el.addEventListener("teach", function () { set("teach"); }); el.addEventListener("walk", function () { if (open) set(""); });
       f.forget.addEventListener("click", function () { if (window.confirm(words.teach.sure)) ask("teach_forget"); });
-      f.guide.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
+      f.guide.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.preventDefault(); close(); } });
     },
     view: function (view) {
       if (!el) return;

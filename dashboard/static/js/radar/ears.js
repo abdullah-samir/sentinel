@@ -23,7 +23,7 @@
   function row(x) {
     var li = R.make("li", "rd-ear is-" + (/^[a-z]+$/.test(word(x.state)) ? x.state : "on") + (x.good === false ? " is-poor" : "")), acts;
     li.appendChild(R.make("b", "", x.letter ? x.room : words.box));
-    li.appendChild(R.make("span", "rd-ear-say", [x.letter ? word(x.say) : word(x.room), hears(x), word(x.place)].filter(Boolean).join(" ")));
+    li.appendChild(R.make("span", "rd-ear-say", [x.letter ? word(x.say) : word(x.room) && word(x.room) + ".", hears(x), word(x.place)].filter(Boolean).join(" ")));
     if (x.letter) {
       acts = R.make("span", "rd-ear-acts");
       acts.appendChild(button(words.room, x, function () { el.dispatchEvent(new CustomEvent("room", { detail: { key: "", name: words.where, ear: x.letter } })); }));
@@ -56,7 +56,7 @@
     show(f["ears-set"], s);
     if (now !== step) {
       if (now === "choose") { room = word(s.before); net = ""; }
-      if (now && !step) { f["ears-set"].focus({ preventScroll: true }); if (f["ears-set"].getBoundingClientRect().top < 0) f["ears-set"].scrollIntoView({ block: "start" }); }
+      if (now && !step) { el.dispatchEvent(new CustomEvent("ears")); f["ears-set"].focus({ preventScroll: true }); if (f["ears-set"].getBoundingClientRect().top < 0) f["ears-set"].scrollIntoView({ block: "start" }); }
       step = now;
     }
     if (!s) return;
@@ -106,11 +106,6 @@
       f["ears-go"].addEventListener("click", go);
       f["ears-end"].addEventListener("click", function () { ask("ears_stop"); });
       rooms.typed(f["ears-own"], f["ears-name"], function (name) { room = name; draw(); });
-      f["ears-guide-go"].addEventListener("click", function (x) {
-        var about = document.getElementById("about-motion"), to = document.getElementById("ears-guide");
-        if (!about || !to) return;
-        x.preventDefault(); about.open = true; to.scrollIntoView({ block: "start" }); to.focus({ preventScroll: true });
-      });
     },
     view: function (view) { v = view; e = view.ears && typeof view.ears === "object" ? view.ears : {}; draw(); }
   });

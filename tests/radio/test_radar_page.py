@@ -184,7 +184,7 @@ def text(node, script=False):
 def _text(node, script):
     if isinstance(node, str):
         return node
-    if "hidden" in node[1] or node[0] == "style" or script and node[0] == "noscript":
+    if "hidden" in node[1] or node[0] in ("style", "script") or script and node[0] == "noscript":
         return ""
     return re.sub("[ \n]+", " ", "".join(_text(c, script) for c in node[2]))
 
@@ -198,10 +198,22 @@ def section(site):  # noqa: F811
         tree = _Tree(page.text).root
         [part] = [n for n in find(tree, part="motion")]
         # the description that every feature has is of the page (tests/radio/test_about.py)
-        part[2] = [n for n in part[2] if n[1:] == [] or isinstance(n, str) or
-                   n[1].get("id") != "about-motion"]
+        without(part, "about-motion")
         return part, tree, page.text
     return get
+
+
+def without(node, name):
+    node[2] = [n for n in node[2] if isinstance(n, str) or n[1].get("id") != name]
+    for child in node[2]:
+        if not isinstance(child, str):
+            without(child, name)
+
+
+def leads(node):
+    """A button that only opens a view of the drawer or a row in it: always there (tests/radio/test_radar_drawer.py)."""
+    return "data-open" in node[1] or node[1].get("data-mo", "").startswith("part-") or \
+        node[1].get("class", "").split(" ")[0] in ("rd-say", "rd-step")
 
 
 def buttons(part):
@@ -209,7 +221,7 @@ def buttons(part):
     if isinstance(part, str) or "hidden" in part[1]:
         return {}
     if part[0] == "button":
-        return {text(part): "disabled" in part[1]} if text(part) else {}
+        return {text(part): "disabled" in part[1]} if text(part) and not leads(part) else {}
     return {k: v for c in part[2] for k, v in buttons(c).items()}
 
 
@@ -403,7 +415,7 @@ class Node {
   }
   querySelectorAll(css) { return this.all().filter(n => n.fits(css)); }
   querySelector(css) { return this.querySelectorAll(css)[0] || null; }
-  closest(css) { return this.fits(css) ? this : this.up && this.up.closest(css); }
+  closest(css) { return css.split(", ").some(one => this.fits(one)) ? this : this.up && this.up.closest(css); }
   contains(n) { return n === this || !!n && this.contains(n.up); }
   addEventListener(what, fn) { (this.on[what] = this.on[what] || []).push(fn); }
   send(what, e = {}) { (this.on[what] || []).forEach(fn => fn(e)); }
@@ -423,7 +435,7 @@ for (const flag of ["hidden", "disabled"]) Object.defineProperty(Node.prototype,
     if (yes) this.attrs[flag] = ""; else delete this.attrs[flag];
     if (yes && flag === "disabled" && active === this) active = document.body;   // as Chromium does
   } });
-let document, window, body, seen, sensors, phone = null;              // phone: what a window on a phone has besides
+let document, window, body, seen, sensors, phone = null, place = {};          // phone: what a window on a phone has besides; place: the address
 function load(tree) {
   const page = new Node(...tree); streams = []; asked = []; every = []; later = []; seen = {};
   body = active = page.querySelector("body");
@@ -443,7 +455,7 @@ function load(tree) {
   const NOW = class extends Date { static now() { return clock; } };
   const run = src => new Function("document", "window", "EventSource", "fetch", "setInterval",
     "setTimeout", "clearTimeout", "location", "Date", src)(document, window, EventSource, fetch,
-    fn => every.push(fn), fn => later.push(fn), n => { delete later[n - 1]; }, {}, NOW);
+    fn => every.push(fn), fn => later.push(fn), n => { delete later[n - 1]; }, place, NOW);
   ALL.forEach(run);
   return document.getElementById("radar");
 }
@@ -638,8 +650,10 @@ def test_the_last_hour_has_a_strip_for_each_line_and_says_it_in_words(section):
     out = in_browser("""
       const el = load(D.page), strips = () => mo(el, "strips").children.map(li => [li.attrs["aria-label"],
         ...li.querySelectorAll("path").map(p => p.attrs.d.split("M").length - 1)]);
-      mo(el, "hourlane").open = false; live(D.view); const out = [strips()];          // nothing is made while nobody looks at it
-      mo(el, "hourlane").open = true; el.send("hours"); out.push(strips());
+      const lane = mo(el, "hourlane"), drawer = el.querySelector('[data-open="history"]');
+      lane.open = true; live(D.view); const out = [strips()];                         // nothing is made while nobody looks at it
+      lane.open = false; drawer.click(); out[0].push(...strips());
+      lane.open = true; el.send("hours"); out.push(strips());
       live({ ...D.view, lines: [D.view.lines[1]] }); out.push(strips());
       live({ ...D.view, lines: [] }); out.push(strips(), mo(el, "strips-none").hidden);
       return out;""", page=section(RUNS["moving"])[1], view=RUNS["moving"])
@@ -652,16 +666,16 @@ def test_the_last_hour_has_a_strip_for_each_line_and_says_it_in_words(section):
 @needs_node
 def test_every_device_can_be_left_out_and_comes_back(section):
     out = in_browser("""
-      const el = load(D.page), list = mo(el, "list"); live(D.view);
+      const el = load(D.page); live(D.view);
       const rows = () => mo(el, "devices").children.map(li => li.children.map((e, i) => (i === 1 ? e.children[0] : e).textContent));     // its room: test_radar_rooms_page
       const out = [mo(el, "list-title").textContent, rows().length];
-      list.open = true; list.send("toggle"); out.push(rows());
+      el.querySelector('[data-open="devices"]').click(); out.push(rows());
       const lamp = mo(el, "devices").children[1], press = lamp.querySelector(".btn");
       press.click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle();
       const off = structuredClone(D.view); off.map.points[1].on = false; live(off); out.push(rows()[1]);
       press.click(); out.push(asked.at(-1));
       return out;""", page=section(RUNS["moving"])[1], view=RUNS["moving"])
-    assert out[:2] == ["All devices (4)", 0], "nothing is made for a list that is folded away"
+    assert out[:2] == ["All devices (4)", 0], "nothing is made for a list that nobody sees"
     assert out[2] == [["Router", "access point, middle", "", "Leave out"],
                       ["lamp", "stands still, middle", "", "Leave out"],
                       ["Phone 1", "phone, tablet or laptop, middle, being carried", "", "Leave out"],
@@ -722,7 +736,7 @@ def test_the_page_says_how_many_lines_each_band_has_and_how_5_ghz_is_heard(secti
 def test_the_switch_for_the_bands_and_every_line_says_its_band_in_words(section):
     out = in_browser(BAR + """
       const on = () => at("bands").hidden ? null : at("bands").children.map(b => b.attrs["aria-pressed"] === "true" ? 1 : 0).join("");
-      live(D.none); out.push(on()); live(D.both); out.push(on()); at("list").open = true; at("list").send("toggle");
+      live(D.none); out.push(on()); live(D.both); out.push(on()); el.querySelector('[data-open="devices"]').click();
       out.push(at("devices").children.map(li => li.children[1].textContent));
       const five = at("bands").children[2]; five.click(); out.push(asked.at(-1), five.disabled); reply({ ok: true, words: "" }); await settle(); out.push(five.disabled);
       live(D.only); out.push(on()); return out;""", page=section(RUNS["still"])[1],
@@ -749,7 +763,7 @@ def test_lines_are_chosen_one_by_one_with_a_tick_in_the_picture_or_in_the_list(s
       const rows = () => at("devices").children.map(li => [li.children[0].textContent, li.querySelector(".btn").hidden ? "" : li.querySelector(".btn").textContent, li.className.includes("is-picked")]);
       const go = () => [at("pick-go").textContent, at("pick-go").disabled];
       const v = structuredClone(D.view); v.map.points[3].on = v.map.points[3].watched = false; live(v);
-      at("choose").click(); out.push(at("pickbar").hidden, go(), at("list").open, rows());
+      el.querySelector('[data-open="devices"]').click(); at("choose").click(); out.push(at("pickbar").hidden, go(), el.dataset.view, rows());
       at("devices").children[1].send("click", { target: null });                         // anywhere on the row
       el.send("pick", { detail: "router" }); el.send("pick", { detail: "p1" }); el.send("pick", { detail: "p1" });      // in the picture
       out.push(go(), rows());
@@ -759,7 +773,7 @@ def test_lines_are_chosen_one_by_one_with_a_tick_in_the_picture_or_in_the_list(s
       at("pick-end").click(); out.push(at("pickbar").hidden, asked.length);
       at("choose").click(); live(D.off); out.push(at("pickbar").hidden, at("choice").hidden);
       return out;""", page=section(RUNS["still"])[1], view=RUNS["still"], off=off())
-    assert out[:3] == [False, ["Watch only these (0)", True], True]
+    assert out[:3] == [False, ["Watch only these (0)", True], "devices"], "beside the picture the list stays"
     assert out[3] == [["Router", "Choose", False], ["lamp", "Choose", False], ["Phone 1", "Choose", False], ["Light 1", "", False]]
     assert out[4] == ["Watch only these (2)", False]
     assert out[5] == [["Router", "Chosen", True], ["lamp", "Chosen", True], ["Phone 1", "Choose", False], ["Light 1", "", False]]
@@ -993,14 +1007,15 @@ def test_the_percentage_stands_beside_its_own_word_and_goes_with_it(section):
     assert out[-1] is True, "nothing of it stays when the quick values stop"
 
 
-def test_the_table_how_exact_is_there_also_while_it_is_off_and_begins_with_his_own_test(section):
+def test_how_exact_is_there_also_while_it_is_off_and_begins_with_his_own_test(section):
     from core.radio.motion_sure import CANNOT, KNOWN, PROOF
     done = {"step": "choose", "what": "", "next": "", "steps": [], "say": "Right in 9 of 10 while somebody walked.",
             "done": [["walk", 9, 10]], "total": [9, 10]}
     for v in (RUNS["still"], AGAIN["off"], {**RUNS["still"], "test": done}):
-        [table] = find(section(v)[0], mo="exact")
-        said = text(table)
-        assert all(f"{x.says}{PROOF[x.proof]} {x.right}{x.tried}{x.wrong}" in said for x in KNOWN)
+        [known] = find(section(v)[0], mo="exact")
+        said = text(known)
+        assert all(f"{x.says} {PROOF[x.proof]} {x.right} How that was tried{x.tried}What makes it wrong{x.wrong}" in said for x in KNOWN)
+        assert said.startswith("Everything, in this place your own test")
         assert CANNOT in said and ("Not done yet." in said) == (v.get("test") is None)
     assert "your own test Right in 9 of 10 while somebody walked." in said
     out = in_browser("""

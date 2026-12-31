@@ -1,5 +1,5 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
-   Which lines the page Radar watches: the switches Near, Middle and Far above the picture, "Choose
+   Which lines the page Radar watches: the switches Near, Middle and Far, "Choose
    lines", which bands count, and what stands there while not all count. The box keeps the choice; here it is only shown and
    asked for. While somebody chooses, a tap on a device in the picture (show.js) or in the list (list.js)
    arrives here as "pick", and both hear of every change as "choosing". */
@@ -105,7 +105,7 @@
         tell();
       });
       el.addEventListener("guide", function () { if (el.dataset.guide) end(); });
-      el.addEventListener("keydown", function (e) { if (e.key === "Escape") end(); });
+      el.addEventListener("keydown", function (e) { if (e.key === "Escape" && picks) { e.preventDefault(); end(); } });
       if (!faint) tell();
     },
     view: function (view) { if (!el) return; v = view; if (!watch()) end(); draw(); }

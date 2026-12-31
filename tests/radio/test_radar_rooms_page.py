@@ -52,11 +52,11 @@ live(D.still);
 def test_one_line_invites_to_the_walk_and_nothing_else_asks_for_rooms(section):
     part, _, _ = section(running("still"))
     assert "Walk through your rooms once, and it can tell which one." in text(part)
-    assert text(part).count("Walk through") == 2, "the line and its button"
+    assert text(part).count("Walk through") == 3, "the line and its button, and the way there under Set up"
     [box] = find(part, mo="box-room")
     assert text(box) == "Which room?"
     part, _, _ = section(running("still", rooms=rooms(say="", box="Hall")))
-    assert "Walk through" not in text(part) and text(next(find(part, mo="box-room"))) == "Hall"
+    assert text(part).count("Walk through") == 1 and "hidden" in next(find(part, mo="walk-invite"))[1] and text(next(find(part, mo="box-room"))) == "Hall"
 
 
 def test_a_likely_room_stands_where_the_side_stood(section):
@@ -213,7 +213,7 @@ def test_how_it_calculates_has_the_line_beside_its_usual_and_a_doubt_that_only_c
     view = running("moving", signals={"state": "on", "say": ""})
     out = in_browser("""Object.defineProperty(Node.prototype, "getContext", { get() {     // only the steps have a canvas here
         return (this.dataset.mo || "").startsWith("calc") ? () => ({}) : undefined; } });""" + PAGE + """
-      live(D.view); at("calc").open = true; at("calc").send("toggle");
+      live(D.view); el.querySelector('[data-open="details"]').click(); at("part-calc").click();
       const say = (lines, doubt) => { let t = Date.now(); while (Date.now() - t < 500);
         pulse({ now: "moving", rooms: { in: null, lines, chances: {} }, doubt }); out.push(at("calc-n8").textContent); };
       const key = at("calc-line").value; out.push(key);
@@ -240,12 +240,12 @@ def test_every_device_that_stays_has_a_room_to_press_and_phones_have_none(sectio
     view = running("still", map={"points": ROOMS_OF})
     out = in_browser(PAGE + """
       const chip_of = i => at("devices").children[i].querySelector(".rd-at");
-      at("list").open = true; at("list").send("toggle"); out.push([0, 1, 2, 3].map(i => chip_of(i).hidden ? null : chip_of(i).textContent));
+      el.querySelector('[data-open="devices"]').click(); out.push([0, 1, 2, 3].map(i => chip_of(i).hidden ? null : chip_of(i).textContent));
       chip_of(1).click(); out.push(shown("roomer"), at("roomer-title").textContent, chips("roomer-chips"), shown("roomer-none"));
       chip("roomer-chips", "Bedroom").click(); out.push(verbs(), shown("roomer")); await ok();
       chip_of(0).click(); out.push(shown("roomer-none")); at("roomer-name").value = D.evil; at("roomer-own").send("submit", { preventDefault() {} }); out.push(verbs().at(-1)); await ok();
       chip_of(1).click(); at("roomer-none").click(); out.push(verbs().at(-1)); await ok();
-      at("box-room").click(); out.push(at("roomer-title").textContent); at("roomer").send("keydown", { key: "Escape" }); out.push(shown("roomer"), asked.length);
+      at("box-room").click(); out.push(at("roomer-title").textContent); at("roomer").send("keydown", { key: "Escape", preventDefault() {} }); out.push(shown("roomer"), asked.length);
       at("box-room").click(); chip("roomer-chips", "Hallway").click(); out.push(verbs().at(-1)); return out;""",
                      page=section(view)[1], still=view, evil="<b>Attic</b>")
     assert out[0] == ["Which room?", "Kitchen", None, None]
@@ -256,14 +256,18 @@ def test_every_device_that_stays_has_a_room_to_press_and_phones_have_none(sectio
 
 
 @needs_node
-def test_a_phone_has_the_room_beside_the_word_and_never_after_the_movement(section):
+def test_a_room_that_it_names_is_written_large_and_never_after_the_movement(section):
     named = running("moving", where="Kitchen, likely.", rooms=rooms(say="", proof=PROOF, now={"room": "Kitchen", "second": "", "keys": ["d1"]}))
     out = in_browser(PAGE + """
-      const say = () => out.push(shown("named") && at("named").textContent.trim());
+      const say = () => out.push([at("named").textContent.trim(), at("named").className.includes("is-room")]);
       live(D.named); say(); pulse({ now: "moving", lasts: 3 }); say(); pulse({ now: "still", moved: 1 }); say();
-      pulse({ now: "moving", lasts: 1 }); say(); pulse(null); say(); live({ ...D.named, rooms: D.still.rooms, where: "Behind the box." }); say(); return out;""",
+      pulse({ now: "moving", lasts: 1 }); say(); pulse(null); say(); 
+      live({ ...D.named, rooms: D.still.rooms }); pulse({ now: "moving" }); say();       // it is not sure at this moment, but the sentence stands there
+      live({ ...D.named, rooms: D.still.rooms, where: "Behind the box." }); say(); return out;""",
                      page=section(running("still"))[1], still=running("still"), named=named)
-    assert out == ["", "Kitchen, likely.", "", "Kitchen, likely.", "", False], "an empty line, so that nothing jumps"
+    kitchen = "Kitchen, likely."
+    assert out == [[kitchen, False], [kitchen, True], [kitchen, False],
+                   [kitchen, True], [kitchen, False], [kitchen, True], ["Behind the box.", False]]
 
 
 @needs_node

@@ -135,7 +135,7 @@ def test_the_card_has_the_box_first_and_then_every_ear(section):
                      full=ears(*[ear(x, f"Room {x}") for x in "bcdefghi"], full=True),
                      gone=ears(leaving=[words.leaving("Kitchen")]), helpless=ears(can=False))
     assert out[:4] == [[], True, "Add an ear", False]
-    assert out[4] == [["This box", "Living room Hears 9 devices, 61 waves a second."],
+    assert out[4] == [["This box", "Living room. Hears 9 devices, 61 waves a second."],
                       ["Kitchen", "It measures. Hears 7 devices, 42 waves a second. " + GOOD],
                       ["Office", "Nothing was heard of it for 5 minutes."]]
     assert out[5] == "Add another ear" and out[6][2] == "rd-ear is-silent"
@@ -268,7 +268,7 @@ def test_how_it_calculates_lets_one_choose_whose_waves_are_shown(section):
         return (this.dataset.mo || "").startsWith("calc") ? () => ({}) : undefined; } });""" + PAGE + """
       const ear = () => at("calc-ear"), names = () => ear().children.map(o => o.textContent), last = () => verbs().filter(v => v.startsWith("inside")).at(-1);
       const beat = async p => { ticks += 1000; pulse({ now: "still", ...p }); if (reply) await ok(); };
-      at("calc").open = true; live(D.view); at("calc").send("toggle"); await ok();
+      live(D.view); el.querySelector('[data-open="details"]').click(); at("part-calc").click(); await ok();
       at("calc-line").value = "d1"; at("calc-line").send("change"); await ok(); out.push(last());
       await beat({}); out.push(shown("calc-by"));                                  // no ear
       await beat(D.two); out.push(shown("calc-by"), names(), ear().value);
