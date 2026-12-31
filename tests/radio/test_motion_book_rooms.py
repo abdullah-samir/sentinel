@@ -204,9 +204,9 @@ def test_what_happened_is_told_with_the_names_of_today(box):
     assert [(e["in"], e["room"]) for e in got["events"]] == [("", "Cellar"), (STORE, "Pantry"), (KITCHEN, "Galley")]
     assert got["names"] == {STORE: "Pantry", KITCHEN: "Galley"}
     room_book.delete(box, KITCHEN)
-    assert [e["room"] for e in book.events(box, NOON, NOON + 30)] == ["Galley", "Pantry"]            # it was called so
+    assert [e["room"] for e in book.events(box, NOON, NOON + 30)] == ["Kitchen", "Pantry"]     # one that is gone: as it was called then
     table = "".join(radar_record.happened(box, NOON, NOON + 60))
-    assert "Galley" in table and KITCHEN not in table
+    assert "Kitchen" in table and KITCHEN not in table
 
 
 def test_after_a_restart_the_last_ten_minutes_have_their_rooms(box):
@@ -230,7 +230,8 @@ def test_lines_that_are_one_device_today_are_told_as_one_and_written_down_apart(
     assert got["parts"][0]["rows"] == was["parts"][0]["rows"] and got["parts"][0]["keys"] == was["parts"][0]["keys"]
     assert [e["lines"] for e in book.events(box, NOON, NOON + 60)] == [["lamp", "camera"]]          # each device once
     book.save(box, id_ := book.new_id(NOON), got)
-    assert len(next(iter("".join(radar_record.download(box, book.load(box, id_), "seconds.csv")).splitlines())).split(",")) == 4 + 4
+    table = "".join(radar_record.download(box, book.load(box, id_), "seconds.csv")).splitlines()
+    assert table[0] == "Time,State,\"Room, likely\",Or here,router,lamp,camera,Sam's phone"            # a column for each line
     device_bonds.change(box, Bonds.take_apart, [IDS[1]])
     assert book.collect(box, NOON, NOON + 60) == was and len(book.recent(box, NET, NOON + 70)["keys"]) == 4
     assert {p["key"]: p.get("one") for p in book.load(box, id_)["parts"][0]["points"]}["d1"] == "router"   # saved is saved
@@ -360,7 +361,7 @@ def test_nothing_of_the_plan_is_in_a_day_a_stretch_or_a_table(box):
     plan, why = floor_plan.Plan().changed({"rooms": {KITCHEN: ["f1", 0, 0, 9, 7]}, "things": {IDS[1]: [KITCHEN, .123, .456]}},
                                           [KITCHEN], NOON)
     assert why == ""
-    floor_plan.put(box, HOME, plan)
+    floor_plan.change(box, lambda plans: plans.put(HOME, plan))
     assert RECTANGLE.search(floor_plan.path(box).read_text())
     write(box, NOON, rows(60, [(0, 60)]), [(KITCHEN,)] * 60)
     book.save(box, id_ := book.new_id(NOON), book.collect(box, NOON, NOON + 60))

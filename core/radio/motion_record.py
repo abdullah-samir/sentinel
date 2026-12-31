@@ -16,6 +16,10 @@ minutes" and is gone with the program.
 Nothing of devices of other networks is noted. The radar leaves them out before it calls; here only
 who stands on the picture that it gave is noted, and nobody whom it calls a "light". The breath of
 somebody who keeps still is not noted either, only that he kept still near a line.
+
+Every line of a device is noted by itself, also when the page shows several of them as one: whoever
+takes that apart finds all that was. Which rooms were lit is noted by their ids, second for second;
+where they lie on the plan of the home is not.
 """
 from __future__ import annotations
 
@@ -680,6 +684,12 @@ class Records:
         return self.box.store(FILE, {"v": VERSION, "days": self._days, "plan": plan})
 
     # --- what others ask for ------------------------------------------------------------------
+    @property
+    def at_work(self) -> bool:
+        """Is something done with the files just now? Old days go, or lines get the time that is right: whoever wants
+        to read them waits for that."""
+        return self._working or bool(self._jobs)
+
     @_quietly
     def _recent(self, net: str, now: float) -> Dict[str, Any]:
         return book.recent(self.box.config, net, now)

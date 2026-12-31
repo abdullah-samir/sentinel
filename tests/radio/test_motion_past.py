@@ -211,7 +211,7 @@ def test_when_the_devices_stand_elsewhere_only_the_clouds_of_before_go():
         past.second(at, "moving", True, {"a": 1.0}, [cloud], "walk")
     past.moved()
     said = past.shown(["a"])
-    assert past.map == 1 and said["rows"] == [["M", "z", [], "walk", []]] * 3
+    assert past.map == 1 and said["rows"] == [["M", "z", [], "walk", [], [-1, -1, -1, -1]]] * 3
     assert len(said["events"]) == 1
     past.elsewhere()
     assert past.map == 2 and past.shown(["a"]) == {"keys": ["a"], "rows": [], "events": []}

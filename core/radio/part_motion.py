@@ -73,8 +73,8 @@ from core.radio.motion_rooms import likeliest, merged
 from core.radio.motion_round import SHOWN_S
 from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, FIND_S, FIVE_S, LEASE_S, LINES_S,
                                    MISSED, MISSED_OF, MISSED_TIMES, NAMES_S, PLACE_S, PLAN_S, RATE,
-                                   REPAIR_S, ROUTER_S, SHORT_S, SKIPS, SLOWLY_S, SURELY, TAUGHT, TOP, TRIES,
-                                   TURN_RATE, CALLED, LATER, Question, Run, join)
+                                   REPAIR_S, ROUTER_S, SHORT_S, SKIPS, SLOWLY_S, SURELY, TAUGHT, TOP,
+                                   TRIES, TURN_RATE, CALLED, LATER, Question, Run, join)
 from core.radio.motion_signals import Signals
 from core.radio.motion_stands import FILE as STANDS, Stands
 from core.radio.motion_test import STEPS, Said, Trial
@@ -825,10 +825,10 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def _note(self, run: Run) -> None:
         """From now on it is noted on the card what happens here; and what the card still knows of
-        the last ten minutes comes back, for who opens the page now."""
+        the last ten minutes comes back (``_card_recall``), for who opens the page now."""
         link = self.box.home().link
         self.records.begin(self.watch.net or "", link.ssid if link else "")
-        self._card_recall(run)
+        self._card_waits = True
 
     def _keep_place(self, slowly: bool = False) -> bool:
         """The places of the box and the networks with the keys onto the card, as far as they are not there yet.

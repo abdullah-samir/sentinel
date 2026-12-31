@@ -474,11 +474,6 @@ def change(config, how: Callable[[Plans], Plans]) -> Plans:
         return new
 
 
-def put(config, home: str, plan: Plan) -> None:
-    homes = {h.id for h in room_book.load(config).homes}
-    change(config, lambda plans: plans.put(home, plan, homes))
-
-
 def home_moved(config, old: str, new: str) -> str:
     """The home ``old`` turned out to be the known one ``new``. Its plan goes there when that one has none. Else
     the plan of the known home counts, and the other one is kept behind it as the oldest. "" or a sentence for
@@ -515,5 +510,4 @@ def key_moved(config, old: str, new: str) -> None:
 
 
 __all__ = ["BEFORE_MAX", "BOX", "FEW", "FLOOR_FULL", "FLOOR_USED", "NOT_SO", "Plan", "Plans", "Rect", "SITTING_S",
-           "Spot", "change", "home_gone", "home_moved", "key_moved", "laid_out", "load", "path", "put", "size_of",
-           "touch"]
+           "Spot", "change", "home_gone", "home_moved", "key_moved", "laid_out", "load", "path", "size_of", "touch"]

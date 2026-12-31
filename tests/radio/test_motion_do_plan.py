@@ -156,7 +156,7 @@ def test_undo_says_what_ought_to_stand_there(flat):
     assert undone.data == {"rev": 3} and ask(flat).data["things"] == {} and ask(flat).data["rooms"] == flat.first
     # somebody else has moved it meanwhile: nothing is changed, and the page gets what is there
     for wrong in ({"rooms": {kitchen: new}}, {"things": {lamp: [kitchen, .3, .5]}}, {"rooms": {hall: None}},
-                  {"floors": [["f1", "Attic"]]}, {"things": {"d999": None}}, {"rooms": {"r999999": None}}):
+                  {"floors": [["f1", "Attic"]]}, {"rooms": {"r999999": None}}, {"things": {"d999": [kitchen, .5, .5]}}):
         refused = ask(flat, "plan_put", rev=3, rooms={kitchen: ["f1", 5, 5, 6, 5]}, was=wrong)
         assert not refused.ok and refused.words == motion_do_plan.CHANGED and refused.data["other"] and refused.data["rev"] == 3
     right = {"rooms": {kitchen: was}, "things": {lamp: None}, "floors": [["f1", "Ground floor"]]}
@@ -300,6 +300,28 @@ def test_of_several_entries_that_are_one_device_the_first_has_the_place(flat):
     assert list(ask(flat).data["things"].values()) == [[kitchen, .3, .3]]
 
 
+def test_the_router_has_one_place_by_its_cable_and_by_its_radio(flat, monkeypatch):
+    """Its line goes by the address of a radio, the scans know the one on the cable: nobody has bound them, but they
+    are beside each other. The place that it got while its line was there is there with the radar off, too."""
+    from dataclasses import replace
+    kitchen, hall, _ = flat.ids
+    cable = sim.ROUTER[:-1] + "2"                              # the number after that of its radio
+    flat.known = replace(flat.known, devices=tuple(
+        replace(d, key=cable.lower(), mac=cable) if d.mac == sim.ROUTER else d for d in flat.known.devices))
+    places.set_room(flat.config, cable.lower(), hall)
+    flat.ask("motion", "on")
+    flat.run(70)                                               # the address book is read once a minute
+    assert ask(flat, "plan_put", rev=1, things={"router": [hall, .1, .9]}).ok
+    assert ask(flat).data["things"] == {"router": [hall, .1, .9]}
+    assert list(floor_plan.load(flat.config).of(room_book.load(flat.config).here).things) == [cable.lower()]
+    flat.ask("motion", "off")
+    flat.run(2)
+    said = ask(flat).data
+    router, = [o for o in said["others"] if o["name"] == "router"]
+    assert said["things"] == {router["key"]: [hall, .1, .9]} and router["in"] == hall
+    assert ask(flat, "plan_put", rev=2, things={router["key"]: None}).ok and ask(flat).data["things"] == {}
+
+
 def test_the_page_hears_when_the_answer_would_be_another_one(flat):
     """A name, a room, something put together, a line that is gone: each time the stamp is another one."""
     kitchen, *_ = flat.ids
@@ -345,6 +367,12 @@ def test_an_extra_ear_stands_on_it_with_its_letter(flat):
     assert (said["in"], said["ear"]) == (study, letter)
     assert ask(flat, "plan_put", rev=1, things={said["key"]: [study, .5, .1]}).ok
     assert ask(flat).data["things"] == {said["key"]: [study, .5, .1]}
+    # one of another home is not offered here
+    there, shed = "02:00:00:00:00:99", "00:00:5E:00:53:72"
+    outpost_book.add(flat.config, b"m" * 32, "Shed", mac=shed, network=there)
+    places.set_room(flat.config, shed, room_book.typed(flat.config, "Shed", net=there)[0].id)
+    flat.run(4)
+    assert [o["ear"] for o in ask(flat).data["others"] if o["kind"] == "ear"] == [letter]
 
 
 def test_of_many_devices_those_that_stand_somewhere_come_first(flat, monkeypatch):
@@ -477,11 +505,20 @@ def test_a_room_through_which_few_lines_pass_is_told_before_a_walk_only(flat):
     attic, = rooms_of(flat, "Attic")
     ask(flat, "plan_put", rev=1, rooms={attic: ["f1", 30, 30, 6, 5]})
     flat.ask("motion", "on")
-    flat.ask("motion", "room", key="box", room="Study")
-    assert view(flat)["few"] == []
     flat.run(45)
+    assert flat.view("motion")["few"] == []                       # nobody has said where the box stands
+    flat.ask("motion", "room", key="box", room="Study")
+    flat.run(35)
     few = flat.view("motion")["few"]
     assert attic in few and set(few) <= {kitchen, hall, study, attic}
+    for entry in (LAMP, CAMERA):                                  # nor about any device: then nobody knows it
+        places.set_room(flat.config, entry, "")
+    flat.run(35)
+    assert flat.view("motion")["few"] == []
+    places.set_room(flat.config, LAMP, kitchen)
+    places.set_room(flat.config, CAMERA, hall)
+    flat.run(35)
+    assert attic in flat.view("motion")["few"]
     part = flat.engine.parts["motion"]
     part._lit_walked = lambda: True                               # a walk has shown how each room is seen
     assert flat.view("motion")["few"] == []
