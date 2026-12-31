@@ -526,7 +526,8 @@ def _public(points: Sequence[dict], device: Callable[[dict], str] = lambda p: p[
     of: Dict[str, List[str]] = {}
     for p in points:
         of.setdefault(device(p), []).append(p["key"])
-    one = {k: min(keys, key=lambda x: (x != "router", len(x), x)) for keys in of.values() if len(keys) > 1 for k in keys}
+    one = {k: min(keys, key=lambda x: (x != "router", len(x), x))
+           for keys in of.values() if len(keys) > 1 for k in keys}
     return [{**{k: v for k, v in p.items() if k != "id"}, **({"one": one[p["key"]]} if p["key"] in one else {})}
             for p in points]
 
@@ -788,7 +789,8 @@ def collect(config, start: float, end: float) -> Dict[str, Any]:
             done, run = b, its
     parts = [x.part() for x in pieces_]
     events_ = [_inside(_named(got, e), start, end) for e in got.events]
-    used = dict.fromkeys(filter(None, [*(r for part in parts for r in part.get("in", ())), *(e["in"] for e in events_)]))
+    used = dict.fromkeys(filter(None, [*(r for part in parts for r in part.get("in", ())),
+                                       *(e["in"] for e in events_)]))
     wifi = [on["wifi"] for on in got.ons if on["at"] < end and on["wifi"]]
     return {"v": VERSION, "id": "", "name": "", "from": start, "to": end, "made": 0,
             "zone": time.localtime(start).tm_gmtoff, "wifi": wifi[-1] if wifi else "",
