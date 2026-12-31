@@ -159,9 +159,9 @@ def events_table(events: Iterable[Mapping[str, Any]], zone: Optional[int] = None
     return _table(rows())
 
 
-def seconds_table(rec: Mapping[str, Any], names: Mapping[str, str]) -> Iterator[str]:
+def seconds_table(rec: Mapping[str, Any], called: Mapping[str, str]) -> Iterator[str]:
     """One line for each second that was noted, and a column for each line of a device. When rooms were told in it
-    there are two columns for them."""
+    (``called``: id -> name) there are two columns for them."""
     columns: Dict[Tuple[str, int], int] = {}           # a name, and which one of that name
     places = []                                        # for each part: its keys' columns
     for part in rec["parts"]:
@@ -179,10 +179,10 @@ def seconds_table(rec: Mapping[str, Any], names: Mapping[str, str]) -> Iterator[
         places.append(mine)
 
     def rows() -> Iterator[List[Any]]:
-        yield ["Time", "State", *(["Room, likely", "Or here"] if names else ()),
+        yield ["Time", "State", *(["Room, likely", "Or here"] if called else ()),
                *(name if n == 1 else f"{name} ({n})" for name, n in columns)]
         for part, mine in zip(rec["parts"], places):
-            lit = names and book.lit(part, len(part["rows"]))
+            lit = book.lit(part, len(part["rows"])) if called else None
             for i, row in enumerate(part["rows"]):
                 cells: List[Any] = [""] * len(columns)
                 for column, c in zip(mine, row[1]):
@@ -190,7 +190,7 @@ def seconds_table(rec: Mapping[str, Any], names: Mapping[str, str]) -> Iterator[
                         cells[column] = _SHARE[c]
                 named, *others = lit[i] if lit and lit[i] else ("",)
                 yield [_clock(part["at"] + i, rec["zone"]), _STATE[row[0]],
-                       *([names.get(named, ""), ", ".join(names[r] for r in others)] if names else ()), *cells]
+                       *([called.get(named, ""), ", ".join(called[r] for r in others)] if called else ()), *cells]
     return _table(rows())
 
 
