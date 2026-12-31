@@ -14,6 +14,7 @@ from core.radio import files, motion_words as words, places, room_book
 from core.radio.known import Device, Point
 from core.radio.motion_do_one import DAY_S, LOOK_S, UNDO_MAX
 from core.radio.motion_lines import LEAVE_S, ROUTER
+from core.radio.motion_run import SUBJECTS
 from core.radio.part_motion import MotionPart
 from tests.radio.helpers import START, Lab, sim
 from tests.radio.simfive import Radio as Five
@@ -40,6 +41,8 @@ def made(root, *radios, on=True, since=0.0, scans=()) -> Lab:
     lab.known = replace(lab.known, devices=(*lab.known.devices, *(
         Device(m.lower(), m, ip, name, "smart_device", here=True, in_last_run=True) for m, ip, name in scans)))
     lab.run(3)
+    for other in set(SUBJECTS) - {"one"}:                  # they may have something more urgent to ask
+        setattr(part(lab), f"_question_{other}", lambda run: [])
     if on:
         lab.ask("motion", "on")
         lab.run(20)

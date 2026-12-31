@@ -56,13 +56,18 @@ def below(v, name):
                  for p in v["map"]["points"] if p["name"] == name))
 
 
+def asks(v) -> bool:
+    """Is it asked whether some are one device, or two?"""
+    return (v["question"] or {"id": ""})["id"].startswith(("one:", "two:"))
+
+
 def test_without_anybodys_doing_the_router_is_one_device_with_the_name_and_the_room_of_its_owner(usual):
     """The box puts its two radios together by itself. The row "Access point" stays: that is another box."""
     v = usual.view("motion")
     assert access_points(v) == [("Access point", "router", "2.4", ""), ("Hall router", "router", "2.4", "Hall")]
     assert below(v, "Hall router") == [(sim.OWN_NAME, "2.4"), (sim.OWN_NAME + "-5G", "5")]
     assert next(p["one"]["by"] for p in v["map"]["points"] if "one" in p) == "box"
-    assert v["watch"]["say"] == "Watching all 8 devices" and v["alike"] == [] and v["question"] is None
+    assert v["watch"]["say"] == "Watching all 8 devices" and v["alike"] == [] and not asks(v)
 
 
 def test_a_router_whose_radio_the_box_is_not_connected_to_is_never_asked(usual):
@@ -86,7 +91,7 @@ def test_all_three_can_be_one_device_when_their_owner_says_so_and_knows_what_spe
     assert said.ok and said.words == "Hall router is one device now, with 3 lines."
     v = usual.run(2).view("motion")
     assert access_points(v) == [("Hall router", "router", "2.4", "Hall")] and len(below(v, "Hall router")) == 3
-    assert v["question"] is None, "he knows it"
+    assert not asks(v), "he knows it"
     assert usual.ask("motion", "one_apart", key=said.data["key"]).ok
     assert {n for n, *_ in access_points(usual.run(2).view("motion"))} == {
         "Access point", "Hall router", sim.OWN_NAME + "-5G"}, "each has what it had"
