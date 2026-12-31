@@ -206,7 +206,7 @@ def walk(here: str, waits: bool, paused: bool, enough: bool, missed: str) -> str
         return "Paused. Tap the room that you are in, and it goes on."
     if not here:
         return "Tap the room that you are in."
-    return "That is enough. Three visits of each room are better." if enough else \
+    return "You can press Done now. Three visits of each room or more are better." if enough else \
         "Walk about as usual. Tap the room when you go in."
 
 
@@ -240,7 +240,7 @@ def when_sure(proof: Proof) -> str:
 
 def proved_short(proof: Proof) -> str:
     """For the panel."""
-    return f"Rooms: right in {proof.right} of {proof.of} looks, by chance {proof.always}." + (
+    return f"Rooms: right in {proof.right} of {proof.of} looks, always one room: {proof.always}." + (
         "" if proof.limit is not None else " Too little, so it names none.")
 
 
