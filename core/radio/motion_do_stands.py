@@ -25,7 +25,7 @@ from core.radio.motion_one import Row
 from core.radio.motion_people import Teacher
 from core.radio.motion_round import LookRound
 from core.radio.motion_run import AGAIN_S, LATER, RANKS, TAUGHT, Orders, Question, Run
-from core.radio.motion_stands import ASK, LATE_S, SOON_S, Stand, carried, there, which
+from core.radio.motion_stands import ASK, LATE_S, SAME, SOON_S, Stand, carried, there, which
 from core.radio.parts import Answer
 
 log = logging.getLogger("sentinel.radio")
@@ -227,7 +227,7 @@ class StandOrders(Orders):
     # --- does it know the place? ---------------------------------------------------------------------------
     def _known_here(self, here: Stand) -> List[Stand]:
         """The places of this home at which the box may stand instead: when the owner has said in which room it is,
-        only those in that room, and never one of which he has said that it is another one."""
+        only those in that room, and never one of which he has said that it is not there."""
         book = room_book.load(self.box.config)
         home, room = book.home_of(here.net), book.now(here.in_) or here.room
         return [s for s in self.stands.list if s is not here and s.id not in here.no
@@ -242,13 +242,12 @@ class StandOrders(Orders):
             self._perhaps = ""
             return
         places, now, lead = self._known_here(here), self._strengths(run), self.things.lead
-        if here.room:
-            place, how = there(places, now, waited, lead), ""
-        else:
-            now.pop(self._router_line(run), None)
-            place, how = which(places, now, waited, lead)
+        router = self._router_line(run)
+        place, how = which(places, {k: v for k, v in now.items() if k != router}, waited, lead)
+        if here.room and how != SAME:                  # he is believed; but from ``before`` it was carried away
+            place, how = there([s for s in places if s.id != here.before], now, waited, lead), SAME
         self._perhaps = place.id if place and how == ASK else ""
-        if place and how != ASK:
+        if place and how == SAME:
             log.info("movement radar: the box is back at a place that it knows")
             self._back(run, place)
             self.news = say.back(self._room_of(place), bool(place.walk)), self.box.mono()
@@ -346,11 +345,11 @@ class StandOrders(Orders):
 
     def _stands_perhaps(self, run: Optional[Run]) -> Optional[Stand]:
         """The place of which the owner is asked whether the box stands there again. While the radar is off nothing
-        can be compared, and it is the one used last."""
+        can be compared, and it is the one used last; not the one from which it was carried just now."""
         here = self.stand
         if run:
             return self.stands.of(self._perhaps)
-        known = self._known_here(here) if here.bare and not self.wish.on else []
+        known = [s for s in self._known_here(here) if s.id != here.before] if here.bare and not self.wish.on else []
         return known[-1] if known else None
 
     def _was_carried(self, yes: bool) -> Answer:
@@ -361,9 +360,9 @@ class StandOrders(Orders):
         if not yes:
             done = self._back(self.run, left, faces=True, must=True)
             return Answer(done, say.is_still(self._room_of(left)) if done else words.NOT_SAVED)
-        here.moved, here.no = False, (*here.no, left.id)
+        here.moved = False
         if not self._keep_place():
-            here.moved, here.no = True, here.no[:-1]
+            here.moved = True
             return Answer(False, words.NOT_SAVED)
         return Answer(True, say.NEW_PLACE)
 
@@ -438,9 +437,8 @@ class StandOrders(Orders):
         """"I carried it": another place begins, and the owner has said in which room."""
         run, here = self.run, self.stand
         learned, left = here.worth or self.teacher.taught, self._room_of(here)
-        not_here = (here.id, here.before) if here.moved else (here.id,)
-        if not self._go_to(run, self._begin_place(self.box.now(), room=room.name, in_=room.id, before=here.id,
-                                                  no=not_here), must=True):
+        before = here.before if here.moved and not learned else here.id
+        if not self._go_to(run, self._begin_place(self.box.now(), room=room.name, in_=room.id, before=before), must=True):
             return Answer(False, words.NOT_SAVED)
         if run:
             run.was_moved = run.was_moved or here.shown
