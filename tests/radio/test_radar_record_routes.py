@@ -11,10 +11,11 @@ import time
 import jinja2
 import pytest
 
-from core.radio import motion_book as book
+from core.radio import motion_book as book, room_book
 from core.radio.motion_past import LETTERS
 from dashboard import app as app_mod, radar_record
 from tests.dashboard.radio_web import make_web, plain
+from tests.radio import simboard as sim
 from tests.radio.radar_noted import IDS, NOON, note, points, rows
 
 ID = "20261229-121000-4f3a"
@@ -227,8 +228,26 @@ def test_no_address_of_a_device_is_in_anything_that_goes_out(tmp_path):
 
 
 def test_the_quiet_request_of_the_page_stays_out_of_the_log(web, caplog):
+    """While somebody edits, the plan comes twice a second. What is in it is never in the log."""
+    verbs = ["record_flush", "record_forget", "plan", "plan_put", "plan_back"]
     with caplog.at_level("INFO", "sentinel.dashboard"):
-        for verb in ("record_flush", "record_forget"):
-            web.post(f"/api/radio/motion/{verb}", data={"csrf": web.token, "args": json.dumps({})})
-    assert [v for _, v, *_ in web.engine.asked] == ["record_flush", "record_forget"]
-    assert "record_forget" in caplog.text and "record_flush" not in caplog.text
+        for verb in verbs:
+            web.post(f"/api/radio/motion/{verb}", data={"csrf": web.token, "args": json.dumps(
+                {"rev": 1, "rooms": {"r0c4d1e": ["f1", 0, 0, 9, 7]}})})
+    assert [v for _, v, *_ in web.engine.asked] == verbs
+    assert "record_forget" in caplog.text and "plan_back" in caplog.text and "r0c4d1e" not in caplog.text
+    assert not any(f" {verb} " in caplog.text for verb in ("record_flush", "plan", "plan_put"))
+
+
+def test_the_last_hour_by_room(tmp_path):
+    web, now = make_web(tmp_path, {}), time.time()
+    got = web.get("/api/radar/rooms")
+    assert got.headers["cache-control"] == "no-store" and got.json()["rooms"] == {} == got.json()["names"]
+    room_book.enter(web.config, sim.ROUTER)
+    kitchen, hall = (room_book.add(web.config, name).id for name in ("Kitchen", "Hall"))
+    begin = now // 60 * 60 - 600
+    note(web.config, begin, rows(60, [(0, 30)]), net=sim.ROUTER, rooms=[(kitchen,)] * 15 + [()] * 45)
+    got = web.get("/api/radar/rooms").json()
+    at = round((begin - got["from"]) / got["step"])
+    assert (got["n"], len(got["noted"]), got["noted"][at], got["names"]) == (60, 60, .5, {kitchen: "Kitchen", hall: "Hall"})
+    assert got["rooms"][kitchen][at] == .25 and got["rooms"][hall][at] == 0 and got["rooms"][hall][at + 1] is None
