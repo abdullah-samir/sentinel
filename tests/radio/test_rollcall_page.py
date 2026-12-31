@@ -28,6 +28,7 @@ JS = Path(dashboard.__file__).parent / "static" / "js" / "radio"
 EVIL = "\"><img src=x onerror=alert(1)>'`"
 NOW = 1_800_000_000.0
 LAMP, CAMERA, STRANGER = "00:00:5E:00:53:05", "00:00:5E:00:53:09", "00:00:5E:00:53:77"
+ROUTER_5 = "00:00:5E:00:53:0B"
 PI = "This appliance itself is not counted."
 
 
@@ -82,6 +83,15 @@ STATES = {
     "an older run that does not say how long": result(
         **TWO, source="scan", listened={"seconds": 0, "by": "adapter"}),
     "heard by both": result(source="scan", listened={"seconds": 7200, "by": "both"}),
+    "on both bands": result(
+        **{**TWO, "missing": [silent(band="5"), silent("camera", CAMERA, band="5", signal=""),
+                              silent("plug", ROUTER_5, band="2.4")], "missing_n": 3},
+        listened={"seconds": 8700, "by": "both"}, bands={"2.4": "listened", "5": "listened"},
+        names={"both": [{**d, "band": "5" if i % 2 else "2.4"} for i, d in enumerate(many(4))],
+               "unheard": many(6, "cable")}, unknown=unknown(1, True, stranger() | {"band": "5"})),
+    "only on 5 GHz": result(
+        listened={"seconds": 8700, "by": "adapter"}, bands={"2.4": "none", "5": "listened"},
+        deaf=words_mod.only_on("5", "The sensor board is not connected.")),
     "one unknown": result(**{**TWO, "heard": 21}, unknown=unknown(1, True, stranger())),
     "unknown, perhaps not let in": result(**{**TWO, "heard": 23}, unknown=unknown(
         3, False, stranger(1), stranger(2, ""), stranger(3, signal=""))),
@@ -443,6 +453,17 @@ def browse(page, *steps):
 
 def message(view, find="ok"):
     return {"live": {"running": True, "why": "", **_Engine(view, find).live()}}
+
+
+def test_the_band_stands_beside_the_device(load):
+    said = words(load(STATES["on both bands"]))
+    for part in ("fair signal on 5 GHz, now", "heard on 5 GHz now", "strong signal on 5 GHz",
+                 "device 1 on 5 GHz", "On a cable, too far away, or quiet while the box",
+                 "by the big antenna and the USB adapter"):
+        assert part in said, part
+    said = words(load(STATES["only on 5 GHz"]))
+    assert "So now only 5\u00a0GHz is heard." in said.replace("5 GHz is", "5\u00a0GHz is")
+    assert "On a cable or 2.4" in said
 
 
 @needs_node

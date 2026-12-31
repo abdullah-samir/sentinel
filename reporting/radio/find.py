@@ -76,7 +76,8 @@ def _to_find(devices: List[List[dict]]) -> str:
         else f"These {len(names)} devices need a look and have"
     more = f" and {len(names) - NAMES_MAX} more" if len(names) > NAMES_MAX else ""
     return ("\u201cFind it\u201d (front panel, or dashboard, page Radio) can lead to "
-            "devices on 2.4 GHz Wi-Fi, not to one on a cable. "
+            "devices on Wi-Fi, not to one on a cable; on 5 GHz it needs a USB stick that "
+            "listens there. "
             f"{who} no place yet: {', '.join(names[:NAMES_MAX])}{more}")
 
 

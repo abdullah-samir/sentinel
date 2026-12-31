@@ -1,5 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""What Ear check shows: the four ears, always in this order, and the one thing to know.
+"""What Ear check shows: the four ears, always in this order, after them the stick for 5 GHz where
+there is one or the own network is on 5 GHz, and the one thing to know.
 
 Pure: the part hands in what it has kept. The sentences are written here and in
 ``hearing.py`` only, so that the panel, the page and the report cannot say different things.
@@ -10,6 +11,7 @@ from __future__ import annotations
 import time
 from typing import NamedTuple, Optional
 
+from core.adapters import NO_EAR
 from core.radio import hearing
 from core.radio.ears_checks import TWO_SENDERS
 from core.radio.ears_radios import HEADLINES, SHOWN
@@ -18,7 +20,9 @@ from core.radio.link import Reading
 from core.radio.words import signal_word
 
 NAMES = {"board": "Big antenna", "adapter": "USB adapter", "link": "Pi's own Wi-Fi",
-         "radios": "Small radios"}
+         "radios": "Small radios", "far": "Stick for 5\u00a0GHz",
+         "adapter5": "USB adapter, 5\u00a0GHz"}
+UNPROVEN = "This count is new and not proven yet."
 OTHERS = " The other ears still work."
 WITHOUT = " The USB adapter counts in a check without it."
 
@@ -45,7 +49,9 @@ START = Case("start", "", "Waiting", "Finding out which Wi-Fi is yours.")
 NO_ROUTER = Case("no_router", "", "Which Wi-Fi is yours?", "Sentinel does not know yet which "
                  "Wi-Fi is yours. Connect the Pi to it once.")
 FIVE_GHZ = Case("5ghz", "nothing to count", "Your Wi-Fi is on 5 GHz only", "Your Wi-Fi is on "
-                "5 GHz only. The ears of the box hear 2.4 GHz.")
+                f"5 GHz only. {NO_EAR['5']}")
+FIVE_ONLY = Case("five_only", "nothing to count", "Your Wi-Fi is on 5 GHz only", "Your Wi-Fi is "
+                 "on 5 GHz only. The big antenna hears 2.4 GHz.")
 NEEDS = Case("needs", "needs the addition", "Not checked yet", "The big antenna needs the radio "
              "addition on the board." + WITHOUT, row="not_installed")
 VERSION = Case("version", "another version", "Not checked yet", "The radio addition on the board "
@@ -87,6 +93,11 @@ def channel(router: Optional[int], board: Optional[int]) -> Case:
                 f"{board}. Set the router to channel {board}, or use the check.", "warn")
 
 
+def no_ear(why: str) -> Case:
+    """The own network is on 5 GHz only, and nobody can listen there."""
+    return FIVE_GHZ._replace(why=f"Your Wi-Fi is on 5 GHz only. {why}") if why else FIVE_GHZ
+
+
 def broken(key: str, small: str, base: dict) -> Case:
     """The board is not there, silent, or its addition had to be left off: the words that
     every radio feature has for it (``base``: :meth:`Part.missing`)."""
@@ -102,7 +113,7 @@ def busy(nowhere: Optional[Case], ready: bool, scanning: bool) -> Optional[dict]
     if not ready:
         return {"short": "one moment", "words": f"{START.why} Try again in a moment."}
     if nowhere:
-        return {"short": "5 GHz only" if nowhere is FIVE_GHZ else "which Wi-Fi?",
+        return {"short": "5 GHz only" if nowhere.key == FIVE_GHZ.key else "which Wi-Fi?",
                 "words": nowhere.why}
     return None
 
@@ -225,17 +236,40 @@ def of_board(share: float, less: Optional[Weaker], advice: str) -> Front:
                  "board")
 
 
+def on_five(share: float) -> str:
+    told = hearing.headline(share).replace(":", ",")
+    return f"On 5\u00a0GHz: {told[0].lower()}{told[1:]}"
+
+
+def of_far(e: dict) -> Front:
+    """The stick speaks: the big antenna has no number, or nothing to hear."""
+    worth = hearing.meaning(e["share"])
+    return Front("ok", on_five(e["share"]), e["level"], e["weaker"],
+                 worth.replace("”", "” on 5\u00a0GHz"), "far")
+
+
 def front(case: Optional[Case], number: Optional[Front], checked: Optional[dict], fresh: bool,
-          ear: dict, kind: str, words: str) -> Front:
+          ear: dict, kind: str, words: str, far: Optional[dict] = None) -> Front:
     """``number``: from :func:`of_board` when there is no ``case``; ``checked``, ``fresh``: as
-    for :func:`adapter`, which made ``ear``; ``kind`` and ``words``: of the small radios. What
-    is first here is what a person has to know first."""
+    for :func:`adapter`, which made ``ear``; ``kind`` and ``words``: of the small radios;
+    ``far``: the row of the stick for 5 GHz. What is first here is what a person has to know
+    first."""
+    far = far if far and far["of100"] is not None else None
+    if case is not None and case.key == FIVE_ONLY.key and far:
+        return of_far(far)
     if case is not None and case.key in LOUD:
         return _of_case(case)
     if number is not None:
         if kind in HEADLINES and number.level != "warn":
             return number._replace(headline=HEADLINES[kind], level="warn", why=words)
+        if far and far["level"] == "warn" and number.level != "warn":
+            return number._replace(
+                headline=f"{hearing.words(far['share'])} on 5\u00a0GHz", level="warn",
+                why=f"The stick for 5\u00a0GHz heard {far['of100']} of 100 calls there. Put the "
+                    "box nearer to the router.")
         return number
+    if far and not (checked is not None and fresh):
+        return of_far(far)._replace(why=case.words)
     if checked is not None and (fresh or case.key not in ("start", "first")):
         share, shown = checked["share"], ear["by"] == "check"      # else its row tells of a
         told = hearing.headline(share)                             # scan that was made since

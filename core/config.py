@@ -169,10 +169,13 @@ class Config:
     nmap_script_timeout: int = 60        # nmap --script-timeout seconds per NSE script (0 = none)
 
     # --- Wi-Fi scan tuning (red.wifi_scan reads these) --------------------
-    # wifi_iface (above) "" / a non-present name -> auto-detect the RTL8188EUS
-    # USB adapter by driver/chipset; set it to a present iface to pin one.
-    wifi_scan_seconds: int = 30         # bounded airodump-ng capture duration
+    # wifi_iface (above) "" / a non-present name -> the adapters are chosen by what they can
+    # do (core/listening.py); set it to a present iface to pin one.
+    wifi_scan_seconds: int = 0          # how long it listens; 0 = automatic: 30 s, and with an
+                                        # adapter for 5 GHz 60 to 90 s
     wifi_scan_channel: str = ""         # "" -> channel-hop; else lock to this channel
+    wifi_bands: str = ""                # "" -> 2.4 and 5 GHz, as far as the adapters can; "2.4"
+                                        # or "5" -> only that one. Also for blue.kismet_monitor
     wifi_own_networks: str = ""         # the lab's network names / BSSIDs (CSV): the only
                                         # ones assessed. The network the appliance itself is
                                         # on, and access points that are scanned hosts, count
@@ -274,7 +277,8 @@ class Config:
     ids_ruleset_dir: str = "data/state/suricata-rules"  # gitignored cache
 
     # --- Scan Engine v3 (S3): Kismet wireless (blue.kismet_monitor) --------
-    kismet_duration_seconds: int = 90
+    kismet_duration_seconds: int = 0               # 0 = automatic: 90 s, twice as long when
+                                                   # one adapter listens on both bands
     kismet_max_records: int = 5000
     kismet_interface: str = ""                     # "" -> capability-detected adapter
     kismet_path: str = "kismet"
@@ -473,6 +477,8 @@ class Config:
         if chan is not None:
             cfg.wifi_scan_channel = chan
         _env_str(cfg, "wifi_own_networks", "SENTINEL_WIFI_OWN_NETWORKS")
+        if os.environ.get("SENTINEL_WIFI_BANDS", "").strip() in ("2.4", "5"):
+            cfg.wifi_bands = os.environ["SENTINEL_WIFI_BANDS"].strip()
         # packet capture tuning
         iface = os.environ.get("SENTINEL_CAPTURE_IFACE")
         if iface:

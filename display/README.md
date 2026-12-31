@@ -352,7 +352,8 @@ file `preview_<name>.py` and look at it.
 | `radio_ears.py` | Ear check: how many of the router's calls each ear hears, what "No alarm" is worth here, and the check of a minute |
 | `radio_doors.py` | Side doors: the hotspots of your own devices, each with what it means and what to do |
 | `radio_air.py` | Live picture: how busy the 2.4 GHz band is, ten times a second, what that probably is, and how to read it |
-| `radio_jam.py` | the sheet of the jamming alarm, and its numbers |
+| `radio_air_five.py` | the same for 5 GHz, behind the row 5 GHz: how much of the time each channel is in use. It begins only when somebody presses Show 5 GHz |
+| `radio_jam.py` | the sheet of the jamming alarm, its numbers, and what the stick for 5 GHz has noticed |
 | `radio_reach.py` | Reach test: the walk from room to room, and the weak spots it found |
 | `radio_motion.py` | Movement radar: on, off, and whether something moves |
 | `overlays.py` | the question, messages, join code, set-up |

@@ -726,7 +726,7 @@ def test_a_day_without_news_and_an_evening_with_some(tmp_path):
     rosters(lab, HOUR, ROUTER_ROW, LAMP_ROW)
     assert events(lab) == [("door_open", "warn"), ("door_closed", "good")]
     part = lab.engine.parts["doors"]
-    assert list(part._live) == [DOOR] and not part._rows and len(part._joined) == 1
+    assert list(part._live) == [DOOR] and not part._coming and len(part._joined) == 1
 
 
 def test_the_view_does_not_change_without_news(tmp_path):
@@ -745,7 +745,7 @@ def test_an_endless_or_empty_roster_harms_nothing(tmp_path):
         lab.engine.feed({"t": "wifi_roster", "part": i, "of": 64, "stations": [
             {"mac": f"02:00:00:{i:02X}:{k:02X}:77", "n": 1} for k in range(64)]})
         lab.run(.25, .25)
-        assert len(part._rows) <= 64 * 24
+        assert sum(len(c.rows) for c in part._coming.values()) <= 64 * 24
     for odd in ([], None, 5, [None, {}, {"mac": 5}, {"mac": sim.LAMP_HOTSPOT, "ap": "yes"}]):
         lab.engine.feed({"t": "wifi_roster", "stations": odd})
         lab.run(2)
@@ -854,7 +854,8 @@ def test_what_is_known_about_how_a_scan_listened():
         return doors_runs.checked_of(doors_runs.stories(looks(*runs), BOOK, home())[1])
     assert checked() is None
     assert checked(result(START, OWN)) == {
-        "at": START, "seconds": 60, "channels": "all", "networks": 1, "own_heard": True,
+        "at": START, "seconds": 60, "channels": "all", "five": [],
+        "bands": {"2.4": "listened", "5": "none"}, "networks": 1, "own_heard": True,
         "problem": ""}
     old = checked(result(START, OWN, checked=False))
     assert old["seconds"] is None and old["channels"] == [6]   # only what is proven

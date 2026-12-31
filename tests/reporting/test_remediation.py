@@ -112,6 +112,8 @@ def test_disconnect_alarms_get_the_advice_that_fits_their_sender():
         forged = remediation_for(_f(ftype, tags=["deauth:forged"]))
         assert "Nothing has to be done" in own["fix"] and "802.11w" in forged["fix"]
         assert "transmitter" not in own["fix"] + forged["fix"]
+        # "Use 5 GHz" would be wrong for an attack that was heard there.
+        assert "the other band (2.4 or 5 GHz)" in forged["fix"]
         assert remediation_for(_f(ftype, tags=["deauth:unclear"])) == remediation_for(_f(ftype))
     assert remediation_for(_f("evil_twin", tags=["deauth:own"])) == remediation_for(
         _f("evil_twin"))

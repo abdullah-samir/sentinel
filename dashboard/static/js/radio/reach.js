@@ -33,10 +33,11 @@
   function result() { return view.running ? null : past || view.last || null; }
   function test() { return view.running || result(); }
   function name(s) { return s.label || "Spot " + s.n; }
-  function onlyBig(s) { return !!s && s.state === "heard" && s.signal === null; }
+  function onlyBig(s) { return !!s && s.only === "big"; }
   function big(s) {
     return s.big && (onlyBig(s) ? "Only the big antenna: " : "Big antenna: ") + s.big;
   }
+  function five(s) { return s.five ? "5 GHz: " + s.five : ""; }
 
   /* --- the left side -------------------------------------------------------------- */
   function drawRest() {
@@ -70,11 +71,15 @@
       run.outside ? "Begin at your door." : "Begin at the router.");
     text(part.big, s ? big(s) : "");
     show(part.big, !!s && !!s.big);
+    text(part.five, s ? five(s) : "");
+    show(part.five, !!s && !!s.five);
     drawSeconds();
     text(part.blocked, run.blocked);
     show(part.blocked, !!run.blocked && run.blocked !== view.why && !(s && s.why === run.blocked));
     text(part.note, run.note);
     show(part.note, !!run.note);
+    text(part.nofive, run.no_five);
+    show(part.nofive, !!run.no_five);
     if (Radio.readonly) return;
     text(part.measureword, on ? "Listening" : busy === "spot" ? "One moment" : "Measure here");
     text(part.undo, s ? "Remove spot " + s.n : "");
@@ -156,6 +161,8 @@
       text(find(li, ".db"), s.strength);
       text(find(li, ".big"), big(s));
       show(find(li, ".big"), !!s.big);
+      text(find(li, ".five"), five(s));
+      show(find(li, ".five"), !!s.five);
     });
     if (!t) return;
     text(part.when, (t.outside ? "Outside" : "Inside") + (view.running ?

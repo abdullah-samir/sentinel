@@ -475,3 +475,12 @@ def test_a_read_only_panel_offers_nothing_that_changes_something(name):
 
 def test_the_screen_may_go_dark_while_it_is_open():
     assert not panel().awake(model(VIEWS["attack_now"]))
+
+
+# --- the stick for 5 GHz ------------------------------------------------------------------------
+def test_what_is_watched_on_5_ghz_stands_at_the_end_and_only_with_a_stick():
+    assert "far" not in named(panel(), model(VIEWS["quiet"]))
+    words = "5 GHz is watched too, on channel 36."
+    m = model({**VIEWS["attack_now"], "far": {"on": True, "channel": 36, "words": words}})
+    assert "far" in named(panel(), m) and words in said(panel(), m)
+    walk(panel(), m)

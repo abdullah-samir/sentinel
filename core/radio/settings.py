@@ -22,6 +22,8 @@ _HOURS = re.compile(r"([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d")
 @dataclass(frozen=True)
 class Settings:
     guard: bool = True              # listen day and night
+    # ... on 5 GHz too, when a stick is plugged in that can (core/radio/far_ear.py)
+    far_ear: bool = True
     jam: bool = True                # watch for something that stops the radio
     # Tell of alarms through the channels that are set up. Off until the owner has seen a week
     # of counts (core/radio/notices.py would_have_sent).

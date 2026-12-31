@@ -15,7 +15,7 @@
   'provwarn':'Provisioning settings saved (with a warning — see the interface note).',
   'provinvalid':'Provisioning settings invalid — not saved. Check the interface and the subnet, and use a password of 12–63 characters that is not only digits, a common word or a simple pattern.',
   'mgmtsaved':'Management hotspot settings saved.',
-  'mgmtwarn':'Management hotspot settings saved (with a warning — see the interface note).',
+  'mgmtwarn':'Management hotspot settings saved (with a warning — see the notes at the interface and the band).',
   'mgmtinvalid':'Management hotspot settings invalid — not saved. Check the dedicated interface and the subnet, and use a password of 12–63 characters that is not only digits, a common word or a simple pattern.',
   'mgmtforward':'Management hotspot settings not saved. sentinel-mgmt-proxy.socket did not listen on the new hotspot address, so the dashboard could not have been opened there. First ' ~ how_to_offer ~ '. Then change the address here again.',
   'termpwchanged':'Terminal password set.','badtermcurrent':'Current terminal password is incorrect.',
@@ -58,10 +58,15 @@
       {% if pins.nmap_timeout %}<span class="muted">(env-pinned)</span>{% endif %}</label>
     <label>Default Wi-Fi monitor interface
       <input type="text" name="wifi_iface" value="{{ cfg.wifi_iface }}" maxlength="32"
-             pattern="[A-Za-z0-9._:\-]*" placeholder="blank = auto-detect by chipset"
+             pattern="[A-Za-z0-9._:\-]*" placeholder="blank = automatic"
              {{ 'disabled' if pins.wifi_iface }}>
       {% if pins.wifi_iface %}<span class="muted">(env-pinned)</span>{% endif %}
-      <span class="muted" style="font-size:12px">Default adapter for Wi-Fi scans; blank auto-detects the RTL8188EUS USB adapter.</span></label>
+      <span class="muted" style="font-size:12px">Default adapter for Wi-Fi scans. Blank: chosen by what the adapters can do.</span></label>
+    <label>Default Wi-Fi bands
+      <select name="wifi_bands" {{ 'disabled' if pins.wifi_bands }}>
+        {% for value, words in [('', '2.4 and 5 GHz'), ('2.4', 'Only 2.4 GHz'), ('5', 'Only 5 GHz')] %}<option value="{{ value }}" {{ 'selected' if value == cfg.wifi_bands }}>{{ words }}</option>{% endfor %}
+      </select>{% if pins.wifi_bands %}<span class="muted"> (env-pinned)</span>{% endif %}
+      <span class="muted" style="font-size:12px">Where Wi-Fi scans listen. 5 GHz needs an adapter that can listen there; without one its networks are only searched for.</span></label>
     <label>Target discovery duration (s)
       <input type="number" name="discovery_seconds" value="{{ discovery.seconds }}" min="1" max="120">
       <span class="muted" style="font-size:12px">Default length of a "scan for targets" sweep (per-use override on the Scan page).</span></label>
@@ -114,6 +119,7 @@
   <form method="post" action="/settings/radio#radio" style="display:flex;flex-direction:column;gap:14px;max-width:520px">
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
     {{ radio_switch('guard', radio.guard, 'Listen day and night', 'Who is on your Wi-Fi, new devices, attacks, and when the box could not hear. Off: the features that need it say so.') }}
+    {{ radio_switch('far_ear', radio.far_ear, 'Listen on 5 GHz too', 'With a USB stick for 5 GHz, from the moment it is plugged in. It gives way to a scan. Only while the box listens day and night.') }}
     {{ radio_switch('jam', radio.jam, 'Jamming alarm', 'Watches for something that stops the Wi-Fi around the box. At a new place it needs 6 hours to learn what is usual there.') }}
     {{ radio_switch('find_ping', radio.find_ping, 'Find it may ping the device it looks for', 'Ordinary pings, only while somebody looks and only in your own network. Without them a quiet device may not be heard.') }}
     {% set n = radio_messages.count %}
@@ -299,6 +305,16 @@
     {% if not mgmt_selectable %}
       <p class="muted" style="font-size:12px">No free AP-capable Wi-Fi adapter is available right now (every one is the uplink/SSH interface or busy). Plug in a spare USB dongle, or free the onboard chip, and reload.</p>
     {% endif %}
+
+    {% set five = mgmt_ifaces | selectattr('five') | map(attribute='iface') | list %}
+    <label>Band
+      <select name="mgmt_ap_band" {{ 'disabled' if moff }}>
+        <option value="2.4" {{ 'selected' if mgmt.mgmt_ap_band != '5' }}>2.4 GHz: every device finds it</option>
+        <option value="5" {{ 'selected' if mgmt.mgmt_ap_band == '5' }}>5 GHz: faster, but it reaches less far</option>
+      </select>
+      <span class="muted" style="font-size:12px">On 5 GHz it uses a channel from 36 to 48, which many countries allow only indoors. Devices without 5 GHz do not find it there. If it does not start on 5 GHz, it comes up on 2.4 GHz.
+        {% if five %}{{ five | join(' and ') }} can do 5 GHz now.{% else %}No adapter here may open a hotspot on 5 GHz now.{% endif %}
+        {% if mgmt.mgmt_ap_band == '5' and pick.mgmt and pick.mgmt not in five %}<b>{{ pick.mgmt }} may not, so the hotspot is on 2.4 GHz.</b>{% endif %}</span></label>
 
     <label>Hotspot name (SSID)
       <input type="text" name="mgmt_ap_ssid" value="{{ mgmt.mgmt_ap_ssid }}" maxlength="32" {{ 'disabled' if moff }}></label>

@@ -14,6 +14,7 @@ import pytest
 from core.config import Config
 from core.radio import (client, files, history, jam_book, jam_run, jam_words as W, protocol,
                         settings)
+from core.radio.far_ear import Ear as FarEar
 from core.radio.link import Reading
 from core.radio.part_jam import JamPart
 from core.radio.parts import Answer, Part
@@ -65,6 +66,8 @@ class Quick:
         self.part.start()
 
     # --- what the part asks of its box
+    ear = "2.4"                                        # whose line it is
+    ears = lambda self: {"5": FarEar("5", state="none")}                # noqa: E731
     now = lambda self: self.time                                        # noqa: E731
     mono = lambda self: self.steady                                     # noqa: E731
     home = lambda self: self.where                                      # noqa: E731

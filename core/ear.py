@@ -59,8 +59,12 @@ _SAME_US = 12                                          # a pause is 16 at least:
 _BEACON = 0x80
 _HEAD = 38                                             # a management frame up to its first field
 _RADIOTAP = 127
+_RECORD = struct.Struct("<IIII").unpack_from           # what dumpcap writes before each frame
 # So much of a frame is taken over. The header of a mac80211 driver alone may have 70 bytes.
 _BRIEF, _BEACON_WHOLE = "128", "512"
+# Seconds between two looks into the pipe, unless so many bytes were waiting there. Every frame
+# carries its own time, so nothing gets less exact.
+_REST, _MUCH = 0.04, 16384
 
 
 @dataclass(frozen=True)
@@ -123,6 +127,45 @@ def strength(packet: bytes) -> Optional[int]:
     """The dBm in a radiotap header. 0 and values near it are what the driver writes when the
     chip has measured nothing."""
     return _dbm(_header(packet))
+
+
+class Glance(NamedTuple):
+    start: int                             # where its own header begins in the packet
+    dbm: Optional[int]
+    octets: int                            # its length on the air, with its checksum
+
+
+@lru_cache(maxsize=64)
+def _layout(begin: bytes) -> Tuple[int, Optional[int], Optional[int]]:
+    """(length, where the flags stand, where the strength) of a header that begins like this:
+    its length and its lists of fields. An adapter uses two or three for all its frames."""
+    length, present = struct.unpack_from("<HI", begin, 2)
+    at = {bit: a for bit, (a, b) in _places(present, len(begin)).items() if b <= length}
+    return length, at.get(_FLAGS), at.get(_SIGNAL)
+
+
+def glance(packet: bytes, size: int = 0) -> Optional[Glance]:
+    """The little that it takes to count a frame, ten times as quick as :func:`frame`: for who
+    listens all day. None for a damaged one, whose addresses nobody can trust, and a broken one."""
+    if len(packet) < 8 or packet[0]:
+        return None
+    end = 8
+    while packet[end - 1] & 0x80 and end + 4 <= len(packet):       # the list of fields goes on
+        end += 4
+    length, flags_at, signal_at = _layout(packet[:end])
+    if length + 10 > len(packet):
+        return None
+    flags = packet[flags_at] if flags_at is not None else 0
+    if flags & _DAMAGED:
+        return None
+    dbm = packet[signal_at] - 256 if signal_at is not None else 0
+    return Glance(length, dbm if -100 <= dbm <= -5 else None,
+                  max(size, len(packet)) - length + (0 if flags & _CHECKSUM else 4))
+
+
+def beacon_of(packet: bytes, start: int, tuned: Optional[int] = None) -> Optional[Beacon]:
+    """What a beacon or the answer to a search says; ``start`` as :func:`glance` tells it."""
+    return _beacon(packet[start:], tuned)
 
 
 def _dbm(header: Dict[int, bytes]) -> Optional[int]:
@@ -309,23 +352,27 @@ class Pcap:
 
     def feed(self, data: bytes) -> Iterator[Tuple[bytes, int, float]]:
         """(its first bytes, its real length, when it came) of every whole frame."""
-        self._rest += data
+        rest, at = self._rest + data, 0
         if not self._begun:
-            if len(self._rest) < 24:
+            if len(rest) < 24:
+                self._rest = rest
                 return
-            head, self._rest, self._begun = self._rest[:24], self._rest[24:], True
-            self.broken = head[:4] not in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") \
-                or struct.unpack_from("<I", head, 20)[0] & 0xFFFF != _RADIOTAP
-            self._parts = 1e9 if head[:1] == b"\x4d" else 1e6
-        while not self.broken and len(self._rest) >= 16:
-            second, part, size, real = struct.unpack_from("<IIII", self._rest)
-            if size > 65536:
-                self.broken = True
-            elif len(self._rest) < 16 + size:
-                return
-            else:
-                packet, self._rest = self._rest[16:16 + size], self._rest[16 + size:]
-                yield packet, real, second + part / self._parts
+            at, self._begun = 24, True
+            self.broken = rest[:4] not in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") \
+                or struct.unpack_from("<I", rest, 20)[0] & 0xFFFF != _RADIOTAP
+            self._parts = 1e9 if rest[:1] == b"\x4d" else 1e6
+        try:
+            while not self.broken and len(rest) - at >= 16:
+                second, part, size, real = _RECORD(rest, at)
+                if size > 65536:
+                    self.broken = True
+                elif len(rest) - at < 16 + size:
+                    return
+                else:
+                    begin, at = at + 16, at + 16 + size
+                    yield rest[begin:at], real, second + part / self._parts
+        finally:                           # also when nobody wants the others any more
+            self._rest = rest[at:]
 
 
 def _filter(senders: Sequence[str], beacons: bool) -> str:
@@ -341,12 +388,14 @@ def _filter(senders: Sequence[str], beacons: bool) -> str:
 def tap(iface: str, each: Callable[[Frame], None], stopping: Callable[[], bool], *,
         senders: Sequence[str] = (), beacons: bool = False, everything: bool = False,
         turn: Callable[[], None] = lambda: None,
+        raw: Optional[Callable[[bytes, float, int, float], None]] = None,
         start: Callable[..., subprocess.Popen] = subprocess.Popen,
         mono: Callable[[], float] = time.monotonic) -> None:
     """Hand every frame that ``senders`` send to ``each`` until ``stopping()``; with ``beacons``
     only beacons, of these senders or of everybody; with ``everything`` every frame there is, also
     those that name no sender (:func:`frame`), and with ``beacons`` as well so much of each that
-    beacons are whole. ``turn`` is called about four times a second.
+    beacons are whole. ``turn`` is called about four times a second, or more often. ``raw`` gets
+    every frame instead, as it came: (its first bytes, when, its real length, the kernel's time).
     ``RuntimeError`` with the reason when the program is missing or ends by itself."""
     args = ["dumpcap", "-i", iface, "-q", "-P", "-s", _BEACON_WHOLE if beacons else _BRIEF,
             *(() if everything else ("-f", _filter(senders, beacons))), "-w", "-"]
@@ -365,12 +414,17 @@ def tap(iface: str, each: Callable[[Frame], None], stopping: Callable[[], bool],
                     break
                 now = mono()
                 for packet, size, stamp in pcap.feed(data):
+                    if raw is not None:
+                        raw(packet, now, size, stamp)
+                        continue
                     found = frame(packet, now, size, stamp, everything, joins)
                     if found:
                         each(found)
                 if pcap.broken:
                     why = "the adapter does not deliver radio frames"
                     break
+                if raw is not None and len(data) < _MUCH:
+                    time.sleep(_REST)      # else it would wake up for every single frame
             turn()
     finally:
         said = _end(proc)
@@ -390,4 +444,4 @@ def _end(proc: subprocess.Popen) -> str:
     return lines[-1][:200] if lines else ""
 
 
-__all__: Tuple[str, ...] = ("Beacon", "Frame", "tap")
+__all__: Tuple[str, ...] = ("Beacon", "Frame", "Glance", "beacon_of", "glance", "tap")

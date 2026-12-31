@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core import airodump, hostdisc, orchestrator, registry
+from core import airodump, bands, ears_words, hostdisc, orchestrator, registry
 from core.config import Config
 from core.context import RunContext
 from core.device_kinds import maker
@@ -88,7 +88,7 @@ def steps(*names: str) -> list:
 
 
 class Adapter:
-    """The USB adapter that may be borrowed, or not."""
+    """The USB adapters that may be borrowed, or not."""
 
     NoAdapter = type("NoAdapter", (RuntimeError,), {})
 
@@ -97,18 +97,26 @@ class Adapter:
         self.error = None
         self.asked = []                     # the channels it was put on
         self.back = False
+        self.ears = {"2.4": "wlan7"}        # who can listen on which band
+        self.lasted = []
 
-    def borrow(self, _config, key, _title, work):
-        if self.table is None:
+    def choose(self, _config, channels):
+        iface = self.ears.get(bands.band(channels[0]))
+        return ([iface], "") if iface else ([], "No ear.")
+
+    def borrow(self, _config, key, _title, work, channel=6):
+        iface = self.ears.get(bands.band(channel))
+        if self.table is None or not iface:
             raise self.NoAdapter("There is no second USB Wi-Fi adapter.")
         assert key == "rollcall"
-        return work("wlan7")
+        return work(iface)
 
     def wanted_back(self, _config) -> bool:
         return self.back
 
     def listen(self, iface, seconds, channels, stopping):
         self.asked.append(channels)
+        self.lasted.append(seconds)
         if self.error:
             raise self.error
         if stopping():
@@ -129,13 +137,13 @@ class House:
         self.lan = FakeLAN({}, net=NET, gateway="192.0.2.1", own="192.0.2.2")
         self.adapter, self.board, self.questions = Adapter(), None, []
         self.scope, self.stopped, self.new = [NET], False, None
-        self.target = NET
+        self.target, self.wifi = NET, None
         self.time = SimpleNamespace(time=lambda: NOW)
         monkeypatch.setattr(hostdisc, "default_backend", lambda: self.lan)
         monkeypatch.setattr(rc, "time", self.time)
         monkeypatch.setattr(rc, "adapter", self.adapter)
         monkeypatch.setattr(rc, "airodump", SimpleNamespace(
-            listen=self.adapter.listen, Stopped=airodump.Stopped))
+            listen=self.adapter.listen, Stopped=airodump.Stopped, takes=airodump.takes))
         monkeypatch.setattr(rc, "client", SimpleNamespace(ask=self._board))
         monkeypatch.setattr(rc, "known", SimpleNamespace(
             known=lambda _c: Known(tuple(self.known), ready=True, census={} if self.first else {
@@ -164,6 +172,8 @@ class House:
                 **({"recon": {"stages": {"discovery": 95.0}, "hosts_alive": 1},
                     "discovery": {"rounds": [{"new": 1}]}} if recon else {})}.items():
             self.store.annotate(key, value)
+        if self.wifi:
+            self.store.annotate("wifi", self.wifi)
         if self.new is not None:
             self.store.set("radio.new", self.new)
         self.kb = RunKB(KnowledgeBase(self.root / "kb.sqlite"), "r1")
@@ -352,6 +362,84 @@ def test_the_record_is_written_without_the_extra_minute(house, why):
     heard = {m["mac"] for m in house.record["missing"]}
     assert heard == ({mac(40), mac(41)} if why == "broken off" else {mac(40)})
     assert house.record["listened"]["seconds"] == (29 if why == "broken off" else 9)
+
+
+# --- both bands ------------------------------------------------------------------------
+FAR = "00:00:5E:00:53:05"                   # the router's radio on 5 GHz
+
+
+def two_bands(house, *ears) -> None:
+    house.home = home(router=6)
+    house.home.points[FAR] = Point(FAR, "Lab-WiFi", 36, "router")
+    house.adapter.ears = dict(ears)
+    house.known = [device(40), device(41)]
+    house.adapter.table = ([ap_row(), {**ap_row(FAR), "channel": "36"}], [
+        {"mac": mac(40), "bssid": ROUTER, "signal": "-70"},
+        {"mac": mac(41), "bssid": FAR, "signal": "-60"}])
+
+
+def test_two_adapters_listen_for_a_minute_each_at_the_same_time(house):
+    two_bands(house, ("2.4", "wlan7"), ("5", "wlan8"))
+    house.steps = steps("red.recon_nmap")
+    house.call()
+    assert sorted(house.adapter.asked) == [[6], [36]] and house.adapter.lasted == [60, 60]
+    r = house.record
+    assert r["bands"] == {"2.4": "listened", "5": "listened"} and r["listened"]["seconds"] == 60
+    assert {m["mac"]: m["band"] for m in r["missing"]} == {mac(40): "2.4", mac(41): "5"}
+    assert "on=2.4 and 5 GHz" in house.findings[0].evidence and r["where"] == "a cable"
+
+
+def test_one_adapter_for_both_gives_each_band_its_minute(house):
+    two_bands(house, ("2.4", "wlan8"), ("5", "wlan8"))
+    house.steps = steps("red.recon_nmap")
+    house.call()
+    assert house.adapter.asked == [[6, 36]] and house.adapter.lasted == [120]
+    assert house.record["listened"]["seconds"] == 60
+
+
+def test_without_an_ear_for_5_ghz_everything_is_as_before(house):
+    two_bands(house, ("2.4", "wlan7"))
+    house.steps = steps("red.recon_nmap")
+    house.call()
+    assert house.adapter.asked == [[6]] and house.adapter.lasted == [60]
+    assert house.record["bands"] == {"2.4": "listened", "5": "none"}
+    assert house.record["where"] == "a cable or 5\u00a0GHz" and "on=" not in house.findings[0].evidence
+
+
+def test_the_stick_has_listened_all_the_time_beside_the_board(house):
+    two_bands(house, ("2.4", "wlan7"), ("5", "wlan8"))
+    house.board = Answer(True, "", {
+        "rows": [heard_by_board(41, bssid=FAR, band="5", ears=["adapter"])], "seconds": 950,
+        "more": False, "bands": {"2.4": "listened", "5": "listened"},
+        "each": {"2.4": 100, "5": 950}})
+    house.call()
+    assert house.adapter.asked == [[6]]                         # only the board needs help
+    assert house.record["listened"] == {"seconds": 950, "by": "both"}
+
+
+def test_what_the_steps_of_the_run_have_heard_on_5_ghz(house):
+    """Two adapters for 60 seconds, one over 13 channels, the other over 25."""
+    two_bands(house, ("2.4", "wlan7"))
+    house.adapter.table = None
+    house.assets += [
+        {"ip": FAR, "kind": "wifi_ap", "mac": FAR, "channel": "36", "extra": {}},
+        client(mac(40)), client(mac(41), ap=FAR)]
+    house.wifi = {"bands": {"2.4": "listened", "5": "listened"}, "seconds": 60,
+                  "channels": {"2.4": [6], "5": [36]}, "each": {"2.4": 4.6, "5": 2.4}}
+    house.call()
+    r = house.record
+    assert r["listened"] == {"seconds": 4, "by": "adapter"} and r["bands"]["5"] == "listened"
+    assert {m["mac"]: m["band"] for m in r["missing"]} == {mac(40): "2.4", mac(41): "5"}
+
+
+def test_searching_is_not_listening(house):
+    silent(house, 40)
+    house.wifi = {"bands": {"2.4": "listened", "5": "searched"}, "seconds": 30,
+                  "channels": {"2.4": [6], "5": [36]}, "each": {"2.4": 2.3, "5": 0}}
+    house.adapter.table = None
+    house.call()
+    assert house.record["bands"]["5"] == ears_words.SEARCHED
+    assert house.record["where"] == "a cable or 5\u00a0GHz"
 
 
 def heard_by_board(n: int, **more) -> dict:

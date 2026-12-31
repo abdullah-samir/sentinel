@@ -153,7 +153,8 @@ def test_the_link_follows_the_radio_that_it_is_connected_to(make):  # noqa: F811
     lab.run(2)
     assert lab.view("find")["source"] == "link"
     assert ask(lab, "start", key=ROUTER).ok
-    assert listen(lab, 10)[-1]["word"] == "Warm"
+    assert listen(lab, 10)[-1]["word"] == "Hot", "-53 dBm is nearer on 5 GHz than on 2.4 GHz"
+    assert lab.view("find")["band"] == "5"
     assert lab.view("find")["note"] == find_words.EARS["link"], "it says that it is late"
     first = lab.view("find")["target"]["id"]
     assert ask(lab, "start", key=ROUTER).data == {"id": first}
@@ -239,7 +240,8 @@ def test_why_the_adapter_heard_nothing_is_kept(make, caplog):  # noqa: F811
     lab = make()
     ask(lab, "start", key=LAMP)
     lab.run(1)
-    part_of(lab)._returned(part_of(lab)._search, None, RuntimeError("no permission to capture"))
+    s = part_of(lab)._search
+    part_of(lab)._returned(s, s.turn, None, RuntimeError("no permission to capture"))
     assert "no permission to capture" in caplog.text
 
 

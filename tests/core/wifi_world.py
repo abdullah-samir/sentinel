@@ -26,6 +26,8 @@ class Wifi(Net):
     security: str = "WPA2"
     signal: int = 70
     hidden: bool = False
+    five: int = 0               # its strength on 5 GHz; an adapter for 2.4 GHz never hears that
+    only: str = ""              # "5": it has no radio on 2.4 GHz
 
 
 def terse(text) -> str:
@@ -37,6 +39,8 @@ class WifiNm(FakeNm):
 
     def __init__(self, nets, **kw):
         self.silent, self.scans, self.stuck, self.made = False, 0, {}, 0
+        self.high = set()                            # the adapters that also have 5 GHz
+        self.resting = set()                         # told to disconnect: nothing by itself
         super().__init__(nets, **kw)
 
     def _save(self, name, ssid, psk):
@@ -57,8 +61,12 @@ class WifiNm(FakeNm):
             out.stderr = f"Warning: something else.\n{self.said}\n{hint}"
         return out
 
+    settling = False
+
     def settle(self):
+        self.settling = True
         super().settle()
+        self.settling = False
         for ifn in [i for i, u in self.stuck.items() if self.dev[i] != u]:
             del self.stuck[ifn]
 
@@ -77,10 +85,12 @@ class WifiNm(FakeNm):
                 return 0, ""
             on = self.profiles.get(self.dev[a[5]], {}).get("ssid") if self.network(a[5]) else ""
             return 0, "\n".join(
-                f"{'' if n.hidden and s != on else terse(s)}:{n.signal}:{terse(n.security)}:"
-                f"{'*' if s == on else ' '}"
+                f"{'' if n.hidden and s != on else terse(s)}:{strength}:{terse(n.security)}:"
+                f"{'*' if s == on else ' '}:{mhz} MHz"
                 for s, n in self.nets.items() if self.heard(a[5], s)
-                and (fresh or s in self.lately or s == on))
+                and (fresh or s in self.lately or s == on)
+                for mhz, strength in ((2437, 0 if n.only else n.signal), (5180, n.five))
+                if strength and (mhz < 5000 or a[5] in self.high))
         if line == "UUID,TYPE,TIMESTAMP,NAME connection show":
             return 0, "\n".join(
                 [f"{u}:802-{'3-ethernet' if p['ssid'] == '(cable)' else '11-wireless'}:"
@@ -97,6 +107,10 @@ class WifiNm(FakeNm):
                     f"\n802-11-wireless-security.key-mgmt:{p.get('key', 'wpa-psk')}"
                     if p.get("key", "wpa-psk") else "")
                 for u, p in ((u, self.profiles[u]) for u in a[4::2]))
+        if a[:2] == ["device", "disconnect"]:
+            self._free(a[2])
+            self.resting.add(a[2])
+            return 0, ""
         if a[:3] == ["connection", "delete", "uuid"]:
             self.changed.add(a[3])
             for ifn in [i for i, w in self.dev.items() if w == a[3]]:
@@ -105,6 +119,10 @@ class WifiNm(FakeNm):
         return super()._run(a)
 
     lately: tuple = ()          # what a list without a scan still knows
+
+    def heard(self, ifn, ssid):
+        return super().heard(ifn, ssid) and (ifn in self.high or not self.nets[ssid].only) \
+            and not (ifn in self.resting and self.settling)
 
     def doing(self, ifn):
         return "connecting (getting IP configuration)"
@@ -124,6 +142,7 @@ class WifiNm(FakeNm):
         """An activation that nmcli waits for."""
         p = self.profiles[uuid]
         self._free(ifn)
+        self.resting.discard(ifn)
         self._start(ifn, uuid)
         p.update(auto=True, rest=0.0)
         no = self._refused(p["ssid"], ifn, p["psk"], wait)

@@ -15,6 +15,9 @@ central ``interface_safety_check()``, and releases it (restoring managed mode)
 on finish AND on error — an abandoned discovery never holds the radio. Host
 discovery runs the engine the real scan uses (``core.hostdisc``) on a short plan
 and shares its per-LAN memory, so what one finds the other knows about.
+
+A Wi-Fi sweep covers both bands: 5 GHz with a second adapter at the same time, with
+the same one when it hears both, else by a passive search for networks.
 """
 from __future__ import annotations
 
@@ -30,12 +33,13 @@ import subprocess
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from core import hostdisc, orchestrator
+from core import adapters, airodump, airsearch, bands, hostdisc, orchestrator
 from core import scope as scope_mod
-from core.state import interface_safety_check
+from core.state import LOAN_WAIT, interface_safety_check
 from core.triggers import scope_edges
 from dashboard import interfaces as interfaces_mod
 from plugins.red.wifi_scan import _parse_airodump_csv   # pure CSV parser (reused)
@@ -63,10 +67,11 @@ def monitor_capable_ifaces(config, registry) -> List[dict]:
 
 
 def pick_free_monitor_iface(config, registry, exclude=()) -> Optional[str]:
-    for c in interfaces_mod.monitor_interface_choices(config, registry):
-        if c["selectable"] and c["iface"] not in exclude:
-            return c["iface"]
-    return None
+    """A free one; of several the least capable, so that the others stay free for more."""
+    free = [c["iface"] for c in interfaces_mod.monitor_interface_choices(config, registry)
+            if c["selectable"] and c["iface"] not in exclude]
+    there = adapters.abilities()
+    return min(free, key=lambda i: len(there[i].channels) if i in there else 0, default=None)
 
 
 def clamp_seconds(seconds) -> int:
@@ -105,13 +110,23 @@ def _disc_base(config) -> Path:
     return base
 
 
-def _run_airodump(iface: str, outdir: Path, seconds: int) -> None:
+def _hop(iface: str, band: str = "") -> List[str]:
+    """What airodump-ng has to be told so that it visits the channels of this adapter on 5 GHz
+    too, or only those of one band. By itself it hops over 2.4 GHz, and never leaves it."""
+    a = adapters.abilities().get(iface)
+    there = [c for c in (a.channels if a else ())
+             if airodump.takes(c) and band in ("", bands.band(c))]
+    return ["-c", ",".join(map(str, there))] if any(c > 14 for c in there) else []
+
+
+def _run_airodump(iface: str, outdir: Path, seconds: int, band: str = "") -> None:
     """Bounded, PASSIVE airodump-ng sweep writing CSV to `outdir`. No injection/
     deauth options. Stopped with SIGINT so airodump writes a final CSV and frees
     the interface."""
     prefix = str(outdir / "disc")
     args = interfaces_mod._priv(["airodump-ng", "--output-format", "csv",
-                                 "--write-interval", "1", "-w", prefix, iface])
+                                 "--write-interval", "1", "-w", prefix,
+                                 *_hop(iface, band), iface])
     try:
         proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except FileNotFoundError:
@@ -173,18 +188,53 @@ def discover_wifi(config, registry, seconds, iface: Optional[str] = None, *,
                   airodump_fn: Optional[Callable] = None,
                   set_mode_fn: Optional[Callable] = None) -> dict:
     """Claim a free monitor adapter, set monitor, sweep for `seconds`, parse the
-    discovered APs/clients, then restore managed + release (ALWAYS). Returns
+    discovered APs/clients, then restore managed + release (ALWAYS). A band that this
+    adapter does not hear is covered at the same time, see _beside. Returns
     {ok, iface, seconds, targets, error}. Never raises."""
     seconds = clamp_seconds(seconds)
-    airodump_fn = airodump_fn or _run_airodump
-    set_mode_fn = set_mode_fn or interfaces_mod.set_interface_mode
-
+    sweep = dict(run_id=run_id, label=label, set_mode_fn=set_mode_fn
+                 or interfaces_mod.set_interface_mode)
     iface = iface or pick_free_monitor_iface(config, registry)
     if not iface:
         return {"ok": False, "iface": "", "seconds": seconds, "targets": [],
                 "error": "no free monitor-capable adapter available"}
+    with ThreadPoolExecutor(1, "discovery") as pool:
+        more = pool.submit(_beside, config, registry, seconds, iface,
+                           airodump_fn=airodump_fn, **sweep)
+        out = _sweep(config, registry, seconds, iface,
+                     airodump_fn=airodump_fn or _run_airodump, **sweep)
+        if out["ok"]:
+            known = {t["value"] for t in out["targets"]}
+            out["targets"] += [t for t in more.result() if t["value"] not in known]
+    return out
 
-    ok, reason = interface_safety_check(iface, run_id=run_id, reg=registry)
+
+def _beside(config, registry, seconds: int, iface: str, *, airodump_fn: Optional[Callable],
+            **sweep) -> List[dict]:
+    """What is on 5 GHz, when ``iface`` does not hear that: heard with a second adapter, else
+    the networks that a search finds. Never raises; [] when neither is possible."""
+    try:
+        there = adapters.abilities()
+        if iface in there and "5" in there[iface].bands():
+            return []
+        channel = next((c for a in there.values() if a.listen for c in a.channels if c > 14), 36)
+        for other in adapters.pick(config, "listen", [channel])[0]:
+            got = _sweep(config, registry, seconds, other, wait=LOAN_WAIT,
+                         airodump_fn=airodump_fn or (lambda i, o, s: _run_airodump(i, o, s, "5")),
+                         **sweep)
+            if got["ok"]:
+                return got["targets"]
+        rows = airsearch.search(config, bands.on("5"), first=True).rows
+        return _shape_wifi_targets([f.row() for f in rows], [])
+    except Exception as e:  # noqa: BLE001 - the other band has its result all the same
+        log.warning("nothing is known about 5 GHz: %s", e)
+        return []
+
+
+def _sweep(config, registry, seconds: int, iface: str, *, run_id: str, label: str,
+           airodump_fn: Callable, set_mode_fn: Callable, wait: float = 0.0) -> dict:
+    """discover_wifi with one adapter."""
+    ok, reason = interface_safety_check(iface, run_id=run_id, reg=registry, wait=wait)
     if not ok:
         return {"ok": False, "iface": iface, "seconds": seconds, "targets": [],
                 "error": reason}

@@ -8,6 +8,8 @@ import random
 from dataclasses import replace
 from typing import Callable, List, Optional
 
+from core.adapters import NO_EAR, ONLY_SEARCHED
+from core.radio import find_words
 from display import radio_find
 from display.model import Job, RadioNow
 from display.overlays import Message
@@ -49,7 +51,8 @@ def view(**more) -> dict:
     """What the engine shows while nobody searches."""
     return {"state": "ok", "level": "none", "headline": "Choose a device and walk", "why": "",
             "at": 1.0, "active": False, "target": None, "by": "", "since": None,
-            "source": "board", "note": LISTENS["board"], "ended": None, "candidates": DEVICES,
+            "source": "board", "band": "", "note": LISTENS["board"], "ended": None,
+            "candidates": DEVICES,
             "places": [], "used": [], **more}
 
 
@@ -57,7 +60,8 @@ def searching(d: dict = CAMERA, **more) -> dict:
     target = {"id": ID, "mac": "02:00:00:00:00:01", "door": False,
               **{f: d[f] for f in ("key", "name", "what", "ip", "place")}}
     return view(**{"level": "note", "headline": f"Looking for {d['name'] or d['ip']}"[:34],
-                   "active": True, "target": target, "by": "panel", "since": 1.0, "note": "",
+                   "active": True, "target": target, "by": "panel", "since": 1.0, "band": "2.4",
+                   "note": "",
                    **more})
 
 
@@ -139,6 +143,7 @@ REFUSED = {
               "board, and no USB Wi-Fi adapter is free.",
     "channel": "Not started: this device is on channel 11, the sensor board hears channel 6. No "
                "USB Wi-Fi adapter is free.",
+    "five": "Not started: " + find_words.not_heard_on(36, True, ONLY_SEARCHED["5"]),
     "other": "Not started: the dashboard is looking for another device. Stop that search first.",
     "gone": "Not started: this device is not in the list.",
     "phone": "Not started: Find it does not follow phones, and the scans take this device for "
@@ -155,6 +160,11 @@ LISTS = {
     "idle": view(),
     "adapter": view(source="adapter", note=LISTENS["adapter"], candidates=[
         {**d, "heard": None, "rssi": None} for d in DEVICES]),
+    "five": view(note=f"{LISTENS['board']} {find_words.BOTH}"),
+    "no-five": view(note=f"{LISTENS['board']} {NO_EAR['5']}"),
+    "points-only": view(state="not_installed", headline="Only access points",
+                        why=find_words.POINTS_ONLY, source="search",
+                        note=find_words.EARS["search"], candidates=[ROUTER]),
     "running": searching(LAMP),
     "router-only": view(state="not_installed", headline="Only the router for now",
                         why=ONLY_ROUTER, source="link", note=LISTENS["link"],
@@ -205,7 +215,7 @@ def add(show, over) -> None:
     show("radio-find", "radio", model(searching()))
     for name, v in LISTS.items():
         over(f"find-list-{name}", the_list, model(v))
-        if name in ("idle", "adapter", "router-only"):
+        if name in ("idle", "adapter", "five", "no-five", "points-only", "router-only"):
             over(f"find-list-{name}-end", at_end(the_list, model(v)), model(v))
     over("find-list-first-look", the_list, model({f: view()[f] for f in (
         "state", "why", "headline", "level")}))
@@ -221,7 +231,12 @@ def add(show, over) -> None:
     alone = "The box only listens now. Another device has its address now."
     for name, v, d in (("details", searching(), CAMERA),
                        ("details-long", searching(LONG, source="adapter", note=alone), LONG),
-                       ("details-unnamed", searching(NAMELESS, source="link"), NAMELESS)):
+                       ("details-unnamed", searching(NAMELESS, source="link"), NAMELESS),
+                       ("details-five", searching(LAMP, source="adapter", band="5",
+                                                  note=find_words.NOW_ON["5"]), LAMP),
+                       ("details-search", searching(ROUTER, source="search", band="5",
+                                                    candidates=[ROUTER],
+                                                    note=find_words.EARS["search"]), ROUTER)):
         m = model(v, WORDS["warmer"])
         over(f"find-meter-{name}", at_end(meter(d), m), m)
     for d in EVIL:

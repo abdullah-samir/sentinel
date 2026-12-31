@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Collection, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
+from core import bands, ears_words
 from core.baseline import RunRecord
 from core.oui import mac_key
 from core.radio import files, protocol
@@ -32,8 +33,8 @@ _ASKED = re.compile(r"(?:stopped_answering|went_quiet)=([0-9a-fA-F.:,\s]+)")
 
 @dataclass(frozen=True, slots=True)
 class Look:
-    """What one scan heard. ``listened``: True, False (an ear should have, and could not:
-    ``problem`` says why), None (it was not its job)."""
+    """What one scan heard. ``listened``: True (or it has at least looked for networks), False (an
+    ear should have, and could not: ``problem`` says why), None (it was not its job)."""
     id: str
     at: float
     end: float
@@ -47,7 +48,9 @@ class Look:
     asked: Optional[Mapping[str, bool]] = None     # asked once more by the roll call
     pushed: frozenset = frozenset()        # addresses that fell silent during the port scan
     seconds: Optional[float] = None        # how long it listened; None: not written down
-    channels: Union[str, List[int]] = "all"        # or on which ones
+    channels: Union[str, List[int]] = "all"        # of 2.4 GHz, or on which ones
+    five: Tuple[int, ...] = ()             # on which ones of 5 GHz
+    bands: Mapping[str, str] = field(default_factory=lambda: ears_words.of(None))
     minutes: int = 0                       # from the start of the scan to its listening
 
     @property
@@ -74,17 +77,22 @@ def look_of(run: dict) -> Optional[Look]:
              "hosts": _hosts(run), "bare": frozenset(
                  str(a.get("ip")) for a in host_assets(run)
                  if is_up(a) and not mac_key(a.get("mac")))}
-    if not any(s.beacon for s in spots) and not any(s.get("status") == "ran" for s in ears):
+    air = stats.get("wifi")                    # where the steps have been, since 5 GHz is heard
+    where = ears_words.of(air if isinstance(air, dict) else None)
+    if not any(s.beacon for s in spots) and not any(s.get("status") == "ran" for s in ears) \
+            and not (isinstance(air, dict) and set(where.values()) != {ears_words.NONE}):
         reason = next((str(s["reason"]) for s in ears if s.get("reason")), "no reason was noted")
         return Look(**about, listened=False if ears else None, problem=reason if ears else "")
     own = _dict(_dict(stats.get("radio")).get("doors"))
     said = _dict(own.get("checked"))
     first = next((i for i, s in enumerate(steps) if s.get("module") in EARS), 0)
     return Look(
-        **about, listened=True, spots=spots, heard=_heard(rows),
+        **about, listened=True, spots=spots, heard=_heard(rows, spots), bands=where,
         searched=_searched(RunRecord(run)), asked=_asked(own), pushed=_pushed(run),
-        seconds=files.number(said.get("seconds")),
-        channels=_channels(said.get("channels"), rows, spots),
+        seconds=files.number(_dict(air).get("seconds")) or files.number(said.get("seconds")),
+        channels=_of_two(ears_words.visited(air)["2.4"]) if isinstance(air, dict)
+        else _channels(said.get("channels"), rows, spots),
+        five=tuple(ears_words.visited(air)["5"]),
         minutes=round(sum(files.number(s.get("seconds"), 0.0) for s in steps[:first]) / 60))
 
 
@@ -97,10 +105,16 @@ def _searched(record: RunRecord) -> Callable[[str], bool]:
     return small.searched
 
 
+def _of_two(been: List[int]) -> Union[str, List[int]]:
+    """The channels of 2.4 GHz: "all" with the thirteen that are used in most of the world."""
+    return "all" if set(range(1, 14)) <= set(been) else been
+
+
 def _channels(said: object, rows: Sequence[dict], spots: Sequence[Spot]) -> Union[str, List[int]]:
-    """On which channels did it listen? "all", or a list of numbers. Scans from before this
-    feature did not write it down: Kismet always goes through all of them, and an ear that
-    stays on one hears no access point five channels away."""
+    """On which channels of 2.4 GHz did a scan listen that says nothing about bands? "all", or a
+    list of numbers. Scans from before this feature did not write it down at all: Kismet always
+    goes through all of them, and an ear that stays on one hears no access point five channels
+    away."""
     if said == "all":
         return "all"
     if isinstance(said, list) and any(map(protocol.channel, said)):
@@ -112,19 +126,22 @@ def _channels(said: object, rows: Sequence[dict], spots: Sequence[Spot]) -> Unio
     return named
 
 
-def _heard(rows: Sequence[dict]) -> Tuple[Heard, ...]:
+def _heard(rows: Sequence[dict], spots: Sequence[Spot]) -> Tuple[Heard, ...]:
     """The stations. A made-up address that is connected to nothing is left out: phones make
     up another one while they look for a Wi-Fi, so it tells nothing about any device, and in a
     crowd there are hundreds of them."""
-    out = []
+    out, on = [], {s.bssid: bands.band(s.channel) or "" for s in spots}
     for a in rows:
         extra, wifi = _dict(a.get("extra")), _dict(_dict(a.get("extra")).get("wifi"))
         if a.get("kind") == "wifi_client":
-            out.append(Heard(mac_key(a.get("mac") or a.get("ip")), mac_key(extra.get("bssid")),
-                             files.number(extra.get("packets")), dbm(a.get("signal"))))
+            ap = mac_key(extra.get("bssid"))
+            out.append(Heard(mac_key(a.get("mac") or a.get("ip")), ap,
+                             files.number(extra.get("packets")), dbm(a.get("signal")),
+                             on.get(ap, "")))
         elif (a.get("kind") or "host") == "host" and wifi and wifi.get("role") != "access point":
-            out.append(Heard(mac_key(a.get("mac")), mac_key(wifi.get("ap")), None,
-                             dbm(wifi.get("signal"))))
+            ap = mac_key(wifi.get("ap"))
+            out.append(Heard(mac_key(a.get("mac")), ap, None, dbm(wifi.get("signal")),
+                             on.get(ap, "")))
     return tuple([h for h in out if h.mac and (h.joined or not private(h.mac))][:HEARD_MAX])
 
 
@@ -251,7 +268,7 @@ def checked_of(judged: Optional[Judged], problem: str = "") -> Optional[dict]:
         return None
     look = judged.look
     return {"at": look.when, "seconds": look.seconds, "channels": look.channels,
-            "networks": judged.networks, "own_heard": judged.own_heard, "problem": problem}
+            "five": list(look.five), "bands": dict(look.bands), "networks": judged.networks, "own_heard": judged.own_heard, "problem": problem}
 
 
 def could_not(looks: Sequence[Look]) -> str:
@@ -295,11 +312,17 @@ def stories(looks: Sequence[Look], known, home) -> Tuple[List[Story], Optional[J
 
 
 def _could_hear(scan: Judged, heard_by: Judged, door: Door) -> bool:
-    """Would this scan have heard the hotspot? Not on another channel, and not where the own
-    Wi-Fi is out of reach, unless the hotspot was heard there without it."""
-    on, channel = scan.look.channels, door.spot.channel
-    return (scan.own_heard or not heard_by.own_heard) and (
-        on == "all" or not channel or channel in on)
+    """Would this scan have heard the hotspot? Not on another channel or band, and not where the
+    own Wi-Fi is out of reach, unless the hotspot was heard there without it."""
+    if heard_by.own_heard and not scan.own_heard:
+        return False
+    look, channel = scan.look, door.spot.channel
+    if not channel:                            # on any that the one that did hear it was on
+        return all(look.bands[b] != ears_words.NONE or heard_by.look.bands[b] == ears_words.NONE
+                   for b in bands.BANDS)
+    if bands.band(channel) == "5":
+        return channel in look.five
+    return look.channels == "all" or channel in look.channels
 
 
 def _judgement(rows: Sequence[Tuple[int, Judged, Door]], met: float) -> Tuple[Door, Look]:

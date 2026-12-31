@@ -24,7 +24,7 @@ def _form(web, **changes) -> dict:
     now = settings.load(web.config)
     form = {"csrf": web.token, "keep_days": str(now.keep_days),
             "quiet_from": now.quiet_hours[:5], "quiet_to": now.quiet_hours[6:]}
-    for name in ("guard", "jam", "find_ping", "notify"):
+    for name in ("guard", "jam", "find_ping", "notify", "far_ear"):
         form[f"{name}_was"] = str(int(getattr(now, name)))
         if getattr(now, name):
             form[name] = "1"
@@ -53,7 +53,7 @@ def test_the_page_shows_what_holds(web):
     assert "no webhook or mail server is set up" in panel and "switched off" in panel
 
 
-@pytest.mark.parametrize("name", ["guard", "jam", "find_ping", "notify"])
+@pytest.mark.parametrize("name", ["guard", "jam", "find_ping", "notify", "far_ear"])
 def test_each_switch(web, name):
     before = getattr(settings.load(web.config), name)
     assert _save(web, **{name: None if before else "1"}) == "radiosaved"
@@ -66,6 +66,13 @@ def test_an_old_page_moves_no_switch_back(web):
     settings.save(web.config, jam=False)                    # on the panel, in the meantime
     web.post("/settings/radio", data=old)
     assert settings.load(web.config).jam is False
+
+
+def test_a_page_that_does_not_know_the_switch_for_5_ghz_leaves_it(web):
+    assert _save(web, far_ear=None, far_ear_was=None) == "radiosaved"
+    assert settings.load(web.config).far_ear is True
+    assert _save(web, far_ear=None, far_ear_was="") == "radiosaved"      # touched
+    assert settings.load(web.config).far_ear is False
 
 
 @pytest.mark.parametrize("start, end, kept", [

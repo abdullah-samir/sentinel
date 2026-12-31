@@ -24,6 +24,8 @@ rules:
   # The antenna hears the neighbours too: a detection that nothing (ambient) or only the
   # channel ties to this network stays a note. An evil twin is not an attack on the access
   # point it names; esp_lab_network_twin is about those.
+  # Kismet counts as well: on 5 GHz, where the board hears nothing, it is the only witness. It
+  # marks what it heard about other people's access points in the same way (ambient).
   - id: esp_wifi_active_attack
     name: Active Wi-Fi attack against an observed AP
     join: bssid
@@ -35,13 +37,13 @@ rules:
       is probably throwing devices off it.
     clauses:
       - select: finding
-        module: blue.esp_sensor
-        type: [deauth_flood_src, deauth_flood_aggregate]
+        module: [blue.esp_sensor, blue.kismet_monitor]
+        type: [deauth_flood_src, deauth_flood_aggregate, wireless_alert]
         tags_all: ["deauth:forged"]
         tags_none: [ambient, "lab_match:channel"]
         key: {bssid: "regex:evidence:mac=([0-9A-Fa-f:]{17})"}
         bind: {type: type}
-        reason: ESP wireless-attack detection
+        reason: forged disconnect messages
       - select: fact
         kind: wifi_ap
         key: {bssid: bssid}
@@ -224,8 +226,8 @@ rules:
       the device back first.
     clauses:
       - select: finding
-        module: blue.esp_sensor
-        type: [deauth_flood_src, deauth_flood_aggregate]
+        module: [blue.esp_sensor, blue.kismet_monitor]
+        type: [deauth_flood_src, deauth_flood_aggregate, wireless_alert]
         tags_all: ["deauth:forged"]
         tags_none: [ambient, "lab_match:channel"]
         key: {bssid: "regex:evidence:mac=([0-9A-Fa-f:]{17})"}

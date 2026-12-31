@@ -11,5 +11,6 @@
 .jam-fold{margin-top:12px;font-size:14px} .jam-fold>summary{cursor:pointer;color:var(--ink-dim);padding:4px 0}
 .jam-signs b{min-width:130px} .jam-signs .pill{min-width:62px;justify-content:center} .jam-signs li>span:last-child{flex:1 1 300px;font-size:13px;color:var(--ink-dim)}
 .jam-odd{color:var(--warn);border-color:var(--warn)}
+.jam-far{margin-top:14px;padding-top:12px;border-top:1px solid var(--hairline)} .jam-far .jam-head b{font-size:14px}
 .jam-last{margin:12px 0 0;font-size:14px;color:var(--ink-dim)}
 @media (max-width:560px){.jam-head b{display:block;margin:0 0 2px;font-size:15px} .jam-signs b{flex:1}}

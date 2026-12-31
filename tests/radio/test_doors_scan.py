@@ -126,6 +126,7 @@ def test_a_lamp_that_left_and_offers_an_open_hotspot(scan):
     assert s.record["since"] == START and s.record["until"] == START + 7200
     assert (s.record["known"], s.record["no_mac"], s.record["others"]) == (5, 0, 0)
     assert s.record["checked"] == {"at": START + 65 * 60, "seconds": 120, "channels": "all",
+                                   "five": [], "bands": {"2.4": "listened", "5": "none"},
                                    "networks": 2, "own_heard": True, "problem": ""}
     assert door["last"] == START + 65 * 60 and (door["seen"], door["looks"]) == (1, 1)
 

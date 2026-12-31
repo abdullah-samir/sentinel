@@ -66,6 +66,8 @@ class ProofPanel(RadioPart):
             out.append(parts.text("why", v["why"]))
         if limits and not cases and "limits" not in shown:
             out.append(parts.text("limits", limits))
+        if v.get("far"):                    # what is watched on 5 GHz
+            out.append(parts.text("far", str(v["far"]["words"])))
         if v.get("can_clear") and not m.readonly:
             out.append(self._clear(cases, m))
         return out

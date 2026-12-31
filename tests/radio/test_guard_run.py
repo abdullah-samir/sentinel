@@ -142,7 +142,8 @@ def test_an_attack_is_told_once(box, monkeypatch):
     rec = guard_run.since_last(box, NOW)
     assert [a["first"] for a in rec["attacks"]] == [round(NOW - 1.1 * HOUR), NOW - 2 * HOUR]
     assert rec["attacks"][0] == {"source": OWN, "first": round(NOW - 1.1 * HOUR),
-                                 "last": round(NOW - .9 * HOUR), "signs": ["Another strength."]}
+                                 "last": round(NOW - .9 * HOUR), "signs": ["Another strength."],
+                                 "band": "2.4"}
     assert rec["attacks"][1]["source"] == "" and rec["attacks"][1]["signs"] == ["a" * 160, "b"]
     assert (rec["headline"], rec["level"]) == ("2 attacks on your Wi-Fi", "bad")
     running(monkeypatch, guard=VIEW)                             # nobody judges now, but did then
@@ -239,3 +240,51 @@ def test_gaps_that_the_view_has_no_room_for_count_too(box, monkeypatch):
         {"from": NOW - 2 * HOUR, "to": NOW - HOUR, "why": "silent", "words": "x"}]})
     scan(box, NOW - 11 * HOUR, NOW - 10 * HOUR, guard={"until": NOW - 10 * HOUR})
     assert guard_run.since_last(box, NOW)["heard_s"] == 7 * HOUR
+
+
+# --- 5 GHz ---------------------------------------------------------------------------------------
+def ear5(config, **kept):
+    files.write_json(files.folder(config) / "ear5.json", {
+        "v": 1, "begun": NOW - 5 * DAY, "alive": NOW, "why": "", "boot": "", "gaps": [], **kept},
+        durable=True)
+
+
+def test_how_long_somebody_listened_on_5_ghz_stands_beside_it(box, monkeypatch):
+    running(monkeypatch, guard={**VIEW, "far": {
+        "begun": NOW - 6 * HOUR, "channel": 36, "gaps": [
+            {"from": NOW - 2 * HOUR, "to": NOW - HOUR, "why": "scan", "words": "x"}]}})
+    write(box)
+    scan(box, NOW - 10 * HOUR, NOW - 10 * HOUR + 60, guard={"until": NOW - 10 * HOUR})
+    rec = guard_run.since_last(box, NOW)
+    assert rec["bands"] == {"2.4": "listened", "5": "listened"} and rec["heard_s"] == 10 * HOUR
+    assert (rec["far"]["heard_s"], rec["far"]["channel"]) == (5 * HOUR, 36)
+    assert [g["words"] for g in rec["far"]["gaps"]] == [
+        "A scan used the stick.", "The stick for 5 GHz was not plugged in."]
+
+
+def test_without_a_stick_the_record_says_so(box, monkeypatch):
+    running(monkeypatch, guard=VIEW)
+    write(box)
+    rec = guard_run.since_last(box, NOW)
+    assert rec["far"] is None and rec["bands"] == {"2.4": "listened", "5": "none"}
+
+
+def test_the_stick_alone_is_a_guard_for_a_scan_too(box, monkeypatch):
+    ear5(box, gaps=[{"from": NOW - 3 * HOUR, "to": NOW - 2 * HOUR, "why": "no_stick"}])
+    assert guard_run.has_run(box)
+    scan(box, NOW - 10 * HOUR, NOW - 10 * HOUR + 60, guard={"until": NOW - 10 * HOUR})
+    rec = guard_run.since_last(box, NOW)
+    assert rec["bands"] == {"2.4": "none", "5": "listened"} and rec["heard_s"] == 9 * HOUR
+    running(monkeypatch, guard={**VIEW, "begun": None, "far": {
+        "begun": NOW - 5 * DAY, "channel": 36, "gaps": []}})
+    rec = guard_run.since_last(box, NOW)
+    assert rec["mode"] == "full" and rec["counts"]["now"] == 17 and rec["heard_s"] == 9 * HOUR
+
+
+def test_a_dashboard_that_ended_is_a_gap_on_5_ghz_too(box):
+    ear5(box, alive=NOW - 4 * HOUR)
+    write(box, alive=NOW - 4 * HOUR)
+    scan(box, NOW - 10 * HOUR, NOW - 10 * HOUR + 60, guard={"until": NOW - 10 * HOUR})
+    rec = guard_run.since_last(box, NOW)
+    assert rec["heard_s"] == rec["far"]["heard_s"] == 6 * HOUR
+    assert rec["far"]["gaps"][0]["why"] == "engine"

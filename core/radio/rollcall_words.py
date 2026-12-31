@@ -11,8 +11,10 @@ heard, perhaps hours ago. And one that was not heard may be here all the same.
 from __future__ import annotations
 
 import time
+from itertools import zip_longest
 from typing import Any, Callable, Collection, Dict, List, Mapping, Optional
 
+from core import ears_words
 from core.device_kinds import describe
 from core.radio import protocol
 from core.radio.files import number
@@ -54,12 +56,13 @@ APART = "Your access point seems to keep devices apart, so a scan cannot reach t
 _NUMBERS = ("answered", "heard", "both", "unheard")
 _PARTS = ("only_spoken", "hinted", "points", "overheard", "since_run", "private", "behind",
           "not_asked", "missing_n", "unmet", "later_scan")
-_ROW = ("mac", "key", "name", "kind", "ip", "signal", "guess", "short", "why")
+_ROW = ("mac", "key", "name", "kind", "ip", "signal", "guess", "short", "why", "band")
 
 
 def _nothing() -> Dict[str, Any]:
     return {**dict.fromkeys(_NUMBERS), **dict.fromkeys(_PARTS, 0), "apart": False,
-            "listened": {"seconds": 0, "by": ""}, "more": False, "missing": [],
+            "listened": {"seconds": 0, "by": ""}, "bands": ears_words.of(None),
+            "more": False, "missing": [],
             "unknown": {"n": 0, "proven": True, "list": []},
             "names": {"both": [], "unheard": []}, "asked": {"n": 0, "left": 0, "back": []}}
 
@@ -71,7 +74,8 @@ def facts_of(call: Call, lists: Lists, known: Known, home: Home, *,
              asked: Collection[str] = (), back: Optional[Mapping[str, str]] = None,
              left: int = 0, now: Collection[str] = (), seconds: float = 0, by: str = "",
              more: bool = False, first: bool = False,
-             maker: Callable[[str], str] = lambda mac: "") -> Dict[str, Any]:
+             maker: Callable[[str], str] = lambda mac: "",
+             bands: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
     """Numbers, lists and reasons; no state and no headline.
 
     ``asked``: the MACs that were asked a second time, ``back``: MAC -> address of those that
@@ -79,8 +83,10 @@ def facts_of(call: Call, lists: Lists, known: Known, home: Home, *,
     last quarter of an hour (live only). ``seconds``, ``by``: how long the own channel was
     listened to, and by which ear ("" when nobody did: then there is nothing to compare).
     ``first``: no earlier scan has asked this network. Then every device that slept is unknown,
-    so they are only counted (``unmet``)."""
+    so they are only counted (``unmet``). ``bands``: what was done on each band, as in every
+    record (``core/ears_words.py``); without it only 2.4 GHz was listened to."""
     out = _nothing()
+    out["bands"] = ears_words.of({"bands": bands})
     out["listened"] = {"seconds": int(seconds), "by": by}
     out["asked"] = {"n": len(asked), "left": left, "back": [
         {"mac": mac, **_named(known.exact(mac), ip, mac), "ip": ip}
@@ -115,9 +121,11 @@ def facts_of(call: Call, lists: Lists, known: Known, home: Home, *,
         missing=[] if apart else rows[:ROWS_MAX], missing_n=len(rows),
         unknown={"n": len(new), "proven": all(s.proven for s in new),
                  "list": [] if apart else [
-                     {"mac": s.mac, "maker": maker(s.mac), "signal": signal_word(s.rssi)}
+                     {"mac": s.mac, "maker": maker(s.mac), "signal": signal_word(s.rssi),
+                      "band": s.band}
                      for s in sorted(new, key=lambda s: s.mac)[:UNKNOWN_MAX]]},
-        names={"both": _names([h for _s, h in call.both], lists, known, home),
+        names={"both": _names([h for _s, h in call.both], lists, known, home,
+                              [s.band for s, _h in call.both]),
                "unheard": _names([*call.spoken, *call.unheard], lists, known, home)})
     return out
 
@@ -131,7 +139,7 @@ def _row(s: Heard, device: Optional[Device], guess: str, place: str, asked: bool
         ASKED_TWICE if s.then in (HERE, UNKNOWN) else ASKED_AGAIN
     return {"mac": s.mac, **named, "kind": "" if label == named["name"] else label, "ip": ip,
             "signal": signal_word(s.rssi), "now": now, "guess": guess, "short": short,
-            "why": why, "scan": bool(ip) and guess != "moved"
+            "why": why, "band": s.band, "scan": bool(ip) and guess != "moved"
             and (device is None or device.here is not False)}
 
 
@@ -140,16 +148,18 @@ def _named(device: Optional[Device], ip: str, mac: str) -> Dict[str, str]:
     return {"key": device.key if device else mac.lower() or ip, "name": name or ip or mac}
 
 
-def _names(hosts: List[Host], lists: Lists, known: Known, home: Home) -> List[Dict[str, str]]:
+def _names(hosts: List[Host], lists: Lists, known: Known, home: Home,
+           where: Collection[str] = ()) -> List[Dict[str, str]]:
+    """``where``: the band of each."""
     out = []
-    for h in hosts:
+    for h, band in zip_longest(hosts, where, fillvalue=""):
         # Behind a repeater that answers for several, only the address tells them apart.
         alone = h.mac and h.mac not in lists.shared
         device = known.exact(h.mac) if alone else known.by_ip(h.ip)
         named = _named(device, h.ip, h.mac if alone else "")
         if device is None and h.mac and h.mac == home.router[1]:
             named["name"] = describe("router").label
-        out.append(named)
+        out.append({**named, "band": band} if band else named)
     return sorted(out, key=lambda n: (n["name"].lower(), n["key"]))[:ROWS_MAX]
 
 
@@ -176,9 +186,10 @@ def facts_in(record: Any) -> Optional[Dict[str, Any]]:
                       for row, raw in zip(_rows(rows, _ROW), dicts(rows))]
     out["unknown"] = {"n": protocol.whole(said["unknown"].get("n")) or 0,
                       "proven": said["unknown"].get("proven") is True,
-                      "list": _rows(said["unknown"].get("list"), ("mac", "maker", "signal"),
-                                    UNKNOWN_MAX)}
-    out["names"] = {k: _rows(said["names"].get(k), ("key", "name"))
+                      "list": _rows(said["unknown"].get("list"), ("mac", "maker", "signal",
+                                                                  "band"), UNKNOWN_MAX)}
+    out["bands"] = ears_words.of(record)
+    out["names"] = {k: _rows(said["names"].get(k), ("key", "name", "band"))
                     for k in ("both", "unheard")}
     out["asked"] = {"n": protocol.whole(said["asked"].get("n")) or 0,
                     "left": protocol.whole(said["asked"].get("left")) or 0,
@@ -248,21 +259,31 @@ def finish(facts: Dict[str, Any], now: float, *, run: Optional[Mapping[str, Any]
     counts."""
     out = {**_nothing(), **facts}
     if nobody_asked:
-        out = {**_nothing(), **{k: out[k] for k in ("heard", "listened", "more")}}
+        out = {**_nothing(), **{k: out[k] for k in ("heard", "listened", "bands", "more")}}
     if guarded:
         out["unknown"] = {**out["unknown"], "list": []}
     ended = number((run or {}).get("end")) or now
     headline, level = _headline(out, now - ended, source == "live", guarded, deaf)
     return {**out, "state": "ok", "why": deaf, "headline": headline, "level": level,
             "at": ended if source == "scan" else now, "run": dict(run) if run else None,
-            "source": source, "running": running, "notes": _notes(out, guarded)}
+            "source": source, "running": running, "where": where(out["bands"]),
+            "notes": _notes(out, guarded)}
 
 
 def without(state: str, headline: str, why: str, now: float, level: str = "none",
             running: bool = False) -> Dict[str, Any]:
     """The view when there is no result to show, and the reason."""
     return {**_nothing(), "state": state, "why": why, "headline": headline, "level": level,
-            "at": now, "run": None, "source": "", "running": running, "notes": []}
+            "at": now, "run": None, "source": "", "running": running, "where": where({}),
+            "notes": []}
+
+
+def where(bands: Mapping[str, str]) -> str:
+    """Where a device may be that answered and was not heard. Only a band that was listened to
+    all the time is ruled out, not one that was searched for a moment."""
+    out = ["a cable"] + [f"{name}\u00a0GHz" for name in ("2.4", "5") if name in (bands or {})
+                         and bands[name] != ears_words.LISTENED]
+    return " or ".join(out) if bands else "a cable or 5\u00a0GHz"
 
 
 def _headline(v: Mapping[str, Any], age: float, live: bool, guarded: bool, deaf: str) -> tuple:
@@ -308,11 +329,11 @@ def _notes(v: Mapping[str, Any], guarded: bool) -> List[str]:
 
     out: List[str] = []
     unheard, spoken = v["unheard"], v["only_spoken"]
-    where = "on a cable or 5\u00a0GHz, too far away, or quiet."
+    place = f"on {where(v['bands'])}, too far away, or quiet."
     talks = "" if not spoken else " Your router talks to it." if unheard == 1 else \
         f" Your router talks to {spoken} of them."
-    say(unheard, f"1 answered, but was not heard: {where}{talks}",
-        f"answered, but were not heard: {where}{talks}")
+    say(unheard, f"1 answered, but was not heard: {place}{talks}",
+        f"answered, but were not heard: {place}{talks}")
     say(v["unmet"], "1 did not answer. This was the first scan here, so it is not known yet.",
         "did not answer. This was the first scan here, so they are not known yet.")
     say(v["hinted"], "1 gave no answer; only your router was heard speaking to it.",
@@ -335,7 +356,9 @@ def _notes(v: Mapping[str, Any], guarded: bool) -> List[str]:
     say(v["asked"]["left"], f"1 was not asked again: {ASK_MAX} at most in one scan.",
         f"were not asked again: {ASK_MAX} at most in one scan.")
     if v["more"]:
-        out.append("There may be more devices than the board can list.")
+        out.append("There may be more devices than the board can list."
+                   if v["bands"]["5"] == ears_words.NONE else
+                   "There may be more devices than can be listed.")
     out.append("This appliance itself is not counted.")
     return out
 
@@ -376,6 +399,16 @@ NOT_KNOWN = ("waiting", "Your Wi-Fi is not known", "The box does not know your W
 NO_ROUTER = "Your router has not been heard for a while."
 NO_DEVICE = "No device of yours has been heard for a while."
 NOT_LONG = "The board has listened for less than 10 minutes."
+NOT_LONG_5 = "The stick for 5\u00a0GHz has listened for less than 10 minutes."
+
+
+def half_quiet(band: str) -> str:
+    return f"Your router has not been heard on {band}\u00a0GHz for a while."
+
+
+def only_on(band: str, why: str) -> str:
+    """The other ear is deaf. ``why``: its reason."""
+    return f"{why} So now only {band}\u00a0GHz is heard."
 
 
 def learning(since: float) -> tuple:
@@ -410,5 +443,5 @@ def heard_for(listened: Mapping[str, Any]) -> str:
 
 
 __all__ = ["APART", "ASKED_TWICE", "EARS", "GUESS", "LEARN_S", "NEVER", "RUNNING", "by_now",
-           "facts_in", "facts_of", "finish", "heard_for", "not_now", "only_points", "spell",
-           "unknown_why", "up_to_date", "without"]
+           "facts_in", "facts_of", "finish", "half_quiet", "heard_for", "not_now",
+           "only_on", "only_points", "spell", "unknown_why", "up_to_date", "where", "without"]

@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 
+from core.adapters import NO_EAR
 from core.radio import ears_view, hearing
 from core.radio.ears_checks import TWO_SENDERS
 from core.radio.part_ears import EarsPart
@@ -150,7 +151,18 @@ def test_what_is_wrong_with_a_small_radio_is_said_once():
 def test_without_a_number_the_headline_explains_the_sentence():
     assert "Router not heard since 14:02 It is off, on another channel or too far away." \
         in _words("gone")
-    assert "5 GHz only The ears of the box hear 2.4 GHz." in _words("5-ghz")    # not said twice
+    assert f"5 GHz only {NO_EAR['5']}" in _words("5-ghz")              # not said twice
+
+
+def test_the_stick_for_5_ghz_has_its_place():
+    assert _names("five")[:2] == ["main", "check"] and "others" in _names("five")
+    assert "Stick for 5 GHz 92" in _words("five") and "about-far" in _names("five")
+    assert "Hears badly on 5\u00a0GHz" == made.STATES["five-badly"]["headline"]
+    assert "nearer to the router" in _words("five-badly")
+    assert NO_EAR["5"] in _words("five-no-ear") and "looks for your Wi-Fi" in _words("five-searching")
+    top = _blocks("five-only")[0]
+    assert top.name == "main" and "of 100 calls" in _words("five-only")
+    assert "needs the radio addition" in _words("five-speaks").lower()
 
 
 def test_a_long_reason_goes_below_the_action():

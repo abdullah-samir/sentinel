@@ -39,6 +39,7 @@ from typing import Any, Optional
 
 # Reuse P1's masked-secret sentinel + the generic AP-profile conventions so the two
 # features share one vocabulary (and one nmcli profile builder downstream).
+from core import bands
 from core import provisioning_iface as iface_mod
 from core.provisioning import KEEP_SECRET, new_password_error, password_weakness
 from core.provisioning_state import _now, _write
@@ -62,6 +63,8 @@ DEFAULTS: dict = {
     "mgmt_ap_ssid": "Sentinel",
     "mgmt_ap_password": "",          # NO usable default; UI blocks enable until set
     "mgmt_ap_hidden": False,
+    "mgmt_ap_band": "2.4",           # or "5": the root service finds the channel at each start,
+                                     # and stays on 2.4 GHz where 5 is not possible
     "mgmt_ap_ip": "10.42.1.1",       # pinned gateway; off P1's 10.42.0.0/24
     "mgmt_ap_prefix": 24,
     "mgmt_ap_hostname": "sentinel.local",
@@ -94,6 +97,8 @@ def _coerce(key: str, value: Any) -> Any:
             return str(value).strip().lower() in ("1", "true", "yes", "on")
         if key in _INT_KEYS:
             return int(value)
+        if key == "mgmt_ap_band":
+            return value if value in bands.BANDS else DEFAULTS[key]
         return value
     except (TypeError, ValueError):
         return DEFAULTS.get(key)
@@ -141,9 +146,10 @@ def validate_settings(settings: dict, *, iface_info: Optional[dict] = None,
                       uplink_iface: Optional[str] = None) -> tuple[list, list]:
     """Return ``(errors, warnings)`` for a *fully merged* settings dict.
 
-    ``iface_info``   : ``{ifname: {"exists", "ap_capable", "reserved_reason"}}`` from
-                       live discovery (or a fake in tests). When None, existence /
-                       capability are not checked here.
+    ``iface_info``   : ``{ifname: {"exists", "ap_capable", "reserved_reason", "five"}}``
+                       from live discovery (or a fake in tests). When None, existence /
+                       capability are not checked here. ``five``: False when it may not
+                       open a hotspot on 5 GHz now.
     ``shared_subnets``: subnets already served by a shared connection — INCLUDING P1's
                         AP subnet — that this AP's subnet must not overlap.
     ``uplink_iface``  : the live default-route interface; the AP must never run on it
@@ -241,6 +247,9 @@ def validate_settings(settings: dict, *, iface_info: Optional[dict] = None,
                 if rr:
                     warnings.append(f"Interface '{ifn}' is reserved: {rr}. Double-check "
                                     f"this is intended before enabling.")
+                if s.get("mgmt_ap_band") == "5" and info.get("five") is False:
+                    warnings.append(f"'{ifn}' may not open a hotspot on 5 GHz here, so it will "
+                                    "be on 2.4 GHz.")
 
     return errors, warnings
 
@@ -344,11 +353,12 @@ def get_status(config=None) -> dict:
 
 
 # ── profile mapping + redaction ────────────────────────────────────────────────
-def profile_settings(settings: dict) -> dict:
+def profile_settings(settings: dict, channel: int = 0) -> dict:
     """Map the ``mgmt_ap_*`` settings onto the GENERIC ``ap_*`` keys that
     :func:`core.provisioning_net.build_ap_profile_args` consumes, so the dedicated
     hotspot reuses the exact same nmcli profile builder as P1 — only the con-name and
-    values differ. The PSK is carried through as an argument, never shell-interpolated."""
+    values differ. The PSK is carried through as an argument, never shell-interpolated.
+    ``channel``: the one on 5 GHz, 0 for 2.4 GHz, where the adapter chooses."""
     return {
         "ap_ifname": str(settings.get("mgmt_ap_ifname", "")),
         "ap_ssid": str(settings.get("mgmt_ap_ssid", "Sentinel")),
@@ -356,6 +366,7 @@ def profile_settings(settings: dict) -> dict:
         "ap_ip": str(settings.get("mgmt_ap_ip", "10.42.1.1")),
         "ap_prefix": int(settings.get("mgmt_ap_prefix", 24)),
         "ap_hidden": bool(settings.get("mgmt_ap_hidden", False)),
+        "ap_channel": int(channel),
     }
 
 

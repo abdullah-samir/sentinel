@@ -36,7 +36,8 @@ READ_ONLY = "This panel is set to read-only: it starts no test."
 IN_PLACE = {"Nothing heard": ("nothing", "none"), "Not sure": ("not sure", "?"),
             "Not measured": ("not measured", "–")}
 SPOT = {"n": 0, "label": "", "state": "heard", "bars": 0, "word": "", "tone": "plain",
-        "about": "", "why": "", "strength": "", "big": ""}
+        "about": "", "why": "", "strength": "", "big": "", "five": "",
+        "only": ""}
 
 
 @radio_part
@@ -241,7 +242,9 @@ class About(_Above, Sheet):
                 for i, words in enumerate((
                     f"Turn round once, slowly, for {SPOT_S:.0f} s at each spot. The middle "
                     "strength of that time counts.",
-                    "It listens for your own access points at 2.4 GHz. 5 GHz reaches less far.",
+                    "It listens for your own access points at 2.4 GHz. The word and the bars are "
+                    "for that band: it reaches farther.",
+                    "With an adapter for 5 GHz each spot has a second value. Walls weaken it more.",
                     _scale(),
                     "It listens with the small antenna of the USB Wi-Fi adapter or, without one, "
                     f"with the box's own connection. {big}",
@@ -327,10 +330,12 @@ def _line(words: str):
 def _spot(s: dict) -> Block:
     """What was heard, or why nothing was measured."""
     colour = TONES.get(s["tone"], INK)
-    only = "only " if s["state"] == "heard" and s.get("signal") is None else ""
-    line = _line(choose((f"{only}big antenna: {s['big']}", f"{only}big: {s['big']}"),
-                        w.INNER, "text", 10)
-                 if s["big"] else str(s["about"]))
+    only, five = "only " if s["only"] else "", str(s["five"])
+    line = _line(
+        choose((f"{only}big antenna: {s['big']}", f"{only}big: {s['big']}"), w.INNER, "text", 10)
+        if s["big"] and s["only"] != "5" else
+        choose((f"{only}5 GHz: {five}", f"{only}5 GHz: {five.split(', ')[-1]}"), w.INNER,
+               "text", 10) if five and s["state"] == "heard" else str(s["about"]))
 
     def more(c: Canvas, box) -> None:
         if s["bars"]:
@@ -415,6 +420,8 @@ def _remarks(v: dict, run: dict, blocked: str, why: str) -> List[Block]:
         out.append(parts.text("offline", str(v["why"]), sign="globe"))
     if run.get("note"):
         out.append(parts.text("note", str(run["note"])))
+    if run.get("no_five"):
+        out.append(parts.text("no-five", str(run["no_five"])))
     return out
 
 

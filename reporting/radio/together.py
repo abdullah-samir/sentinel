@@ -2,7 +2,7 @@
 """The blocks of the section "Radio" beside each other: in which order, and what is said once.
 
 Every feature writes its block as if it stood alone (:mod:`reporting.radio`), so each one tells
-how long and on which channel it listened, that 2.4 GHz is not everything, and that the addition
+how long and on which channel it listened, which band it did not hear, and that the addition
 to the board is missing. Here the finished blocks are put together. What several of them say
 moves to the top, what is the same in every report to the end. Nothing is dropped unless the
 place that keeps it is there.
@@ -13,7 +13,7 @@ import importlib
 import re
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
-from core import bands
+from core import bands, ears_words
 from core.radio import hearing, verdicts
 from core.radio.files import number
 from core.radio.words import needs_look
@@ -22,7 +22,7 @@ from core.radio.words import needs_look
 # then the place.
 ORDER = ("proof", "jam", "ears", "doors", "rollcall", "guard", "reach", "air", "find")
 NEEDS = "Needs the radio addition on the board"
-TOP = ("What the box heard on 2.4 GHz, from where it stood.{channel} Not heard does not mean not "
+TOP = ("What the box heard on {bands}, from where it stood.{channel} Not heard does not mean not "
        "there.")
 WITHOUT = ("The radio addition was not on the board. So alarms were counted but not checked, "
            "nobody on your Wi-Fi was named, and how well the big antenna hears is not known. "
@@ -54,8 +54,14 @@ def arrange(blocks: List[Dict[str, Any]], records: Mapping[str, dict]) -> Dict[s
                               if k not in gone]})
     top = []
     if have - {"find", "reach"}:               # these two are not about listening
-        top.append(TOP.format(
-            channel=f" The board listened on channel {channel}." if channel else ""))
+        far = any(ears_words.of(r)["5"] == ears_words.LISTENED for r in records.values())
+        where = f" The board listened on channel {channel}" if channel else ""
+        stick = _far_channel(records) if far else None
+        if stick:
+            where = f"{where}, the stick for 5 GHz on channel {stick}" if where else \
+                f" The stick for 5 GHz listened on channel {stick}"
+        top.append(TOP.format(bands="2.4 and 5 GHz" if far else "2.4 GHz",
+                              channel=f"{where}." if where else ""))
     if without:
         top.append(WITHOUT)
     if have & {"proof", "jam"}:
@@ -136,9 +142,16 @@ def _without(records: Mapping[str, dict]) -> bool:
 def _channel(records: Mapping[str, dict]) -> Optional[int]:
     """The one channel on which the board listened, when all who say one agree."""
     said = {c for k in ("proof", "jam", "guard")
-            if bands.valid(c := records.get(k, {}).get("channel"))}
+            if bands.band(c := records.get(k, {}).get("channel")) == "2.4"}
     return said.pop() if len(said) == 1 and any(
         _heard(records.get(k, {})) for k in ("proof", "guard")) else None
+
+
+def _far_channel(records: Mapping[str, dict]) -> Optional[int]:
+    """The one channel on which the stick for 5 GHz listened, when all who say one agree."""
+    said = {c for r in records.values() if isinstance(far := r.get("far"), dict)
+            and bands.band(c := far.get("channel")) == "5"}
+    return said.pop() if len(said) == 1 else None
 
 
 def _told_elsewhere(block: Mapping[str, Any], records: Mapping[str, dict], have: Set[str],

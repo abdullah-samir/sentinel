@@ -1,18 +1,25 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Who can be heard now: one list for all features, so that they never show two numbers for
-one fact. The engine feeds it with the board's rosters; the parts read it as ``box.presence``.
+one fact. The engine feeds it with the rosters of both ears; the parts read it as
+``box.presence``: joined (:class:`Both`), or only what the sensor board hears, for a part that
+cannot tell the bands apart.
 
 Three traps are settled here. A row stays in the board's roster for five minutes, so a row alone
 is no sign of life: ``frames`` or ``to`` must have grown. A stranger with a wrong password talks
 to the own access point too, and is answered, so a device only counts as *connected* once
 encrypted data was heard from it. And a device of which only the access point's side is heard
 later is still there, but its strength is not known.
+
+With two ears comes a fourth: a device changes the band whenever it likes, and each list of who
+is there looks back 30 seconds, so for a while both ears have it. It is one device all the time,
+where it was heard last, and never a new one.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Dict, List, Optional
+from dataclasses import dataclass, replace
+from typing import Dict, List, Optional, Tuple
 
+from core import bands
 from core.radio import protocol
 
 WINDOW = 900.0                             # seconds: "now" is the last quarter of an hour
@@ -34,10 +41,25 @@ class Seen:
     rosters: int = 0                       # in how many rosters it gave a sign of life
     connected: bool = False                # really on that access point, not only trying
     tells: bool = False                    # does the board say so at all? (older ones do not)
+    band: str = "2.4"                      # the ear that heard it (last)
+    other: Optional["Seen"] = None         # what the other ear has of it
+
+    @property
+    def bands(self) -> Tuple[str, ...]:
+        """Where it was heard, in order."""
+        have = {self.band, *((self.other.band,) if self.other else ())}
+        return tuple(b for b in bands.BANDS if b in have)
+
+    def on(self, band: str) -> Optional["Seen"]:
+        """What the ear for this band has of it."""
+        return self if self.band == band else self.other
 
 
 class Presence:
-    def __init__(self) -> None:
+    """What one ear has heard."""
+
+    def __init__(self, band: str = "2.4") -> None:
+        self.band = band
         self.seen: Dict[str, Seen] = {}
         self.at: Optional[float] = None    # when the last roster came
         self.more = 0                      # devices for which the board had no room
@@ -50,7 +72,7 @@ class Presence:
             if old is None and not alive:
                 continue
             if old is None or (s.bssid and old.bssid and s.bssid != old.bssid):
-                old = Seen(s.mac, mono, mono)          # new, or it has changed over
+                old = Seen(s.mac, mono, mono, band=self.band)    # new, or it has changed over
             old.ap = old.ap or s.ap
             old.ssid, old.bssid = s.ssid or old.ssid, s.bssid or old.bssid
             old.channel = s.channel or old.channel
@@ -100,3 +122,57 @@ class Presence:
         """The board was unplugged. (After a restart it goes on: everybody is still there.)"""
         self.seen.clear()
         self.at, self.more = None, 0
+
+
+class Both(Presence):
+    """What both ears have heard, as one list. As long as only the board has heard anything it is
+    exactly the board's."""
+
+    def __init__(self) -> None:
+        self.ears = {b: Presence(b) for b in bands.BANDS}
+        self._joined: Optional[Dict[str, Seen]] = None
+
+    def feed(self, roster: protocol.Roster, mono: float, band: str = "2.4") -> None:
+        self.ears[band].feed(roster, mono)
+        self._joined = None
+
+    @property
+    def seen(self) -> Dict[str, Seen]:
+        low, high = (self.ears[b].seen for b in bands.BANDS)
+        if not high:
+            return low
+        if self._joined is None:
+            self._joined = {mac: _both(s, high[mac]) if mac in high else s
+                            for mac, s in low.items()}
+            self._joined.update((m, s) for m, s in high.items() if m not in low)
+        return self._joined
+
+    @property
+    def at(self) -> Optional[float]:
+        return max((e.at for e in self.ears.values() if e.at is not None), default=None)
+
+    @property
+    def more(self) -> int:
+        return sum(e.more for e in self.ears.values())
+
+    def forget(self, band: str = "") -> None:
+        """What this ear has heard (without a name: both)."""
+        for b, one in self.ears.items():
+            if band in ("", b):
+                one.forget()
+        self._joined = None
+
+
+def _both(a: Seen, b: Seen) -> Seen:
+    """One device that two ears have heard: it is where it was heard last. If it only looked for
+    networks there, or has not got in yet, it is still where it was before."""
+    new, old = (a, b) if a.last >= b.last else (b, a)
+    if not new.ap and new.last - old.last <= 90 and (
+            old.bssid and not new.bssid or old.connected and not new.connected):
+        new, old = old, new
+    return replace(new, first=min(a.first, b.first), last=max(a.last, b.last), ap=a.ap or b.ap,
+                   rosters=a.rosters + b.rosters, tells=a.tells or b.tells, other=old,
+                   ssid=new.ssid or old.ssid)
+
+
+__all__ = ["Both", "Presence", "Seen", "WINDOW"]

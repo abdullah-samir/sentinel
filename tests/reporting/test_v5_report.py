@@ -1061,6 +1061,11 @@ def test_wifi_and_rf_sections():
     assert "2.4 GHz radio sensor" in text and "Busiest channel 11" in text
     md = eng.render_markdown(ctx)
     assert "| 11 | 90 |" in md and "| neighbour |" in md
+    assert "listened on 2.4" not in text and "listened on 2.4" not in md    # not written down
+    r["stats"]["wifi"] = {"bands": {"2.4": "listened", "5": "none"}}
+    ctx = eng.build_context(r)
+    for said in (plain(eng.render_html(ctx)), eng.render_markdown(ctx)):
+        assert "Nobody listened on 5\u00a0GHz" in said.replace("5 GHz", "5\u00a0GHz")
 
 
 RF = {                                              # the record of blue.esp_sensor

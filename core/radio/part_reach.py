@@ -8,6 +8,9 @@ afterwards: two antennas would make a step that is none. Losing the connection i
 a far corner and costs nothing. A scan, or an adapter that is pulled out, costs the spot that
 is being measured; the walk goes on.
 
+Beside it 5 GHz is measured, by whatever can do that here (``reach_five``): a second value for
+the same spot. Without one the test is what it always was, and says that it only knows 2.4 GHz.
+
 ``reach_math`` has the arithmetic, ``reach_words`` every sentence about spots and tests,
 ``reach_book`` the shape of what is stored. Stored tests and spots are never changed in place,
 only replaced: so a thread can write them down while the walk goes on.
@@ -22,7 +25,7 @@ from statistics import median
 from typing import Deque, List, Optional, Sequence, Tuple
 
 from core import bands
-from core.radio import protocol
+from core.radio import protocol, reach_five
 from core.radio import reach_words as words
 from core.radio.adapter import NoAdapter
 from core.radio.known import Home, Point
@@ -39,6 +42,7 @@ LINK_S, REMARK_S = 1.0, 5.0                # a look at the connection: as the ea
 SILENT_MS = 1000                           # nothing for so long: the connection is not alive
 SAVE_AGAIN_S = 60.0
 BIG_LINES = 10                             # of the big antenna: it did listen
+WIDE_S = 120.0                             # between two looks at all channels of 5 GHz
 
 NO_TEST = "No test is running."
 NO_SUCH_TEST = "This test is not there any more."
@@ -56,6 +60,9 @@ class _Now:
     #                                                seconds before that, and its dBm
     lines: int = 0                         # of the big antenna, meanwhile
     big: Deque[int] = field(default_factory=lambda: deque(maxlen=200))
+    two: Optional[dict] = None             # the result for 2.4 GHz, one of ``reach_math`` ...
+    five: Optional[dict] = None            # ... and that for 5 GHz, when somebody else has it
+    before_5: Optional[Tuple[float, int]] = None   # as ``before``, of a connection on 5 GHz
 
 
 @part
@@ -81,6 +88,12 @@ class ReachPart(Part):
         self._look = 0.0                               # steady: the next look at the connection
         self._alive: Optional[Tuple[float, int, str]] = None   # its last contact: (steady, dBm,
         #                                                access point)
+        # 5 GHz
+        self._points_5: Tuple[Point, ...] = ()         # our access points there
+        self._lost_5, self._wide_at = False, -WIDE_S   # not heard at the last spot; steady
+        self._asking_5 = False                         # a job of it is on its way
+        self._alive_5: Optional[Tuple[float, int, str]] = None     # of a connection there
+        self._high: Optional[Tuple[Ear, Tuner]] = None             # when one ear has both bands
         # the adapter
         self._ear: Optional[Ear] = None
         self._tuner: Optional[Tuner] = None
@@ -122,13 +135,14 @@ class ReachPart(Part):
         why = self._refusal(home)
         if why:
             return Answer(False, why)
-        points, now = self._own_points(home), self.box.now()
-        channels = {home.link.low, *(p.low for p in points)}        # the test hears 2.4 GHz
+        points, now = _own_points(home, home.link.ssid), self.box.now()
+        channels = {home.link.low, *(p.low for p in points)}
         self._test = {
             "id": self._next, "outside": outside, "began": now, "end": None, "touched": now,
             "network": home.link.ssid, "router": home.router[1],
             "points": [p.bssid for p in points], "channels": sorted(channels - {None}),
-            "ear": "adapter", "open": False, "more": 0, "alone": False, "spots": []}
+            "high": sorted({p.channel for p in reach_five.on_5(points)}), "five": "",
+            "five_why": "", "ear": "adapter", "open": False, "more": 0, "alone": False, "spots": []}
         self._next += 1
         self._dirty = True
         self._go(self.box.mono())
@@ -144,7 +158,7 @@ class ReachPart(Part):
             return "The box is still finding out which Wi-Fi is yours. One moment."
         if home.link is None:
             return NO_WIFI
-        if home.link.bssid not in (p.bssid for p in self._own_points(home)):
+        if home.link.bssid not in (p.bssid for p in _own_points(home, home.link.ssid)):
             return "The box is connected to a Wi-Fi that you have marked as not yours."
         if self.box.view_of("find").get("active"):
             return "Find it is running. End it first, then walk."
@@ -152,23 +166,15 @@ class ReachPart(Part):
             return "Ear check is running. Walk when it is over, in about a minute."
         return ""
 
-    def _own_points(self, home: Home) -> List[Point]:
-        """The access points that count in this walk, the one the box is connected to first.
-        Not the box's own hotspot, and not that of a phone which it has used once: that phone
-        is in the pocket now."""
-        ours = [p for p in home.points.values()
-                if home.tie(p.bssid) in ("own", "through") and p.bssid not in home.own
-                and (p.ssid in ("", home.link.ssid) or p.how in ("marked", "listed"))]
-        return sorted(ours, key=lambda p: (not p.linked, p.bssid))
-
     def _spot(self, args: dict) -> Answer:
         why = self._no_spot(args.get("after"))
         if why:
             return Answer(False, why)
         mono = self.box.mono()
         self._orders += 1
-        self._now = _Now(self._orders, mono, self.box.now(), before=None if self._alive is None
-                         else (mono - self._alive[0], self._alive[1]))
+        before, before_5 = (None if a is None else (mono - a[0], a[1])
+                            for a in (self._alive, self._alive_5))
+        self._now = _Now(self._orders, mono, self.box.now(), before=before, before_5=before_5)
         if self._listener is not None:
             self._listener.order = Order(self._now.id, mono)
         return Answer(True, "", {"n": len(self._test["spots"]) + 1})
@@ -282,6 +288,9 @@ class ReachPart(Part):
         self._pressed, self._stuck, self._try, self._look = pressed, "", mono, mono
         self._alive, self._offline, self._again = None, False, AGAIN_S
         self._silent_end = mono if any(_silent(s) for s in test["spots"]) else None
+        self._points_5 = reach_five.on_5(_own_points(self.box.home(), name))
+        self._lost_5, self._wide_at = False, mono - WIDE_S
+        self._alive_5 = self._high = None
 
     def _end(self, alone: bool = False) -> Optional[dict]:
         """The walk is over. Returns the finished test, None when nothing was heard at any
@@ -299,7 +308,7 @@ class ReachPart(Part):
     def _close(self) -> None:
         self._test, self._dirty = None, True
         self._quiet()
-        self._ear = self._tuner = None
+        self._ear = self._tuner = self._high = None
 
     def _quiet(self) -> None:
         """Give back everything that was borrowed."""
@@ -340,7 +349,7 @@ class ReachPart(Part):
         self._take_result()
         if scan:
             self._stuck = "scan"
-            self._write_down(why="scan")
+            self._heard(late=True, why="scan")
         elif self._stuck == "scan":                    # it is over: try again at once
             self._stuck, self._try = "", mono
         elif self._listener is not None and self._listener.since is not None:
@@ -348,30 +357,54 @@ class ReachPart(Part):
             if mono - self._listener.since > AGAIN_MAX:
                 self._again = AGAIN_S
         if not scan:
-            if not linked and self._listener is None and mono >= self._try:
+            if not (self._test["five"] or self._test["five_why"]):
+                self._choose_five()
+            elif not linked and self._listener is None and mono >= self._try:
                 self._borrow()
+            if self._test["five"] == "search":
+                self._look_at_5(mono)
             if mono >= self._look:
-                self._look_at_link(mono, LINK_S if linked else REMARK_S)
+                ear = linked or self._test["five"] == "link"
+                self._look_at_link(mono, LINK_S if ear else REMARK_S)
         self._see_alive()
         if self._now is not None and mono - self._now.ok > self._seconds() + MORE_S + LATE_S:
-            self._write_down(why="offline" if linked else "gone")
+            self._heard(late=True, why="offline" if linked else "gone")
         self._have_board_follow()
 
     # --- one spot ---------------------------------------------------------------
     def _seconds(self) -> float:
-        return SPOT_S if self._test["ear"] == "link" else self._tuner.seconds()
+        if self._test["ear"] == "link":
+            return SPOT_S
+        return self._tuner.seconds() if self._listener is None else self._listener.seconds()
 
     def _forget_now(self) -> None:
         self._now = None
         if self._listener is not None:
             self._listener.order = None
 
-    def _write_down(self, signal: Optional[int] = None, ap: str = "", why: str = "",
-                    more: int = 0, open: bool = False) -> None:
-        """The spot that is being measured has its result, one of those of ``reach_math``."""
-        now, test = self._now, self._test
-        if now is None:
+    def _heard(self, *, late: bool = False, **result) -> None:
+        """2.4 GHz has its result for the spot that is being measured, one of those of
+        ``reach_math``: the first one counts. ``late``: do not wait for 5 GHz any more."""
+        if self._now is not None:
+            self._now.two = self._now.two or result
+            self._settle(late)
+
+    def _heard_5(self, looked: bool, signal: Optional[int] = None) -> None:
+        self._now.five = {"five": signal, "five_on": looked}
+        self._settle()
+
+    def _settle(self, late: bool = False) -> None:
+        """Write the spot down as soon as both bands have their result."""
+        now = self._now
+        if now.two is None or now.five is None and not late \
+                and self._test["five"] in ("search", "link"):
             return
+        self._write_down(**{**now.two, **(now.five or {})})
+
+    def _write_down(self, signal: Optional[int] = None, ap: str = "", why: str = "",
+                    more: int = 0, open: bool = False, five: Optional[int] = None,
+                    five_on: bool = False) -> None:
+        now, test = self._now, self._test
         self._forget_now()
         big_on = now.lines >= BIG_LINES and ap in ("", self._tracked)      # it follows only one
         if big_on and now.big and why in ("router", "unheard"):
@@ -380,7 +413,7 @@ class ReachPart(Part):
         spot = {"n": len(test["spots"]) + 1, "label": now.label, "at": now.at, "signal": signal,
                 "ap": ap, "why": "gone" if why == "cut" else why, "sure": False,
                 "big": round(median(now.big)) if big_on and now.big else None,
-                "big_on": big_on}
+                "big_on": big_on, "five": five, "five_on": five_on}
         if _silent(spot):
             self._silent_end = self.box.mono()
         self._keep(spots=[*test["spots"], spot], open=test["open"] or open,
@@ -399,12 +432,70 @@ class ReachPart(Part):
         self._keep(spots=[{**s, "sure": True} if _silent(s) else s
                           for s in self._test["spots"]])
 
+    # --- 5 GHz ----------------------------------------------------------------------
+    def _choose_five(self) -> None:
+        """Who measures 5 GHz in this walk? Asked once; a moment later the ears begin."""
+        test, link = self._test, self.box.home().link
+
+        def chosen(choice: Optional[reach_five.Choice], _error: Optional[Exception]) -> None:
+            self._asking_5 = False
+            if self._test is not None and self._test["id"] == test["id"]:
+                ear, why = choice or ("", "none")
+                self._keep(five=ear, five_why=why)
+        if not self._asking_5:
+            self._asking_5 = self.box.job("reach five", lambda: reach_five.choose(
+                self.box.config, test["channels"], test["high"],
+                link is not None and link.band == "5"), chosen)
+
+    def _look_at_5(self, mono: float) -> None:
+        """Have another adapter look for ours, at a spot. Before the first one, when it is not
+        known where they are: at all channels, while the person is still beside the router."""
+        now, test = self._now, self._test["id"]
+        wide = (self._lost_5 or not self._points_5) and mono - self._wide_at >= WIDE_S
+        if self._asking_5 or (not wide if now is None else now.five is not None):
+            return
+        if now is None and self._points_5:
+            return                                     # soon enough at the next spot
+        points, name = self._points_5, self._test["network"]
+
+        def stopping() -> bool:
+            there = self._test
+            return self.box.stopping() or there is None or there["id"] != test \
+                or now is not None and self._now is not now
+
+        def looked(look: Optional[reach_five.Look], _error: Optional[Exception]) -> None:
+            self._asking_5 = False
+            if self._test is None or self._test["id"] != test:
+                return
+            look = look or reach_five.Look(False)
+            if look.points:
+                self._points_5 = look.points
+                self._keep(high=sorted({p.channel for p in look.points}))
+            if now is not None and self._now is now:
+                self._lost_5 = look.looked and look.signal is None
+                self._heard_5(look.looked, look.signal)
+        self._asking_5 = self.box.job("reach look", lambda: reach_five.look(
+            self.box.config, points, lambda home: _own_points(home, name), wide, stopping,
+            rounds=reach_five.ROUNDS if now else 1), looked)
+        if wide and self._asking_5:
+            self._wide_at = mono
+
+    def _both(self) -> Optional[Tuple[Ear, Tuner]]:
+        """What the ear needs for 5 GHz when it goes back and forth between the bands."""
+        test = self._test
+        if test["five"] == "adapter" and self._high is None:
+            self._high = (Ear(self._ear.own, self._ear.named,
+                              before=any(s["five"] is not None for s in test["spots"])),
+                          Tuner(test["high"], self.box.mono(), bands.on("5")))
+        return self._high
+
     # --- the ear: the USB adapter -------------------------------------------------
     def _borrow(self) -> None:
         """Ask for the adapter. Refused (its last job is still ending): the next tick asks
         again."""
-        channel = (self._test["channels"] or [1])[0]
-        listener = Listener(self._ear, self._tuner, self.box.mono, self.box.stopping)
+        high = self._both()                            # then only one that can hear 5 GHz will do
+        channel = (self._test["high" if high else "channels"] or [1])[0]
+        listener = Listener(self._ear, self._tuner, self.box.mono, self.box.stopping, high)
         if self._now is not None:                      # pressed before the ear was there
             listener.order = Order(self._now.id, self._now.ok)
         if self.box.adapter(self.key, lambda iface: listener.run(iface, channel),
@@ -416,7 +507,7 @@ class ReachPart(Part):
         while listener is not None and not listener.said.empty():
             number, result = listener.said.get()
             if self._now is not None and number == self._now.id:
-                self._write_down(**result)
+                self._heard(**result)
 
     def _ear_ended(self, listener: Listener, error: Optional[Exception]) -> None:
         """The adapter is not ours any more, although the walk goes on."""
@@ -431,14 +522,15 @@ class ReachPart(Part):
         if error is not None and not scan and all(s["why"] for s in self._test["spots"]) \
                 and (isinstance(error, NoAdapter) or not self._ear.ever) \
                 and (why != "busy" or self._again > AGAIN_S):
-            self._keep(ear="link")
+            self._keep(ear="link", five="" if self._test["five"] == "adapter"
+                       else self._test["five"])
             self._stuck, self._look = "", self.box.mono()
             return
         self._stuck = "scan" if scan else why
         # Every try with an adapter switches its mode and writes that to the SD card.
         self._try = self.box.mono() + (AGAIN_S if isinstance(error, NoAdapter) else self._again)
         self._again = min(AGAIN_MAX, 2 * self._again)
-        self._write_down(why=self._stuck)
+        self._heard(why=self._stuck)
 
     # --- the ear: the box's own connection ----------------------------------------
     def _look_at_link(self, mono: float, every: float) -> None:
@@ -450,36 +542,52 @@ class ReachPart(Part):
         if self._test is None or self._test["id"] != test:
             return
         self._offline = not reading.connected
-        if self._test["ear"] != "link":
+        ear, five = self._test["ear"] == "link", self._test["five"]
+        if not ear and five != "link":
             return
-        ours, too_high = self._is_ours(reading)
-        alive = ours and reading.signal is not None and (reading.inactive_ms or 0) <= SILENT_MS
-        if alive:
-            self._alive = (asked, reading.signal, reading.bssid)
-        now = self._now
+        band, now = self._band_of(reading), self._now
+        if reading.signal is not None and (reading.inactive_ms or 0) <= SILENT_MS:
+            said = (asked, reading.signal, reading.bssid)
+            if band == "5":
+                self._alive_5 = said
+            elif band == "2.4":
+                self._alive = said
         if now is None or asked < now.ok + SPOT_S:
             return
-        # The driver follows a move within six seconds: the newest look counts, not the mean. At
-        # a weak place it may pause for a second: then the one before, if it is of this spot.
-        last = self._alive if self._alive and self._alive[0] >= now.ok + SPOT_S / 2 else None
-        if too_high:
-            self._write_down(why="high")
-        elif last is None and self._test["outside"] and not reading.connected:
-            self._write_down(why="offline")            # nobody listened any more
-        else:
-            self._write_down(**by_link(last and (last[2], last[1]), now.before))
+        if ear and band == "5" and not five:
+            five = "link"                              # it has changed over on the way
+            self._keep(five=five, five_why="")
+        if five == "link" and now.five is None:
+            r = self._from_link(self._alive_5, now.before_5, reading)
+            on = r["signal"] is not None or not r["why"] and band != "2.4"
+            self._heard_5(on, r["signal"])
+        if ear and self._now is now:
+            self._heard(**({"why": "high"} if band in ("5", "6") else
+                           self._from_link(self._alive, now.before, reading)))
 
-    def _is_ours(self, reading: Reading) -> Tuple[bool, bool]:
-        """(it is connected to the network of this test at 2.4 GHz, ... at 5 GHz). On its way
-        the box may join a phone's hotspot, or an access point of ours that is new to it."""
+    def _from_link(self, alive: Optional[Tuple[float, int, str]],
+                   before: Optional[Tuple[float, int]], reading: Reading) -> dict:
+        """The result for one band. The driver follows a move within six seconds: the newest look
+        counts, not the mean. At a weak place it may pause for a second: then the one before, if
+        it is of this spot."""
+        last = alive if alive and alive[0] >= self._now.ok + SPOT_S / 2 else None
+        if last is None and self._test["outside"] and not reading.connected:
+            return {"why": "offline"}                  # nobody listened any more
+        return by_link(last and (last[2], last[1]), before)
+
+    def _band_of(self, reading: Reading) -> str:
+        """On which band is it connected to the network of this test? "" when it is not. On its
+        way the box may join a phone's hotspot, or an access point of ours that is new to it."""
         home = self.box.home()
         link, point = home.link, home.points.get(reading.bssid)
         if link is None or link.bssid != reading.bssid:            # it is up to 30 s old
             ours = reading.bssid in self._test["points"]
-            high = bands.band(frequency=reading.mhz) in ("5", "6") or bool(point and point.high)
-            return (False, True) if high and (ours or point is not None) else (ours, False)
+            band = bands.band(frequency=reading.mhz) or point and point.band
+            if band in ("5", "6"):
+                return band if ours or point is not None else ""
+            return "2.4" if ours else ""
         ours = link.bssid in self._test["points"] or link.ssid == self._test["network"]
-        return ours and not link.high, ours and link.high
+        return (link.band or "2.4") if ours else ""
 
     # --- outside: the big antenna of the board ------------------------------------
     def _have_board_follow(self) -> None:
@@ -539,6 +647,7 @@ class ReachPart(Part):
         return {"id": test["id"], "outside": test["outside"], "began": test["began"],
                 "network": test["network"], "listening": now is not None,
                 "note": words.BY_LINK if test["ear"] == "link" else "",
+                "five": bool(test["five"]), "no_five": words.not_at_5(test),
                 "takes": round(self._seconds()), "offline": self._offline,
                 "blocked": self._blocked(), "spots": spots,
                 "names": words.names([s["label"] for s in before["spots"]],
@@ -608,6 +717,16 @@ class ReachPart(Part):
         self._quiet()
         if self._dirty or self._turn:                  # it waits for a thread that still writes
             self._write(*self._snapshot())
+
+
+def _own_points(home: Home, name: str) -> List[Point]:
+    """The access points that count in a walk through the network ``name``, the one the box is
+    connected to first. Not the box's own hotspot, and not that of a phone which it has used once:
+    that phone is in the pocket now."""
+    ours = [p for p in home.points.values()
+            if home.tie(p.bssid) in ("own", "through") and p.bssid not in home.own
+            and (p.ssid in ("", name) or p.how in ("marked", "listed"))]
+    return sorted(ours, key=lambda p: (not p.linked, p.bssid))
 
 
 def _same(value: object, number: int) -> bool:

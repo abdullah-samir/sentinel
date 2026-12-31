@@ -137,6 +137,11 @@ class NetworkBackend(ABC):
         """Join a saved network and wait until it is up, link and address."""
         return JoinResult(rc=1, reason="not supported")
 
+    def leave(self, ifname: str) -> bool:
+        """End the connection of this adapter, and keep it free until somebody connects it
+        again. What is saved stays saved."""
+        return False
+
     def has_address(self, ifname: str) -> bool:
         """Has the adapter an address that other devices can reach? True when unsure."""
         return True
@@ -351,6 +356,11 @@ class MockBackend(NetworkBackend):
         if res.rc == 0:
             self.client_links[ifname] = uuid
         return res
+
+    def leave(self, ifname: str) -> bool:
+        self._log("leave", ifname)
+        self.client_links.pop(ifname, None)
+        return True
 
     def has_address(self, ifname: str) -> bool:
         return self.address

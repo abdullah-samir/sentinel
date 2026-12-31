@@ -23,6 +23,7 @@ from core.store import Store
 from core.workflows import load_workflows
 from plugins.red import wifi_scan as mod
 from plugins.red.wifi_scan import WifiScan, _parse_airodump_csv
+from tests.core.iw_world import CHIP, NANO, STICK_24, Model, World
 
 
 # A realistic airodump-ng CSV: an AP table then a station table. One WPA2, one
@@ -61,19 +62,27 @@ def make_ctx(tmp_path, **cfg_over):
     return ctx
 
 
+def only(iface):
+    """The box as it was before 5 GHz: one adapter, and it hears 2.4 GHz."""
+    def order(config, channels, module="", in_use=False):
+        if channels[0] > 14:
+            return [], "No ear for 5 GHz. To listen there, plug in a USB stick for 5 GHz."
+        return ([iface], "") if iface else ([], "There is no second USB Wi-Fi adapter.")
+    return order
+
+
 def wire(monkeypatch, iface="wlan1", default_if="wlan0", ssh_if="",
-         driver="rtl8188eus", monitor=True, airodump=None, as_root=False):
+         driver="rtl8188eus", airodump=None, as_root=False):
     """Patch all host-touching helpers so run()/is_available() are hermetic.
     `as_root` controls _priv(): non-root (default) prepends `sudo -n`.
     Returns the list that records every iw/ip command issued."""
     cmds = []
     monkeypatch.setattr(mod.os, "geteuid", lambda: 0 if as_root else 1000)
     monkeypatch.setattr(mod, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(mod, "detect_adapter", lambda cfg: iface)
+    monkeypatch.setattr(mod.listening, "order", only(iface))
     monkeypatch.setattr(mod, "_default_route_iface", lambda: default_if)
     monkeypatch.setattr(mod, "_ssh_iface", lambda: ssh_if)
     monkeypatch.setattr(mod, "_iface_driver", lambda i: driver)
-    monkeypatch.setattr(mod, "_supports_monitor", lambda i: monitor)
     monkeypatch.setattr(mod, "_run_cmd", lambda args, timeout=10: (cmds.append(list(args)) or (0, "")))
     if airodump is not None:
         monkeypatch.setattr(WifiScan, "_run_airodump", airodump)
@@ -483,7 +492,7 @@ def test_monitor_enable_failure_mentions_privilege(tmp_path, monkeypatch):
     cmds = []
     monkeypatch.setattr(mod.os, "geteuid", lambda: 1000)
     monkeypatch.setattr(mod, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(mod, "detect_adapter", lambda cfg: "wlan1")
+    monkeypatch.setattr(mod.listening, "order", only("wlan1"))
     monkeypatch.setattr(mod, "_default_route_iface", lambda: "wlan0")
     monkeypatch.setattr(mod, "_ssh_iface", lambda: "")
 
@@ -649,31 +658,38 @@ def test_refuses_ssh_interface(tmp_path, monkeypatch):
     assert skips and "SSH" in skips[0].detail
 
 
-# --- is_available: driven by actual monitor capability, not a driver name -----
-def test_is_available_true_rtl8188eus(tmp_path, monkeypatch):
-    # out-of-tree driver, monitor supported -> available
-    wire(monkeypatch, iface="wlan1", default_if="wlan0", driver="rtl8188eus", monitor=True)
-    ok, reason = WifiScan().is_available(make_ctx(tmp_path))
-    assert ok and reason == ""
+# --- is_available: driven by what the adapters can do, not by a driver's name --
+@pytest.fixture
+def pi(tmp_path, monkeypatch):
+    """An invented box. Its built-in chip carries the connection, as after a fresh start."""
+    world = World(tmp_path, monkeypatch)
+    monkeypatch.delenv("SENTINEL_WIFI_IFACE", raising=False)
+    monkeypatch.setattr(mod, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(mod, "_sys_net", lambda: world.net)
+    monkeypatch.setattr(mod, "_default_route_iface",
+                        lambda: world.linked[0] if world.linked else None)
+    monkeypatch.setattr(mod, "_ssh_iface", lambda: "")
+    monkeypatch.setattr(mod, "_dkms_has_rtl", lambda: False)
+    monkeypatch.setattr(mod, "_module_loaded", lambda: "")
+    world.plug("wlan0", CHIP, linked=True)
+    return world
 
 
-def test_is_available_true_rtl8xxxu(tmp_path, monkeypatch):
-    # in-kernel rtl8xxxu (kernel 6.13+) also accepted when monitor mode works
-    wire(monkeypatch, iface="wlan1", default_if="wlan0", driver="rtl8xxxu", monitor=True)
-    ok, reason = WifiScan().is_available(make_ctx(tmp_path))
-    assert ok and reason == ""
+def _with_driver(name, listens=True):
+    phy = STICK_24.phy if listens else STICK_24.phy.replace("\t\t * monitor\n", "")
+    return Model(name, "2357", phy)
 
 
-def test_is_available_unknown_driver_but_monitor_ok(tmp_path, monkeypatch):
-    # verified via iw, not a hardcoded name: any monitor-capable driver is accepted
-    wire(monkeypatch, iface="wlan1", default_if="wlan0", driver="somedriver", monitor=True)
-    ok, reason = WifiScan().is_available(make_ctx(tmp_path))
-    assert ok and reason == ""
+@pytest.mark.parametrize("driver", ["rtl8188eus", "rtl8xxxu", "somedriver"])
+def test_is_available_with_any_driver_that_can_listen(tmp_path, pi, driver):
+    pi.plug("wlan1", _with_driver(driver))
+    assert WifiScan().is_available(make_ctx(tmp_path)) == (True, "")
 
 
-def test_is_available_no_monitor_support(tmp_path, monkeypatch):
+def test_is_available_no_monitor_support(tmp_path, pi):
     # a driver (even rtl8xxxu) that does NOT advertise monitor mode -> unavailable
-    wire(monkeypatch, iface="wlan1", default_if="wlan0", driver="rtl8xxxu", monitor=False)
+    model = _with_driver("rtl8xxxu", listens=False)
+    pi.plug("wlan1", Model(model.driver, "2357", model.phy.replace("\t\t * managed\n", "")))
     ok, reason = WifiScan().is_available(make_ctx(tmp_path))
     assert not ok and "monitor mode" in reason and "rtl8xxxu" in reason
 
@@ -685,10 +701,16 @@ def test_is_available_no_airodump(tmp_path, monkeypatch):
     assert not ok and "airodump-ng" in reason
 
 
-def test_is_available_no_adapter(tmp_path, monkeypatch):
-    wire(monkeypatch, iface=None)
+def test_is_available_no_adapter(tmp_path, pi):
     ok, reason = WifiScan().is_available(make_ctx(tmp_path))
-    assert not ok and "no RTL8188EUS" in reason
+    assert not ok and reason == "There is no second USB Wi-Fi adapter (run `sentinel wifi-check`)"
+
+
+def test_an_adapter_that_can_only_search_is_enough(tmp_path, pi):
+    pi.unplug("wlan0")
+    pi.plug("wlan0", STICK_24, linked=True)
+    pi.plug("wlan1", CHIP)
+    assert WifiScan().is_available(make_ctx(tmp_path)) == (True, "")
 
 
 def test_is_available_refuses_self_link(tmp_path, monkeypatch):
@@ -697,74 +719,28 @@ def test_is_available_refuses_self_link(tmp_path, monkeypatch):
     assert not ok and "self-lockout" in reason
 
 
-# --- wifi_check: ready on either monitor-capable driver -----------------------
-def _wire_check(monkeypatch, driver, monitor, iface="wlan1", default_if="wlan0"):
-    monkeypatch.setattr(mod, "detect_adapter", lambda cfg: iface)
-    monkeypatch.setattr(mod, "_wifi_interfaces", lambda: [default_if, iface])
-    monkeypatch.setattr(mod, "_default_route_iface", lambda: default_if)
-    monkeypatch.setattr(mod, "_iface_driver", lambda i: driver)
-    monkeypatch.setattr(mod, "_supports_monitor", lambda i: monitor)
-    monkeypatch.setattr(mod, "_dkms_has_rtl", lambda: False)
-    monkeypatch.setattr(mod, "_module_loaded", lambda: "")
-
-
-def test_wifi_check_ready_on_rtl8188eus(tmp_path, monkeypatch):
-    _wire_check(monkeypatch, "rtl8188eus", True)
-    r = mod.wifi_check(make_ctx(tmp_path).config)
+# --- wifi_check: ready on any monitor-capable driver ---------------------------
+def test_wifi_check_ready_on_rtl8188eus(tmp_path, pi):
+    pi.plug("wlan1", _with_driver("rtl8188eus"))
+    r = mod.wifi_check(Config(root=tmp_path))
     assert r["ready"] is True and r["monitor_ok"] is True and r["known_driver"] is True
+    assert r["adapter_iface"] == "wlan1" and r["notes"] == []
+    assert r["ears"] == {"2.4": "wlan1", "5": "5 GHz is only searched for networks. To listen "
+                         "there, plug in a USB stick for 5 GHz."}
 
 
-def test_wifi_check_ready_on_rtl8xxxu(tmp_path, monkeypatch):
-    _wire_check(monkeypatch, "rtl8xxxu", True)
-    r = mod.wifi_check(make_ctx(tmp_path).config)
-    assert r["ready"] is True and r["known_driver"] is True
-    assert r["notes"] == [] or all("does not" not in n for n in r["notes"])
+def test_wifi_check_names_the_ear_for_each_band(tmp_path, pi):
+    pi.plug("wlan1", STICK_24)
+    pi.plug("wlan2", NANO)
+    r = mod.wifi_check(Config(root=tmp_path))
+    assert r["ready"] and r["ears"] == {"2.4": "wlan1", "5": "wlan2"}
 
 
-def test_wifi_check_not_ready_without_monitor(tmp_path, monkeypatch):
-    _wire_check(monkeypatch, "rtl8xxxu", False)
-    r = mod.wifi_check(make_ctx(tmp_path).config)
-    assert r["ready"] is False and r["monitor_ok"] is False
+def test_wifi_check_not_ready_without_monitor(tmp_path, pi):
+    pi.plug("wlan1", _with_driver("rtl8xxxu", listens=False))
+    r = mod.wifi_check(Config(root=tmp_path))
+    assert r["ready"] is False and r["monitor_ok"] is False and r["adapter_iface"] == "wlan1"
     assert any("monitor mode" in n for n in r["notes"])
-
-
-# --- detection never assumes wlan1 by name --------------------------------
-def test_detect_adapter_ignores_default_pin_without_chipset(tmp_path, monkeypatch):
-    # wlan1 present but NOT an RTL8188EUS, and only the baked-in default names it:
-    monkeypatch.delenv("SENTINEL_WIFI_IFACE", raising=False)
-    monkeypatch.setattr(mod, "_wifi_interfaces", lambda: ["wlan0", "wlan1"])
-    monkeypatch.setattr(mod, "_default_route_iface", lambda: "wlan0")
-    monkeypatch.setattr(mod, "_is_rtl8188eus", lambda i: False)
-    cfg = Config(root=tmp_path)                       # wifi_iface defaults to "wlan1"
-    assert mod.detect_adapter(cfg) is None            # not assumed by name
-
-    # but a real RTL8188EUS (by chipset) IS detected, skipping the uplink
-    monkeypatch.setattr(mod, "_is_rtl8188eus", lambda i: i == "wlan1")
-    assert mod.detect_adapter(cfg) == "wlan1"
-
-
-def test_explicit_env_pin_wins(tmp_path, monkeypatch):
-    monkeypatch.setenv("SENTINEL_WIFI_IFACE", "wlan7")
-    monkeypatch.setattr(mod, "_wifi_interfaces", lambda: ["wlan0", "wlan7"])
-    monkeypatch.setattr(mod, "_is_rtl8188eus", lambda i: False)
-    assert mod.detect_adapter(Config(root=tmp_path)) == "wlan7"
-
-
-def test_while_the_connection_is_lost_its_adapter_is_left_alone(tmp_path, monkeypatch):
-    macs = {"wlan1": "02:00:00:00:00:31", "wlan2": "02:00:00:00:00:32"}
-    for iface, mac in macs.items():
-        (tmp_path / "net" / iface / "phy80211").mkdir(parents=True)
-        (tmp_path / "net" / iface / "phy80211" / "macaddress").write_text(mac)
-    monkeypatch.setattr(mod, "_sys_net", lambda: tmp_path / "net")
-    monkeypatch.setattr(mod, "_is_rtl8188eus", lambda iface: True)
-    monkeypatch.setattr(mod, "_default_route_iface", lambda: None)
-    monkeypatch.delenv("SENTINEL_WIFI_IFACE", raising=False)
-    config = Config(root=tmp_path)
-    assert mod.detect_adapter(config) == "wlan1"          # nobody knows which one it was
-    monkeypatch.setattr(mod.known, "uplink_mac", lambda config: "02:00:00:00:00:31")
-    assert mod.detect_adapter(config) == "wlan2"
-    monkeypatch.setattr(mod, "_default_route_iface", lambda: "wlan0")
-    assert mod.detect_adapter(config) == "wlan1"          # connected some other way
 
 
 def test_waiting_for_a_borrowed_adapter_is_said_in_the_log(tmp_path, monkeypatch, caplog):
@@ -858,3 +834,16 @@ def test_module_registered_and_workflow_references_it(tmp_path):
     assert mods["red.wifi_scan"].manifest.offensive is False      # passive, not gated
     wfs = load_workflows(Config())
     assert "wifi_scan" in wfs and wfs["wifi_scan"]["steps"] == ["red.wifi_scan"]
+
+
+def test_the_command_says_who_listens_on_each_band(tmp_path, pi, monkeypatch, capsys):
+    from core import cli
+    monkeypatch.setattr(cli, "_config", lambda: Config(root=tmp_path, radio_enabled=False))
+    pi.plug("wlan1", STICK_24)
+    cli.cmd_wifi_check(None)
+    said = capsys.readouterr().out
+    assert "listens on 2.4 GHz: wlan1" in said
+    assert "listens on 5 GHz: 5 GHz is only searched for networks." in said
+    pi.plug("wlan2", NANO)
+    cli.cmd_wifi_check(None)
+    assert "listens on 5 GHz: wlan2" in capsys.readouterr().out

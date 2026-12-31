@@ -13,7 +13,7 @@ from core.radio.part_rollcall import RollcallPart
 from core.radio.parts import Part
 from core.radio.rollcall_run import from_rows
 from tests.radio import simboard as sim
-from tests.radio.helpers import START, Lab, home
+from tests.radio.helpers import HIGH, START, Lab, home
 
 HOUR = 3600
 LAMP_ROW = {"mac": sim.LAMP, "key": sim.LAMP.lower(), "name": "lamp", "ip": "192.0.2.30",
@@ -144,7 +144,8 @@ def test_all_that_were_heard_answered(tmp_path):
     lab = lab_with(tmp_path).run(900, step=30)
     v = lab.view("rollcall")
     assert (v["headline"], v["level"], v["heard"]) == ("All 5 we heard answered", "good", 5)
-    assert v["names"]["both"][0] == {"key": sim.CAMERA.lower(), "name": "camera"}
+    assert v["names"]["both"][0] == {"key": sim.CAMERA.lower(), "name": "camera",
+                                         "band": "2.4"}
     assert v["notes"] == ["This appliance itself is not counted."]
     lab.board.room = 3                                     # a full hall: some have no place
     lab.board.restart()
@@ -328,7 +329,7 @@ def test_an_unknown_device_that_was_here_when_the_scan_asked(tmp_path, monkeypat
     v = lab.view("rollcall")
     assert (v["headline"], v["level"], v["private"]) == ("1 unknown device heard", "warn", 1)
     assert v["unknown"] == {"n": 1, "proven": True, "list": [
-        {"mac": sim.STRANGER, "maker": "Espressif", "signal": "strong"}]}
+        {"mac": sim.STRANGER, "maker": "Espressif", "signal": "strong", "band": "2.4"}]}
     assert asked == [sim.STRANGER]                         # once, and never on the engine's turn
 
 
@@ -689,3 +690,87 @@ def test_an_odd_line_harms_nothing(tmp_path):
         lab.run(1)
     lab.run(900, step=30)
     assert lab.view("rollcall")["headline"] == "All 5 we heard answered"
+
+
+# --------------------------------------------------------------------------- both ears
+def far_away(lab, *macs, bssid=HIGH):
+    """These use the router's radio on 5 GHz from now on."""
+    for mac in macs:
+        lab.air.radios[mac].channel, lab.air.radios[mac].bssid = 36, bssid
+
+
+def test_who_is_on_5_ghz_was_heard_as_well(tmp_path):
+    lab = lab_with(tmp_path, sim.LAPTOP, ears=False)
+    far_away(lab, sim.CAMERA, sim.LAPTOP)
+    lab.run(900, step=5)
+    low = lab.view("rollcall")
+    assert low["bands"] == {"2.4": "listened", "5": "none"} and low["unheard"] == 1
+    assert "on a cable or 5\u00a0GHz" in low["notes"][0] and low["listened"]["by"] == "board"
+    lab.plug()
+    lab.run(900, step=5)
+    v = lab.view("rollcall")
+    assert v["bands"] == {"2.4": "listened", "5": "listened"} and v["listened"]["by"] == "both"
+    assert v["unheard"] == 0 and v["where"] == "a cable" and v["heard"] == low["heard"] + 2
+    assert not v["missing"] and v["since_run"] == 1        # the stick was not there yet then
+    band = {row["name"]: row["band"] for row in v["names"]["both"]}
+    assert band["camera"] == "5" and band["lamp"] == "2.4" and not v["why"]
+
+
+def test_who_changes_the_band_while_the_scan_asks_was_here(tmp_path):
+    lab = Lab(tmp_path, RollcallPart, addition=True)
+    lab.plug()
+    lab.run(900, step=5)                                   # the scan begins now, and ...
+    lab.air.radios[sim.PHONE].on = False
+    lab.run(120, step=5)
+    far_away(lab, sim.PHONE)                               # ... nobody hears it while it asks
+    lab.air.radios[sim.PHONE].on = True
+    scan(lab, sim.PHONE, at=lab.time - 90, took=100, ears=False)
+    lab.run(700, step=5)
+    [phone] = lab.view("rollcall")["missing"]
+    assert phone["name"] == "Sam's phone" and phone["band"] == "5"
+    assert not lab.view("rollcall")["since_run"]
+
+
+def test_without_the_board_it_says_who_is_on_5_ghz(tmp_path):
+    lab = lab_with(tmp_path, ears=False, addition=False)
+    far_away(lab, sim.CAMERA)
+    lab.plug()
+    lab.plugged = False
+    lab.run(1200, step=5)
+    v = lab.view("rollcall")
+    assert (v["state"], v["source"]) == ("ok", "live") and v["listened"]["by"] == "adapter"
+    assert v["why"].endswith("So now only 5\u00a0GHz is heard.") and v["level"] != "good"
+    assert [row["name"] for row in v["names"]["both"] if row["band"] == "5"][0] == "camera"
+    assert v["where"] == "a cable or 2.4\u00a0GHz"
+
+
+def test_a_scan_is_told_who_was_heard_on_both_bands(tmp_path):
+    lab = lab_with(tmp_path, ears=False)
+    far_away(lab, sim.CAMERA)
+    lab.plug()
+    lab.run(900, step=5)
+    said = lab.ask("rollcall", "heard", asked=[[lab.time - 300, lab.time - 200]])
+    assert said.ok and said.data["bands"] == {"2.4": "listened", "5": "listened"}
+    heard = {h.mac: h for h in from_rows(said.data["rows"])}
+    assert heard[sim.CAMERA].band == "5" and heard[sim.CAMERA].ears == ("adapter",)
+    assert heard[sim.LAMP].band == "2.4" and {sim.ROUTER, HIGH} <= set(heard)
+    assert heard[sim.CAMERA].then == "here"
+
+
+def test_when_the_router_is_silent_on_one_band_it_says_so(tmp_path):
+    lab = lab_with(tmp_path, ears=False)
+    lab.plug()
+    lab.run(900, step=5)
+    assert not lab.view("rollcall")["why"]
+    lab.air.radios[sim.ROUTER].on = False
+    lab.run(1200, step=5)
+    assert "not been heard on 2.4\u00a0GHz" in lab.view("rollcall")["why"]
+
+
+def test_without_the_stick_the_words_are_those_of_today(tmp_path):
+    lab = lab_with(tmp_path, ears=False)
+    lab.plug()
+    lab.unplug()
+    lab.run(900, step=5)
+    v = lab.view("rollcall")
+    assert v["listened"]["by"] == "board" and v["where"] == "a cable or 5\u00a0GHz"

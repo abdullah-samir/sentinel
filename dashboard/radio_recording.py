@@ -8,6 +8,8 @@ study is a file like any other. No web framework in here; the routes are in ``ap
 
 A recording's id begins with the time on the box's own clock. Every place that names a recording
 takes the time from there, so page, file name and list never differ by a time zone.
+
+This is about 2.4 GHz. Those of 5 GHz hold something else: ``radio_recording_five.py``.
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ import csv
 import io
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from jinja2.utils import htmlsafe_json_dumps
 
@@ -29,6 +31,7 @@ log = logging.getLogger("sentinel.dashboard.radio")
 
 DOWNLOADS = (("picture.png", "Picture (PNG)"), ("looks.csv", "Numbers for a spreadsheet (CSV)"),
              ("recording.json", "Everything (JSON)"), ("study.html", "The study as one page"))
+PAGE, FILE = "recording.html", "recording_file.html"          # the templates
 TYPES = {"picture.png": "image/png", "looks.csv": "text/csv; charset=utf-8",
          "recording.json": "application/json", "study.html": "application/octet-stream"}
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
@@ -80,18 +83,23 @@ def page(config, id_: str, against: str = "") -> Optional[Dict[str, Any]]:
     """What the page of a recording shows, None when there is no such one. ``against``: the id of
     another one to compare it with."""
     rec = air_record.load(config, id_)
-    if rec is None:
+    if rec is None or rec["band"] != "2.4":
         return None
     line = air_record.shown(config, id_) or {}
     kept = air_record.study_of(config, id_)
-    others = [{"id": r["id"], "title": title(r)} for r in air_record.recordings(config)
-              if r["id"] != id_ and r["state"] == "ready"]
     return {"rec": about(rec), "state": line.get("state", "studying"), "failed": line.get("line"),
-            "study": study(kept, rec["own_channel"]), "others": others, "against": against,
+            "study": study(kept, rec["own_channel"]), "against": against,
+            "others": others(config, id_, "2.4"),
             "compared": compared(config, rec, against) if against else None,
             "data": htmlsafe_json_dumps({"recording": {**rec, "names": names(rec, kept)},
                                          "study": kept},
                                         separators=(",", ":"))}
+
+
+def others(config, id_: str, band: str) -> List[Dict[str, str]]:
+    """Those that this one can be compared with: only of the same band."""
+    return [{"id": r["id"], "title": title(r)} for r in air_record.recordings(config)
+            if r["id"] != id_ and r["state"] == "ready" and r["band"] == band]
 
 
 def title(rec: Dict[str, Any]) -> str:
@@ -151,8 +159,8 @@ def study(got: Any, own: Optional[int] = None) -> Optional[Dict[str, Any]]:
             "heard": _heard(got.get("wifi_heard")), "air": _air(got.get("air"))}
 
 
-def _lines(got: Any) -> List[str]:
-    return [line for x in got[:6] if (line := text(x, 400))] if isinstance(got, list) else []
+def _lines(got: Any, most: int = 6) -> List[str]:
+    return [line for x in got[:most] if (line := text(x, 400))] if isinstance(got, list) else []
 
 
 def _there(found: Any) -> List[dict]:
@@ -270,22 +278,30 @@ def _air(got: Any) -> Optional[Dict[str, Any]]:
 def compared(config, rec: Dict[str, Any], other_id: str) -> Optional[Dict[str, Any]]:
     """This recording beside another one, the older one first; None when that cannot be read."""
     other = air_record.load(config, other_id) if other_id != rec["id"] else None
-    if other is None:
+    if other is None or other["band"] != "2.4":
         return None
     first, second = sorted((rec, other), key=lambda r: (r["at"], r["id"]))
-    got = _dict(air_study.compare(first, second))
+    return beside(air_study.compare(first, second), first, second, rec,
+                  lambda channel: channel in range(1, 14))
+
+
+def beside(got: Any, first: Dict[str, Any], second: Dict[str, Any], this: Dict[str, Any],
+           known: Callable[[Any], bool], say: Callable[[Any], str] = percent) -> Dict[str, Any]:
+    """What a study has found between two recordings, as the page prints it. ``known``: is this a
+    channel of the band? ``say``: how a share is written."""
+    got = _dict(got)
     rows = [{"channel": ch, "before": before, "after": after, "clear": x.get("clear") is True,
              "word": ("busier" if after > before else "calmer") if x.get("clear") is True else ""}
-            for x in _rows(got.get("wifi"), 13)
-            if (ch := whole(x.get("channel"))) in range(1, 14)
+            for x in _rows(got.get("wifi"), 40)
+            if known(ch := whole(x.get("channel")))
             and None not in (before := _part(x.get("before")), after := _part(x.get("after")))]
     top = scale(max((max(r["before"], r["after"]) for r in rows), default=0))
     for r in rows:
         r["wide"] = [round(100 * r[k] / top, 1) for k in ("before", "after")]
-        r["words"] = [percent(r[k]) for k in ("before", "after")]
+        r["words"] = [say(r[k]) for k in ("before", "after")]
     return {"sentence": text(got.get("sentence"), 300), "rows": rows, "top": percent(top),
             "more": _lines(got.get("more")),
-            "names": [title(first), title(second)], "this": 0 if first is rec else 1}
+            "names": [title(first), title(second)], "this": 0 if first is this else 1}
 
 
 # --------------------------------------------------------------------------- downloads

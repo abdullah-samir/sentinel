@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
-from core import deauth
+from core import bands, deauth
 from core.radio import client, protocol
 from core.radio.files import number
 from core.radio.known import Home
@@ -53,6 +53,7 @@ class Said:
     last: float = 0.0
     verdict: str = UNCLEAR                 # own | attack | unclear
     words: str = ""                        # what did not fit, for the middle of a sentence
+    band: str = "2.4"                      # "5": the stick for 5 GHz heard it, not the board
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,8 @@ class Window:
     heard_s: float = 0.0
     addition: bool = False                 # the board keeps frames, so alarms can be judged
     why: str = ""
+    far: Optional[dict] = None             # the stick for 5 GHz, None without one: {"heard_s",
+    #                                        "channel", "learning", "alone": there is no board}
 
     def row(self, source: str) -> Optional[Said]:
         return next((r for r in self.rows if r.source == source), None)
@@ -87,7 +90,17 @@ def during(config, since: float, until: float, by: str = "") -> Window:
                   tuple(cases(data.get("cases"))),
                   {k: _whole(others.get(k)) for k in ("devices", "networks")},
                   max(since, _time(data.get("since"))), _time(data.get("heard_s")),
-                  data.get("addition") is True)
+                  data.get("addition") is True, far=far(data.get("far")))
+
+
+def far(value: Any) -> Optional[dict]:
+    """What an answer or a record says of the stick for 5 GHz, None when it says nothing."""
+    if not isinstance(value, dict):
+        return None
+    channel = value.get("channel")
+    return {"heard_s": _time(value.get("heard_s")), "channel": channel if bands.valid(channel)
+            else None, "learning": value.get("learning") is True,
+            "alone": value.get("alone") is True}
 
 
 def _list(value: Any) -> list:
@@ -113,7 +126,8 @@ def _row(r: Any) -> Optional[Said]:
     known = verdict if verdict == ATTACK or verdict == OWN and checks else UNCLEAR
     return Said(source, _whole(r.get("alarms")), checks, stretches,
                 min(stretches, _whole(r.get("covered"))), _time(r.get("first")),
-                _time(r.get("last")), known, protocol.text(r.get("words"), 300))
+                _time(r.get("last")), known, protocol.text(r.get("words"), 300),
+                "5" if r.get("band") == "5" else "2.4")
 
 
 def cases(value: Any) -> List[dict]:
@@ -190,7 +204,7 @@ def of(view: Any, frame: Any, home: Optional[Home] = None) -> Tuple[str, str]:
     kind, mac = frame.get("type"), protocol.address(frame.get("mac"))
     router = _case(view.get("router"))
     ours = bool(mac) and (home.is_own(mac) if home else bool(router) and router["source"] == mac)
-    now = [c for c in cases(view["incidents"]) if c.get("on") is True]
+    now = [c for c in cases(view["incidents"]) if c.get("on") is True and c.get("band") != "5"]
     if kind == "evil_twin":
         second = [c for c in now if c["kind"] == "second"]
         if any(c["verdict"] == ATTACK and c["source"] == mac for c in second):

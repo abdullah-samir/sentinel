@@ -12,6 +12,7 @@ import pytest
 from core import bands
 from core.config import Config
 from core.radio import air_box, doors_rules, history, known
+from core.radio.far_ear import Ear
 from core.radio.find_list import FindList
 from core.radio.known import Device, Home, Known, Link, Point, parse_link
 from core.radio.link import Reading
@@ -243,11 +244,13 @@ def test_a_strength_at_5_ghz_is_not_taken_for_one_at_2_4(tmp_path, reading, ours
     assert lab.ask("reach", "begin").ok
     part = lab.engine.parts["reach"]
     lab.engine.home = replace(lab.home, link=None)         # it has just moved to this radio
-    assert part._is_ours(reading) == (ours, high)
+    band = part._band_of(reading)
+    assert (band == "2.4", band in ("5", "6")) == (ours, high)
 
 
-def test_what_is_looked_for_is_looked_for_where_the_board_can_be():
-    assert FindList(SimpleNamespace(home=both)).own_channels() == [6]
+def test_what_is_looked_for_is_looked_for_on_both_bands():
+    box = SimpleNamespace(home=both, ears=lambda: {"5": Ear("5")})
+    assert FindList(box).own_channels() == [6, 36]
 
 
 def test_the_air_page_marks_the_channel_of_its_own_band():

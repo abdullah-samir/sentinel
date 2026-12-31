@@ -55,6 +55,16 @@ def test_esp_wifi_active_attack_fires():
         assert evaluate(rules, findings, facts) == []
 
 
+def test_an_attack_that_board_and_kismet_heard_is_one_chain():
+    facts = [Fact(run_id="r", kind="wifi_ap", key=AP, attributes={"bssid": AP, "ssid": "Lab-WiFi"})]
+    kismet = _finding("blue.kismet_monitor", "wireless_alert", AP, severity="high",
+                      tags=["deauth:forged"], evidence=f"header=DEAUTHFLOOD devmac={AP}")
+    (c,) = [c for c in evaluate(_rules(), [FORGED, kismet], facts)
+            if c.rule_id == "esp_wifi_active_attack"]
+    assert "(and 1 more)" in c.evidence_lines[0]
+    assert "door_opened_by_an_attack" in _fired(kismet, LEFT)
+
+
 def test_esp_rule_requires_matching_ap():
     rules = _rules()
     findings = [_finding("blue.esp_sensor", "deauth_flood_src", "AA:BB:CC:DD:EE:FF",

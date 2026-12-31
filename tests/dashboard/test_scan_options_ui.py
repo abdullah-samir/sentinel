@@ -2,14 +2,18 @@
 """Phase 2 Commit 1: the recon scan-options UI + live estimate endpoint."""
 from __future__ import annotations
 
+import html
 import re
 
+import pytest
 from fastapi.testclient import TestClient
 
 from core.config import Config
+from dashboard import launcher
 from dashboard.app import create_app
 from dashboard.auth import hash_password
 from dashboard.config import DashConfig
+from tests.core.iw_world import CHIP, NANO, STICK_24, World
 
 PW = "correct-horse-battery-staple"
 SECRET = "fixed-test-secret-0123456789abcdef"
@@ -263,3 +267,70 @@ def test_module_without_required_shows_no_invented_dot(tmp_path):
     # wifi_scan has no required input -> empty required set, no rendered dot (not a lie)
     assert 'data-mod="red.wifi_scan"' in body and 'data-required=""' in body
     assert '<span class="sdot" data-mod-dot>' not in body   # no indicator element rendered
+
+
+# --- the bands of a Wi-Fi scan ---------------------------------------------------
+def _pi(tmp_path, monkeypatch, *plugged):
+    world = World(tmp_path, monkeypatch)
+    world.plug("wlan0", CHIP, linked=True)
+    for i, model in enumerate(plugged, 1):
+        world.plug(f"wlan{i}", model)
+
+
+def _scan_page(tmp_path, workflow="wifi_scan"):
+    cfg, _, app = make_env(tmp_path)
+    c = TestClient(app)
+    return cfg, c, login_csrf(c), html.unescape(c.get(f"/scan?workflow={workflow}").text)
+
+
+def test_the_page_says_who_listens_where(tmp_path, monkeypatch):
+    _pi(tmp_path, monkeypatch, STICK_24)
+    _, _, _, body = _scan_page(tmp_path)
+    assert re.search(r'<select id="f_wifi_bands" name="wifi_bands"', body)
+    assert "<b>2.4 GHz</b> <span>heard with wlan1</span>" in body
+    assert "To listen there, plug in a USB stick for 5 GHz." in body
+    assert re.search(r'chip-btn pale" data-chan="36" title="nobody can listen on [^"]*36', body)
+    assert 'class="chip-btn" data-chan="6">' in body
+
+
+def test_with_the_stick_no_channel_is_pale(tmp_path, monkeypatch):
+    _pi(tmp_path, monkeypatch, STICK_24, NANO)
+    _, _, _, body = _scan_page(tmp_path)
+    assert "<b>5 GHz</b> <span>heard with wlan2</span>" in body and "chip-btn pale" not in body
+
+
+def test_automatic_is_the_time_nobody_has_chosen(tmp_path, monkeypatch):
+    _pi(tmp_path, monkeypatch, STICK_24)
+    cfg, _, _, body = _scan_page(tmp_path)
+    assert 'class="chip-btn sel" data-dur="0">automatic</button>' in body
+    made = launcher.config_from_options(cfg, launcher.parse_options(
+        cfg, "wifi_scan", {"wifi_scan_seconds": "0", "wifi_bands": "5"}))
+    assert made.wifi_scan_seconds == 0 and made.wifi_bands == "5"
+
+
+def test_channels_that_do_not_exist_are_refused(tmp_path):
+    cfg, _, _ = make_env(tmp_path)
+    assert launcher.parse_options(cfg, "wifi_scan", {"wifi_scan_channel": "149"})
+    for bad in ("200", "0", "37", "6,11"):
+        with pytest.raises(ValueError):
+            launcher.parse_options(cfg, "wifi_scan", {"wifi_scan_channel": bad})
+
+
+def test_two_steps_share_one_choice_of_bands(tmp_path):
+    cfg, _, _ = make_env(tmp_path)
+    (tmp_path / "workflows" / "workflows.yaml").write_text(
+        "both: { steps: [red.wifi_scan, blue.kismet_monitor] }\n", encoding="utf-8")
+    keys = [s["key"] for _, specs in launcher.workflow_option_groups(cfg, "both") for s in specs]
+    assert keys.count("wifi_bands") == 1 and "kismet_duration_seconds" in keys
+
+
+def test_the_bands_are_a_setting(tmp_path, monkeypatch):
+    cfg, c, csrf, _ = _scan_page(tmp_path)
+    form = {"csrf": csrf, "nmap_timing": "4", "nmap_top_ports": "0", "wifi_iface": ""}
+    assert "msg=saved" in c.post("/settings/config", data={**form, "wifi_bands": "2.4"},
+                                 follow_redirects=False).headers["location"]
+    assert cfg.wifi_bands == "2.4"
+    assert '<option value="2.4" selected>' in c.get("/settings").text
+    assert launcher.parse_options(cfg, "wifi_scan", {})["wifi_bands"] == "2.4"
+    assert "msg=invalid" in c.post("/settings/config", data={**form, "wifi_bands": "6"},
+                                   follow_redirects=False).headers["location"]

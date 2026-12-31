@@ -16,10 +16,12 @@ ODD = ("المطبخ", "Grandmother's sewing room", "<b>x</b> <script>alert(", "
 
 
 def spot(n: int, label: str = "", signal: Optional[int] = None, why: str = "",
-         sure: bool = True, big: Optional[int] = None, big_on: bool = False) -> dict:
+         sure: bool = True, big: Optional[int] = None, big_on: bool = False,
+         five: Optional[int] = None, five_on: bool = False) -> dict:
     """A spot as it is stored (core/radio/reach_book.py)."""
     return {"n": n, "label": label, "at": 0, "signal": signal, "ap": "", "why": why,
-            "sure": sure, "big": big, "big_on": big_on}
+            "sure": sure, "big": big, "big_on": big_on, "five": five,
+            "five_on": five_on or five is not None}
 
 
 INSIDE = (spot(1, "Hallway", -46), spot(2, "Kitchen", -61), spot(3, "Living room", -64),
@@ -29,6 +31,9 @@ OUTSIDE = (spot(1, "Front door", -58), spot(2, "Street", -71), spot(3, "Parking"
 WITH_BIG = (spot(1, "Front door", -58, big=-49, big_on=True),
             spot(2, "Street", -93, big=-70, big_on=True),
             spot(3, "Parking", big=-88, big_on=True), spot(4, "Corner", big_on=True))
+BOTH = (spot(1, "Hallway", -46, five=-51), spot(2, "Kitchen", -61, five=-70),
+        spot(3, "Bedroom", -76, five=-84), spot(4, "Garage", -83, five_on=True),
+        spot(5, "Attic", five=-79))
 
 
 def view(**more) -> dict:
@@ -37,7 +42,8 @@ def view(**more) -> dict:
 
 
 def walking(spots: Sequence[dict] = (), *, listens: Optional[str] = None, outside: bool = False,
-            blocked: str = "", offline: bool = False, link: bool = False) -> dict:
+            blocked: str = "", offline: bool = False, link: bool = False,
+            no_five: str = "") -> dict:
     """A walk that goes on. ``listens``: the name of the spot that is being measured, if one
     is. ``blocked``: a key of ``reach_words.WHY``."""
     shown = [words.shown(s, outside, False) for s in spots]
@@ -50,7 +56,7 @@ def walking(spots: Sequence[dict] = (), *, listens: Optional[str] = None, outsid
         headline="Waits for the scan" if scan else words.so_far(len(spots)),
         running={"id": 7, "outside": outside, "began": 1.0, "network": "Lab-WiFi",
                  "listening": listens is not None, "note": words.BY_LINK if link else "",
-                 "takes": 6, "offline": offline, "spots": shown,
+                 "takes": 6, "offline": offline, "spots": shown, "no_five": no_five,
                  "blocked": words.WHY[blocked][1] if blocked else "",
                  "names": words.names([], [s["label"] for s in shown], outside)})
 
@@ -117,6 +123,9 @@ def add(show, over) -> None:
     draw("outside-nothing", walking(up_to(4, OUTSIDE), outside=True))
     for i in range(1, 5):
         draw(f"outside-big-{i}", walking(up_to(i, WITH_BIG), outside=True), addition=True)
+    for i in range(1, 6):
+        draw(f"both-{i}", walking(up_to(i, BOTH)))
+    draw("no-five", walking(up_to(3), no_five=words.WHY_5["none"]), offset=90, focus="finish")
     draw("below", walking(up_to(3)), offset=999, focus="remove")
     for why in words.WHY:
         draw(f"not-measured-{why}", walking(
@@ -136,6 +145,8 @@ def add(show, over) -> None:
     draw("result-end", ended(INSIDE, today, tests=3), offset=999, focus="about-result")
     draw("result-new", ended(INSIDE, today), sheet=NewTest)
     draw("result-new-scan", ended(INSIDE, today, start=SCAN), sheet=NewTest)
+    draw("result-both", ended(BOTH, today, five="search", high=[36]))
+    draw("result-both-below", ended(BOTH, today, five="search", high=[36]), offset=130)
     draw("result-strong", ended(up_to(3), days))
     draw("result-fair", ended([*up_to(3), spot(4, "Office", -73)], days))
     draw("result-alike", ended([spot(i, "", -60 - i) for i in (1, 2, 3)], today))

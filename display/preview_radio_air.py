@@ -10,13 +10,14 @@ import random
 from dataclasses import replace
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from core.radio import air_words
+from core.radio import air_five_words, air_words
 from core.radio.air_rules import LIKELY, MAYBE, SURE, Label
 from core.radio.air_watch import LETTERS, NOT_HEARD
 from core.radio.client import NOT_RUNNING
 from core.radio.parts import NO_BOARD, SILENT
 from display.model import Model, RadioNow
 from display.radio_air import AirPanel, Explain
+from display.radio_air_five import FivePanel
 from display.radio_parts import RadioSheet
 
 BOARD = {"open": True, "talking": True, "why": "", "channel": 6, "addition": False, "fault": ""}
@@ -204,8 +205,54 @@ STATES = {
 }
 
 
+# --------------------------------------------------------------------------- #
+# 5 GHz
+# --------------------------------------------------------------------------- #
+CHANNELS_5 = (*range(36, 65, 4), *range(100, 145, 4), *range(149, 166, 4))
+MISSING = "No USB stick for 5 GHz is plugged in."
+
+
+def five(**more) -> dict:
+    """The live picture runs on 2.4 GHz, and this is what the view says about 5 GHz."""
+    return {**running(WIFI, BEACONS), "five": {
+        "active": True, "missing": "", "free": True, "why": "", "left": 840, "own": [36],
+        "headline": "Busiest: 36 to 48, 40 %", "looked": True, **more}}
+
+
+def heard(channel: int) -> List[float]:
+    """[share of the time with frames of 20, 40, 80, 160 MHz]"""
+    return [.07 if channel == 48 else .01, 0, .33, 0] if channel <= 48 else \
+        [.02, .06, 0, 0] if channel in (116, 120) else \
+        [.01, 0, 0, .12] if 100 <= channel <= 128 else \
+        [0, 0, .12, 0] if 149 <= channel <= 161 else [0, 0, 0, 0]
+
+
+PULSE_5 = {"five": {
+    "channels": list(CHANNELS_5), "round": 9, "here": 100, "networks": [], "who": [],
+    "columns": [[c, heard(c), c in (116, 120), 120] for c in CHANNELS_5],
+    "said": "Most was sent on channels 36 to 48: at least 40 % of the time. Your Wi-Fi is there."},
+    "five_rows": {"n": 9, "ms": 9600, "rows": [[None if i == 8 and c > 64 else round(
+        100 * sum(heard(c))) for c in CHANNELS_5] for i in range(9)]}}
+OFF_5 = {"active": False, "left": 0, "headline": ""}
+STATES_5 = {
+    "running": (five(), PULSE_5),
+    "begins": (five(), {"five": {**PULSE_5["five"], "columns": [], "said": air_five_words.FIRST}}),
+    "recording": ({**five(), "recording": {"band": "5", "seconds": 12, "until": 60}}, PULSE_5),
+    "not-started": (five(**OFF_5), {}),
+    "ended": (five(**OFF_5, why=air_five_words.ENDED["long"]), PULSE_5),
+    "scan": (five(**OFF_5, free=False, why=air_five_words.SCANNING), {}),
+    "no-stick": (five(**OFF_5, free=False, missing=MISSING), {}),
+}
+
+
+def model_5(base: Model, v: dict, pulse: dict) -> Model:
+    return replace(base, radio=RadioNow(True, "", BOARD, {"air": v}, {"air": pulse}))
+
+
 def add(show, over) -> None:
     from display.preview import MODEL
+    for name, state in STATES_5.items():
+        over(f"radio-air-five-{name}", lambda: RadioSheet(FivePanel()), model_5(MODEL, *state))
 
     def sheet(asked: float = -math.inf) -> RadioSheet:
         part = AirPanel()

@@ -350,7 +350,7 @@ def _why(v: dict, main: Optional[dict]) -> List[Block]:
         return _case(v)
     if not v.get("why"):
         return []
-    if v.get("level") in ("warn", "bad") and main.get("key") == "board":
+    if v.get("level") in ("warn", "bad") and main.get("key") in ("board", "far"):
         return [parts.warning("why", str(v["why"]))]
     return [parts.text("why", str(v["why"]))]
 
@@ -381,13 +381,16 @@ def _not_counted(ears: Sequence[dict], shown: Sequence[dict]) -> List[Block]:
 
 
 def _small_print(ears: Sequence[dict]) -> List[Block]:
-    """What a number alone does not tell: that the count of the big antenna is not proven yet
-    (the first sentence only repeats its number), or that it is an estimate."""
+    """What a number alone does not tell: that the count of the big antenna or of the stick is
+    not proven yet (the first sentence only repeats its number), or that it is an estimate. Of the
+    stick also why it does not count."""
     out = []
     for e in ears:
-        words = str(e.get("words") or "")
-        words = words if e.get("about") else words.partition(". ")[2] \
-            if e.get("key") == "board" else ""
-        if words and _of_100(e) is not None:
+        words, silent = str(e.get("words") or ""), _of_100(e) is None
+        if silent and e.get("key") != "far":
+            continue
+        if not silent and not e.get("about"):
+            words = words.partition(". ")[2] if e.get("key") in ("board", "far") else ""
+        if words:
             out.append(below(f"about-{e.get('key')}", _name(e, ()), parts.text("", words)))
     return out

@@ -151,8 +151,8 @@ def test_the_note_names_the_devices_that_need_a_look_and_have_no_place(config):
         host(60, "00:00:5E:00:53:60", 80),
         findings=[problem(34, "high"), problem(40), problem(50, "critical"), problem(60, "low")]))
     note = ("\u201cFind it\u201d (front panel, or dashboard, page Radio) can lead to devices on "
-            "2.4 GHz Wi-Fi, not to one on a cable. These 2 devices need a look and have no place "
-            f"yet: Camera, {NET}50")
+            "Wi-Fi, not to one on a cable; on 5 GHz it needs a USB stick that listens there. These "
+            f"2 devices need a look and have no place yet: Camera, {NET}50")
     assert block["notes"] == [note]
     assert note in html.unescape(page) and note in text
 

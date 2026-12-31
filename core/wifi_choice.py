@@ -10,6 +10,9 @@ What a change keeps to:
   * It uses the adapter with the Pi's own Wi-Fi link, else the built-in one if that is free.
     Never one that a scan has or that carries the management hotspot. The setup hotspot makes
     way for it and comes back when the change fails. A cable or a second link stays as it is.
+  * A network that only another free adapter can hear, because it is on a band that this one
+    does not have, is joined with that one. The link before stays up until the new one works,
+    and only then ends.
   * When the new network does not let the Pi in, gives no address or has no internet, the Pi
     goes back to the one before. Without internet it stays only when that was asked for, or when
     there was none before either.
@@ -27,6 +30,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from core import adapters
 from core import provisioning_iface as iface_mod
 from core import provisioning_ipc as ipc
 from core import provisioning_state as pstate
@@ -101,6 +105,7 @@ OLD_LIST = 600.0                # after so many seconds a look says nothing abou
 MOST = 80                       # networks in one answer
 ANSWER_FIRST = 1.5              # the answer has to reach the browser before the link goes
 RETURN_TRIES = 3
+READY_TRIES = 10                # seconds for NetworkManager to see an adapter that was lent
 WAKE_SECONDS = 60               # NetworkManager's time after a start to join something itself
 NM_SILENT = "NetworkManager does not answer."
 NO_ADAPTER = "The box has no Wi-Fi adapter that can join a network."
@@ -179,6 +184,8 @@ class WifiChoice:
         adapters, why = iface_mod.wifi_adapters(), NO_ADAPTER
         for name in sorted([n for n, a in adapters.items() if not a.get("usb")] or adapters):
             row = next((r for r in rows if r["ifname"] == name), None)
+            if row is not None and self._lent(name):     # it is given back to whoever claims it
+                return row, ""
             if row is None or row["state"].startswith("unmanaged"):
                 why = f"NetworkManager does not manage the Wi-Fi adapter {name}."
             elif row["state"].startswith("unavailable"):
@@ -200,6 +207,22 @@ class WifiChoice:
             return ""
         return f"The Wi-Fi adapter {ifname} is in use by {held.get('label') or 'a scan'}."
 
+    def _lent(self, ifname: str) -> bool:
+        """Has a radio feature it? NetworkManager leaves it alone for so long."""
+        held = (self._reg.reservations().get(ifname) if self._reg is not None else None) or {}
+        return bool(held.get("alive")) and str(held.get("run_id") or "").startswith(LOAN)
+
+    def _claim_ready(self, ifname: str) -> str:
+        """The same for an adapter that may come from a radio feature: then NetworkManager needs a
+        moment to take it over again."""
+        lent = self._lent(ifname)
+        why = self._claim(ifname)
+        for _ in range(READY_TRIES if lent and not why else 0):
+            if self._row(ifname).get("state", "").startswith("disconnected"):
+                break
+            self._sleep(1)
+        return why
+
     def _claim(self, ifname: str) -> str:
         """Nobody else gets the adapter from now on. Returns why that is not possible."""
         for _ in range(int(LOAN_WAIT)):
@@ -216,6 +239,32 @@ class WifiChoice:
     def _release(self, ifname: str) -> None:
         if self._reg is not None:
             self._reg.release(ifname, RUN_ID)
+
+    @staticmethod
+    def _lacks(ifname: str) -> set:
+        """The bands on which this adapter hears nothing; none when nobody knows."""
+        a = adapters.abilities().get(ifname)
+        return {"2.4", "5", "6"} - set(a.bands()) if a and a.channels else set()
+
+    def _others(self, ifname: str) -> dict:
+        """{name: the bands that only it has} of the free adapters that can look for networks
+        where ``ifname`` cannot. An ear for 5 GHz is never among them: a look sends. One that a
+        radio feature has is: it is given back to whoever claims it."""
+        there, lacks, out = adapters.abilities(), self._lacks(ifname), {}
+        if len(there) < 2 or not lacks:
+            return out
+        for r in self.backend.wifi_devices() or ():
+            a = there.get(r["ifname"])
+            if a and a.search and lacks.intersection(a.bands()) \
+                    and (r["state"].startswith("disconnected") or self._lent(r["ifname"])) \
+                    and not self._held(r["ifname"]):
+                out[r["ifname"]] = lacks.intersection(a.bands())
+        return out
+
+    @staticmethod
+    def _called(ifname: str) -> str:
+        a = adapters.abilities().get(ifname)
+        return f"the {a.name} ({ifname})" if a else f"the adapter {ifname}"
 
     def refusal(self) -> str:
         """Why nothing can be done now, "" when it can."""
@@ -251,22 +300,41 @@ class WifiChoice:
             known = {n["ssid"]: n for n in self._networks}
         if row["name"] == AP_CON_NAME:           # deaf while it serves, but it has just looked
             known = {n["ssid"]: n for n in pstate.get_networks(self.config)["networks"]}
-        known.update((n["ssid"], n) for n in heard)
+        self._add(known, heard, self._lacks(row["ifname"]))
+        others = self._others(row["ifname"]) if any(
+            n.get("iface", "") not in ("", row["ifname"]) for n in known.values()) else {}
         if now:
             known.setdefault(now["ssid"], {"ssid": now["ssid"], "signal": now["signal"],
                                            "security": "WPA" if mine and mine["key"] else ""})
-        own, out = self._own_names() - {now and now["ssid"]}, []
+        own, out, saved_there = self._own_names() - {now and now["ssid"]}, [], {}
         for n in sorted(known.values(), key=lambda n: -n.get("signal", 0)):
             name, security = n["ssid"], n.get("security", "").replace("--", "")
             # a name that no request could carry is of no use in the list
             if name in own or not ipc.validate_request({"action": "wifi_use", "ssid": name})[0]:
                 continue
+            other = "" if n.get("iface", "") == row["ifname"] else n.get("iface", "")
+            if other and other not in others:
+                continue                         # nobody here can join it now
+            if other and other not in saved_there:
+                saved_there[other] = self.backend.saved_wifi(other) or []
             out.append({"ssid": name, "signal": n.get("signal", 0), "security": security,
                         "open": _is_open(security), "login": "802.1X" in security,
                         "now": bool(now) and name == now["ssid"],
                         "saved": now["uuid"] if now and name == now["ssid"] else
-                        self._match(saved, name, _is_open(security)).get("uuid", "")})
+                        self._match(saved_there[other] if other else saved, name,
+                                    _is_open(security)).get("uuid", ""),
+                        "bands": n.get("bands", {}), "iface": other,
+                        "with": self._called(other) if other else ""})
         return now, out
+
+    @staticmethod
+    def _add(known: dict, heard: list, elsewhere: set) -> None:
+        """Put what an adapter hears now over what is known by name. ``elsewhere``: the bands that
+        only another adapter has; what that one has heard there stays."""
+        for n in heard:
+            before = known.get(n["ssid"], {}).get("bands", {})
+            known[n["ssid"]] = {**n, "bands": {
+                **{b: s for b, s in before.items() if b in elsewhere}, **n.get("bands", {})}}
 
     @staticmethod
     def _match(saved: list, ssid: str, is_open: Optional[bool] = None) -> dict:
@@ -285,9 +353,12 @@ class WifiChoice:
     def look(self) -> None:
         """Look for networks. A link stays up meanwhile; the setup hotspot makes way if it is on
         this adapter, as it does for the setup page."""
-        hotspot = self.monitor.ap_active
+        hotspot, lent = self.monitor.ap_active, ""
         try:
             row, why = self._adapter()
+            if not why and self._lent(row["ifname"]):
+                why = self._claim_ready(row["ifname"])
+                lent = "" if why else row["ifname"]
             if why:
                 return
             if row["name"] == AP_CON_NAME:
@@ -295,12 +366,35 @@ class WifiChoice:
             found = self.backend.scan(row["ifname"])
             if found and row["name"] == AP_CON_NAME:
                 pstate.set_networks(self.config, found)
+            for other, only in self._others(row["ifname"]).items():
+                found = self._look_with(other, only, found)
             with self._lock:
                 self._networks, self._looked_at = found, int(self._clock())      # never ahead
                 self._save()
         finally:
+            if lent:
+                self._release(lent)
             if hotspot and not self.monitor.restore_ap():
                 log.error("no hotspot after looking for networks; the monitor keeps trying")
+
+    def _look_with(self, other: str, only: set, found: list) -> list:
+        """The same list with what another adapter hears on the bands that ``only`` it has."""
+        if self._claim_ready(other):
+            return found
+        try:
+            heard = self.backend.scan(other)
+        finally:
+            self._release(other)
+        known = {n["ssid"]: n for n in found}
+        for n in heard:
+            there = {b: s for b, s in n.get("bands", {}).items() if b in only}
+            here = known.get(n["ssid"])
+            if there and here:
+                known[n["ssid"]] = {**here, "bands": {**here.get("bands", {}), **there}}
+            elif there:
+                known[n["ssid"]] = {**n, "signal": max(there.values()), "in_use": False,
+                                    "bands": there, "iface": other}
+        return sorted(known.values(), key=lambda n: -n["signal"])
 
     # ── a change ───────────────────────────────────────────────────────────────
     def prepare(self, req: dict) -> tuple[str, dict]:
@@ -314,6 +408,9 @@ class WifiChoice:
         now, networks = self._list(row, saved)
         want = {"uuid": "", "password": "", "hidden": False, "open": False, **req}
         if want["uuid"]:
+            seen = next((n for n in networks if n["saved"] == want["uuid"]), {})
+            if seen.get("iface"):
+                saved = self.backend.saved_wifi(seen["iface"]) or []
             known = next((n for n in saved if n["uuid"] == want["uuid"]), {})
             if not known:
                 return "That network is not saved on the box any more. Look again.", {}
@@ -322,6 +419,8 @@ class WifiChoice:
             if name in self._own_names():
                 return f"{name} is a hotspot of the box itself.", {}
             seen = next((n for n in networks if n["ssid"] == name), {})
+            if seen.get("iface"):
+                saved = self.backend.saved_wifi(seen["iface"]) or []
             if not want["password"]:
                 known = self._match(saved, name, seen.get("open"))
             if not known and seen.get("login"):
@@ -332,13 +431,15 @@ class WifiChoice:
         if known:
             want.update(uuid=known["uuid"], ssid=known["ssid"], hidden=known["hidden"],
                         open=known["key"] in ("", "owe"))
+        want["iface"], way = seen.get("iface", ""), seen.get("with", "")
         with self._lock:
             self._notes = {}
             self._change = {"id": self.change_id + 1, "to": want["ssid"],
                             "from": now["ssid"] if now else "", "state": "trying",
                             "since": round(self._clock()), "at": round(self._clock()),
                             "result": "", "back": None,
-                            "words": f"Connecting to {want['ssid']}."}
+                            "words": f"Connecting to {want['ssid']}"
+                                     f"{' with ' + way if way else ''}."}
             self._save()
         return "", want
 
@@ -347,8 +448,14 @@ class WifiChoice:
         ifname = ""
         try:
             row, why = self._adapter()
+            beside = ""                          # the adapter whose link stays up meanwhile
+            if not why and want.get("iface") and want["iface"] != row["ifname"]:
+                beside = row["ifname"] if row["uuid"] and row["name"] not in OUR_CON_NAMES else ""
+                if want["iface"] not in self._others(row["ifname"]):
+                    why = f"The Wi-Fi adapter {want['iface']} is not free any more."
+                row = self._row(want["iface"])
             ifname = row.get("ifname", "")
-            why = why or self._claim(ifname)
+            why = why or self._claim_ready(ifname)
             before = self.backend.profiles() if not why else None
             if why or before is None:
                 self._done("error", None, f"{why or NM_SILENT} Nothing was changed.")
@@ -362,7 +469,7 @@ class WifiChoice:
             # before, unless the setup hotspot was: that one is a way in, so it comes back.
             self._notes = {
                 "ifname": ifname, "mac": iface_mod.stable_mac(ifname), "old": old,
-                "uuid": want["uuid"], "before": sorted(before),
+                "uuid": want["uuid"], "before": sorted(before), "beside": beside,
                 "internet": not want.get("stay") and (
                     here or self._online(ifname if old else ""))}
             with self._lock:
@@ -381,7 +488,10 @@ class WifiChoice:
                     where = "The setup hotspot is on again." if again else \
                         "The setup hotspot did not come back yet; the box keeps trying."
                 words = f"{words} {where}".strip()
-            elif here or not hotspot and self._settings_fn().get("provisioning_enabled"):
+                self._done(result, back, words)
+                return
+            words = f"{words}{self._let_go()}"
+            if here or not hotspot and self._settings_fn().get("provisioning_enabled"):
                 self.monitor.joined()            # one that was here, or was to come, is not needed
             self._done(result, back, words)
         except Exception as e:  # noqa: BLE001
@@ -452,6 +562,13 @@ class WifiChoice:
         (True, False, or None when there was nothing to return to or the link was never left;
         a sentence that says where the box is)."""
         old, name = self._notes["old"], self._change["from"] or "the network before"
+        beside = self._notes.get("beside")
+        if beside and not old:
+            self._forget_new(ifname)
+            self.backend.leave(ifname)
+            on = self._row(beside).get("state", "").startswith("connected")
+            return None, f"The box stayed on {name}." if on else \
+                f"The box was cut off from {name} meanwhile. It goes back by itself."
         row = self._row(ifname)
         stayed = old and row.get("uuid") == old and row["state"].startswith("connected")
         self._forget_new(ifname)
@@ -479,6 +596,14 @@ class WifiChoice:
         return False, (f"The box could not get back to {name} yet. It keeps trying by itself"
                        + (", and its setup hotspot comes up if that does not help."
                           if self._settings_fn().get("provisioning_enabled") else "."))
+
+    def _let_go(self) -> str:
+        """The new network works, on another adapter than the one before: that link ends now.
+        Returns what has to be added to the result."""
+        beside = self._notes.get("beside")
+        if not beside or self.backend.leave(beside):
+            return ""
+        return f" It is still on {self._change['from']} as well."
 
     def _new(self, ifname: str) -> list:
         """The saved networks that this change has made."""
@@ -529,6 +654,8 @@ class WifiChoice:
             if result != "ok":
                 back, where = self._back(ifname)
                 words = f"{words} {where}".strip()
+            else:
+                words = f"{words}{self._let_go()}"
             self._done(result, back, words)
         except Exception as e:  # noqa: BLE001
             log.error("the interrupted Wi-Fi change could not be finished: %s", type(e).__name__)

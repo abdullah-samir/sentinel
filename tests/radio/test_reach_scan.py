@@ -97,7 +97,8 @@ def test_a_scan_keeps_the_place_and_the_newest_walk_of_this_network(house):
     data = record.of(house.scan())["reach"]
     assert (data["state"], data["headline"], data["level"]) == ("ok", "Weak at 2 of 6 spots",
                                                                 "note")
-    assert data["here"] == {"at": NOW, "signal": -64, "word": "strong", "network": "Lab-WiFi"}
+    assert data["here"] == {"at": NOW, "signal": -64, "word": "strong", "network": "Lab-WiFi",
+                            "band": "2.4"}
     assert data["walk"]["days"] == 3 and len(data["walk"]["spots"]) == 6
     assert (data["since"], data["until"]) == (data["walk"]["at"], data["walk"]["end"])
 
@@ -254,6 +255,39 @@ def test_the_block_tells_the_walk_and_the_place(house):
     assert block["rows"][5] == ["6", "Garage", "Nothing heard", ""]
     assert block["notes"][-2:] == ["Only these spots were measured.",
                                    "A phone or a camera can hear more or less than this box."]
+
+
+def test_the_block_of_a_walk_on_both_bands(house):
+    house.walked(walk(spot(-46, "Hallway", five=-51, five_on=True),
+                      spot(-70, "Bedroom", five_on=True), spot(-75, "Attic"),
+                      five="search", high=[36], days=0))
+    run = house.scan()
+    block = shown(run)
+    assert block["columns"] == ["Spot", "Name", "Wi-Fi", "Strength", "5 GHz"]
+    assert [row[-1] for row in block["rows"]] == ["strong, -51 dBm", "not heard", ""]
+    assert dict(block["facts"])["Walk"].endswith("18:00 to 18:07, 2.4 and 5 GHz")
+    assert "5 GHz was not heard at spot 2: devices there need 2.4 GHz." in block["notes"]
+    assert record.of(run)["reach"]["walk"]["bands"] == {"2.4": "listened", "5": "searched"}
+
+
+def test_a_record_from_before_5_ghz_still_makes_its_block(house):
+    from reporting.radio import reach as block_of
+    house.walked(walk(*WEAK))
+    data = record.of(house.scan())["reach"]
+    del data["walk"]["bands"], data["here"]["band"]
+    for s in data["walk"]["spots"]:
+        del s["five"], s["only"]
+    old = block_of.view(data, {}, {})
+    assert old["columns"] == ["Spot", "Name", "Wi-Fi", "Strength"]
+    assert dict(old["facts"])["Walk"].endswith("only 2.4 GHz")
+
+
+def test_a_connection_at_5_ghz_is_said(house):
+    from reporting.radio import reach as block_of
+    here = {"at": NOW, "signal": -58, "word": "strong", "network": "Lab-WiFi", "band": "5"}
+    facts = dict(block_of.view({"here": here, "walk": None, "headline": "x"}, {}, {})["facts"])
+    assert facts["Where this scan ran"] == \
+        "-58 dBm, strong (the box's own connection at 5 GHz)"
 
 
 def test_the_block_of_a_walk_outside_judges_nothing(house):

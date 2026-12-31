@@ -18,6 +18,8 @@ import os
 import re
 from typing import Dict
 
+from core import listening
+
 log = logging.getLogger("sentinel.dashboard.settings")
 
 _ENV_PINS = {
@@ -26,6 +28,7 @@ _ENV_PINS = {
     "nmap_top_ports": "SENTINEL_NMAP_TOP_PORTS",
     "nmap_timeout": "SENTINEL_NMAP_TIMEOUT",
     "wifi_iface": "SENTINEL_WIFI_IFACE",
+    "wifi_bands": "SENTINEL_WIFI_BANDS",
     "nmap_privileged": "SENTINEL_NMAP_PRIVILEGED",
     "authorized_lab": "SENTINEL_AUTHORIZED_LAB",
 }
@@ -71,7 +74,7 @@ def apply_to(config, dash_config) -> None:
     data = load(config)
     if "readonly" in data and not env_pinned("readonly"):
         dash_config.readonly = bool(data["readonly"])
-    for field in ("nmap_timing", "nmap_top_ports", "nmap_timeout", "wifi_iface"):
+    for field in ("nmap_timing", "nmap_top_ports", "nmap_timeout", "wifi_iface", "wifi_bands"):
         if field in data and not env_pinned(field):
             setattr(config, field, data[field])
     if "nmap_privileged" in data and not env_pinned("nmap_privileged"):
@@ -127,6 +130,10 @@ def update(config, dash_config, changes: Dict) -> Dict:
         if not _IFACE_RE.match(iface):
             raise ValueError("invalid interface name")
         data["wifi_iface"] = iface
+    if "wifi_bands" in changes:
+        if changes["wifi_bands"] not in listening.CHOICES:
+            raise ValueError("invalid Wi-Fi bands")
+        data["wifi_bands"] = changes["wifi_bands"]
     if "discovery_seconds" in changes:
         data["discovery_seconds"] = _as_int(changes["discovery_seconds"], 1, 120,
                                             "discovery duration")

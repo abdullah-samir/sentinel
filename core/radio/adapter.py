@@ -14,7 +14,7 @@ import logging
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, Callable, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, FrozenSet, List, NamedTuple, Optional, Sequence, Tuple
 
 from core import adapters, bands
 from core.state import LOAN, get_interface_registry
@@ -22,6 +22,7 @@ from core.state import LOAN, get_interface_registry
 log = logging.getLogger("sentinel.radio")
 
 SYS_NET = Path("/sys/class/net")
+STANDING = "ear5"                          # the standing ear (far_ear.py) gives way to everybody
 _MONITOR = "803"                           # /sys/class/net/<name>/type in monitor mode
 
 
@@ -75,12 +76,13 @@ class Free(NamedTuple):
 
 def free(config, key: str, channels: Sequence[int] = ()) -> Free:
     """Could an adapter listen on these channels now? What this feature has itself counts as
-    free: it is on its way back. Runs programs: a job for a worker."""
+    free: it is on its way back. So does what the standing ear has: ``Box.adapter`` gets that one
+    from it. Runs programs: a job for a worker."""
     usable, why = choose(config, channels) if channels else choose(config)
     registry = get_interface_registry(config)
     held = registry.reservations()
     busy = [i for i in usable if held.get(i, {}).get("alive")
-            and held[i].get("run_id") != f"{LOAN}{key}"]
+            and held[i].get("run_id") not in (f"{LOAN}{key}", f"{LOAN}{STANDING}")]
     if len(busy) < len(usable):
         return Free(True)
     if not busy:
@@ -113,7 +115,7 @@ def borrow(config, key: str, title: str, work: Callable[[str], Any],
             log.warning("radio: %s is passed over: %s", iface, why)
         finally:
             code, said = _set_mode(iface, "managed")
-            if code:
+            if code and (SYS_NET / iface).exists():    # else it was pulled out
                 log.error("radio: %s could not be put back: %s", iface, said)
             registry.release(iface, run_id)
     raise NoAdapter(why, bands.band(channel) or "")
@@ -131,9 +133,21 @@ def tune(iface: str, channel: int, width: int = 20) -> bool:
     return _root("iw", "dev", iface, "set", "freq", str(mhz), *wide)[0] == 0
 
 
+def wanted(config) -> FrozenSet[str]:
+    """The radio features that have an adapter for which somebody else has asked."""
+    return frozenset(str(held["run_id"])[len(LOAN):]
+                     for held in get_interface_registry(config).reservations().values()
+                     if held.get("wanted") and str(held.get("run_id") or "").startswith(LOAN))
+
+
 def wanted_back(config) -> bool:
     """Has anybody else asked for an adapter while we had it?"""
-    return any(held.get("wanted") and str(held.get("run_id") or "").startswith(LOAN)
+    return bool(wanted(config))
+
+
+def has(config, key: str) -> bool:
+    """Does this feature have an adapter now?"""
+    return any(held["alive"] and held.get("run_id") == f"{LOAN}{key}"
                for held in get_interface_registry(config).reservations().values())
 
 
@@ -151,5 +165,5 @@ def put_back_strays(config) -> List[str]:
     return out
 
 
-__all__ = ["Free", "NoAdapter", "borrow", "choose", "free", "put_back_strays", "tune",
-           "wanted_back"]
+__all__ = ["Free", "NoAdapter", "STANDING", "borrow", "choose", "free", "has", "put_back_strays",
+           "tune", "wanted", "wanted_back"]

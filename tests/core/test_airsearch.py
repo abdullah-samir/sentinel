@@ -267,6 +267,37 @@ def test_a_scan_that_asks_for_the_adapter_gets_it(air, config, monkeypatch):
     assert held.claim("wlan2", "run-1", label="Wi-Fi scan")[0], "it is free again"
 
 
+def test_a_scan_has_the_chip_back_that_the_radar_measures_with(air, pi, config):
+    """The radar gives it back when a scan runs, but that takes some seconds, and while the usual
+    firmware is loaded the adapter is not there at all."""
+    held, slept = state.get_interface_registry(config), []
+    assert held.claim("wlan2", "radio-measure", label="Movement radar")[0]
+    assert "in use: Movement radar" in search(config, [100]).why, "who is no scan does not wait"
+    assert not held.reservations()["wlan2"].get("wanted")
+
+    def sleep(seconds):
+        slept.append(seconds)
+        assert held.reservations()["wlan2"]["wanted"]
+        if len(slept) == 2:
+            pi.unplug("wlan2")
+        if len(slept) == 4:
+            pi.plug("wlan2", CHIP)
+            held.release("wlan2", "radio-measure")
+    got = search(config, [100], sleep=sleep, first=True)
+    assert got.channels == (100,) and got.why == "" and len(slept) == 4
+
+
+def test_a_scan_does_not_wait_for_ever_and_leaves_the_ear_alone(air, pi, config):
+    held, slept = state.get_interface_registry(config), []
+    pi.plug("wlan5", NANO)
+    held.claim("wlan5", "radio-ear5", label="Ear for 5 GHz")
+    assert search(config, [100], sleep=slept.append, first=True).channels == (100,) and not slept
+    held.claim("wlan2", "radio-measure", label="Movement radar")
+    got = search(config, [100], sleep=slept.append, first=True)
+    assert sum(slept) == state.LOAN_WAIT and "Movement radar" in got.why
+    assert not held.reservations()["wlan5"].get("wanted")
+
+
 def test_two_searches_never_share_an_adapter(air, config, monkeypatch):
     """Else the first to end would give it away under the second."""
     second, root = [], air.root

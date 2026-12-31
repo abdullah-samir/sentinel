@@ -1,6 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """How well the box could hear, in the report of a scan: the line that says what "nothing was
-heard" is worth, and a table of the four ears. The words come from ``core/radio/hearing.py``
+heard" is worth, and a table of the ears. The words come from ``core/radio/hearing.py``
 and from the record; here they are only put in order."""
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
     if isinstance(sweep, dict) and sweep.get("believe") is not True \
             and sweep.get("words") not in [e.get("words") for e in ears]:
         notes.append(sweep.get("words"))
-    return {"lead": _lead(data, board, _alarmed(run)),
+    return {"lead": f"{_lead(data, board, _alarmed(run))} {_on_five(ears)}".strip(),
             "columns": ["Ear", "Heard", "Listened", "Strength", "What it means"],
             "rows": [[e.get("name"), _heard(e), _listened(e), dbm(_whole(e.get("signal"))),
                       e.get("words")] for e in ears],
@@ -64,6 +64,15 @@ def _lead(data: dict, board: Optional[dict], alarmed: bool) -> str:
         more = " There can have been more than this scan reports." if n < hearing.WELL else ""
         return f"The big antenna heard {n} of 100 calls of your router in {listened}.{more}{near}"
     return f"{said[1]}{near}"
+
+
+def _on_five(ears: list) -> str:
+    """One sentence for the other band, where an ear counted along."""
+    n = next((hearing.of_100(e.get("share")) for e in ears if e.get("key") == "far"), None)
+    if n is None:
+        return ""
+    return f"On 5\u00a0GHz the stick heard {n} of 100." + (
+        "" if n >= hearing.HALF else " What happened there may be missing in this report.")
 
 
 def _heard(e: dict) -> str:

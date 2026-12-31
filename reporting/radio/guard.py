@@ -10,6 +10,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from core import ears_words
 from core.device_kinds import called
 from core.oui import mac_key
 from core.radio import guard_run, guard_words as words
@@ -17,10 +18,17 @@ from core.radio.files import number
 from core.schema import host_assets
 
 COLUMNS = ["New device", "Address", "First heard", "Connected", "Found by this scan"]
-SMALL_PRINT = f"{words.NOT_HEARD} {words.ONLY_LISTENS}"
+
+
+def small_print(*heard: str) -> str:
+    return f"{words.not_heard(heard)} {words.ONLY_LISTENS}"
+
+
+SMALL_PRINT = small_print("2.4")
 BASIC = ("Needs the radio addition on the board: without it the box counts hours, but cannot say "
          "who is on the Wi-Fi.")
-LIMITS = (SMALL_PRINT,)                    # the same in every report: together.py
+# The same in every report: together.py.
+LIMITS = (SMALL_PRINT, small_print("2.4", "5"), small_print("5"))
 
 
 def view(data: dict, run: dict, extra: dict) -> dict:
@@ -43,13 +51,24 @@ def view(data: dict, run: dict, extra: dict) -> dict:
     return {
         "level": level, "lead": " ".join(said[:3]),
         "facts": [("Listened", _share(listened, window)), ("Gaps", _gap_words(
-            gaps, window - listened)), ("Channel", _channel(data)), *_people(data, counts),
+            gaps, window - listened)), ("Channel", _channel(data)), *_on_5(data, window),
+            *_people(data, counts),
             ("Attacks", _attack_words(attacks))],
         "columns": COLUMNS if new else [],
         "rows": [[n["name"], n["mac"], _at(n["first"]), "yes" if n["joined"] else "not known",
                   n["ip"] or "no"] for n in new],
         "notes": [*said[3:], f"Only the last {words.length(window)} are kept."
-                  if data.get("cut") is True else "", SMALL_PRINT if full else BASIC]}
+                  if data.get("cut") is True else "", small_print(*_bands(data)) if full
+                  else BASIC]}
+
+
+def _bands(data: dict) -> List[str]:
+    """Where somebody listened. When nobody did, the words are those for the board."""
+    return [b for b, done in ears_words.of(data).items() if done == ears_words.LISTENED] or ["2.4"]
+
+
+def _ear(data: dict) -> str:
+    return "the stick for 5 GHz" if _bands(data) == ["5"] else "the sensor board"
 
 
 # --------------------------------------------------------------------------- #
@@ -65,15 +84,15 @@ def _listened(data: dict, listened: float, window: float, gaps: List[dict]) -> s
         worst = _longest(gaps)
         why = "" if worst is None else " The dashboard was not running, and the radio guard " \
             "runs in it." if worst["why"] == "engine" else f" {worst['words']}"
-        return f"Since {since} the sensor board did not listen to your Wi-Fi.{why}"
+        return f"Since {since} {_ear(data)} did not listen to your Wi-Fi.{why}"
     long = f"all {words.length(window)}" if listened >= window else \
         f"{words.length(listened)} of {words.length(window)}"
     if data.get("first") is True:
         return ("This is the first scan with the radio guard. It has listened to your Wi-Fi for "
                 f"{long}, since {since}.")
     if data.get("cut") is True:
-        return f"Before this scan the sensor board listened to your Wi-Fi for {long}."
-    return (f"Since the last scan with the radio guard ({since}) the sensor board listened to "
+        return f"Before this scan {_ear(data)} listened to your Wi-Fi for {long}."
+    return (f"Since the last scan with the radio guard ({since}) {_ear(data)} listened to "
             f"your Wi-Fi for {long}.")
 
 
@@ -144,6 +163,21 @@ def _gap_words(gaps: List[dict], missing: float) -> str:
             f": {worst['words'].rstrip('.')}")
 
 
+def _on_5(data: dict, window: float) -> List[Tuple[str, str]]:
+    """Nothing about a stick that has never been there, or when it is the only ear."""
+    far = data.get("far")
+    if not isinstance(far, dict) or _bands(data) == ["5"]:
+        return []
+    listened, gaps = number(far.get("heard_s"), 0.0), _gaps(far, "5")
+    channel = number(far.get("channel"))
+    said = [_share(listened, window)] if listened else ["not listened"]
+    if channel is not None:
+        said.append(f"channel {int(channel)}")
+    if gaps:
+        said.append(f"gaps: {_gap_words(gaps, window - listened)}")
+    return [("On 5 GHz", ", ".join(s for s in said if s))]
+
+
 def _channel(data: dict) -> str:
     channel, net = number(data.get("channel")), str(data.get("net") or "")
     return "" if channel is None else f"{int(channel)}" + (f" ({net})" if net else "")
@@ -171,7 +205,7 @@ def _attack_words(attacks: Optional[list]) -> str:
 # --------------------------------------------------------------------------- #
 # reading the record: it may be old, damaged or from another version
 # --------------------------------------------------------------------------- #
-def _gaps(data: dict) -> List[dict]:
+def _gaps(data: dict, band: str = "2.4") -> List[dict]:
     """The gaps of the record, the newest first."""
     out = []
     for g in data["gaps"] if isinstance(data.get("gaps"), list) else ():
@@ -179,7 +213,8 @@ def _gaps(data: dict) -> List[dict]:
             else (None, None)
         if start is not None and end is not None and end > start:
             why = str(g.get("why") or "")
-            out.append({"from": start, "to": end, "why": why, "words": words.gap(why)})
+            out.append({"from": start, "to": end, "why": why,
+                        "words": words.gap(why, band)})
     return out
 
 

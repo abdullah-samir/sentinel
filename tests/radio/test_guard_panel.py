@@ -663,3 +663,32 @@ def test_with_the_firmware_of_today(tmp_path):
     said = heard_by(lab)
     assert "for attacks only" in said and "to name devices." in said
     assert "Heard now" in said and "New devices none" not in said
+
+
+# --------------------------------------------------------------------------- #
+# the stick for 5 GHz
+# --------------------------------------------------------------------------- #
+def test_a_box_without_the_stick_shows_no_row_for_it():
+    assert "far" not in blocks(state("listening"))
+    assert "far" not in blocks(state("off", far=made_up.far(False)))
+
+
+@pytest.mark.parametrize("name, value, inside", [
+    ("5ghz", "channel 36", ("Listened, 24 h 97%", "A scan used the stick.")),
+    ("5ghz-learns", "3 of 24 h", ("3 of 24 hours learned", "reports no new device there")),
+    ("5ghz-gone", "not heard", ("No ear for", "ongoing", "The stick for 5 GHz was not plugged"))])
+def test_the_stick_has_a_row_and_behind_it_what_it_listened_to(name, value, inside):
+    m, opened = state(name), []
+    assert f"5 GHz {value}" in drawn(m)
+    blocks(m)["far"].on_ok(type("App", (), {"open": opened.append})())
+    [sheet] = opened
+    said = " ".join(drawn(m, lambda: sheet).split())
+    assert not [words for words in inside if words not in said], said
+
+
+def test_a_device_on_5_ghz_says_so_and_the_small_print_follows():
+    m = state("5ghz")
+    assert "On 5 GHz" in drawn(m, lambda: radio_guard.DeviceSheet(CAMERA["mac"]))
+    assert "On" not in blocks(m, radio_guard.DeviceSheet(made_up.LAMP["mac"]))
+    assert "Not heard: 5 GHz" in drawn(state("listening"))
+    assert "Not heard: other channels" in " ".join(drawn(m).split())
