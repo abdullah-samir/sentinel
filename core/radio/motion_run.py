@@ -23,7 +23,8 @@ radar is off.
   ``_enter_*(run, net)``           the network is known now, or it is another one
   ``_tick_*(run)``                 once a second, always
   ``_second_*(run, moves)``        one more second has been judged, and nothing of it is noted yet
-  ``_moved_*(run)``                the box was carried somewhere else
+  ``_moved_*(run)``                ``self.stand`` is another place now: the box was carried, is back, or was never
+                                   away, or it is in another network. Also while the radar is off
   ``_fell_*(run)``                 the board fell and has begun again
   ``_lines_*(run)``                a line came or went, or it is somebody else now
   ``_view_*(run) -> dict``         fields for the view
@@ -65,6 +66,7 @@ if TYPE_CHECKING:
     from core.radio.motion_place import Place, Places, Wish
     from core.radio.motion_record import Records
     from core.radio.motion_signals import Signals
+    from core.radio.motion_stands import Stand, Stands
     from core.radio.motion_test import Trial
     from core.radio.motion_things import Things
     from core.radio.motion_walk import RoomWalk
@@ -177,8 +179,11 @@ class Orders:
     asker: "Asker"                         # the pings
     five: "FiveEar"                        # the Pi's own chip as an ear for 5 GHz
     extra: "Ears"                          # the small boards in other rooms
-    places: "Places"                       # where the box stands, in each network that it has been in ...
-    place: "Place"                         # ... and in the one of now
+    places: "Places"                       # the networks that the box has been in ...
+    place: "Place"                         # ... and the one of now: who has which key there
+    stands: "Stands"                       # the places where the box stands and stood ...
+    stand: "Stand"                         # ... and the one of now, never None
+    unsaved: Dict[str, Callable[[], bool]]             # what could not be written, and what tries it again
     things: "Things"                       # the devices of the home: who is who, and in which room each stands
     walk: "RoomWalk"                       # the walk, and what it has taught
     watch: "Watch"                         # which lines count
