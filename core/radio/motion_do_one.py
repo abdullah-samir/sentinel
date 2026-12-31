@@ -104,7 +104,7 @@ class OneOrders(Orders):
         self._around: Tuple[Any, tuple] = (None, ())   # the own network as it was then, and its radios
         self._asked_ids = self._orders = 0             # counted up: questions, orders that can be taken back
         self._undos: Dict[int, Undo] = {}
-        self._one_named: Dict[str, Named] = {}             # by lead
+        self._one_named: Dict[str, Named] = {}         # by lead
 
     def _enter_one(self, run: Optional[Run], net: str) -> None:
         self._alike, self._twos, self._looked = [], [], None
@@ -399,7 +399,7 @@ class OneOrders(Orders):
 
     def _do_name(self, args: dict) -> Answer:
         """What its owner calls this device; "" and it goes by what is known of it. ``was``: he takes back a name
-        that he has given a moment ago."""
+        that he has given a moment ago. The answer says which one he had given before, "" for none."""
         self.things.look()
         entry, name, was = self.things.of(args.get("key")), args.get("name"), args.get("was")
         if not entry or entry == BOX or not isinstance(name, str):
@@ -422,7 +422,7 @@ class OneOrders(Orders):
             return Answer(False, str(why))
         self._one_named[lead] = Named(name, shown, before)
         self.things.look()
-        return Answer(True, words.is_called(self._called(key)))
+        return Answer(True, words.is_called(self._called(key)), {"was": now})
 
     # --- how they are carried out ------------------------------------------------------------------------
     def _bind(self, entries: List[str], args: Mapping[str, Any]) -> Answer:

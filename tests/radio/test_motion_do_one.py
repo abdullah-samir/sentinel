@@ -266,6 +266,10 @@ def test_the_first_name_can_be_taken_back_to_none(lab):
     assert ask(lab, "name", key=lamp, name="Corner").ok and "Corner" in rows(lab)
     assert ask(lab, "name", key=lamp, name="lamp", was="Corner").ok, "the page only knows what it was called"
     assert device_names.load(lab.config) == {} and "lamp" in rows(lab)
+    for name, was in (("Desk", ""), ("Shelf", "Desk"), ("", "Shelf")):
+        assert ask(lab, "name", key=lamp, name=name).data == {"was": was}
+    ask(lab, "name", key=lamp, name="Desk")
+    assert ask(lab, "name", key=lamp, name="", was="Desk").ok and device_names.load(lab.config) == {}, "none was none"
     for args in ({}, {"key": lamp}, {"key": "box", "name": "x"}, {"key": "d99", "name": "x"}, {"key": lamp, "name": 5}):
         assert not ask(lab, "name", **args).ok
     assert ask(lab, "name", key=ROUTER, name="Big one").ok and "Big one" in rows(lab)
