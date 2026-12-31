@@ -2,6 +2,7 @@
 """Devices that the owner wants to hear more often: the way up, stepping back, the share of the
 pings, the choice that is kept, and what the page is told. Nothing is sent."""
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -108,9 +109,9 @@ def test_after_a_fall_of_the_board_and_in_full_air_nobody_gets_more():
     m.fell(60)
     assert m.held(60) == "fall" and goes(m, 60, 60 + AFTER_FALL_S) == {}
     assert goes(m, 60 + AFTER_FALL_S, 80 + AFTER_FALL_S) == {"d": MOST}
-    m.air(900, 200)
+    m.air(1500, 200)
     assert m.held(200) == "full" and m.turn(201, {"d": MOST}, {"d": GOOD}, 4.0) == {}
-    m.air(500, 205)                                  # not calm enough yet: it waits on
+    m.air(1100, 205)                                 # not calm enough yet: it waits on
     assert m.held(200 + FREE_S + 1) == "full"
     m.air(300, 210)
     assert not m.held(206 + FREE_S)
@@ -129,6 +130,13 @@ def test_when_everybody_answers_late_no_single_device_is_blamed():
     n.air(100, 68, True)
     assert goes(n, 68, 68 + CALM_S + STEPS * STEP_S + 1) == {"d": MOST}
     assert goes(m, 60, 60 + CALM_S + STEPS * STEP_S + 1) == {"d": MOST}
+
+
+def test_after_a_scan_the_way_up_begins_anew():
+    m = More()
+    goes(m, 0, 60)
+    assert m.turn(600, {"d": MOST}, {"d": GOOD}, 4.0) == {}
+    assert goes(m, 601, 601 + STEPS * STEP_S + 1) == {"d": MOST}
 
 
 def test_who_gets_as_much_as_that_already_is_left_as_it_is():
@@ -253,6 +261,20 @@ def test_before_it_is_switched_on_the_page_knows_what_to_warn_of(lab):
     lab.run(2)
     by = {p["key"]: p["more"] for p in view(lab)["map"]["points"]}
     assert "sleeps" in by[key]["warn"] and "already" in by[ROUTER]["cannot"]
+
+
+def test_a_flood_that_the_board_sees_and_a_scan_hold_it(lab):
+    key, part = some(lab), lab.engine.parts["motion"]
+    assert lab.ask("motion", "more", key=key, on=True).ok
+    lab.run(25)
+    assert part.more.held(lab.steady) == ""                  # its own pings are no flood
+    said = lab.engine.board.addition
+    part.run.reported = replace(said, uptime_ms=said.uptime_ms - 2000, seen=said.seen - 4000)
+    assert part._frames(part.run) == 2000 and part._frames(part.run) is None
+    part.more.air(2000, lab.steady)
+    lab.run(2)
+    p = next(p for p in view(lab)["map"]["points"] if p["key"] == key)["more"]
+    assert (p["is"], p["why"]) == ("held", "full") and "very full" in p["say"]
 
 
 def test_five_are_the_most(lab):

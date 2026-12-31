@@ -32,9 +32,11 @@ WORTH, ROOM = .6, 1.25                     # share of the questions that bring a
 ASLEEP_MS = 25.0                           # who usually needs longer sleeps between answers
 AGAIN_S = 300.0                            # ... and after so long it is tried again
 RESTS_S = (60.0, 300.0, 1800.0)            # after the first bad sign, the second ...
+PAUSE_S = 10.0                             # so long not asked for, and the way up begins anew
 DAY_S = 86400.0                            # it fell silent; or a day without a bad sign
 AFTER_FALL_S = 60.0                        # after a fall of the board: 7 of 24 falls came then
-FULL, FREE, FREE_S = 600.0, 450.0, 10.0    # frames a second that the board hears: too many, few
+FULL, FREE, FREE_S = 1200.0, 1000.0, 10.0  # frames a second that the addition sees: somebody
+#                                            floods the air (200 pings make 800 at most), few
 #                                            enough again, and for so long
 CALM_S = 30.0                              # after everybody answered late
 SAME_S = 20.0                              # what one showed so long before all others was the air
@@ -76,7 +78,7 @@ class More:
     def __init__(self) -> None:
         self._all: Dict[str, _One] = {}
         self._held, self.why = 0.0, ""     # nobody gets more until then, and why
-        self._crowd: Optional[float] = None            # since when the air is full
+        self._last: Optional[float] = None             # when it was asked for last
 
     def forget(self, key: str) -> None:
         """Somebody chose again: what was bad before counts no more."""
@@ -87,7 +89,7 @@ class More:
         self._hold(at + AFTER_FALL_S, "fall", at)
 
     def air(self, frames: Optional[float], at: float, everybody: bool = False) -> None:
-        """``frames``: so many a second the board heard in its last report. ``everybody``: the
+        """``frames``: so many a second the addition saw between its last reports. ``everybody``: the
         others answer badly as well; then no single one is to blame."""
         if everybody:
             self._hold(at + CALM_S, "full", at)
@@ -112,6 +114,10 @@ class More:
              usual: float) -> Dict[str, float]:
         """key -> pings a second that each chosen device is to get now. ``chosen``: the most for
         each; ``usual``: the share of all others. Who is missing in the answer gets that."""
+        if self._last is not None and at - self._last > PAUSE_S:       # a scan, or it was off
+            for x in self._all.values():
+                x.step, x.since = 0, at
+        self._last = at
         self._all = {k: x for k, x in self._all.items() if k in chosen}
         out = {}
         for key, most in chosen.items():

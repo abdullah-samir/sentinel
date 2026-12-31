@@ -131,6 +131,7 @@ class _Run:
     carried_off: Moved = field(default_factory=Moved)
     turns: plan.Turns = field(default_factory=plan.Turns)
     spots: Dict[str, Spot] = field(default_factory=dict)
+    reported: Optional[protocol.Status] = None         # the addition's last report, for _frames
     missed: int = 0                                    # reports on end with too many frames missed
     skips: bool = False                                # ... or with so many that pings must go
     lost: Optional[int] = None                         # frames of the board at the last plan
@@ -1286,11 +1287,20 @@ class MotionPart(Part):
                                        self.signals.wants, bool(self.signals.said),
                                        self.extra.hears, more), harm)
 
+    def _frames(self, run: _Run) -> Optional[float]:
+        """Frames a second between the addition's last two reports. None: no new one."""
+        said, before = self.box.board.addition, run.reported
+        run.reported = said
+        if said is None or before is None or said.uptime_ms <= before.uptime_ms \
+                or said.seen < before.seen:
+            return None
+        return 1000 * (said.seen - before.seen) / (said.uptime_ms - before.uptime_ms)
+
     def _more(self, run: _Run, mono: float) -> Dict[str, float]:
         """The devices that the owner wants to hear more often: key -> pings a second now."""
         mine = {k: x for k, x in run.lines.all.items() if x.ident in self.watch.now.more
                 and x.watched and x.ip}
-        self.more.air(self.box.board.frames_s, mono, self.asker.suffers(mine))
+        self.more.air(self._frames(run), mono, self.asker.suffers(mine))
         if not mine:
             return self.more.turn(mono, {}, {}, 0.0)
         rates = self.asker.rates()
