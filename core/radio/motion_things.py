@@ -25,7 +25,7 @@ All of it comes from some small files and from the address book. They are only r
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from core import device_bonds, device_kinds, device_names
 from core.device_bonds import Bonds
@@ -89,12 +89,17 @@ class Things:
         self._list, self._said = room_book.load(config), places.places(config)
         self._names, self.bonds = device_names.load(config), device_bonds.load(config)
         self._ears = {e.mac.lower(): e.room for e in outpost_book.load(config).ears if e.mac}
-        rooms = places.rooms(config)
-        spelt: Dict[str, str] = {}         # one spelling for each room, the newest
-        for _, word in rooms.values():
-            spelt.setdefault(same_room(word), word)
-        self._rooms = {k: (id_, spelt[same_room(word)]) for k, (id_, word) in rooms.items()}
-        self.waits = {k for k, (id_, _) in rooms.items() if not self._list.knows(id_)}
+        rooms, book = places.rooms(config), self._list
+        self.waits = {k for k, (id_, _) in rooms.items() if not book.knows(id_)}
+        spelt: Dict[str, str] = {}         # one spelling for each room that is only a word, the newest
+        for k in self.waits:
+            spelt.setdefault(same_room(rooms[k][1]), rooms[k][1])
+        self._rooms = {}
+        for k, (id_, word) in rooms.items():
+            if k in self.waits:
+                self._rooms[k] = id_, spelt[same_room(word)]
+            elif book.home(id_) == book.here:          # who stands in a room of another home stands in none here
+                self._rooms[k] = id_, book.name(id_) if book.room(id_) else ""
 
     # --- who is who ---------------------------------------------------------------------------
     @staticmethod
@@ -153,6 +158,16 @@ class Things:
         if room:
             places.set_place(config, first, room, self._box.now())
         self.look()
+
+    def put_in(self, ident: str, id_: str) -> Dict[str, Optional[dict]]:
+        """Into the room with this id, "" into none, as :meth:`put`; but what is written beside the room stays.
+        Returns what ``places.put_back`` needs to undo it."""
+        first, *others = self._entries(ident)
+        if id_ and self.bonds.bond(first):
+            others = []
+        before = places.set_rooms(self._box.config, {**dict.fromkeys(others, ""), first: id_}, self._box.now())
+        self.look()
+        return before
 
     def used(self) -> List[str]:
         """The owner's own words for rooms, the newest first."""

@@ -266,8 +266,8 @@ class _Book:
 
     def read(self, config, router: Tuple[str, str]) -> Known:
         folder = Path(config.results_dir)
-        signature = (router, *(_changed(p) for p in (folder, device_names.path(config),
-                                                     _places.path(config))))
+        signature = (router, *(_changed(p) for p in (folder, device_names.path(config))),
+                     _places.stamp(config))            # a room may have got another name
         with self.lock:
             if signature != self.signature:
                 self.runs = self._read(folder)

@@ -46,7 +46,7 @@ from core import updates as updates_mod
 from core.device_match import device_count
 from core import notify
 from core.radio import (KEYS, NAMES, air_five_words, air_record, doors_words, link, motion_book,
-                        motion_ear_words, motion_sure, notices, places)
+                        motion_ear_words, motion_sure, notices, outpost_book, places, room_book)
 from core.radio import settings as radio_settings
 from core.radio.about import ABOUT
 from core.schema import (host_counts, is_recheck, make_run_id, moment, run_end, run_order,
@@ -903,10 +903,10 @@ def create_app(core_config: Optional[Config] = None,
     def _pdf_report(run_id: str, result: Path) -> tuple:
         """(the run's PDF, ""), or (None, why there is none). Rendering takes the Pi a
         while, so an existing file is reused until the run, its extras, the names of the
-        devices or the report code change."""
+        devices or of the rooms, or the report code change."""
         pdf = manage.safe_path(core_config.reports_dir, f"{run_id}.pdf")
         inputs = [result, device_names.path(core_config), places.path(core_config),
-                  Path(report_engine.__file__)]
+                  room_book.path(core_config), Path(report_engine.__file__)]
         inputs += [Path(core_config.reports_dir) / f"{run_id}{s}"
                    for s in (".launch.json", ".console.txt", ".resources.json")]
         inputs += list((Path(report_engine.__file__).parent / "templates").glob("**/*"))
@@ -2326,7 +2326,7 @@ def create_app(core_config: Optional[Config] = None,
         if row is None or row["kind"] != "host":
             return error_page(request, 404, "Asset not found", "No saved scan has seen this device.")
         try:
-            places.set_place(core_config, row["key"], form.get("place", ""))
+            outpost_book.write_down(core_config, row["key"], form.get("place", ""))
         except (OSError, ValueError) as e:
             return error_page(request, 500, "Place not saved", str(e))
         return RedirectResponse(row["href"], status_code=303)
@@ -2343,7 +2343,7 @@ def create_app(core_config: Optional[Config] = None,
         shown, live = asset_view.detail(host, inv, **known_here(inv)), radio_now()
         dev = shown["dev"] or {}
         return render("asset_detail.html", request, nav_active="assets", host=host,
-                      service_word=asset_view.service_word, rooms=places.ROOMS,
+                      service_word=asset_view.service_word, rooms=places.offered(core_config),
                       can_place=core_config.radio_enabled or bool(dev.get("place")),
                       written=doors_words.day(dev["place_at"]) if dev.get("place_at") else "",
                       about=radio_shown.about(live, dev, dev.get("place", "")),

@@ -102,7 +102,11 @@ def is_home_id(value: Any) -> bool:
 
 
 class NotDone(Exception):
-    """Why not, in a sentence for the page."""
+    """Why not, in a sentence for the page. ``join``: the id of the room that has the name already."""
+
+    def __init__(self, why: str, join: str = "") -> None:
+        super().__init__(why)
+        self.join = join
 
 
 @dataclass(frozen=True)
@@ -372,7 +376,7 @@ def _free(book: Book, name: Any, home: str, but: str = "") -> str:
     name = _good(name)
     there = book.named(name, home)
     if there is not None and there.id != but:
-        raise NotDone(there_is(there.name))
+        raise NotDone(there_is(there.name), there.id)
     return name
 
 

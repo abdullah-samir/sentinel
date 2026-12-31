@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Iterable, Mapping, Optional
 
 from core import device_names
 from core.radio import room_book
@@ -89,6 +89,12 @@ class Places:
     def begins(self) -> None:
         """The radar runs here now."""
         self._ran = self.net or self._ran
+
+    def forget_rooms(self, nets: Iterable[str]) -> None:
+        """The home behind these routers was forgotten, so the box stood in none of its rooms."""
+        for net in nets:
+            if net != self.net and net in self._nets:
+                self._nets[net].room = self._nets[net].room_id = ""
 
     def written(self) -> Dict[str, Any]:
         return {"nets": {net: _written(p) for net, p in self._nets.items()}}

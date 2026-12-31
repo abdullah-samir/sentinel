@@ -14,7 +14,7 @@ from core.radio.parts import Answer, Part
 from tests.radio.helpers import Lab, sim
 
 CLASSES = {"one": motion_do_one.OneOrders, "stands": motion_do_stands.StandOrders, "walk": motion_do_walk.WalkOrders,
-           "rooms": motion_do_rooms.RoomOrders, "plan": motion_do_plan.PlanOrders, "more": motion_do_more.MoreOrders}
+           "plan": motion_do_plan.PlanOrders, "rooms": motion_do_rooms.RoomOrders, "more": motion_do_more.MoreOrders}
 
 
 # --------------------------------------------------------------------------- how the classes are made

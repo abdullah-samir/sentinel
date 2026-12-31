@@ -69,7 +69,7 @@ from core.radio.motion_past import MUCH, STATES
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
 from core.radio.motion_place import LASTED_S, PLACE, WISH, Place, Places, Wish
 from core.radio.motion_record import Records
-from core.radio.motion_rooms import Guess
+from core.radio.motion_rooms import Guess, likeliest, merged
 from core.radio.motion_round import SHOWN_S
 from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, FIND_S, FIVE_S, LEASE_S, LINES_S,
                                    MISSED, MISSED_OF, MISSED_TIMES, NAMES_S, PLACE_S, PLAN_S, RATE,
@@ -80,7 +80,7 @@ from core.radio.motion_test import STEPS, Said, Trial
 from core.radio.motion_things import Things
 from core.radio.motion_walk import FILE as WALK, RoomWalk
 from core.radio.motion_watch import FILE as CHOSEN, Watch
-from core.radio import motion_words as words
+from core.radio import motion_room_words as room_words, motion_words as words
 from core.radio.motion_words import HINTS, NOT_NOW, PAUSED, RUNNING
 from core.radio.parts import Answer, Part, part
 from core.radio.signals.worker import Worker
@@ -147,7 +147,9 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if verb.startswith("record_"):
             return self.records.act(verb, args, by)
         if verb.startswith("ears_"):
-            return self.extra.act(verb, args)
+            answer = self.extra.act(verb, args)
+            self._rooms_changed()                      # one may stand in another room now
+            return answer
         do = getattr(self, f"_do_{verb}", None)
         return do(args) if do is not None else super().act(verb, args, by)
 
@@ -898,7 +900,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             self.box.store(TAUGHT, {**self.teacher.written(), **by})
 
     def _room(self, run: Run) -> Optional[Guess]:
-        """Where something moves now, when that may be said."""
+        """The room that the walk names now, when that may be said."""
         return self.walk.guess(self._walk_by(run)) if run.now == "moving" else None
 
     def _try_out(self, run: Run) -> None:
@@ -1251,6 +1253,9 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     # --- shown --------------------------------------------------------------------
     def view(self, now: float) -> dict:
+        return self._as_told(self._view(now))          # the word is about the rooms that somebody watches
+
+    def _view(self, now: float) -> dict:
         run, to = self.run, self._to()
         own = {"now": "off", "can": False, "ended": False, "to": to, "hour": [], "place": "",
                "returns": not run and self.wish.on,       # it goes on by itself
@@ -1260,7 +1265,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                "people": None, "carried": None, "round": None, "teach": None, "exam": None,
                "many": "", "still": [], "still_say": "", "turning": [], "turning_say": "",
                "speed": None, "signals": None, "test": None, "watch": None,
-               "rooms": self.walk.rest(self.places.net),
+               "rooms": self._rooms(run),
                "sure": None, "sure_say": "",
                "simple": self.box.settings.radar_simple, "bands": self._bands(run),
                "records": self.records.view(now), "ears": self._ears(),
@@ -1289,7 +1294,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         """The view with what all subjects have for it, and the one question of now."""
         question = self._question(run)
         own["question"] = question.shown() if question else None
-        own["unread"] = words.unread(files.unread(self.box.config))
+        own["unread"] = " ".join(filter(None, (words.unread(files.unread(self.box.config)), self._news_now())))
         return join(own, self._each("view", run))
 
     def _question(self, run: Optional[Run]) -> Optional[Question]:
@@ -1366,17 +1371,15 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                 chain["state"], chain["breath_in"])}, test=self._test(run),
             people=self._people(run), round=run.round.view() if run.round else None,
             teach=self._lessons(run, phones), exam=self._exam(), sure=dict(run.sure.said),
-            sure_say=run.sure.say, falls=self._falls(run), rooms=self._rooms(run),
+            sure_say=run.sure.say, falls=self._falls(run),
             kept={"say": words.kept(**self.signals.kept)})
         if self.extra.there:
             out["ears"] = self._ears(lines, self.signals.heard_by())
         return out
 
     def _ears(self, *more) -> dict:
-        def used() -> list:
-            self.things.look()
-            return self.things.used()
-        return self.extra.view(self.place.room, used, *more)
+        book = room_book.load(self.box.config)
+        return self.extra.view(book, book.name(self._room_of_box()), *more)
 
     def _bands(self, run: Optional[Run]) -> dict:
         """Which bands count, how many lines each has, and how the ear for 5 GHz is."""
@@ -1455,13 +1458,11 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             join(out[-1], filter(None, [fields(run, row) for fields in more]))
         return out
 
-    def _rooms(self, run: Run) -> dict:
-        """Where the devices stand, what the walk has shown, and the walk itself."""
-        stand = {x.key: self.things.word(x.ident) for x in run.lines.all.values()
-                 if x.kind in ("router", "fixed")}
-        return self.walk.view(self.place.room, stand, self.things.used(), self._walk_by(run),
-                              run.now == "moving", bool(self._pause()), self._can_walk(run),
-                              self.places.net)
+    def _rooms(self, run: Optional[Run]) -> dict:
+        """What the walk has shown, and the walk itself; all else about rooms gives ``_view_rooms``."""
+        said = self.walk.rest(self.places.net) if run is None else self.walk.view(
+            "", {}, (), self._walk_by(run), False, bool(self._pause()), self._can_walk(run), self.places.net)
+        return {k: said[k] for k in ("draft", "busy", "say", "proof", "gave_up", "walk") if k in said}
 
     @staticmethod
     def _row(x: Line) -> dict:
@@ -1525,14 +1526,17 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         return sum(told) if told else None
 
     def _where(self, run: Run) -> str:
-        """In which room, when a walk has shown that this can be told here; else on which side."""
-        guess = self._room(run)
-        if guess:
-            return words.likely(guess)
+        """In which rooms, as far as they are lit; else on which side. That it is not sure is only said where the
+        walk has shown that rooms can be told apart, and not when it is likely in one that was deleted."""
         if run.now != "moving":
             return ""
-        side = self._side(run)
-        return f"{words.UNSURE} {side}".strip() if self.walk.speaks(self._walk_by(run)) else side
+        name, rooms = self._rooms_book.name, self.walk.rooms
+        said = room_words.where(name(self.lit.named), [name(r) for r in self.lit.also])
+        if said:
+            return said
+        nowhere = likeliest(merged(rooms.all_chances, rooms.into))[0] == ""
+        unsure = self._tells_apart(run) and not nowhere
+        return " ".join(filter(None, (room_words.NOT_SURE if unsure else "", self._side(run))))
 
     @staticmethod
     def _side(run: Run) -> str:

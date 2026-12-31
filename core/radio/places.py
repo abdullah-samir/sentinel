@@ -140,6 +140,13 @@ def offered(config) -> List[str]:
     return names + ready(names)
 
 
+def offered_again(config, known: Mapping[str, dict]) -> List[str]:
+    """The same for a whole place ("Kitchen, On a shelf"): first the rooms of the home of now, then places from
+    ``known`` (:func:`places`) that say more than a room, the newest first. The ready words are not in it."""
+    names = [r.name for r in room_book.load(config).shown()]
+    return names + [p for p in used(known) if same_room(p) not in map(same_room, names)]
+
+
 def _word(place: str) -> str:
     """The same, as it is spelt in this text."""
     room = same_room(room_of(place))
