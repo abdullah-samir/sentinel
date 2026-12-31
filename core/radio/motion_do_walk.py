@@ -24,7 +24,7 @@ from core.radio import motion_walk_words as walk_words, motion_words as words, r
 from core.radio.motion_one import Row
 from core.radio.motion_rooms import BOX, FEW_ROOMS, MANY_ROOMS, ROOMS_MAX, ROOMS_MIN, plain
 from core.radio.motion_run import LATER, RANKS, Orders, Question, Run
-from core.radio.motion_stands import SOON_S, Stand, which
+from core.radio.motion_stands import Stand, which
 from core.radio.motion_walk import YOUNG_S, About, Ears, Going, RoomWalk, finished, read, seconds_ago
 from core.radio.motion_walks import AGAIN_S, DRAFT, Desk, Head, Walks, head, new_id, too_many
 from core.radio.parts import Answer
@@ -181,7 +181,7 @@ class WalkOrders(Orders):
     def _finds_its_place(self, run: Optional[Run]) -> bool:
         """In the first two minutes the box may still find out that it stands at a place that it knows. Until then nobody is
         told that it stands somewhere else, nor asked for another walk."""
-        return (run.at - self._since < SOON_S if run else self.wish.on) and bool(self._known_here(self.stand))
+        return self._soon(run) and bool(self._known_here(self.stand))
 
     def _no_walk_here(self, run: Optional[Run]) -> str:
         """Why nothing is known of the rooms, although somebody has walked."""
