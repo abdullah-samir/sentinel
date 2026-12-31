@@ -6,6 +6,8 @@ the address of each of its radios. ``data/state/device_bonds.json``, beside the 
      "one": [{"of": ["00:00:5e:00:53:01", "02:00:00:77:10:20", "02:00:00:77:10:21"], "by": "you", "at": 1767186000.0}],
      "not": [["02:00:00:77:10:20", "02:00:00:9a:44:08"]]}
 
+``"sure": true`` stands in a bond of somebody who was told that these look like two boxes, and wants it all the same.
+
 The entries are meant by the key that their name and their place have, too (``device_names.key_of``): the hardware
 address, or the network address of a device that has none. An access point's radio goes by its own address.
 
@@ -38,6 +40,7 @@ TWO = "Choose at least two."
 ITSELF = "That is the box itself. It stays by itself."
 FULL = f"{MOST} devices of several entries are the most."
 MANY = f"One device can have {EACH_MOST} entries at most."
+CHANGED = "It was changed somewhere else meanwhile."
 T = TypeVar("T")
 Pair = FrozenSet[str]
 _lock = threading.RLock()
@@ -48,6 +51,7 @@ class Bond:
     of: Tuple[str, ...]                    # keys, the lead first
     by: str = YOU
     at: float = 0.0
+    sure: bool = False                     # he knows that they look like two boxes: never ask him again
 
 
 @dataclass(frozen=True)
@@ -88,19 +92,19 @@ class Bonds:
 
     # --- changing: each gives the new state ---------------------------------------------------------------
     def bind(self, keys: Sequence[str], by: str = YOU, at: float = 0.0,
-             scanned: Iterable[str] = ()) -> "Bonds":
-        """These are one device, with all that they are bound to already. The lead is the lead of before, else the
-        one that the scans know (``scanned``: under that key it stands on Assets), else the first. ValueError with a
-        sentence when that cannot be."""
+             scanned: Iterable[str] = (), sure: bool = False) -> "Bonds":
+        """These are one device, with all that they are bound to already. The one that the scans know leads
+        (``scanned``: under that key it stands on Assets), and of several the one that did so before; else the lead of
+        before, else the first. ValueError with a sentence when that cannot be."""
         wanted = list(dict.fromkeys(k.strip().lower() for k in keys if isinstance(k, str) and k.strip()))
         if len(wanted) < 2:
             raise ValueError(TWO)
         if SELF in wanted:
             raise ValueError(ITSELF)
-        known = set(scanned)
-        leads = [b.of[0] for b in self.one if set(b.of) & set(wanted)]
+        known, had = set(scanned), [b for b in self.one if set(b.of) & set(wanted)]
+        leads = [b.of[0] for b in had]
         all_ = list(dict.fromkeys(m for k in wanted for m in self.of(k)))
-        lead = next((k for k in all_ if k in known), leads[0] if leads else all_[0])
+        lead = next((k for k in (*leads, *all_) if k in known), leads[0] if leads else all_[0])
         all_ = [lead, *(k for k in all_ if k != lead)]
         if len(all_) > EACH_MOST:
             raise ValueError(MANY)
@@ -108,7 +112,8 @@ class Bonds:
         if len(rest) >= MOST:
             raise ValueError(FULL)
         pairs = {frozenset(p) for p in combinations(all_, 2)}
-        return Bonds((*rest, Bond(tuple(all_), by, at)), self.apart - pairs if by == YOU else self.apart)
+        return Bonds((*rest, Bond(tuple(all_), by, at, sure or any(b.sure for b in had))),
+                     self.apart - pairs if by == YOU else self.apart)
 
     def take_apart(self, keys: Sequence[str]) -> "Bonds":
         """These leave their bond. What is left goes on when it is still two; one key alone: when that was the lead,
@@ -120,6 +125,14 @@ class Bonds:
             if len(left) > 1:
                 one.append(replace(b, of=left))
         return Bonds(tuple(one), _newest(apart, self.apart))
+
+    def loosen(self, bond: Bond) -> "Bonds":
+        """The box takes back what it has put together itself: nobody has said that they are two, so it may ask."""
+        return Bonds(tuple(b for b in self.one if b != bond), self.apart)
+
+    def known_as_two(self, bond: Bond) -> "Bonds":
+        """He was told that they look like two boxes, and leaves them together."""
+        return Bonds(tuple(replace(b, sure=True) if b == bond else b for b in self.one), self.apart)
 
     def never(self, keys: Sequence[str]) -> "Bonds":
         """"No, these are not one device": never ask again. A bond that is there stays."""
@@ -133,17 +146,29 @@ class Bonds:
         if not any(k in new for k in (*self._of, *(k for p in self.apart for k in p))):
             return self
         one: List[Bond] = []
-        taken: set = set()
         for b in self.one:
-            of = tuple(k for k in dict.fromkeys(new.get(k, k) for k in b.of) if k not in taken)
-            taken |= set(of)
-            if len(of) > 1:
-                one.append(replace(b, of=of))
+            b = replace(b, of=tuple(dict.fromkeys(new.get(k, k) for k in b.of)))
+            for x in [x for x in one if set(x.of) & set(b.of)]:        # it was in two bonds, under two keys
+                one.remove(x)
+                b = Bond(tuple(dict.fromkeys((*x.of, *b.of))), YOU if YOU in (x.by, b.by) else BOX, max(x.at, b.at),
+                         x.sure or b.sure)
+            one.append(b)
         apart = {frozenset(new.get(k, k) for k in p) for p in self.apart}
-        return Bonds(tuple(one), frozenset(p for p in apart if len(p) == 2))
+        return Bonds(tuple(b for b in one if len(b.of) > 1), frozenset(p for p in apart if len(p) == 2))
+
+    def undone(self, before: "Bonds", after: "Bonds") -> "Bonds":
+        """What led from ``before`` to ``after`` is taken back, and nothing else. ValueError with a sentence when one
+        of these entries has been bound or taken apart once more since then."""
+        old, new = set(before.one) - set(after.one), set(after.one) - set(before.one)
+        mine = {k for b in (*old, *new) for k in b.of}
+        if {b for b in self.one if mine & set(b.of)} != new:
+            raise ValueError(CHANGED)
+        return Bonds((*(b for b in self.one if b not in new), *(b for b in before.one if b in old)),
+                     (self.apart - (after.apart - before.apart)) | (before.apart - after.apart))
 
     def written(self) -> Dict[str, Any]:
-        return {"v": VERSION, "one": [{"of": list(b.of), "by": b.by, "at": round(b.at, 1)} for b in self.one],
+        return {"v": VERSION, "one": [{"of": list(b.of), "by": b.by, "at": round(b.at, 1),
+                                       **({"sure": True} if b.sure else {})} for b in self.one],
                 "not": sorted(sorted(p) for p in self.apart)}
 
 
@@ -165,7 +190,7 @@ def read(said: Any) -> Bonds:
             taken |= set(keys)
             at = x.get("at")
             one.append(Bond(keys, BOX if x.get("by") == BOX else YOU,
-                            float(at) if type(at) in (int, float) else 0.0))
+                            float(at) if type(at) in (int, float) else 0.0, x.get("sure") is True))
     pairs = (_keys(p) for p in said.get("not") if isinstance(said.get("not"), list)) \
         if isinstance(said.get("not"), list) else ()
     return Bonds(tuple(one), frozenset([frozenset(p) for p in pairs if len(p) == 2][:NOT_MOST]))
@@ -200,15 +225,28 @@ def readable(config) -> bool:
     return files.readable(path(config), {"v": VERSION})
 
 
-def change(config, how, *args: Any, **more: Any) -> Bonds:
-    """``change(config, Bonds.bind, keys)``: read, change, write. OSError when it could not be written and ValueError
-    with a sentence when it makes no sense; then nothing has changed."""
+def put_aside(config) -> bool:
+    """Was there one that nobody could read, on whichever day (``files.spare``)? What stands in it still counts for
+    him who wrote it."""
+    there = path(config)
+    return any(there.parent.glob(f"{there.stem}.damaged*"))
+
+
+def step(config, how, *args: Any, **more: Any) -> Tuple[Bonds, Bonds]:
+    """``step(config, Bonds.bind, keys)``: read, change, write. What was before and what is now, for whoever may want
+    to take it back (:meth:`Bonds.undone`). OSError when it could not be written and ValueError with a sentence when it
+    makes no sense; then nothing has changed."""
     with _lock:
         now = load(config)
         new = how(now, *args, **more)
         if new != now:
             files.keep(path(config), new.written())            # one that cannot be read is put aside
-        return new
+        return now, new
+
+
+def change(config, how, *args: Any, **more: Any) -> Bonds:
+    """The same, and only what is now."""
+    return step(config, how, *args, **more)[1]
 
 
 def move(config, moves: Mapping[str, str]) -> Bonds:
@@ -220,4 +258,5 @@ def move(config, moves: Mapping[str, str]) -> Bonds:
         return load(config).follow(moves)
 
 
-__all__ = ["BOX", "Bond", "Bonds", "YOU", "change", "load", "move", "path", "read", "readable", "stamp"]
+__all__ = ["BOX", "Bond", "Bonds", "CHANGED", "YOU", "change", "load", "move", "path", "put_aside", "read",
+           "readable", "stamp", "step"]

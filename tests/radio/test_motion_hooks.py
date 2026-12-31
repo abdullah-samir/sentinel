@@ -65,7 +65,7 @@ for _subject in SUBJECTS:
         def _call(self, *args, _name=f"_{_hook}_{_subject}", _subject=_subject, _hook=_hook):
             self.order.append(_subject)
             if _hook == "point" and _subject == "plan":        # once for each entry, and not by `_each`
-                self.rows = getattr(self, "rows", []) + [args]
+                self.entries = getattr(self, "entries", []) + [args]
             return getattr(super(Told, self), _name)(*args)
         setattr(Told, f"_{_hook}_{_subject}", _call)
 
@@ -96,7 +96,7 @@ def test_the_hooks_are_called_at_their_places(lab):
     assert 19 <= len(seconds) <= 21 and all(x[1] is run and x[2] in (True, False) for x in seconds)
     assert all(x[1] is run for x in now if x[0] == "tick") and 19 <= called(lab, seen).count("tick") <= 21
     assert 1 <= called(lab, seen).count("lines") <= 12     # when somebody came, not at every turn
-    rows = [args for args in part.rows if args[0] is run]
+    rows = [args for args in part.entries if args[0] is run]
     assert {row.key for _, row in rows} <= set(run.lines.all) and len({row.key for _, row in rows}) > 4
     seen = len(part.told)
     lab.board.restart()

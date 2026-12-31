@@ -10,7 +10,7 @@ then it asks once; nothing. Never silently wrong matters more than finding all o
 * One box calls a name once on a channel. The same name twice on one channel is two boxes, whatever else speaks for
   one: a repeater and its router look like that. That is never asked and never done, only the owner can do it.
 * What access points say about themselves counts when it is there: the same WPS number on two bands, or a list of the
-  radios in the same box. It is there seldom, because the box only listens (see DESIGN.md).
+  radios in the same box. It is there seldom, because the box only listens.
 
 Only for radios of the own network and the addresses that a scan has found for the router and the access points. Other
 devices are never put together by their addresses: a pack of lamps has numbers one after the other. Pure functions.
@@ -33,8 +33,7 @@ NUMBERS = "Their addresses follow each other, and they are on different bands."
 EXTRA_NAME = "Their addresses follow each other, and they are on one channel."
 ONE_WAY = "Their addresses are counted in the same way in every box here."
 ONLY_ONES = "There is one radio of yours on each band."
-TWICE = "Both call the name {name} on channel {channel}. One box does that only once, so these are " \
-        "most likely two boxes: a router and a repeater, for example."
+TWICE = "Both call the name {name} on channel {channel}. One box does that only once."
 
 
 @dataclass(frozen=True)
@@ -76,7 +75,8 @@ def _bit(a: str, b: str) -> bool:
         and not (x ^ y) >> 40 & 1
 
 
-def _near(a: Entry, b: Entry, far: int = NEAR) -> bool:
+def near(a: Entry, b: Entry, far: int = NEAR) -> bool:
+    """Could one maker have given these two numbers to one box?"""
     step = _step(a.key, b.key)
     return step is not None and abs(step) <= far or _bit(a.key, b.key)
 
@@ -87,7 +87,7 @@ def twice(a: Entry, b: Entry) -> bool:
 
 
 def _rival(a: Entry, b: Entry, all_: Sequence[Entry]) -> bool:
-    return any(c.band == x.band and c.name == x.name and (_near(c, a, AROUND) or _near(c, b, AROUND))
+    return any(c.band == x.band and c.name == x.name and (near(c, a, AROUND) or near(c, b, AROUND))
                for c in all_ if c not in (a, b) for x in (a, b))
 
 
@@ -113,8 +113,7 @@ def _pair(a: Entry, b: Entry, all_: Sequence[Entry], way: Optional[Union[int, st
         return True, SAYS_SO
     if a.wps and b.wps and a.wps != b.wps:
         return None, ""
-    near = _near(a, b)
-    if near and not _rival(a, b, all_):
+    if near(a, b) and not _rival(a, b, all_):
         if a.band != b.band:
             return True, NUMBERS
         if a.channel == b.channel is not None:
@@ -164,13 +163,28 @@ def findings(entries: Iterable[Entry], may: Callable[[Sequence[str]], bool] = la
     return out
 
 
-def doubt(entries: Sequence[Entry]) -> str:
+def doubt(entries: Iterable[Entry]) -> str:
     """Before somebody puts these together by hand: what speaks against it, "" for nothing. They may do it all the
-    same: two boxes that stand side by side are one place, too."""
-    for a, b in combinations(entries, 2):
-        if twice(a, b):
-            return TWICE.format(name=a.name, channel=a.channel)
-    return ""
+    same: a router and a repeater that stand side by side are one place, too."""
+    return next((TWICE.format(name=a.name, channel=a.channel) for a, b in combinations(entries, 2) if twice(a, b)), "")
 
 
-__all__ = ["CABLE", "Entry", "Finding", "doubt", "findings", "twice"]
+def stranger(entries: Sequence[Entry]) -> str:
+    """Of the two that call one name on one channel (:func:`doubt`): which one is it that does not belong to the
+    others? The one with fewer numbers beside its own, else the later one. "" when there are no such two."""
+    pair = next(((a, b) for a, b in combinations(entries, 2) if twice(a, b)), None)
+    if pair is None:
+        return ""
+    beside = [sum(near(x, y) for y in entries if y not in pair) for x in pair]
+    return pair[0 if beside[0] < beside[1] else 1].key
+
+
+def still_sure(of: Iterable[str], entries: Sequence[Entry], may: Callable[[Sequence[str]], bool]) -> bool:
+    """Would these be put together today once more, if nobody had done it? For what the box has bound by itself: the
+    list of the own radios may have grown since then. ``of``: only those of them that are here now; of less than two
+    nothing can be said."""
+    here = set(of) & {x.key for x in entries}
+    return len(here) < 2 or any(x.sure and here <= set(x.keys) for x in findings(entries, may))
+
+
+__all__ = ["CABLE", "Entry", "Finding", "doubt", "findings", "near", "still_sure", "stranger", "twice"]

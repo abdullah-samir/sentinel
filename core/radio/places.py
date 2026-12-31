@@ -189,6 +189,12 @@ def forget(config, keys: Iterable[str]) -> Dict[str, dict]:
     return gone
 
 
+def written_down(config, keys: Iterable[str]) -> Dict[str, dict]:
+    """What stands there of these devices now, for :func:`put_back`."""
+    known = _raw(config)
+    return {k: known[k] for k in dict.fromkeys(str(k).lower() for k in keys) if k in known}
+
+
 def put_back(config, gone: Mapping[str, dict]) -> None:
     """What :func:`forget` has taken away is there again."""
     with _lock:

@@ -7,13 +7,17 @@ waves must not be taken for somebody else's, and when he is taken back nothing b
 When the wishes meet: who was left out by hand stays out. Else, if single lines were chosen, only
 they count. Else the rings decide; a device whose strength is not known yet waits.
 
+A device of several entries (``core/device_bonds.py``) is chosen or left out as one: all its entries are
+written down. What each of them had before stays, and holds again when the device is taken apart;
+``Lines`` says what follows while only some of them are in a list.
+
 ``data/state/radio/motion-watch.json`` keeps it for each network, because the box is portable: named
 by the router's hardware address, and in it the devices as in the address book. Lights of other
 networks have a number that ends with the run, so they are not kept."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Set, Tuple
 
 from core.radio.motion_lines import Line
 from core.radio.motion_map import is_stranger
@@ -48,8 +52,10 @@ class Choice:
     def every(self) -> bool:
         return not self.only and self.rings == EVERY
 
-    def ask(self, args: Mapping[str, Any], lines: Mapping[str, Line]) -> bool:
-        """What a page or the panel wants. False when that makes no sense; then nothing changes."""
+    def ask(self, args: Mapping[str, Any], lines: Mapping[str, Line],
+            of: Callable[[str], Iterable[str]] = lambda ident: (ident,)) -> bool:
+        """What a page or the panel wants. False when that makes no sense; then nothing changes. ``of``: all
+        entries of the device to which an ident belongs."""
         rings, only, hand = (args.get(k) for k in ("rings", "only", "hand"))
         if args.get("next") is True:
             self._next(lines)
@@ -63,7 +69,7 @@ class Choice:
         if only is not None:
             if not isinstance(only, list) or len(only) > LINES_MAX:
                 return False
-            there = [lines[k].ident for k in only if isinstance(k, str) and k in lines]
+            there = [e for k in only if isinstance(k, str) and k in lines for e in of(lines[k].ident)]
             if only and not there:
                 return False
         if rings is not None:
@@ -83,6 +89,19 @@ class Choice:
             self.only = True
         else:
             self.rings, self.only = EVERY, False
+
+    def leave_out(self, entries: Iterable[str], out: bool) -> None:
+        """All entries of one device, or not any longer."""
+        (self.off.update if out else self.off.difference_update)(entries)
+
+    def copy(self) -> "Choice":
+        return replace(self, off=set(self.off))
+
+    def put_back(self, before: "Choice") -> None:
+        """As it was, in place: the lines hold on to this one."""
+        self.rings, self.only, self.chosen = before.rings, before.only, before.chosen
+        self.off.clear()
+        self.off.update(before.off)
 
     def without_strangers(self) -> None:
         """For the next run: another light has the same number then."""
@@ -110,10 +129,20 @@ class Watch:
         behind ``old``. Where somebody has chosen already, that stays."""
         if new in self._nets or old not in self._nets:
             return
-        c = self._nets[old]
-        self._nets[new] = replace(c, off=set(c.off))
+        self._nets[new] = self._nets[old].copy()
         if self.net == new:
             self.now = self._nets[new]
+
+    def moved(self, moves: Mapping[str, str]) -> bool:
+        """Devices that were known by their network address have a hardware address now: the choice follows them,
+        in every network. Was there any?"""
+        changed = False
+        for c in {id(c): c for c in (*self._nets.values(), self.now)}.values():
+            if any(k in moves for k in (*c.chosen, *c.off)):
+                c.chosen = tuple(dict.fromkeys(moves.get(k, k) for k in c.chosen))
+                c.off = {moves.get(k, k) for k in c.off}
+                changed = True
+        return changed
 
     def written(self) -> Dict[str, Any]:
         """After a change: the network where it was made is the newest."""

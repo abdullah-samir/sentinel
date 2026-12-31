@@ -22,12 +22,16 @@ which it was heard last; an access point has an address, and so a line, for each
 An extra ear in another room (``motion_ears.py``) hears the same devices. What it hears belongs to the
 same line, and whom only an ear hears becomes a line, too: of its strength at the box nothing is
 known, so it lies far off.
+
+Several lines may be one device (``core/device_bonds.py``): a router with two radios. Each stays a line with
+everything that was learned of it. Only whether it counts is decided for all of them at once, because a
+person chooses devices: it is watched when one of them would be, and left out when all of them are.
 """
 from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Container, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Collection, Container, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core.device_kinds import called
 from core.oui import is_private_mac
@@ -106,6 +110,11 @@ class Line:
     _dbm: List[int] = field(default_factory=list)          # of this second, also when it has too few
     #                                        waves for a score
     _last: Deque[Optional[int]] = field(default_factory=lambda: deque(maxlen=20))     # seconds
+
+    @property
+    def idents(self) -> Tuple[str, ...]:
+        """Under which addresses something may stand about it. A device of several has more (``Whole``)."""
+        return (self.ident,)
 
     @property
     def samples(self) -> float:
@@ -270,6 +279,10 @@ class Line:
 Takes = Callable[[Line], Optional[bool]]   # does it count? None: not known before it has a ring
 
 
+def _alone(ident: str) -> Tuple[str, ...]:
+    return (ident,)
+
+
 class Rows:
     """The flow of the shares: a row for every quarter of a second, the newest first. As in
     ``core.radio.flow`` it only grows at the front, with one exception: when somebody joins or
@@ -321,6 +334,8 @@ class Lines:
         self.many = False                  # does the board tell the lines of everybody?
         self.off: set = set()              # idents that somebody has left out by hand
         self.takes: Takes = lambda x: True                         # the choice of lines
+        self.of: Callable[[str], Collection[str]] = _alone         # all entries of the device to which an
+        #                                    ident belongs (``Bonds.of``)
         self.own: Optional[int] = None     # the number of the box itself
         self.simple = True                 # for all lines: ``Line.simple``
         self.keys = {} if keys is None else keys
@@ -339,19 +354,32 @@ class Lines:
         self.takes, self.off = takes, off
         for x in self.all.values():
             x.lies, x._other = x.ring, 0
-            if x.kind != "light":                              # nobody can find it again
-                x.on = x.ident not in off
         self.follow()
 
     def follow(self) -> None:
-        """A device has come nearer, or its strength is known now."""
+        """A device has come nearer, or its strength is known now, or somebody has put two together."""
         for x in self.all.values():
             x.simple = self.simple
             self._take(x)
 
     def _take(self, x: Line) -> None:
-        said = self.takes(x)
-        x.chosen, x.waits = said is True, said is None
+        """Who is one device is chosen as one: when one of its lines is, all are."""
+        of = self.of(x.ident)
+        if len(of) < 2:
+            said = self.takes(x)
+            x.chosen, x.waits = said is True, said is None
+        else:
+            said = [self.takes(y) for y in self.all.values() if y.ident in of]
+            x.chosen, x.waits = True in said, None in said and True not in said
+        if x.kind != "light":                                  # nobody can find it again
+            x.on = not self.left_out(x.ident)
+
+    def left_out(self, ident: str) -> bool:
+        """Did somebody leave this device out by hand? Of several lines only when all of them are, also those
+        that are not heard now."""
+        of = self.of(ident)
+        return ident in self.off and (len(of) < 2 or all(
+            k in self.off for k in of if k in self.keys or any(x.ident == k for x in self.all.values())))
 
     # --- the two bands ------------------------------------------------------------
     def only(self, band: str) -> None:
@@ -443,7 +471,6 @@ class Lines:
             phone = not row.ap and row.mac not in self.named and self._carried(d, row.mac, None)
             line = self._new("p" if phone else "d", ident, at)
             line.kind, line.band = "phone" if phone else "fixed", band
-            line.on = ident not in self.off
             self._take(line)
             line.name = self._name(row, d, names, phone, int(line.key[1:]))
         elif d is not None and not (d.kind == "phone" and not d.named):
@@ -480,7 +507,6 @@ class Lines:
     def _router(self, at: float) -> Line:
         line = self.all[ROUTER] = Line(ROUTER, self.bssid.lower(), at, kind="router", point=True,
                                        heard=at, simple=self.simple)
-        line.on = line.ident not in self.off
         self._take(line)
         return line
 
@@ -659,10 +685,11 @@ class Lines:
             line.second(value, rssi)
         return [(line, second, value) for second, value, _ in seconds]
 
-    def note(self, at: float) -> None:
+    def note(self, at: float, speaks: Mapping[str, str]) -> None:
         """One more row for the picture. Of the lines that count only: a phone that is carried
-        changes his own waves, and the page would say that a line trembles there."""
-        self.rows.add({k: x.share for k, x in self.all.items() if x.counts}, at)
+        changes his own waves, and the page would say that a line trembles there. ``speaks``: the lines that
+        speak for a device now -> its key on the page."""
+        self.rows.add({speaks[k]: x.share for k, x in self.all.items() if k in speaks and x.counts}, at)
 
     # --- what they say about the place ----------------------------------------------
     def telling(self) -> List[Line]:

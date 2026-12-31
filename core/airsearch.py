@@ -60,6 +60,7 @@ class Found:
     locked: bool = False                   # WPS is there, but does not take a code now
     width: int = 20                        # MHz that it uses in all
     ago: float = 0.0                       # seconds before the end of the search
+    uuid: str = ""                         # the number of the box, the same on all its bands; said seldom
 
     def row(self) -> dict:
         """As a row of the table of ``core.airodump``. How often it called is not known."""
@@ -116,7 +117,15 @@ def _found(bssid: str, about: str) -> Optional[Found]:
         airodump.strength(signal), security, wps is not None if "\tSSID:" in about else None,
         cipher, auth, bool(wps and re.search(r"AP setup locked: 0x0*1\b", wps)),
         _WIDE.get(wide.group(1), 0) if wide and wide.group(1) in _WIDE else 40 if second else 20,
-        int(ago) / 1000 if ago else 0.0)
+        int(ago) / 1000 if ago else 0.0, _box_of(wps))
+
+
+def _box_of(wps: Optional[str]) -> str:
+    """The number that a box gives itself in its WPS element. Some say zeros or the same digit all over: that is
+    none."""
+    m = re.search(r"UUID: ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", wps or "", re.I)
+    number = m.group(1).lower() if m else ""
+    return number if len(set(number)) > 3 else ""
 
 
 def _security(rsn: Optional[str], wpa: Optional[str], private: bool,

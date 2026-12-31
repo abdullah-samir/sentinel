@@ -111,7 +111,7 @@ def test_what_moves_at_a_line_that_nobody_watches_is_no_movement(lab):
     assert p["now"] != "moving" and p["clouds"] == [] and p["moved"] is None, "at once"
     lab.run(5)
     v = view(lab)
-    assert v["now"] == "still" and v["headline"] == "Quiet on the 2 lines you watch"
+    assert v["now"] == "still" and v["headline"] == "Quiet on the 2 devices you watch"
     assert v["where"] == "" and v["least"] == 0 and v["watch"]["say"].startswith("Watching 2 of ")
     nothing_of(lab, set(lines(lab)) - {a, b})
     at_device(lab, a)
@@ -229,7 +229,7 @@ def test_who_was_chosen_and_is_not_heard_any_more_is_told_and_counts_when_he_is_
     lab.air.radios[mac].on = True
     lab.run(20)
     assert {lines(lab)[k].ident for k in watched(lab)} == {ident}
-    assert view(lab)["headline"] == "Quiet on the line you watch"
+    assert view(lab)["headline"] == "Quiet on the device you watch"
 
 
 def test_nothing_left_is_never_called_quiet(lab):

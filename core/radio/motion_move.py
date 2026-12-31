@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core.radio.motion_cloud import Cloud
 from core.radio.motion_lines import Line
@@ -108,10 +108,11 @@ class Dots:
         """Does a phone tell its way now?"""
         return any(at - d.talks < 10 for d in self.all.values())
 
-    def spots(self, spots: Mapping[str, Spot]) -> Dict[str, Spot]:
-        """The places of the picture, with the phones where they are now."""
-        return {**spots, **{k: Spot(round(d.x, 3), round(d.y, 3), True)
-                            for k, d in self.all.items() if d.known and k in spots}}
+    def spots(self, spots: Mapping[str, Spot], row_of: Callable[[str], str] = str) -> Dict[str, Spot]:
+        """The places of the picture, with the phones where they are now. ``row_of``: key of a line -> its
+        device; a phone may have two addresses."""
+        return {**spots, **{row_of(k): Spot(round(d.x, 3), round(d.y, 3), True)
+                            for k, d in self.all.items() if d.known and row_of(k) in spots}}
 
     def moving(self) -> List[Tuple[str, float, float, float]]:
         return [(k, round(d.x, 3), round(d.y, 3), round(d.doubt, 2))

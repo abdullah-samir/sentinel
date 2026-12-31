@@ -1,9 +1,10 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Why one router stands there three times: the case with invented addresses, on the program as it is.
+"""Why one router stood there three times, and that it does not any more. Two homes with invented addresses.
 
-The router's cable address is ...:01. Its radio on 2.4 GHz has the address of quite another maker, its
-radio on 5 GHz that number plus one, and a second access point calls the same name on the same channel.
-A builder turns the last test round: bound, they are one row."""
+The usual one: the router's radio on 2.4 GHz has its address on the cable, the one on 5 GHz the number beside it.
+The other one: both have numbers of another maker, one after the other, so nothing leads to the address on the
+cable, under which the scans know the router and its owner has named it. In both of them a second access point calls the
+same name on the same channel: a repeater, most likely."""
 from dataclasses import replace
 
 import pytest
@@ -49,11 +50,46 @@ def access_points(v):
             if p["kind"] != "light" and p["name"] not in ("lamp", "camera", "laptop", "Sam's phone")]
 
 
-def test_even_a_radio_that_has_the_routers_own_address_does_not_get_its_name(usual):
-    """Today. The room arrives (motion_walk.Homes joins neighbouring numbers), the name does not."""
-    assert access_points(usual.view("motion")) == [
-        ("Access point", "router", "2.4", ""), (sim.OWN_NAME, "fixed", "2.4", "Hall"),
-        (sim.OWN_NAME + "-5G", "fixed", "5", "Hall")]
+def below(v, name):
+    """The lines that stand below this device: what each one calls, and its band."""
+    return next(([(x["name"], x["band"]) for x in p.get("one", {}).get("lines", ())]
+                 for p in v["map"]["points"] if p["name"] == name))
+
+
+def test_without_anybodys_doing_the_router_is_one_device_with_the_name_and_the_room_of_its_owner(usual):
+    """The box puts its two radios together by itself. The row "Access point" stays: that is another box."""
+    v = usual.view("motion")
+    assert access_points(v) == [("Access point", "router", "2.4", ""), ("Hall router", "router", "2.4", "Hall")]
+    assert below(v, "Hall router") == [(sim.OWN_NAME, "2.4"), (sim.OWN_NAME + "-5G", "5")]
+    assert next(p["one"]["by"] for p in v["map"]["points"] if "one" in p) == "box"
+    assert v["watch"]["say"] == "Watching all 8 devices" and v["alike"] == [] and v["question"] is None
+
+
+def test_a_router_whose_radio_the_box_is_not_connected_to_is_never_asked(usual):
+    """A ping to the router comes back through the access point of the box: it would measure that one, and the page
+    would say that it is the router."""
+    part = usual.engine.parts["motion"]
+    lines = {x.ident: x for x in part.run.lines.all.values()}
+    assert lines[CABLE.lower()].ip == lines[BESIDE.lower()].ip == "" and lines[SECOND.lower()].ip == "192.0.2.1"
+    assert [k for k, ip, _ in part.asker.wishes if ip == "192.0.2.1"] == ["router"]
+    row = next(p for p in usual.view("motion")["map"]["points"] if p["name"] == "Hall router")
+    assert row["more"]["cannot"].startswith("The box is connected to another access point")
+    assert not usual.ask("motion", "more", key=row["key"], on=True).ok
+
+
+def test_all_three_can_be_one_device_when_their_owner_says_so_and_knows_what_speaks_against_it(usual):
+    keys = [p["key"] for p in usual.view("motion")["map"]["points"] if p["kind"] == "router"]
+    said = usual.ask("motion", "one", keys=keys)
+    assert not said.ok and said.data == {"ask": "two", "rooms": [], "say": said.words}
+    assert said.words == f"Both call the name {sim.OWN_NAME} on channel 6. One box does that only once."
+    said = usual.ask("motion", "one", keys=keys, sure=True)
+    assert said.ok and said.words == "Hall router is one device now, with 3 lines."
+    v = usual.run(2).view("motion")
+    assert access_points(v) == [("Hall router", "router", "2.4", "Hall")] and len(below(v, "Hall router")) == 3
+    assert v["question"] is None, "he knows it"
+    assert usual.ask("motion", "one_apart", key=said.data["key"]).ok
+    assert {n for n, *_ in access_points(usual.run(2).view("motion"))} == {
+        "Access point", "Hall router", sim.OWN_NAME + "-5G"}, "each has what it had"
 
 
 def test_of_these_three_the_box_may_put_two_together_by_itself(usual):
@@ -62,7 +98,7 @@ def test_of_these_three_the_box_may_put_two_together_by_itself(usual):
     entries = [one_box.Entry(k.lower(), band[k], p.channel, p.ssid) for k, p in usual.home.points.items()]
     found = one_box.findings(entries)
     assert [(set(f.keys), f.sure) for f in found] == [({CABLE.lower(), BESIDE.lower()}, True)]
-    assert "two boxes" in one_box.doubt(entries)
+    assert "only once" in one_box.doubt(entries)
 
 
 @pytest.fixture
@@ -88,10 +124,22 @@ def lab(tmp_path) -> Lab:
     return lab.run(30)
 
 
-def test_one_router_is_three_rows_and_the_owners_name_reaches_none_of_them(lab):
-    """As it is on 31 December 2026: two rows for the router itself, one for the other access point."""
+def test_radios_with_other_numbers_are_one_router_that_is_only_called_so(lab):
+    """Their addresses follow each other, so they are one box. That it is the one that the scans know nobody can tell."""
     v = lab.view("motion")
-    assert access_points(v) == [("Access point", "router", "2.4", ""), (sim.OWN_NAME, "fixed", "2.4", ""),
-                    (sim.OWN_NAME + "-5G", "fixed", "5", "")]
-    assert v["watch"]["say"] == "Watching all 9 lines"
-    assert not any(p["name"] == "Hall router" or p["room"] == "Hall" for p in v["map"]["points"])
+    assert access_points(v) == [("Router", "router", "2.4", ""), (sim.OWN_NAME, "fixed", "2.4", "")]
+    assert below(v, "Router") == [(sim.OWN_NAME, "2.4"), (sim.OWN_NAME + "-5G", "5")]
+
+
+def test_the_owner_can_say_that_it_is_his_router(lab):
+    """Then its address on the cable, which has no line, belongs to it, and with it the name and the room."""
+    rows = {p["name"]: p["key"] for p in lab.view("motion")["map"]["points"]}
+    said = lab.ask("motion", "one", keys=[rows["Router"]], router=True)
+    assert said.ok and said.words == "Hall router is one device now, with 2 lines."
+    assert access_points(lab.run(1).view("motion"))[0] == ("Hall router", "router", "2.4", "Hall")
+
+
+def test_all_that_there_is_of_ones_own_network_can_only_be_the_router(lab):
+    rows = {p["name"]: p["key"] for p in lab.view("motion")["map"]["points"]}
+    said = lab.ask("motion", "one", keys=[rows["Router"], rows[sim.OWN_NAME]], sure=True)
+    assert said.ok and access_points(lab.run(1).view("motion")) == [("Hall router", "router", "2.4", "Hall")]

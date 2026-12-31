@@ -64,7 +64,7 @@ from core.radio.motion_kept import Kept
 from core.radio.motion_lines import EDGE, ROUTER, TOP as TOP_SHARE, Line, Lines
 from core.radio.motion_map import Directions, Spot, angle_of, places, point
 from core.radio.motion_more import More
-from core.radio.motion_one import Row
+from core.radio.motion_one import as_one
 from core.radio.motion_past import MUCH, STATES
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
 from core.radio.motion_place import LASTED_S, PLACE, WISH, Place, Places, Wish
@@ -125,7 +125,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         self.teacher = Teacher(taught)
         self._taught_by = taught.get("by", "") if isinstance(taught, dict) else ""     # see _by
         self.walk = RoomWalk(self.box.load(WALK))
-        self.things = Things(self.box, lambda: self.place.keys)
+        self.things = Things(self.box, lambda: self.place.keys, lambda: self.place.rows)
         self._router = ""                              # of the network that the box was on last
         self._seen_at: Dict[str, str] = {}             # address -> who had it, by the kernel
         self._unable = ""                              # why the kernel cannot be told of the lost
@@ -206,6 +206,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         self.place.directions = self.place.directions.without_strangers()
         lines = Lines("", self._maker, self.place.keys)
         lines.simple, lines.named = self.box.settings.radar_simple, self.extra.names
+        lines.of = lambda ident: self.things.bonds.of(ident)
         self.watch.now.without_strangers()
         lines.choose(self.watch.now.takes, self.watch.now.off)
         self.run = Run(mono, board.restarts, board.addition, at=mono, since=mono, listens=mono,
@@ -219,16 +220,27 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                                                    RUNNING["begins"][2]))
 
     def _do_device(self, args: dict) -> Answer:
-        """Leave a device out, or take it back."""
-        line, on = self._line(args), args.get("on")
+        """Leave a device out with all its lines, or take it back."""
+        line, on, choice = self._line(args), args.get("on"), self.watch.now
         if line is None or not isinstance(on, bool):
             return Answer(False, NOT_NOW)
-        line.on = on
-        if line.kind != "light":                       # a light is somebody else the next time
-            (self.watch.now.off.discard if on else self.watch.now.off.add)(line.ident)
-            self.box.store(CHOSEN, self.watch.written())
+        if line.kind == "light":                       # somebody else the next time: for this run only
+            line.on = on
+        else:
+            before = choice.copy()
+            choice.leave_out(self.things.bonds.of(line.ident), not on)
+            if not self._keep_choice(before):
+                return Answer(False, words.NOT_SAVED)
         self._other_lines(self.run)
-        return Answer(True, f"{line.name} {'helps again' if on else 'is left out'}.")
+        return Answer(True, f"{self._called(line.key)} {'helps again' if on else 'is left out'}.")
+
+    def _keep_choice(self, before: Choice) -> bool:
+        """Which lines count was changed: is it on the card? If not, all is as it was."""
+        kept = self.box.store(CHOSEN, self.watch.written())
+        if not kept:
+            self.watch.now.put_back(before)
+        self.run.lines.choose(self.watch.now.takes, self.watch.now.off)
+        return kept
 
     def _do_simple(self, args: dict) -> Answer:
         """May the board's simple score help out where the signal processing cannot judge?"""
@@ -275,12 +287,13 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         run, choice = self.run, self.watch.now
         if run is None:
             return Answer(False, words.FIRST_ON)
-        if not choice.ask(args, run.lines.all):
+        before = choice.copy()
+        if not choice.ask(args, run.lines.all, self.things.bonds.of):
             return Answer(False, NOT_NOW if args.get("only") else words.NO_CHOICE)
-        run.lines.choose(choice.takes, choice.off)
+        if not self._keep_choice(before):
+            return Answer(False, words.NOT_SAVED)
         for x in run.lines.all.values():
             x.on = x.on or args.get("hand") == []      # also the lights, which nobody writes down
-        self.box.store(CHOSEN, self.watch.written())
         self._other_lines(run)
         w = self._watched(run)
         return Answer(True, words.chosen(w["on"], w["of"], w["hand"], w["none"]))
@@ -289,10 +302,11 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         """What is said from now on is as if these lines had been the only ones all the time: the
         answer, the curve of the last minute and the last movement. Nobody has to wait for them,
         and nothing stays of a line that does not count any more. The hour is what it was."""
-        telling = [x for x in run.lines.all.values() if x.counts]
+        self.rows.rows(run.lines)
+        telling = self._witnesses((x.key, x.values) for x in run.lines.all.values() if x.counts)
         judge, run.moved = maths.Judge(), None
         for ago in range(len(run.curve) - 1, -1, -1):
-            rows = [list(x.values)[:len(x.values) - ago] for x in telling if len(x.values) > ago]
+            rows = [x[:len(x) - ago] for x in telling if len(x) > ago]
             rows = [r for r in rows if r[-1] is not None]
             level = maths.together(rows) if run.curve[-1 - ago] is not None else None
             moving = judge.second(level, 1.0, at_once=len(rows) < 3)
@@ -314,22 +328,32 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             run.due.pop(what, None)
         self._show(run, self.box.mono(), self._pause())
 
+    def _witnesses(self, seconds: Iterable[Tuple[str, Iterable[Optional[float]]]]) -> List[List[Optional[float]]]:
+        """The last seconds of each device, from those of its lines. For whatever asks how MANY are restless: all
+        lines of one device are one witness."""
+        if not self.rows.bound:
+            return [list(values) for _, values in seconds]
+        of: Dict[str, List[list]] = {}
+        for key, values in seconds:
+            of.setdefault(self.rows.row_of(key), []).append(list(values))
+        return [x[0] if len(x) == 1 else as_one(x) for x in of.values()]
+
     def _watched(self, run: Run) -> dict:
-        """The choice, as it is shown. ``none``: what to do when no line is left, else ""."""
-        lines, choice = run.lines.all, self.watch.now
-        watched = [x for x in lines.values() if x.watched]
-        there = sum(x.ident in choice.chosen for x in lines.values())
+        """The choice, as it is shown, in devices. ``none``: what to do when none is left, else ""."""
+        lines, choice, rows = run.lines.all, self.watch.now, self.rows.rows(run.lines)
+        watched = [r for r in rows if lines[r.key].watched]    # all lines of a device are, or none
+        there = sum(any(lines[k].ident in choice.chosen for k in r.lines) for r in rows)
         waits = run.at - run.listens < BEGINS_S and any(
             x.on and x.waits and x.stands for x in lines.values())
-        none = "" if waits or any(x.stands for x in watched) or not lines else \
+        none = "" if waits or any(x.stands and x.watched for x in lines.values()) or not lines else \
             words.NOT_HEARD if choice.only and not there else \
             words.ONLY_PHONES if watched else words.CHOOSE_ONE
-        part_ = len(watched) < len(lines)
-        measured = sum(x.stands and x.lately for x in watched)
+        part_ = len(watched) < len(rows)
+        measured = sum(any(lines[k].stands and lines[k].lately for k in r.lines) for r in watched)
         return {"rings": sorted(choice.rings), "only": choice.only, "every": choice.every,
-                "chosen": there, "on": len(watched), "of": len(lines),
-                "hand": sum(not x.on for x in lines.values()), "none": none,
-                "say": words.watching(len(watched), len(lines)),
+                "chosen": there, "on": len(watched), "of": len(rows),
+                "hand": sum(not lines[r.key].on for r in rows), "none": none,
+                "say": words.watching(len(watched), len(rows)),
                 "quiet": words.quiet_on(measured, len(watched)) if part_ and watched else ""}
 
     def _do_put(self, args: dict) -> Answer:
@@ -342,12 +366,12 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             return Answer(False, room_book.NO_NET)
         hand = self.place.directions.hand
         before = dict(hand)
-        hand[line.ident] = where
+        hand[self.things.lead(line.ident) if kept else line.ident] = where
         if kept and not self._keep_place():            # what is not on the card does not count
             self.place.directions.hand = before
             return Answer(False, words.NOT_SAVED)
         self.run.past.moved()
-        return Answer(True, f"{line.name} stands there now.")
+        return Answer(True, f"{self._called(line.key)} stands there now.")
 
     def _do_teach(self, args: dict) -> Answer:
         run = self.run
@@ -848,13 +872,15 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def _second(self, run: Run) -> None:
         """One second of all lines has ended."""
-        every = list(run.lines.all.values())
+        every, row_of = list(run.lines.all.values()), self.rows.row_of
+        self.rows.rows(run.lines)
         run.ear.second(run.at)
         for x in every:
             x.gain = run.shapes.second(x.key, x.judge.moving, run.at)
         run.shapes.choose(ROUTER, {x.key for x in every if x.watched})
         telling = [x for x in every if x.counts and x.level is not None]
         levels = [x.level * run.ear.says(x.ident) for x in telling]
+        witnesses = self._witnesses((x.key, (*list(x.values)[:-1], v)) for x, v in zip(telling, levels))
         run.air.second(levels, run.at)
         # When 2.4 GHz is disturbed, 5 GHz is not: then those lines go on without the others.
         low = bool(self._low_disturbed(run))
@@ -864,10 +890,10 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if self._turning(run) or self._disturbed(run):
             level = None
         else:
-            level = maths.together([[*list(x.values)[:-1], v] for x, v in zip(telling, levels)])
+            level = maths.together(witnesses)
             if self.signals.moving:
                 level = max(level or 0.0, SURELY)
-        moving = run.judge.second(level, 1.0, at_once=len(telling) < 3)
+        moving = run.judge.second(level, 1.0, at_once=len(witnesses) < 3)
         run.told = run.told if level is None else run.at
         # "Movement" stays for some calm seconds: the hour counts only those above the limit.
         moves = moving and level is not None and level > 1
@@ -875,14 +901,14 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         run.curve.append(None if level is None else round(min(1.0, level / TOP), 2))
         if moves:
             run.moved = run.at
-            self.place.beside.second([x.key for x, v in zip(telling, levels) if v > 1])
+            self.place.beside.second(list(dict.fromkeys(row_of(x.key) for x, v in zip(telling, levels) if v > 1)))
         phones = [x for x in every if x.kind == "phone" and x.watched]
         run.dots.second(phones, run.sky.now, self._facing(run), run.at)
         self._teach(run, telling)
         self._in_rooms(run, bool(moving) and level is not None)
         if self.trial.now:
             self._try_out(run)
-        if not self._turning(run) and (run.carried_off.second(every) or self._moved_while_off(run)):
+        if not self._turning(run) and (run.carried_off.second(every, row_of) or self._moved_while_off(run)):
             self._box_moved(run)
 
     def _teach(self, run: Run, telling: List[Line]) -> None:
@@ -890,8 +916,11 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             return
         strengths = {x.ident: x.fit.rssi for x in telling
                      if x.kind != "light" and x.fit.rssi is not None}
-        now = Second({x.ident: min(1.0, x.level / TOP_SHARE) for x in telling},
-                     self._phones(run) or 0)
+        shares: Dict[str, float] = {}                  # of each device, not of each line
+        for x in telling:
+            lead = self.things.lead(x.ident)
+            shares[lead] = max(shares.get(lead, 0.0), min(1.0, x.level / TOP_SHARE))
+        now = Second(shares, self._phones(run) or 0)
         if self.teacher.second(now, strengths, run.at) == "learned" or \
                 self.teacher.check(strengths):
             by = {"by": self._taught_by} if self._taught_by else {}
@@ -967,19 +996,23 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         return run.missed
 
     def _picture(self, run: Run) -> None:
-        """Where everybody stands now, and over whom something moves."""
-        lines = run.lines
-        lines.note(run.at)
-        run.spots = places([lines.all[k] for k in lines.order()], self.place.directions,
+        """Where every device stands now, and over whom something moves. One point and one ray for each: that
+        of the line that speaks for it."""
+        lines, all_ = run.lines, run.lines.all
+        self.rows.rows(lines)
+        rows = self.rows.speak(all_, self.signals.said.get("lines") or {})
+        whole, speaks = {r.key: self._whole(run, r) for r in self.rows.bound}, {r.stands: r.key for r in rows}
+        lines.note(run.at, speaks)
+        run.spots = places([whole.get(r.key) or all_[r.key] for r in rows], self.place.directions,
                            self.place.beside, run.at)
-        telling = lines.telling()
-        shares = {x.key: x.loud for x in telling}
+        telling = {speaks[x.key]: x for x in lines.telling() if x.key in speaks}
+        shares = {k: x.loud for k, x in telling.items()}
         if self.signals.moving and not any(v > EDGE for v in shares.values() if v is not None):
-            shares = {x.key: x.share for x in telling}     # only the signal chain has noticed it
+            shares = {k: x.share for k, x in telling.items()}      # only the signal chain has noticed it
         rays = [Ray(k, *run.spots[k][:2], v, run.spots[k].known)
                 for k, v in shares.items() if v is not None]
         run.sky.turn(rays, bool(run.judge.moving), run.at)
-        run.spots = run.dots.spots(run.spots)
+        run.spots = run.dots.spots(run.spots, self.rows.row_of)
 
     def _show(self, run: Run, mono: float, paused: str) -> None:
         if paused:
@@ -1005,7 +1038,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                    if not b.ears and any(all_[k].band == "2.4" for k in b.keys)]
             count = {x.band for x in all_.values() if x.counts and x.share is not None}
             five = signals.moving and not signals.shows if now == "moving" else count == {"5"}
-            sure.second(now, signals.seen_by(all_), len(low), self._least(run),
+            sure.second(now, signals.seen_by(all_, self.rows.row_of), len(low), self._least(run),
                         self.trial.results, five, self.extra.instead(
                             now, signals.shown_at, all_, signals.by_ear) if self.extra.there else "")
 
@@ -1099,7 +1132,8 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             ip = lines.all[ROUTER].ip if ROUTER in lines.all else ""
             self.box.ping(self.key, ip if self._may(ip) else "", RATE)
             return
-        angles = {k: angle_of(s.x, s.y) for k, s in run.spots.items()}
+        angles = {k: angle_of(s.x, s.y) for r in self.rows.rows(lines) if (s := run.spots.get(r.key)) is not None
+                  for k in r.lines}
         lost, run.lost = run.lost, self.box.board.dropped
         harm = "the addition skips frames" if run.skips else \
             "the board loses frames" if None not in (lost, run.lost) and run.lost > lost else ""
@@ -1337,15 +1371,15 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         places_ = run.sky.places if run.now in ("moving", "still") and not disturbed \
             and not self._turning(run) else None
         phones = self._phones(run)
-        telling = lines.telling()
+        telling, rows = lines.telling(), self.rows.rows(lines)
         breaths, turning = [], []
         if run.now in ("moving", "still") and not disturbed:
-            breaths, turning = self.signals.breaths(lines.all), self.signals.turning(lines.all)
+            breaths, turning = self.signals.breaths(lines.all), self._devices(self.signals.turning(lines.all))
         speed = self.signals.speed if run.now == "moving" else None
         chain = self.signals.state(run.at)
         least = None if places_ is None else self._least(run)
         if run.is_due("lines", mono, LINES_S):
-            run.shown = [self._row(lines.all[k]) for k in lines.order() if lines.all[k].watched]
+            run.shown = [self._row(r.key, lines.all[r.stands]) for r in rows if lines.all[r.key].watched]
         pinging = self.asker.busy or bool(self.box.pinging(self.key))
         out = dict(
             now=run.now, hour=_hour(run.hour), pinging=pinging, hint=self._hint(),
@@ -1353,15 +1387,16 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             map={"points": self._points(run), "n": run.past.map},
             looked=self._facing(run), lines=run.shown,
             beside=not self._facing(run) and self.place.beside.told,
-            found=len(lines.all), using=len(telling), waits=run.turns.waits if pinging else 0,
+            found=len(rows), using=len(self._devices(x.key for x in telling)),
+            waits=self._waiting(run) if pinging else 0,
             helping=self._helping(run, pinging), where=self._where(run),
             disturbed=disturbed, places=places_, carried=phones,
             least=least, many="" if least is None else words.many(
                 least, run.now == "moving", len(breaths), phones or 0, speed),
-            still=[{"key": b.keys[0], "keys": b.keys, "rate": round(b.rate),
-                    "near": words.named(lines.all[b.keys[0]])} for b in breaths],
-            still_say=self._still_say(run, breaths, chain, lines),
-            turning=turning, turning_say=words.turns([lines.all[k] for k in turning]),
+            still=[{"key": keys[0], "keys": keys, "rate": round(b.rate),
+                    "near": words.named(self._device(run, keys[0]))} for b in breaths if (keys := self._devices(b.keys))],
+            still_say=self._still_say(run, breaths, chain),
+            turning=turning, turning_say=words.turns([self._device(run, k) for k in turning]),
             speed=speed, watch=watch, signals={**chain, "say": words.signals(
                 chain["state"], chain["breath_in"])}, test=self._test(run),
             people=self._people(run), round=run.round.view() if run.round else None,
@@ -1416,10 +1451,10 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         return max(int(run.now == "moving"), self._phones(run) or 0, self.signals.least,
                    len(self.signals.breaths(run.lines.all)))
 
-    def _still_say(self, run: Run, breaths: list, chain: dict, lines: Lines) -> str:
+    def _still_say(self, run: Run, breaths: list, chain: dict) -> str:
         """Who keeps still, or why nobody is said to. "" where nobody can be found by breath."""
         if breaths:
-            return " ".join(words.keeps_still(b.rate, lines.all[b.keys[0]]) for b in breaths)
+            return " ".join(words.keeps_still(b.rate, self._device(run, b.keys[0])) for b in breaths)
         none = words.NO_BREATH if self.watch.now.every else words.NO_BREATH_WATCHED
         return none if chain["state"] == "on" and run.now == "still" else ""
 
@@ -1434,38 +1469,43 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                 "total": list(trial.total) if trial.total else None}
 
     def _points(self, run: Run) -> List[dict]:
-        out, how = [], self.asker.seen()
-        more = [getattr(self, f"_point_{subject}") for subject in SUBJECTS]
-        for key in run.lines.order():
-            x, s = run.lines.all[key], run.spots.get(key)
+        """One entry for each device. What is measured is that of the line that speaks for it."""
+        out, how, all_ = [], self.asker.seen(), run.lines.all
+        more, wished = [getattr(self, f"_point_{subject}") for subject in SUBJECTS], self._wished()
+        chosen, asked = self.watch.now.chosen, run.turns.asked
+        for row in self.rows.rows(run.lines):
+            x, s = all_[row.stands], run.spots.get(row.key)
             if s is None:                              # it came a moment ago
                 s = Spot(0.0, 1.0, False)
-            out.append({"key": key, "name": x.name, "kind": x.kind, "band": x.band,
+            device = self._whole(run, row)
+            stands = device.kind in ("router", "fixed")
+            out.append({"key": row.key, "name": device.name, "kind": device.kind, "band": x.band,
                         "x": s.x, "y": s.y,
-                        "known": s.known, "ring": x.ring or 3, "on": x.on, "watched": x.watched,
-                        "picked": x.ident in self.watch.now.chosen,
-                        "used": x.watched and (x.share is not None or key in run.turns.asked),
-                        "more": self._asked_more(x, run, how),
-                        "carried": x.carried() if x.kind == "phone" else None, "near": x.room,
-                        "room": self.things.word(x.ident) if x.kind in ("router", "fixed") else None})
-            letter = self.extra.letter_of(x.ident)
+                        "known": s.known, "ring": device.ring or 3, "on": x.on, "watched": x.watched,
+                        "picked": any(all_[k].ident in chosen for k in row.lines),
+                        "used": x.watched and any(all_[k].share is not None or k in asked for k in row.lines),
+                        "more": self._asked_more(run, row, how, wished),
+                        "carried": x.carried() if device.kind == "phone" else None, "near": device.room,
+                        "room": self.things.word(x.ident) if stands else None,
+                        "in": self.things.shown(x.ident) if stands else None})
+            letter = next(filter(None, (self.extra.letter_of(all_[k].ident) for k in row.lines)), "")
             if letter:
                 out[-1]["ear"] = letter                # it has a sign of its own
-            row = Row(key, (key,), self.things.lead(x.ident))
             join(out[-1], filter(None, [fields(run, row) for fields in more]))
         return out
 
     def _rooms(self, run: Run) -> dict:
         """Where the devices stand, what the walk has shown, and the walk itself."""
-        stand = {x.key: self.things.word(x.ident) for x in run.lines.all.values()
-                 if x.kind in ("router", "fixed")}
+        stand = {r.key: self.things.word(r.lead) for r in self.rows.rows(run.lines)
+                 if run.lines.all[r.stands].kind in ("router", "fixed")}
         return self.walk.view(self.place.room, stand, self.things.used(), self._walk_by(run),
                               run.now == "moving", bool(self._pause()), self._can_walk(run),
                               self.places.net)
 
     @staticmethod
-    def _row(x: Line) -> dict:
-        return {"key": x.key, "share": None if x.share is None else round(x.share, 2),
+    def _row(key: str, x: Line) -> dict:
+        """The device ``key`` in numbers: those of the line that speaks for it."""
+        return {"key": key, "share": None if x.share is None else round(x.share, 2),
                 "samples": round(x.measured), "limit": round(x.fit.limit), "fitted": x.fit.known,
                 "hour": _hour(x.hour)}
 
@@ -1516,13 +1556,15 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         return {"ok": school.model is not None, "say": words.exam(school),
                 "right": school.exam.right, "of": school.exam.of}
 
-    @staticmethod
-    def _phones(run: Run) -> Optional[int]:
-        """How many phones are being carried now. None: there is none that could tell."""
-        told = [x.carried() for x in run.lines.all.values()
-                if x.kind == "phone" and x.watched and not x.laptop]
-        told = [t for t in told if t is not None]
-        return sum(told) if told else None
+    def _phones(self, run: Run) -> Optional[int]:
+        """How many phones are being carried now. None: there is none that could tell. One with two addresses is
+        one phone."""
+        told: Dict[str, bool] = {}
+        for x in run.lines.all.values():
+            if x.kind == "phone" and x.watched and not x.laptop and (t := x.carried()) is not None:
+                key = self.rows.row_of(x.key)
+                told[key] = told.get(key, False) or t
+        return sum(told.values()) if told else None
 
     def _where(self, run: Run) -> str:
         """In which room, when a walk has shown that this can be told here; else on which side."""
@@ -1534,12 +1576,11 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         side = self._side(run)
         return f"{words.UNSURE} {side}".strip() if self.walk.speaks(self._walk_by(run)) else side
 
-    @staticmethod
-    def _side(run: Run) -> str:
+    def _side(self, run: Run) -> str:
         if not run.sky.now:
             return ""
-        fixed = {k: (run.lines.all[k], s) for k, s in run.spots.items()
-                 if k in run.lines.all and run.lines.all[k].kind in ("router", "fixed")}
+        fixed = {r.key: (self._whole(run, r), run.spots[r.key]) for r in self.rows.rows(run.lines)
+                 if r.key in run.spots and run.lines.all[r.stands].kind in ("router", "fixed")}
         return words.direction(run.sky.now, fixed)
 
     def pulse(self, now: float) -> Optional[dict]:
@@ -1550,16 +1591,16 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
         def ago(at: Optional[float]) -> Optional[int]:     # no older than the curve of the hour
             return None if at is None else min(3600, max(0, int(mono - at)))
-        clouds = [c.shown() for c in run.sky.now]
+        clouds, rows = [c.shown() for c in run.sky.now], self.rows.rows(run.lines)
         own = {"now": run.now, "lasts": ago(run.since), "much": run.judge.much,
                "moved": ago(run.moved),
                "series": [None] * (60 - len(run.curve)) + list(run.curve),
-               "waves": run.lines.rows.shown(run.lines.order()),
-               "beam": self.asker.beam or None,
+               "waves": run.lines.rows.shown([r.key for r in rows]),
+               "beam": self.rows.row_of(self.asker.beam) or None,
                "cloud": clouds[0] if clouds else None, "clouds": clouds,
-               "trail": run.sky.trail(run.at), "moves": [list(m) for m in run.dots.moving()],
+               "trail": run.sky.trail(run.at), "moves": [[self.rows.row_of(m[0]), *m[1:]] for m in run.dots.moving()],
                "shape": run.shapes.shown(run.at),
-               "round": run.round.pulse(run.at) if run.round else None,
+               "round": self._turns_round(run),
                "teach": {"left": self.teacher.left(run.at), "of": AWAY + MINUTE}
                if self.teacher.lesson else None,
                **self._chain(run)}
@@ -1569,12 +1610,13 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         """What the signal chain hears, twice a second."""
         signals, sure = self.signals, run.sure
         left = self.trial.left(run.at) if self.trial.now else None
-        return {"still": [{"key": b.keys[0], "keys": b.keys, "rate": b.rate, "sure": b.sure,
-                           "swing": b.swing} for b in signals.breaths(run.lines.all)]
+        return {"still": [{"key": keys[0], "keys": keys, "rate": b.rate, "sure": b.sure,
+                           "swing": b.swing} for b in signals.breaths(run.lines.all) if (keys := self._devices(b.keys))]
                 if run.now in ("moving", "still") else [],
                 "speed": signals.speed if run.now == "moving" else None,
-                "chain": signals.shown(), "asks": signals.wants, "inside": signals.inside,
-                "prints": signals.prints, "whose": signals.owners, "rooms": self._heard_in(run),
+                "chain": self._by_device(signals.shown()), "asks": self._by_device(signals.wants, max),
+                "inside": signals.inside,
+                "prints": self._by_device(signals.prints), "whose": signals.owners, "rooms": self._heard_in(run),
                 "doubt": signals.doubt,
                 "sure": dict(sure.said), "sure_say": sure.say, "evidence": sure.evidence,
                 "test": {"left": left[0], "of": left[1]} if left else None,

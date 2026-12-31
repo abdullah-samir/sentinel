@@ -11,15 +11,21 @@ its place. Else nobody knows it:
   each other, and so do devices of the same room. A movement then does not jump about in the
   picture, but the picture says nothing about left and right;
 * once some are known, all others stand on the outer edge.
+
+A device of several lines is one point. It stands where the first of its entries does of which that is
+known, and as near as the nearest of its lines (``motion_one.Whole``).
 """
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple, Union
 
 from core.radio import files
 from core.radio.motion_lines import Line
+
+if TYPE_CHECKING:
+    from core.radio.motion_one import Whole
 
 RADIUS = {1: .4, 2: .66, 3: .92}
 OUTSIDE = 1.0
@@ -54,12 +60,14 @@ class Directions:
             return {k: v for k, v in table.items() if not is_stranger(k)}
         return Directions(ours(self.angles), ours(self.hand), self.looked)
 
-    def of(self, line: Line) -> Optional[Tuple[float, float]]:
+    def of(self, x: Union[Line, "Whole"]) -> Optional[Tuple[float, float]]:
         """Where this device stands, None when its direction is not known."""
-        if line.ident in self.hand:
-            return self.hand[line.ident]
-        if line.ident in self.angles:
-            return spot(self.angles[line.ident], RADIUS.get(line.ring or 3, .92))
+        for k in x.idents:
+            if k in self.hand:
+                return self.hand[k]
+        for k in x.idents:
+            if k in self.angles:
+                return spot(self.angles[k], RADIUS.get(x.ring or 3, .92))
         return None
 
 
@@ -200,9 +208,9 @@ class Together:
         return order
 
 
-def places(lines: Sequence[Line], shown: Directions, together: Together, at: float
+def places(lines: Sequence[Union[Line, "Whole"]], shown: Directions, together: Together, at: float
            ) -> Dict[str, Spot]:
-    """``{key: Spot}`` for everybody on the picture."""
+    """``{key: Spot}`` for everybody on the picture, one for each device."""
     out: Dict[str, Spot] = {}
     unknown = []
     for x in lines:
@@ -228,13 +236,15 @@ class Moved:
     def __init__(self) -> None:
         self.seconds = 0
 
-    def second(self, lines: Sequence[Line]) -> bool:
-        """Once a second. True when it has just been found out."""
-        seen = [abs(x.rssi - x.fit.rssi) for x in lines
-                if x.kind != "phone" and x.on and x.rssi is not None and x.fit.rssi is not None
-                and x.share is not None]
-        off = sum(d >= MOVED_DB for d in seen)
-        self.seconds = self.seconds + 1 if off and 2 * off >= len(seen) else 0
+    def second(self, lines: Sequence[Line], row_of: Callable[[str], str] = str) -> bool:
+        """Once a second. True when it has just been found out. ``row_of``: key of a line -> its device. A device
+        has changed when at least half of its lines have: a router that changes its power is one, not three."""
+        far: Dict[str, List[bool]] = {}
+        for x in lines:
+            if x.kind != "phone" and x.on and x.rssi is not None and x.fit.rssi is not None and x.share is not None:
+                far.setdefault(row_of(x.key), []).append(abs(x.rssi - x.fit.rssi) >= MOVED_DB)
+        off = sum(2 * sum(d) >= len(d) for d in far.values())
+        self.seconds = self.seconds + 1 if off and 2 * off >= len(far) else 0
         if self.seconds < MOVED_S:
             return False
         self.seconds = 0

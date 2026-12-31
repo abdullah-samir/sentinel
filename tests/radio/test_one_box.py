@@ -1,7 +1,7 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Which entries are radios of one box: sure, perhaps, or nothing. Never two boxes by itself."""
 from core.device_bonds import Bonds
-from core.radio.one_box import Entry, doubt, findings
+from core.radio.one_box import Entry, doubt, findings, still_sure, stranger
 
 CABLE = Entry("00:00:5e:00:53:01")
 
@@ -33,7 +33,7 @@ def test_radios_with_the_numbers_of_other_makers_are_asked_about_when_there_is_o
 def test_the_same_name_twice_on_one_channel_is_never_put_together_and_never_asked():
     router, repeater = radio(1), radio(8, head="02:00:00:9a:44")
     assert said(router, repeater) == [] and said(radio(1), radio(2)) == []
-    assert "channel 6" in doubt([router, repeater]) and "two boxes" in doubt([router, repeater])
+    assert "channel 6. One box does that only once" in doubt([router, repeater])
     assert doubt([router, radio(2, "5")]) == ""
 
 
@@ -77,3 +77,19 @@ def test_a_new_radio_joins_the_bond_that_is_there():
 def test_odd_entries_do_no_harm():
     odd = [Entry(""), Entry("192.0.2.1"), Entry("zz:zz:zz:zz:zz:zz", "5"), Entry("x", "6", -1, "Home")]
     assert said() == [] and not any(sure for _, sure in said(*odd, radio(1)))
+
+
+def test_which_of_two_with_one_name_does_not_belong_to_the_others():
+    router, repeater = [CABLE, radio(1 + 1), radio(3, "5")], radio(8, head="02:00:00:9a:44")
+    assert stranger([*router, repeater]) == stranger([repeater, *router]) == repeater.key
+    assert stranger([radio(1), radio(2)]) == radio(2).key and stranger(router) == ""
+
+
+def test_what_the_box_has_bound_is_only_sure_as_long_as_no_rival_is_there():
+    """The list of the own radios grows: a set of three has numbers side by side."""
+    a, b = radio(1), radio(2, "5")
+    may = Bonds().may
+    assert still_sure([a.key, b.key], [CABLE, a, b], may)
+    assert still_sure([a.key, b.key, "02:00:00:00:00:77"], [a, b], may), "one of them is not here now"
+    assert still_sure([a.key, b.key], [a], may) and still_sure([a.key, b.key], [], may), "in another network"
+    assert not still_sure([a.key, b.key], [a, b, radio(5), radio(6, "5")], may)

@@ -59,7 +59,7 @@ class Turns:
         self._rests: Dict[str, float] = {}         # ... and brought nothing: none until then
         self._looked: Dict[str, float] = {}        # since when somebody's strength is wanted
         self._told: Dict[str, float] = {}          # when the kernel was told whose address it is
-        self.waits = 0                             # so many wait for their turn
+        self.waiting: List[str] = []               # who waits for his turn; one of them is tried now
         self.fewer = 1.0                           # share of what the owner wants that there is room for
         self.asked: List[str] = []
 
@@ -126,7 +126,7 @@ class Turns:
         chosen = self._chosen(fixed, room, at, angles, full / 2 if ears else WORTH_IT)
         taken = {x.key for x in chosen}
         waiting = [x for x in fixed if x.key not in taken]
-        self.waits = len(waiting)
+        self.waiting = [x.key for x in waiting]
         if waiting:                                # one after the other, some seconds each
             wishes[waiting[int(at / TURN_S) % len(waiting)].key] = full
         each = min(ONE_MAX, max(full, (left + full * len(first)) / max(
@@ -139,6 +139,11 @@ class Turns:
                                  min(wants.get(ROUTER, 0) / PER_PING, WANTED_MAX * pace))
         self.asked = sorted(wishes, key=lambda k: (angles.get(k, 0.0), k))
         return [(k, lines[k].ip, wishes[k]) for k in self.asked]
+
+    @property
+    def waits(self) -> int:
+        """So many lines wait."""
+        return len(self.waiting)
 
     def lost(self, lines: Mapping[str, Line], reached: Mapping[str, str],
              may_ask: Callable[[str], bool], at: float) -> List[Tuple[str, str]]:

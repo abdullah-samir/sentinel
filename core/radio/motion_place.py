@@ -23,6 +23,7 @@ from typing import Any, Dict, Mapping, Optional
 from core import device_names
 from core.radio import room_book
 from core.radio.files import number
+from core.radio.motion_lines import ROUTER
 from core.radio.motion_map import Directions, Together, is_stranger, point
 
 PLACE, WISH = "motion-place", "motion-on"  # for box.load and box.store
@@ -38,6 +39,8 @@ _KEY = re.compile(r"[dp][1-9]\d{0,4}")
 class Place:
     """Devices are meant by ``Line.ident``, two lines beside each other by their keys."""
     keys: Dict[str, str] = field(default_factory=dict)     # the one that came last is the last one
+    rows: Dict[str, str] = field(default_factory=dict)     # of a device of several entries: its first entry ->
+    #                                        the key under which the page knows it (``motion_one.Rows``)
     directions: Directions = field(default_factory=Directions)
     north: Optional[float] = None          # the compass angle of the box's front
     beside: Together = field(default_factory=Together)
@@ -100,7 +103,7 @@ def _written(p: Place) -> Dict[str, Any]:
             "angles": {k: round(a, 1) for k, a in d.angles.items()},
             "hand": {k: list(xy) for k, xy in d.hand.items()},
             "beside": p.beside.written(), "stood": p.stood, "room": p.room,
-            **({"in": p.room_id} if p.room_id else {})}
+            **({"in": p.room_id} if p.room_id else {}), **({"rows": p.rows} if p.rows else {})}
 
 
 def _read(said: Mapping[str, Any]) -> Place:
@@ -113,7 +116,9 @@ def _read(said: Mapping[str, Any]) -> Place:
     hand = {k: where for k, xy in _table(said, "hand")
             if isinstance(xy, list) and len(xy) == 2 and (where := point(*xy))}
     north, room = number(said.get("north")), said.get("room")
-    return Place(keys, Directions(angles, hand, said.get("looked") is True and bool(angles)),
+    rows = {k: key for k, key in _table(said, "rows") if isinstance(key, str)
+            and (key == ROUTER or _KEY.fullmatch(key))}
+    return Place(keys, rows, Directions(angles, hand, said.get("looked") is True and bool(angles)),
                  None if north is None else north % 360, Together.read(said.get("beside")),
                  {k: s for k, s in _table(said, "stood") if type(s) is int and -127 <= s < 0},
                  device_names.clean(room) if isinstance(room, str) else "",

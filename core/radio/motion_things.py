@@ -11,7 +11,8 @@ has three names, and here they are turned into each other:
   nobody is his own lead. What a person says of a device is written there, and what is read is what the
   first of its entries has.
 * The **key** is what the page gets ("d17", "router", "box"). No address ever goes there. A device without a
-  line gets its key from the same table, and it is the one that its line will have.
+  line gets its key from the same table, and it is the one that its line will have. One of several entries
+  has one key, that of its row (``motion_one.Rows``).
 
 In which room a device stands is its place, as somebody has written it down on Assets, in "Find it" or here,
 so all of them say the same. Its room has two ids:
@@ -25,7 +26,7 @@ All of it comes from some small files and from the address book. They are only r
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, MutableMapping, NamedTuple, Optional, Set, Tuple
 
 from core import device_bonds, device_kinds, device_names
 from core.device_bonds import Bonds
@@ -33,6 +34,7 @@ from core.oui import mac_key
 from core.radio import files, outpost_book, places, room_book
 from core.radio.known import private
 from core.radio.motion_lines import ROUTER, Lines
+from core.radio.motion_one import Rows, age
 from core.radio.room_book import same_room
 
 BOX = "box"                                # the box itself, as an entry and as a key
@@ -51,13 +53,17 @@ class Thing(NamedTuple):
 
 
 class Things:
-    """``keys``: gives the table of the network of now, entry -> key of the page (``Place.keys``)."""
+    """``keys``: gives the table of the network of now, entry -> key of the page (``Place.keys``); ``rows``: the
+    same for a device of several entries, by its lead (``Place.rows``)."""
 
-    def __init__(self, box: Any, keys: Callable[[], Dict[str, str]]) -> None:
-        self._box, self._table = box, keys
+    def __init__(self, box: Any, keys: Callable[[], Dict[str, str]],
+                 rows: Optional[Callable[[], MutableMapping[str, str]]] = None) -> None:
+        own: Dict[str, str] = {}
+        self._box, self._table, self._kept = box, keys, rows or (lambda: own)
         self.stamp = 0                     # another number as soon as anything here may say something else
         self.gave = False                  # somebody got a new key that the card does not have yet
         self.bonds = Bonds()
+        self.rows = Rows(lambda: self.bonds, self._kept, self._of_left)        # the lines of now, by device
         self.waits: Set[str] = set()       # entries whose room is only a word: the list does not know it
         self._files: Any = None            # as they were when they were read
         self._around: Any = None
@@ -119,6 +125,28 @@ class Things:
         """What the owner calls this device, "" when he calls it nothing."""
         return self.bonds.first(self._names, self.entry(ident)) or ""
 
+    def names(self, ident: str) -> Dict[str, str]:
+        """The same for each entry of it that has a name of its own."""
+        return {k: self._names[k] for k in self.bonds.of(self.entry(ident)) if k in self._names}
+
+    def called(self, ident: str, own: str = "") -> str:
+        """What the page calls it: what its owner says, else what the scans know of it, else what it is. ``own``:
+        what the line itself is called; that is all there is of a device with one entry."""
+        entry = self.entry(ident)
+        name, bond = self.name(entry), self.bonds.bond(entry)
+        if name or bond is None:
+            return name or own
+        book = self._box.known()
+        found = [d for k in bond.of if (d := book.by_key(k)) is not None]
+        said = [d.name for d in found if d.name != device_kinds.called(d.kind, d.vendor)]      # not only what it is
+        return next(iter((*said, *(d.name for d in found if d.kind != "phone"))), "") \
+            or ("Router" if self.is_router(entry) else own)
+
+    def is_router(self, ident: str) -> bool:
+        """Is it the router: is one of its entries the router's address on the cable, or the access point that the
+        box is connected to?"""
+        return not {self._box.home().router[1].lower(), self._router()}.isdisjoint(self.bonds.of(self.entry(ident)))
+
     # --- in which room ------------------------------------------------------------------------
     def _room(self, ident: str) -> Tuple[str, str]:
         """Remembered until the next change: each line asks for it several times a second."""
@@ -135,9 +163,17 @@ class Things:
         """The id of its room as it is now: "" for none, also when the room was deleted."""
         return self._list.now(self.written(ident))
 
+    def stands(self, entry: str) -> str:
+        """The room that is written down for this very entry, as it is now, whatever it is bound to."""
+        return self._list.now(self._rooms.get(self.entry(entry), ("", ""))[0])
+
     def word(self, ident: str) -> str:
         """What its room is called now, "" for none."""
         return self._room(ident)[1]
+
+    def place(self, ident: str) -> str:
+        """The whole text of its place, "Kitchen, On a shelf": of the first of its entries that has one."""
+        return (self.bonds.first(self._said, self.entry(ident)) or {}).get("place", "")
 
     def put(self, ident: str, room: str) -> None:
         """Into the room of this name, "" into none. The spot ("on a shelf") stays while the room does. It is
@@ -165,18 +201,33 @@ class Things:
         return link.bssid.lower() if link else ""
 
     def key(self, entry: str) -> str:
-        """The page's name for this device, for good; one that has none yet gets the next."""
+        """The page's name for this device, for good; one that has none yet gets the next. Several entries that are
+        one device have one name: that of its row, also while none of its lines is there."""
         entry = self.entry(entry)
-        if entry in (BOX, self._router()):
-            return BOX if entry == BOX else ROUTER
-        table = self._table()
-        if entry not in table:
+        if entry == BOX:
+            return BOX
+        table, of = self._table(), self.bonds.of(entry)
+        row = self.rows.of_lead(of[0]) or self.rows.of(table.get(entry, ""))
+        if row is not None and row.lead == of[0]:
+            return row.key
+        if len(of) > 1 and self._kept().get(of[0], ROUTER) != ROUTER:
+            return self._kept()[of[0]]
+        if self._router() in of:
+            return ROUTER
+        keys = [table[k] for k in of if k in table]
+        if not keys:
+            entry = of[0]
             d, points = self._box.known().by_key(entry), self._box.home().points
             stands = entry in self._ears or mac_key(entry) in points
             carried = not stands and Lines._carried(d, d.mac if d else mac_key(entry), None)
-            Lines("", keys=table).keep(entry, "p" if carried else "d")         # as its line will do it
+            keys = [Lines("", keys=table).keep(entry, "p" if carried else "d")]        # as its line will do it
             self.gave = True
-        return table[entry]
+        return min(keys, key=age)
+
+    def _of_left(self, key: str) -> str:
+        """The key of the device of this line, which is not there any more."""
+        entry = self.of(key)
+        return self.key(entry) if entry else key
 
     def of(self, key: Any) -> str:
         """The way back: which device the page means, "" for nobody."""

@@ -77,18 +77,21 @@ def _write(config, names: Dict[str, str]) -> None:
 def save(config, key: str, name: str) -> str:
     """Give a device a name; an empty one takes it away. Returns the name as stored.
     Raises ``OSError`` when it could not be stored and ``ValueError`` for no device."""
-    key, name = str(key or "").strip().lower(), clean(name)
-    if not key or len(key) > 200:
+    save_all(config, {key: name})
+    return clean(name)
+
+
+def save_all(config, given: Dict[str, str]) -> None:
+    """The same for several entries at once (``core/device_bonds.py``): all of them, or none."""
+    said = {str(k or "").strip().lower(): clean(name) for k, name in given.items()}
+    if any(not k or len(k) > 200 for k in said):
         raise ValueError("no such device")
     with _lock:
-        names = load(config)
-        names.pop(key, None)
-        if name:
-            if len(names) >= _MAX_NAMES:
-                raise ValueError(f"{_MAX_NAMES} devices have a name already")
-            names[key] = name
+        before = load(config)
+        names = {**{k: v for k, v in before.items() if k not in said}, **{k: name for k, name in said.items() if name}}
+        if len(names) > max(_MAX_NAMES, len(before)):
+            raise ValueError(f"{_MAX_NAMES} devices have a name already")
         _write(config, names)
-    return name
 
 
 def follow(names: Dict[str, str], moves: Dict[str, str]) -> Dict[str, str]:
