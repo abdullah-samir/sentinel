@@ -15,7 +15,7 @@ checked.
 All pictures show an invented home network.
 
 **New here?** [`docs/Sentinel-explained.pdf`](docs/Sentinel-explained.pdf) explains the whole
-project in plain English (26 pages).
+project in plain English (29 pages).
 
 **Contents:** [Highlights](#highlights) · [What it can do](#what-it-can-do) ·
 [Pictures](#pictures) · [How it works](#how-it-works) · [Quick start](#quick-start) ·
@@ -431,7 +431,7 @@ are ignored by git. [`CLAUDE.md`](CLAUDE.md) is the original design brief.
 
 | Guide | What it is about |
 |---|---|
-| [`docs/Sentinel-explained.pdf`](docs/Sentinel-explained.pdf) | the whole project in plain English, 26 pages |
+| [`docs/Sentinel-explained.pdf`](docs/Sentinel-explained.pdf) | the whole project in plain English, 29 pages |
 | [`deploy/README.md`](deploy/README.md) | start with the Pi, reach it from elsewhere, front panel, hotspots, alerts, updates |
 | [`docs/command-line.md`](docs/command-line.md), [`docs/settings.md`](docs/settings.md) | every command and every setting |
 | [`display/README.md`](display/README.md) | the front panel, and how to add a page to it |
