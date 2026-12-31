@@ -134,7 +134,8 @@ def test_two_ears_with_their_own_program_name_the_room_on_the_page(lab, section)
     assert lab.ask("motion", "walk_done").ok
     view, proof = goes(lab, "", 12), lab.motion.walk.rooms.proof
     assert view["rooms"]["proof"]["ok"] and proof.right > .8 * proof.of, proof
-    assert proof.alone.right < .7 * proof.right, "the box heard nothing of him"
+    assert proof.alone.right < proof.right and proof.alone.limit is None, \
+        "the box heard nothing of him: alone it would name no room"
 
     for letter, room in ROOMS.items():
         goes(lab, room, 4)
