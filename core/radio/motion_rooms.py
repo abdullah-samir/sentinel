@@ -760,7 +760,8 @@ class Rooms:
 
     def _written(self, looks: Sequence[Look]) -> Dict[str, Any]:
         used = {k for x in looks for k in x.much}
-        return {"homes": dict(self._homes),
+        lines = [*(k for k in self._homes if k in used), *(k for k in self._homes if k not in used)][:LINES_MAX]
+        return {"homes": {k: self._homes[k] for k in lines},
                 "hears": {k: v for k, v in self._hears.items() if v != BOX and k in used},
                 "ears": {k: v for k, v in self.ears.items() if v}, "when": self._when,
                 "looks": [[x.round, x.visit, x.room, x.much] for x in looks]}

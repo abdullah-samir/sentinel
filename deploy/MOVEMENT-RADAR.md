@@ -128,6 +128,11 @@ be loaded again. When the phone's Wi-Fi is weak, a tap is sent again for up to 1
 moment of the touch. After five minutes without a tap nothing more is learned from that visit, and after half an
 hour the walk ends by itself. *Stop* leaves everything as it was before.
 
+**When something comes between.** Each visit is on the card as soon as it has ended. When the power goes, the radar is
+switched off or the box is carried away in the middle of a walk, only the visit that was going on is missing. For half
+an hour, and at the same place of the box, you can *Go on*. Later, or elsewhere, you can still *Finish with what there
+is*: rooms in which you were twice count.
+
 **The examination.** Every visit is judged by a model that knows nothing of the whole round it belongs to. You
 see in how many looks it was right, and beside it how often it would be right to name always the same room. A
 look is two seconds. Only when it is right in 7 of 10 looks in which it is sure, and clearly better than always
@@ -141,10 +146,11 @@ a home of two rooms, one of eleven with three. So a second walk helps: it is add
 less often than on the walk: after about 20 visits in 63 to 67 of 100 looks in which it named a room, where the
 examination had said 78 to 82. A room in which nobody walked is never named. "Kitchen" and "kitchen" are one room.
 
-**What it is worth.** The examples count for this place of the box, this choice of lines and this network. When
-the box is moved they are thrown away, and the page says so. After a new start they wait until the devices
-arrive as strong as they did on the walk. A second walk adds to the first. Only the walks of one network are
-kept: one in another network takes their place. A walk that is going on is lost when the dashboard starts anew.
+**What it is worth.** A walk counts at the place of the box where it was made, for the lines that you watched then, and as
+long as the devices arrive as strong as they did on that day. When one of these is not so it waits, and the page says why;
+when the box is back it counts again. Each place has its own walk, and twelve of them are kept. A second walk at the
+same place adds to the first. A new name for a room, a deletion or a join changes only what is said. Nothing but *Forget
+the walk* throws one away. After it, and after a start, the page says "One moment" until the examination is ready.
 Phones and laptops never count: whoever carries one would teach where the phone is. When a device lies still at
 first and is carried about later in the walk, all that it had taught on this walk goes. In *What happened* (*History*) and in
 the table for a spreadsheet a movement has its room when one was named for more than half of it.
@@ -301,8 +307,8 @@ ears go on. When only an ear shows a movement, the page says which one and gives
 is right was never measured.
 
 **Another room, or none.** *Room* tells the box where an ear stands now, *Forget* ends it. In both cases what it
-heard on your walk counts no more, and a new walk is worth it. One that comes after the walk counts for the
-rooms from the next walk on. When you forget an ear it is told to delete the password of the Wi-Fi. If the box
+heard on your walk does not count, and a new walk is worth it; when it is back in its room, that counts again. One that
+comes after the walk counts for the rooms from the next walk on. When you forget an ear it is told to delete the password of the Wi-Fi. If the box
 cannot reach it, the page says so until it is plugged in once more. When an ear was stolen or is lost, give your
 Wi-Fi a new password. A new program for the ears comes with an update of Sentinel: the box gives it to one after
 the other, and an ear on which it does not work goes back to the old one.
@@ -421,7 +427,8 @@ seconds at a time, and `guard beam` for more waves of up to three lines). `motio
 file that talks to the process; `inside.py` there collects how it calculated on one line. What stays on
 the card has six files of its own: `motion_place.py` (who had which key, where each stands, and that
 somebody wants the radar on), `motion_kept.py` (whom it asks more often, watched rooms), `signals/shelf.py` (what the waves of each device look like; the process
-writes it), `motion_walk.py` (the walk through the rooms; the arithmetic is in `motion_rooms.py`),
+writes it), `motion_walks.py` (the walks through the rooms, and work beside the engine; the walk itself is in
+`motion_walk.py`, its arithmetic in `motion_rooms.py`),
 `motion_record.py` (the writer of the days) and `motion_book.py` (the files and how to read
 them). `GET /api/radar/log?from=...&to=...` gives a stretch of time, `POST /api/radio/motion/record_save`
 saves one. The curve and the table above stand in `motion_sure.py` and nowhere else; a test compares this
