@@ -21,6 +21,7 @@ from core.radio import motion_words as words, places
 from core.radio.files import number
 from core.radio.motion_map import MOVED_DB
 from core.radio.motion_rooms import BOX, VISITS_MIN, Guess, Level, Proof, Rooms
+from core.radio.places import same_room
 
 FILE = "motion-rooms"                      # for box.load and box.store
 LATE_S = 15.0                              # a tap may reach the box so late, and still counts from
@@ -43,6 +44,7 @@ class RoomWalk:
         self.strengths: Dict[str, int] = {
             k: v for k, v in table.items() if type(v) is int and -127 <= v < 0} \
             if isinstance(table, dict) else {}
+        self._net = ""                     # where the box is now, as far as anybody has said
         self.here: Optional[bool] = None   # does the box stand where it stood? None: not known yet
         self.moved = False                 # it does not, and nobody has walked since
         self.missed = ""                   # the room of the last visit in which too little moved
@@ -77,6 +79,7 @@ class RoomWalk:
 
     def check(self, net: str, strengths: Mapping[str, int]) -> str:
         """Once a second. "same" or "moved" when that has just turned out, else ""."""
+        self._net = net or self._net
         if self.here is not None or not self.taught or self.walking or self._other(net):
             return ""
         both = [abs(v - strengths[k]) for k, v in self.strengths.items() if k in strengths]
@@ -92,6 +95,19 @@ class RoomWalk:
         """Was the walk made in another network?"""
         return bool(net and self.net) and net != self.net
 
+    def box_moved(self) -> bool:
+        """The box stands somewhere else now. What was learned here goes, that of another network
+        stays. Was there something?"""
+        walked = self.walking
+        self.stop()
+        if self.taught and self._other(self._net):
+            self.moved = walked
+            return False
+        there = self.taught
+        self.forget()
+        self.moved = there or walked
+        return there
+
     def forget(self, moved: bool = False) -> None:
         """``moved``: the box stands somewhere else now; else somebody wants it."""
         self.moved = moved and (self.taught or self.walking)
@@ -102,13 +118,15 @@ class RoomWalk:
 
     # --- once a second --------------------------------------------------------------------
     def second(self, at: float, moves: bool, lines: Mapping[str, Level], rooms: Mapping[str, str],
-               box: str) -> None:
-        """``rooms``: line -> room of its device; ``box``: the room of the box."""
+               box: str, carried: Sequence[str] = ()) -> None:
+        """``rooms``: line -> room of its device; ``box``: the room of the box; ``carried``: who is
+        carried about now, by ``Line.ident``."""
         if self.taught and not self.walking and not self.here:
             return                         # what it knows is of another place, perhaps
         self.rooms.ears = {BOX: box} if box else {}
         if self.walking and not self._waits and at - self._tapped > QUIET_S:
             self.pause(self._tapped + STAYS_S)
+        self.rooms.carry(carried)
         self.rooms.second(at, moves, lines, rooms)
 
     def left_alone(self, at: float) -> bool:
@@ -205,7 +223,8 @@ class RoomWalk:
                 "given": sum(map(bool, stand.values())),
                 "say": self._say(by, can, net), **self.rest(net),
                 "now": {"room": room, "second": words.close(guess),
-                        "keys": [k for k, r in stand.items() if r == room]} if guess else None,
+                        "keys": [k for k, r in stand.items() if same_room(r) == same_room(room)]}
+                if guess else None,
                 "unsure": moves and guess is None and self.speaks(by),
                 "gave_up": self.gave_up, "walk": self._walk(paused)}
 
@@ -249,7 +268,7 @@ def offered(stand: Mapping[str, str], box: str, used: Sequence[str]) -> List[str
     out: Dict[str, str] = {}
     for name in (*most, box, *used, *places.ROOMS):
         if name:
-            out.setdefault(name.casefold(), name)
+            out.setdefault(same_room(name), name)
     return list(out.values())[:OFFER]
 
 
@@ -275,7 +294,11 @@ class Homes:
             stamp = ()
         if stamp != self._stamp:
             self._stamp, self._said = stamp, places.places(self._box.config)
-            self._rooms = {k: places.room_of(v["place"]) for k, v in self._said.items()}
+            spelt: Dict[str, str] = {}     # one spelling for each room, the newest
+            for v in sorted(self._said.values(), key=lambda v: -v["at"]):
+                spelt.setdefault(same_room(places.room_of(v["place"])), places.room_of(v["place"]))
+            self._rooms = {k: spelt[same_room(places.room_of(v["place"]))]
+                           for k, v in self._said.items()}
 
     def _key(self, ident: str) -> str:
         """Under which key the list of places has this ``Line.ident``. An access point has an address
@@ -290,7 +313,7 @@ class Homes:
     def put(self, ident: str, room: str) -> None:
         """"" forgets it. The spot ("on a shelf") stays while the room does. OSError and ValueError as
         in ``places.set_place``."""
-        if places.room_of(room) and self.of(ident).casefold() == places.room_of(room).casefold():
+        if places.room_of(room) and same_room(self.of(ident)) == same_room(places.room_of(room)):
             return
         key = self._key(ident)
         if key != ident.lower() and ident.lower() in self._said:       # from before it was scanned

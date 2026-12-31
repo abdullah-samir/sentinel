@@ -983,7 +983,8 @@ class MotionPart(Part):
         levels = self.signals.levels(run.lines.all)
         self.walk.second(run.at, moves, levels,
                          {k: self.homes.of(k.removeprefix(FIVE)) for k in levels},
-                         self.place.room)
+                         self.place.room, [x.ident for x in run.lines.all.values()
+                                           if x.kind == "phone" and x.ident])
 
     def _room(self, run: _Run) -> Optional[Guess]:
         """Where something moves now, when that may be said."""
@@ -1009,9 +1010,7 @@ class MotionPart(Part):
         if self.teacher.taught:
             self.teacher.forget()
             self.box.store(TAUGHT, {})
-        taught = self.walk.taught
-        self.walk.forget(moved=True)
-        if taught:
+        if self.walk.box_moved():
             self.box.store(WALK, {})
 
     def _disturbed(self, run: _Run) -> str:

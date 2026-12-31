@@ -8,7 +8,7 @@ import random
 
 import pytest
 
-from core.radio import motion_rooms as rooms
+from core.radio import files, motion_rooms as rooms
 from core.radio.motion_rooms import Guess, Level, Look, Places, Rooms, examine
 
 FLAT = {"Kitchen": ("a", "b"), "Living room": ("c", "d"), "Bedroom": ("e", "f")}
@@ -444,3 +444,111 @@ def test_a_device_that_goes_to_5_ghz_keeps_its_room_but_teaches_another_pattern(
         r.second(5000.0 + i, True, lines, HOMES)
     assert r.chances and r._homes["5 a"] == "Kitchen" == r._homes["a"]
     assert "5 a" not in r._model.middle and r.written()["looks"] == taught["looks"]
+
+
+# --- what the examiner tried ------------------------------------------------------------------------
+def visits(rng, names, rounds, said=None, clear=0.0, looks=9):
+    """A walk as the examination gets it. Each visit has a noise of its own, because nobody walks
+    twice the same way. ``said``: the taps, else they are right."""
+    out, last, turn, seen, visit = [], None, 1, set(), 0
+    for _ in range(rounds):
+        order = rng.sample(names, len(names))
+        for room in order[1:] + order[:1] if order[0] == last else order:
+            last, tap = room, said() if said else room
+            if not out or tap != out[-1].room:
+                visit += 1
+                turn, seen = (turn + 1, {tap}) if tap in seen else (turn, seen | {tap})
+            own = [rng.gauss(0, 1.5) for _ in range(8)]
+            for _ in range(looks):
+                out.append(Look(turn, visit, tap, {
+                    f"l{i}": -30 + i + own[i] + rng.gauss(0, 2) + clear * (names[i % len(names)] == room)
+                    for i in range(8)}))
+    return out
+
+
+@pytest.mark.parametrize("many", [2, 3, 4])
+@pytest.mark.parametrize("by_lot", [False, True])
+def test_luck_seldom_passes_however_few_the_rooms(many, by_lot):
+    """Lines that say nothing, or taps by lot in rooms that could well be told apart."""
+    names, passed = [f"R{i}" for i in range(many)], 0
+    for seed in range(60):
+        rng = random.Random(seed)
+        looks = visits(rng, names, 3, (lambda: rng.choice(names)) if by_lot else None, 6.0 * by_lot)
+        proof = examine(looks, Places({}, {}, {}), names)
+        passed += proof is not None and proof.passed
+    assert passed <= 8                                         # with the old rule up to 15
+    real = examine(visits(random.Random(1), names, 3, clear=9.0), Places({}, {}, {}), names)
+    assert real.passed                                         # and what is clear still passes
+
+
+def test_four_visits_are_no_proof_even_when_all_are_right():
+    right = [(i, "Kitchen", .95, True) for i in range(4) for _ in range(9)]
+    assert not rooms._better(right, .9, .5)
+    assert rooms._better(right + [(i, "Lab", .95, True) for i in (5, 6) for _ in range(9)], .9, .5)
+
+
+def test_an_hour_of_short_visits_does_not_need_a_model_for_every_round(monkeypatch):
+    made = []
+
+    class Watched(rooms.Model):
+        def __init__(self, looks, *more):
+            super().__init__(looks, *more)
+            self.knows = {x.round for x in looks}
+            made.append(self)
+
+        def scores(self, now):
+            asked.append(self.knows)
+            return super().scores(now)
+    asked = []
+    monkeypatch.setattr(rooms, "Model", Watched)
+    looks = visits(random.Random(2), ["Kitchen", "Lab"], 60, clear=9.0, looks=2)
+    assert examine(looks, Places({}, {}, {}), ["Kitchen", "Lab"]).passed
+    assert len({x.round for x in looks}) > 50 and len(made) <= rooms.FOLDS
+    assert all(x.round not in knows for x, knows in zip(looks, asked))
+
+
+def test_two_spellings_are_one_room():
+    homes = {**HOMES, "a": "KITCHEN", "b": "kitchen"}
+    home = Home(homes=homes)
+    home.rooms.ears = {"box": "living ROOM"}
+    assert home.rooms.walk(["Kitchen", "kitchen "], 0.0) != ""         # that is only one
+    assert home.walk(("Kitchen", "living room", "BEDROOM") * 3) == ""
+    assert len(home.rooms.chances) == 3 == len(home.rooms.proof.by_room)
+    stored = home.rooms.written()
+    stored["looks"][0][2] = stored["looks"][0][2].upper()
+    assert len(Rooms(stored).proof.by_room) == 3
+
+
+def test_a_room_in_which_nobody_walked_is_never_named():
+    home = Home()
+    names = ("Kitchen", "Living room")
+    assert home.walk(names * 4, names=names) == "" and home.rooms.proof.passed
+    said = home.stay("Bedroom", 60, clear=14.0)                # two devices stand there
+    assert max(home.rooms.chances, key=home.rooms.chances.get) == "Bedroom"
+    assert not any(x and x.room == "Bedroom" for x in said)
+    judged = examine([x for x in home.rooms._looks], Places(HOMES, {}, {}), list(FLAT))
+    assert set(judged.by_room) == set(names)
+
+
+def test_a_phone_that_lay_still_at_first_teaches_nothing_once_it_is_carried():
+    home = Home()
+    r = home.rooms
+    r.walk(list(FLAT), home.at)
+    for i, room in enumerate(tuple(FLAT) * 3):
+        r.enter(room, home.at)
+        home.stay(room, 20)
+        if i == 4:
+            r.carry(["a", "somebody else"])                    # now it is seen that it moves
+    assert r.finish(home.at) == ""
+    assert not any("a" in much for *_, much in r.written()["looks"])
+    assert all("b" in much for *_, much in r.written()["looks"])
+    r.carry(["b"])                                             # after the walk nothing is lost
+    assert all("b" in much for *_, much in r.written()["looks"])
+
+
+def test_many_lines_never_make_a_file_that_is_too_big_to_be_read_again():
+    row = {f"02:00:00:00:{i // 256:02x}:{i % 256:02x}": -20.5 for i in range(200)}
+    r = Rooms({"looks": [[i // 10 + 1, i // 5 + 1, ("Lab", "Hall")[i // 5 % 2], row]
+                         for i in range(1000)]})
+    raw = files.dumps(r.written())
+    assert r.proof and len(raw) < files.READ_MAX / 1.5

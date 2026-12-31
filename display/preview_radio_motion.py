@@ -173,7 +173,7 @@ def turns(step: str, angle: float = 0.0, left: int = 0, say: str = "") -> tuple:
 
 def rooms(walk: Optional[dict] = None) -> dict:
     """Somebody has walked through the rooms (``walk``: he does it now)."""
-    said = "Rooms: right in 31 of 45 looks, by chance 15."
+    said = "Rooms: right in 31 of 45 looks, always one room: 15."
     return {"proof": {"ok": True, "short": said}, "walk": walk}
 
 

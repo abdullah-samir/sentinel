@@ -195,18 +195,34 @@ def test_a_new_start_knows_which_ear_heard_which_line(taught):
 def test_the_file_of_a_long_walk_with_many_ears_can_be_read_again(taught):
     r = Rooms(json.loads(json.dumps(taught)))
     names = [f"e4294967295 02:00:00:00:00:{i:02x}" for i in range(100)]
-    r._looks = [Look(i // 100, i // 20, "Kitchen" if i % 40 < 20 else "Bedroom",
-                     {k: -33.3 for k in names if i % 7}) for i in range(rooms.LOOKS_MAX)]
+    r._looks = rooms._fitting([
+        Look(i // 100, i // 20, "Kitchen" if i % 40 < 20 else "Bedroom",
+             dict.fromkeys(names, -33.3)) for i in range(rooms.LOOKS_MAX)])
     r._hears = dict.fromkeys(names, "b")
     said = json.dumps(r.written())
-    assert len(said) < files.READ_MAX / 2
-    assert Rooms(json.loads(said))._looks == [x for x in r._looks if x.much]
+    assert len(said) < files.READ_MAX and len(r._looks) >= 500
+    assert Rooms(json.loads(said))._looks == r._looks
 
 
-@pytest.mark.parametrize("lines", [None, 5, {}, ["aa"], [5, None], [["aa"]], ["aa", "aa"] * 9])
-def test_a_table_of_lines_that_makes_no_sense_teaches_nothing(taught, lines):
-    r = Rooms({**json.loads(json.dumps(taught)), "lines": lines})
-    assert not r.taught and r.written() == {}
+def test_a_phone_that_is_carried_teaches_at_no_ear():
+    home = Home(box=6.0)
+    r = home.rooms
+    r.walk(tuple(FLAT), home.at)
+    for room in tuple(FLAT) * 3:
+        r.enter(room, home.at)
+        home.stay(room, 20)
+    r.carry(["aa"])
+    assert r.finish(home.at) == ""
+    taught = {k for x in r._looks for k in x.much}
+    assert len(taught) == 15 and "aa" not in {plain(k) for k in taught}
+
+
+def test_an_ear_whose_room_is_spelt_otherwise_stands_in_the_same_room(taught):
+    home = Home(taught)
+    before = home.rooms.proof
+    home.rooms.ears = {"b": "KITCHEN", "c": "bedroom"}
+    assert right(home, "Kitchen") > .8 and home.rooms.proof == before
+    assert set(home.rooms.chances) == set(FLAT)
 
 
 @pytest.mark.parametrize("hears", [None, 5, {"e4711 aa": 7}, {"e4711 aa": "b" * 999}, ["b"]])
