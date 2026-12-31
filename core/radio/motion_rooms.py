@@ -129,10 +129,47 @@ class Proof:
     visits: int = 0                        # stays in a room, of all walks
     alone: Optional["Proof"] = None        # the same looks with the lines of the box only; None: no
     #                                        extra ear took part
+    looks: Tuple[Tuple[str, Dict[str, float]], ...] = field(default=(), compare=False, repr=False)
+    #                                        where he was, and all chances then
+    told: Dict[str, Tuple[int, int]] = field(default_factory=dict) # room -> so often it was the
+    #                                        likeliest, and so often rightly
 
     @property
     def passed(self) -> bool:
         return self.limit is not None
+
+    def said_as(self, into: Mapping[str, str]) -> "Proof":
+        """The same examination for rooms that were deleted ("") or joined to others since. What was
+        learned and the limit stay as they are: only what is said has changed."""
+        if not any(k != v for k, v in into.items()):
+            return self
+        seen = [(into.get(here, here), likeliest(merged(chances, into))[0])
+                for here, chances in self.looks]
+        seen = [x for x in seen if x[0]]                           # nobody asks for the others
+        of, told = Counter(here for here, _ in seen), Counter(top for _, top in seen if top)
+        right = Counter(here for here, top in seen if here == top)
+        if len(of) < ROOMS_MIN:
+            return replace(self, limit=None, right=sum(right.values()), of=len(seen), told={},
+                           by_room={r: (right[r], n) for r, n in sorted(of.items())})
+        always_room, always = max(sorted(of.items()), key=lambda c: c[1])
+        return replace(self, right=sum(right.values()), of=len(seen), always=always,
+                       always_room=always_room,
+                       by_room={r: (right[r], n) for r, n in sorted(of.items())},
+                       told={r: (n, right[r]) for r, n in sorted(told.items())},
+                       alone=self.alone and self.alone.said_as(into))
+
+
+def merged(chances: Mapping[str, float], into: Mapping[str, str]) -> Dict[str, float]:
+    """The chances of the rooms as they are now. Those of the deleted ones stay, under ""."""
+    out: Dict[str, float] = {}
+    for room, p in chances.items():
+        now = into.get(room, room)
+        out[now] = out.get(now, 0.0) + p
+    return out
+
+
+def likeliest(chances: Mapping[str, float]) -> Tuple[str, float]:
+    return min(chances.items(), key=lambda x: (-x[1], x[0])) if chances else ("", 0.0)
 
 
 class Look(NamedTuple):
@@ -269,7 +306,7 @@ def examine(looks: Sequence[Look], places: Places, rooms: Iterable[str], when: f
     many = min(FOLDS, len(rounds))
     fold = {r: i * many // len(rounds) for i, r in enumerate(rounds)}
     models = [Model([x for x in looks if fold[x.round] != i], places, rooms) for i in range(many)]
-    track, before, judged = Track(len(rooms)), None, []
+    track, before, judged, chances = Track(len(rooms)), None, [], []
     for x in looks:
         model = models[fold[x.round]]
         track.go(LOOK_S if x.visit == before else LOOK_S + 2 * TAP_S)
@@ -277,6 +314,7 @@ def examine(looks: Sequence[Look], places: Places, rooms: Iterable[str], when: f
         best = max(range(len(rooms)), key=track.p.__getitem__)
         judged.append((x.visit, x.room, track.p[best] if rooms[best] in walked else 0.0,
                        rooms[best] == x.room))
+        chances.append((x.room, dict(zip(rooms, track.p))))
         before = x.visit
     count = Counter(x.room for x in looks)
     always_room, always = max(sorted(count.items()), key=lambda c: c[1])
@@ -287,7 +325,14 @@ def examine(looks: Sequence[Look], places: Places, rooms: Iterable[str], when: f
                    and _better(judged, x[0], always / len(looks))), (None, 0, 0))
     return Proof(sum(good for *_, good in judged), len(looks), always, always_room, *chosen,
                  {room: (sum(good for _, r, _, good in judged if r == room), n)
-                  for room, n in sorted(count.items())}, when, limits, len({x.visit for x in looks}))
+                  for room, n in sorted(count.items())}, when, limits, len({x.visit for x in looks}),
+                 None, tuple(chances), _told(chances))
+
+
+def _told(chances: Sequence[Tuple[str, Dict[str, float]]]) -> Dict[str, Tuple[int, int]]:
+    tops = [(here, likeliest(p)[0]) for here, p in chances]
+    many, right = Counter(top for _, top in tops), Counter(top for here, top in tops if here == top)
+    return {room: (n, right[room]) for room, n in sorted(many.items())}
 
 
 def only(looks: Sequence[Look], hears: Mapping[str, str], ears: Iterable[str]) -> List[Look]:
@@ -409,6 +454,7 @@ class Rooms:
         self._walk: Optional[_Walk] = None
         self.now: Optional[Guess] = None
         self.chances: Dict[str, float] = {}
+        self.into: Dict[str, str] = {}     # rooms that were joined to another since, or deleted: ""
         self.proof: Optional[Proof] = None
         self._model = Model((), Places({}, {}, {}), ())
         self._track, self._last = Track(0), None
@@ -464,13 +510,15 @@ class Rooms:
         part = min(1.0, passed / LOOK_S) if passed else .5
         self._track.see(self._model.scores({k: self._model.beside(k, v, lines[k])
                                             for k, v in much.items()}), part * self._model.trust)
-        best = sorted(zip(self._track.p, self._model.rooms), key=lambda x: (-x[0], x[1]))
-        self.chances = {room: p for p, room in best}
-        (sure, room), (less, second) = best[:2]
+        said = merged(dict(zip(self._model.rooms, self._track.p)), self.into)
+        best = sorted(((p, room) for room, p in said.items()), key=lambda x: (-x[0], x[1]))
+        self.chances = {room: p for p, room in best if room}
+        (sure, room), (less, second) = (*best, (0.0, ""))[:2]
         proof = self._proof_of({self._hears[k] for k in much})
+        walked = {self.into.get(r, r) for r in proof.by_room} if proof is not None else ()
         if proof is not None and proof.limit is not None and sure >= proof.limit \
-                and room in proof.by_room:                 # of the others nobody knows how it does
-            self.now = Guess(room, sure, second, less)
+                and room and room in walked:               # of the others nobody knows how it does
+            self.now = Guess(room, sure, second, less if second else 0.0)
 
     def _go_back(self, at: float, passed: float) -> float:
         """With extra ears each second goes on from the chances of LOOK_S before, so a look counts
