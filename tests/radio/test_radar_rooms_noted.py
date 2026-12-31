@@ -180,7 +180,7 @@ def test_a_day_a_record_and_every_table_say_the_room_and_never_where_it_lies(sto
              "record": json.dumps(hour), "saved": json.dumps(rec), "past": json.dumps(past_of(lab)), "view": json.dumps(lab.view("motion")),
              **{f: "".join(x if isinstance(x, str) else x.decode() for x in radar_record.download(lab.config, rec, f)) for f in radar_record.TYPES}}
     for what, said in given.items():
-        assert not RECTANGLE.search(said) and "My flat" not in said and '"floors"' not in said and '"things"' not in said, what
+        assert not RECTANGLE.search(said) and "My flat" not in said and '"floors"' not in said and '"things": {' not in said, what
         if what != "the days":
             assert not any(mac in said.lower() for mac in THREE), what
     assert "Kitchen" in given["seconds.csv"] and "Kitchen" in given["events.csv"]

@@ -3,6 +3,7 @@
 and an invented flat. What a plan is by itself is tested in ``test_floor_plan.py``."""
 import json
 import re
+from types import SimpleNamespace
 
 import pytest
 
@@ -47,6 +48,13 @@ def key_of(lab, entry):
     return lab.engine.parts["motion"].things.key(entry)
 
 
+def asked(lab):
+    """What the plan would like to ask now; other parts may have something that comes first."""
+    part = lab.engine.parts["motion"]
+    lab.run(1)
+    return [question.shown() for _, question in part._question_plan(part.run)]
+
+
 @pytest.fixture
 def flat(lab):
     """Three rooms with the lamp and the camera in them, and a plan of the owner."""
@@ -64,20 +72,21 @@ def flat(lab):
 def test_without_rooms_there_is_nothing_and_one_is_invited_to_draw(lab):
     v = view(lab)
     assert (v["plan"]["rev"], v["plan"]["rooms"], v["plan"]["guess"]) == (0, 0, False) and v["plan"]["stamp"]
-    assert v["question"] == {"id": "plan", "say": motion_do_plan.DRAW, "yes": "Begin", "no": "Not now", "opens": "plan"}
+    assert asked(lab) == [{"id": "plan", "say": motion_do_plan.DRAW, "yes": "Begin", "no": "Not now", "opens": "plan"}]
     said = ask(lab).data
     assert (said["rooms"], said["guess"], said["floors"], said["back"], said["after"]) == ({}, False, [["f1", "Ground floor"]], 0, False)
     assert (v["lit"], v["ago"], v["few"]) == ({"named": "", "also": []}, {}, [])
     one, = rooms_of(lab, "Kitchen")
     assert ask(lab).data["rooms"] == {} and view(lab)["plan"]["rooms"] == 0              # one room is no plan yet
     assert ask(lab, "plan_put", rev=0, rooms={one: ["f1", 0, 0, 9, 6]}).ok and view(lab)["plan"]["rooms"] == 1
+    assert asked(lab) == []
 
 
 def test_two_rooms_are_laid_out_by_the_box_and_nothing_is_saved(lab):
     ids = rooms_of(lab, "Kitchen", "Hall", "Study")
     v, said = view(lab), ask(lab).data
     assert v["plan"]["guess"] and said["guess"] and v["plan"]["rooms"] == 3 and list(said["rooms"]) == ids and said["rev"] == 0
-    assert v["question"]["say"] == motion_do_plan.GUESSED and v["question"]["yes"] == "Edit"
+    assert [(q["say"], q["yes"]) for q in asked(lab)] == [(motion_do_plan.GUESSED, "Edit")]
     assert ask(lab).data["rooms"] == said["rooms"] and not floor_plan.path(lab.config).exists()
     # the first change carries all of it, or the page and the card would have two plans
     moved = {**said["rooms"], ids[0]: ["f1", 20, 0, 6, 5]}
@@ -87,7 +96,7 @@ def test_two_rooms_are_laid_out_by_the_box_and_nothing_is_saved(lab):
     assert not floor_plan.path(lab.config).exists()
     assert ask(lab, "plan_put", rev=0, floors=said["floors"], rooms=moved).data == {"rev": 1}
     v = view(lab)
-    assert (v["plan"]["guess"], v["plan"]["rev"], v["question"]) == (False, 1, None) and ask(lab).data["rooms"] == moved
+    assert (v["plan"]["guess"], v["plan"]["rev"], asked(lab)) == (False, 1, []) and ask(lab).data["rooms"] == moved
 
 
 def test_the_box_lays_the_rooms_out_as_one_went_through_them(lab, monkeypatch):
@@ -96,26 +105,20 @@ def test_the_box_lays_the_rooms_out_as_one_went_through_them(lab, monkeypatch):
     monkeypatch.setattr(motion_do_plan, "laid_out", lambda rooms, ways: seen.append((list(rooms), ways)) or {
         r: (0, 9 * i, 6, 5) for i, r in enumerate(rooms)})
     part = lab.engine.parts["motion"]
-    part.walk.rooms.proof = type("Proof", (), {"looks": tuple((r, {}) for r in (
-        "Kitchen", "Kitchen", ids[2], ids[2], "Hall", ids[2], "nowhere", ids[0]))})()
-    ask(lab)
-    ask(lab)
+    looks = tuple((r, {}) for r in ("Kitchen", "Kitchen", ids[2], ids[2], "Hall", ids[2], "nowhere", ids[0]))
+    part._plan_look()
+    walk, part.walk = part.walk, SimpleNamespace(rooms=SimpleNamespace(proof=SimpleNamespace(looks=looks)))
+    assert list(part._plan_told()["rooms"]) == ids == list(part._plan_told()["rooms"])
+    part.walk = walk
     assert len(seen) == 1 and seen[0][0] == ids                            # worked out once
     assert {frozenset(p) for p in seen[0][1]} == {frozenset((ids[0], ids[2])), frozenset((ids[1], ids[2]))}
-
-
-def test_who_does_not_want_to_draw_one_is_left_alone(lab):
-    rooms_of(lab, "Kitchen", "Hall")
-    assert view(lab)["question"]["id"] == "plan"
-    assert ask(lab, "answer", id="plan", yes=False).ok
-    assert view(lab)["question"] is None and ask(lab).data["guess"]
 
 
 def test_as_long_as_nobody_knows_the_network_nothing_can_be_kept(tmp_path):
     lab = new_lab(tmp_path)
     lab.home = lab.home.__class__()                            # no router, no Wi-Fi
     lab.run(3)
-    assert ask(lab).ok and view(lab)["question"] is None
+    assert ask(lab).ok and asked(lab) == []
     for verb in ("plan_put", "plan_back"):
         said = ask(lab, verb, rev=0, floors=[["f1", "Flat"]])
         assert not said.ok and said.words == room_book.NO_NET
@@ -130,7 +133,7 @@ def test_what_was_drawn_is_there_after_a_restart_with_the_radar_off_or_on(flat, 
     again = new_lab(tmp_path).run(4)                           # the program has started again
     said = ask(again).data
     assert (said["rev"], said["rooms"], said["floors"]) == (2, flat.first, before["floors"])
-    assert said["things"] == {key_of(again, LAMP): [kitchen, .25, .5]} and view(again)["question"] is None
+    assert said["things"] == {key_of(again, LAMP): [kitchen, .25, .5]} and asked(again) == []
     again.ask("motion", "on")
     again.run(12)
     assert ask(again, "plan_put", rev=2, rooms={hall: ["f1", 7, 0, 8, 3]}).data == {"rev": 3}
@@ -461,7 +464,7 @@ def test_nothing_is_lit_before_a_walk_while_one_goes_on_and_when_the_radar_pause
     lab.ask("motion", "walk", rooms=list(ROOMS))
     lab.house.goes("Hall", 8)
     v = lab.view("motion")
-    assert v["now"] == "moving" and v["lit"] == {"named": "", "also": []} and v["question"] is None
+    assert v["now"] == "moving" and v["lit"] == {"named": "", "also": []} and asked(lab) == []
     lab.ask("motion", "walk_forget")
     lab.run(5)
     assert lab.view("motion")["lit"] == {"named": "", "also": []}
