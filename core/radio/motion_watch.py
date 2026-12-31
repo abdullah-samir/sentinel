@@ -33,6 +33,7 @@ class Choice:
     only: bool = False                     # do only the chosen ones count?
     chosen: Tuple[str, ...] = ()           # one by one; kept while the rings decide
     off: Set[str] = field(default_factory=set)             # left out by hand
+    more: Set[str] = field(default_factory=set)            # to be asked more often
 
     def takes(self, x: Line) -> Optional[bool]:
         """Does it count? None: that cannot be said before its strength is known. Leaving out by
@@ -109,7 +110,7 @@ class Watch:
         """After a change: the network where it was made is the newest."""
         now = self.now
         self._nets.pop(self.net or "", None)
-        if not now.every or now.chosen or now.off:
+        if not now.every or now.chosen or now.off or now.more:
             self._nets[self.net or ""] = now
         while len(self._nets) > NETS_MAX:
             del self._nets[next(iter(self._nets))]
@@ -119,7 +120,7 @@ class Watch:
 def _written(c: Choice) -> Dict[str, Any]:
     kept = [k for k in c.chosen if not is_stranger(k)]
     return {"rings": sorted(c.rings), "only": c.only and bool(kept), "chosen": kept,
-            "off": sorted(c.off)[:LINES_MAX]}
+            "off": sorted(c.off)[:LINES_MAX], "more": sorted(c.more)[:LINES_MAX]}
 
 
 def _read(said: Mapping[str, Any]) -> Choice:
@@ -127,7 +128,7 @@ def _read(said: Mapping[str, Any]) -> Choice:
     rings, chosen = said.get("rings"), tuple(_idents(said.get("chosen")))
     good = isinstance(rings, list) and all(type(r) is int and r in EVERY for r in rings)
     return Choice(frozenset(rings) if good else EVERY, said.get("only") is True and bool(chosen),
-                  chosen, set(_idents(said.get("off"))))
+                  chosen, set(_idents(said.get("off"))), set(_idents(said.get("more"))))
 
 
 def _idents(value: Any) -> List[str]:

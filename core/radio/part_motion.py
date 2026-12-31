@@ -35,7 +35,7 @@ import logging
 import math
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Deque, Dict, List, Optional, Tuple
 
 from core import device_names
@@ -53,6 +53,7 @@ from core.radio.motion_five import FiveEar
 from core.radio.motion_help import EAR_REST_S, PASSES, Disturber, SecondEar
 from core.radio.motion_lines import EDGE, ROUTER, TOP as TOP_SHARE, Line, Lines
 from core.radio.motion_map import MOVED_DB, Directions, Moved, Spot, angle_of, places, point
+from core.radio.motion_more import MOST, OF_PHONE, More
 from core.radio.motion_move import Dots
 from core.radio.motion_past import MUCH, STATES, Past
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
@@ -97,6 +98,8 @@ ROUTER_S = 60.0                            # so long after a start it waits for 
 BROKEN_S = 60.0                            # it goes on so long after something went wrong
 FIVE_S = .2                                # what the ear for 5 GHz has is fetched at every turn
 NAMES_S = 5.0                              # ... and what the networks are called is looked up
+ROOM_FOR = .8                              # less of what it is to get, and the page says so
+MORE_MOST = 5                              # so many devices can be asked more often
 BOARD = ("board", "restart")               # pauses in which only the board is missing
 
 
@@ -187,6 +190,7 @@ class MotionPart(Part):
         self._again_at = self.box.mono() + self.wish.wait
         self._makers: Dict[str, str] = {}
         self.watch = Watch(self.box.load(CHOSEN))
+        self.more = More()                             # who is asked more often now
         taught = self.box.load(TAUGHT)
         self.teacher = Teacher(taught)
         self._taught_by = taught.get("by", "") if isinstance(taught, dict) else ""     # see _by
@@ -287,6 +291,33 @@ class MotionPart(Part):
             self.box.store(CHOSEN, self.watch.written())
         self._other_lines(self.run)
         return Answer(True, f"{line.name} {'helps again' if on else 'is left out'}.")
+
+    def _do_more(self, args: dict) -> Answer:
+        """Ask this device more often, or as usual again."""
+        line, on = self._line(args), args.get("on")
+        if line is None or not isinstance(on, bool) or line.kind == "light":
+            return Answer(False, NOT_NOW)
+        if on and (why := self._cannot_more(line)):
+            return Answer(False, why)
+        (self.watch.now.more.add if on else self.watch.now.more.discard)(line.ident)
+        self.box.store(CHOSEN, self.watch.written())
+        self.more.forget(line.key)
+        if self.run:
+            self.run.due.pop("plan", None)
+        return Answer(True, words.asked_more(line.name, on, line.kind == "phone"))
+
+    def _cannot_more(self, line: Line) -> str:
+        if line.kind == "router":
+            return words.MORE_ROUTER
+        if not line.on or not line.watched:
+            return words.MORE_OUT.format(name=line.name)
+        if not line.ip:
+            return words.MORE_NO_IP.format(name=line.name)
+        if self._is_alone(line.ident) or not self._may(line.ip):
+            return words.MORE_ALONE.format(name=line.name)
+        others = sum(x.ident in self.watch.now.more for x in self.run.lines.all.values()
+                     if x is not line)
+        return words.MORE_MANY.format(n=MORE_MOST) if others >= MORE_MOST else ""
 
     def _do_simple(self, args: dict) -> Answer:
         """May the board's simple score help out where the signal processing cannot judge?"""
@@ -1070,6 +1101,7 @@ class MotionPart(Part):
             lived = self.box.mono() - run.listens
             run.restarts, run.back = board.restarts, True
             run.falls.append(run.at)
+            self.more.fell(self.box.mono())
             run.asked = run.missed = 0
             run.due.pop("waves", None)
             run.lines.numbers_anew()
@@ -1246,12 +1278,28 @@ class MotionPart(Part):
         harm = "the addition skips frames" if run.skips else \
             "the board loses frames" if None not in (lost, run.lost) and run.lost > lost else ""
         run.skips = False
+        more = self._more(run, mono)
         asker.plan(run.turns.share_out({k: x for k, x in lines.all.items()
                                         if not self._is_alone(x.ident)},
                                        self._may, asker.pace.now, angles, mono,
                                        TURN_RATE if self._turning(run) else plan.FULL,
                                        self.signals.wants, bool(self.signals.said),
-                                       self.extra.hears), harm)
+                                       self.extra.hears, more), harm)
+
+    def _more(self, run: _Run, mono: float) -> Dict[str, float]:
+        """The devices that the owner wants to hear more often: key -> pings a second now."""
+        mine = {k: x for k, x in run.lines.all.items() if x.ident in self.watch.now.more
+                and x.watched and x.ip}
+        self.more.air(self.box.board.frames_s, mono)
+        if not mine:
+            return self.more.turn(mono, {}, {}, 0.0)
+        rates = self.asker.rates()
+        usual = sorted(r for k, r in rates.items() if k != ROUTER and k not in mine)
+        seen = {k: replace(s, waves=mine[k].measured) for k, s in self.asker.seen().items()
+                if k in mine}
+        return self.more.turn(mono, {k: OF_PHONE if x.kind == "phone" else MOST
+                                     for k, x in mine.items()}, seen,
+                              usual[len(usual) // 2] if usual else plan.FULL)
 
     def _ask_beam(self, run: _Run, mono: float) -> None:
         """The board thins every line out to 33 waves a second. Not those that the signal chain
@@ -1548,12 +1596,25 @@ class MotionPart(Part):
                         "known": s.known, "ring": x.ring or 3, "on": x.on, "watched": x.watched,
                         "picked": x.ident in self.watch.now.chosen,
                         "used": x.watched and (x.share is not None or key in run.turns.asked),
+                        "more": self._asked_more(x, run),
                         "carried": x.carried() if x.kind == "phone" else None, "near": x.room,
                         "room": self.homes.of(x.ident) if x.kind in ("router", "fixed") else None})
             letter = self.extra.letter_of(x.ident)
             if letter:
                 out[-1]["ear"] = letter                # it has a sign of its own
         return out
+
+    def _asked_more(self, x: Line, run: _Run) -> Optional[dict]:
+        """How often it is asked and heard now, and what became of the owner's wish. None: the
+        owner did not choose it."""
+        if x.ident not in self.watch.now.more:
+            return None
+        s = self.more.state(x.key, self.box.mono())
+        if s["is"] == "more" and run.turns.fewer < ROOM_FOR:
+            s["is"] = "fewer"                          # the others need the rest
+        got = round(x.measured)
+        return {**s, "asked": round(self.asker.rates().get(x.key, 0.0)), "heard": got,
+                "say": words.more_now(s["is"], s["why"], s["left"], got)}
 
     def _rooms(self, run: _Run) -> dict:
         """Where the devices stand, what the walk has shown, and the walk itself."""

@@ -341,6 +341,49 @@ NOT_HEARD = "What you chose is not heard now. It counts again as soon as it is."
 OTHER_LINES = "The examples were made with other lines. Watch those again, or forget the examples."
 
 
+# --- devices that are asked more often (motion_more) -------------------------------------
+MORE_OUT = "{name} is left out now. Take it back first."
+MORE_ROUTER = "The router sends with every question to anybody, so it is heard most of all already."
+MORE_NO_IP = "{name} has no known address, so it cannot be asked."
+MORE_ALONE = "{name} is on the list of devices to leave alone, so it gets no questions."
+MORE_MANY = "{n} devices are asked more often already. Set one of them back to usual first."
+MORE_WHY = {
+    "late": "Its answers came late, so it is asked as usual again. Next try in {left}.",
+    "away": "Some of its answers stayed away, so it is asked as usual again. Next try in {left}.",
+    "silent": "It stopped answering, so it is asked as usual again. Next try in {left}.",
+    "fall": "The sensor board has just restarted, so everybody is asked as usual. Goes on in "
+            "{left}.",
+    "full": "The air is very full, so everybody is asked as usual until it is calmer."}
+
+
+def asked_more(name: str, on: bool, phone: bool) -> str:
+    if not on:
+        return f"{name} is asked as usual again."
+    return f"{name} is asked more often from now on." + (
+        " It is carried about and runs on a battery, so only a little more." if phone else "")
+
+
+def more_now(state: str, why: str, left: float, heard: int) -> str:
+    """One sentence for the card of a device that somebody wants to hear more often."""
+    if why in MORE_WHY:
+        return MORE_WHY[why].format(left=lasts(left))
+    if state == "up":
+        return f"Going up step by step. {heard} answers a second now."
+    if state == "little":
+        return f"No more than {heard} answers a second arrive, so it is not asked more than that."
+    if state == "fewer":
+        return f"{heard} answers a second now. There is no room for more while the others get theirs."
+    if state == "more":
+        return f"Asked more often. {heard} answers a second now."
+    return f"{heard} answers a second now. That is what everybody gets here."
+
+
+def lasts(seconds: float) -> str:
+    if seconds < 90:
+        return f"{max(1, round(seconds))} s"
+    return f"{round(seconds / 60)} min" if seconds < 5400 else f"{round(seconds / 3600)} h"
+
+
 def watching(on: int, of: int) -> str:
     return f"Watching all {of} lines" if on == of and of != 1 else \
         f"Watching {on} of {of} line{'s' * (of != 1)}"

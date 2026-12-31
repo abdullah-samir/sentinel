@@ -23,6 +23,7 @@ from core.radio.engine import Engine, NoAdapter
 from core.radio.known import Device, Home, Known, Link, Point
 from core.radio.link import Reading
 from core.radio.motion_ask import Pace
+from core.radio.motion_more import Seen
 from core.radio.motion_ears import Ears
 from core.radio.parts import NO_BOARD, Answer, Part
 from tests.radio import simboard as sim
@@ -123,6 +124,7 @@ class SimAsker:
         self.lab, self.broken = lab, ""
         self.pace, self.wishes, self.looked = Pace(), [], []
         self._until = 0.0
+        self.how: dict = {}                    # key -> how it answers, when not at once
 
     def plan(self, wishes, harm: str = "") -> None:
         self.wishes, self._until = list(wishes), self.lab.steady + 3
@@ -161,6 +163,12 @@ class SimAsker:
                if by_mac.get(mac)]
         board.answered = []
         return out
+
+    def rates(self) -> dict:
+        return {k: rate for k, _, rate in self.wishes}
+
+    def seen(self) -> dict:
+        return {k: self.how.get(k, Seen(1.0)) for k, _, _ in self.wishes}
 
     def answers(self, key: str) -> Optional[float]:
         return 1.0 if any(k == key for k, _, _ in self.wishes) else None
