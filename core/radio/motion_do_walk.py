@@ -56,9 +56,9 @@ class WalkOrders(Orders):
         self._drafted: Any = None          # what the card has of the walk that goes on, or gets just now
         self._turns = 0                    # decisions about files so far
         self._stood_at = ""                # the place of the box, when it was another one last
+        self._heeded: Any = None           # what was said of the rooms and the ears when it was looked at last
         self._again_due = self._owners_due = 0.0
-        self._draft_can: Tuple[bool, str] = False, ""          # can the walk that waits go on, else why not ...
-        self._draft_could = -1e9                               # ... and when it could for the last time
+        self._draft_could = -1e9           # when the walk that waits could go on for the last time
         now = self.box.now()
         self._desk.ask("old", partial(self._walks.take_over, now), self._walk_of_before, keeps=True)
         self._desk.ask("look", self._look_at_walks, self._walks_are)
@@ -67,19 +67,22 @@ class WalkOrders(Orders):
         self._whose_walk()
 
     def _tick_walk(self, run: Optional[Run]) -> None:
+        """Also in every second of a day in which nobody uses the radar. So nothing here looks at a file, and what is as it
+        was a second ago costs one comparison."""
         self._desk.turn()
-        self.walk.follow(self._ears_of_walk())
-        self.walk.heed(room_book.load(self.box.config))
+        if (self.things.stamp, id(self.extra.book)) != self._heeded:
+            self._heed_rooms()
         self._whose_walk()
-        if self._over and self._over.kept and self.box.mono() >= self._again_due:
+        mono = self.box.mono()
+        if self._over and self._over.kept and mono >= self._again_due:
             self._name_walk()
-        elif self.box.mono() >= self._owners_due:
+        elif mono >= self._owners_due:
             self._nobodys_walk(run)
         self.walk.look()
-        self._keep_draft(run)
-        self._draft_can = self._can_go_on(run)
-        if self._draft_can[0]:
-            self._draft_could = self.box.mono()
+        if self.walk.going or self.walk.draft:
+            self._keep_draft(run)
+            if self.walk.draft and self._can_go_on(run)[0]:
+                self._draft_could = mono
 
     def _second_walk(self, run: Run, moves: bool) -> None:
         pass
@@ -167,12 +170,13 @@ class WalkOrders(Orders):
 
     def _walk_is_read(self, id_: str, made: Any) -> None:
         if id_ == self.walk.loads:
-            self.walk.heed(room_book.load(self.box.config))
             self.walk.take(*(made or (About(id_),)))
 
-    def _ears_of_walk(self) -> Ears:
-        """The extra ears that there are, with the ids of their rooms as they were written down."""
-        return {k: (str(e.id), e.room_id) for k, e in self.extra.book.items()}
+    def _heed_rooms(self) -> None:
+        """The list of rooms is another one, or an extra ear came, went or was put into another room."""
+        self._heeded = self.things.stamp, id(self.extra.book)
+        self.walk.heed(room_book.load(self.box.config))
+        self.walk.follow({k: (str(e.id), e.room_id) for k, e in self.extra.book.items()})
 
     def _finds_its_place(self, run: Optional[Run]) -> bool:
         """In the first two minutes the box may still find out that it stands at a place that it knows. Until then nobody is
@@ -227,7 +231,7 @@ class WalkOrders(Orders):
         self._write_draft(going)
 
     def _write_draft(self, going: Going) -> None:
-        copy, name = going.copy(), room_book.load(self.box.config).name
+        copy, name = going.copy(), self.walk.list.name
         self._write("draft", DRAFT, lambda: copy.written(name))
 
     def _write(self, what: str, name: str, said: Callable[[], Dict[str, Any]],
@@ -268,7 +272,7 @@ class WalkOrders(Orders):
         adds = self.walk.adds_to(going.about.by) if here else going.adds
         adds = adds if adds in self._heads else ""
         self._over = over = Over(replace(going, adds=adds), adds or going.about.id, stand.walk if stand else "")
-        older, book = self.walk.older(over.going), room_book.load(self.box.config)
+        older, book = self.walk.older(over.going), self.walk.list
         if here:
             self.walk.loads = over.id
 
@@ -337,7 +341,7 @@ class WalkOrders(Orders):
 
     def _home_of_walk(self, net: str) -> str:
         """A network that has no home is one by itself."""
-        home = room_book.load(self.box.config).home_of(net)
+        home = self.walk.list.home_of(net)
         return home.id if home else net
 
     def _walks_free(self) -> List[Head]:
@@ -378,9 +382,10 @@ class WalkOrders(Orders):
         if self.walk.draft is None or not self.stand.id or not self.box.clock_ok():
             return False, walk_words.SOON  # nothing from the card has an age before the clock is set
         about = self.walk.draft.about
-        why = walk_words.ELSEWHERE if about.stand != self.stand.id else \
-            walk_words.OLD if not 0 <= self.box.now() - about.at < YOUNG_S else \
-            walk_words.IS_OFF if run is None else \
+        if about.stand != self.stand.id:
+            return False, walk_words.SOON if self._finds_its_place(run) else walk_words.ELSEWHERE
+        why = walk_words.OLD if not 0 <= self.box.now() - about.at < YOUNG_S else \
+            (walk_words.SOON if self.wish.on else walk_words.IS_OFF) if run is None else \
             walk_words.OTHER_LINES if about.by != self._walk_by(run) else \
             walk_words.SOON if self.walk.busy or self._why_not_walk() else ""
         return not why, why
@@ -435,7 +440,7 @@ class WalkOrders(Orders):
     def _wants_walk(self, run: Run) -> bool:
         """Is it worth asking for a walk? Only in a home with several rooms, and as long as none counts here."""
         if self.walk.walking or self.walk.busy or self._over or self._pause() or not self._can_walk(run) \
-                or self._finds_its_place(run) or len(room_book.load(self.box.config).shown()) < ROOMS_MIN:
+                or self._finds_its_place(run) or len(self.walk.list.shown()) < ROOMS_MIN:
             return False
         result = self.walk.result
         return not self.walk.here or result is None or len(result.by_room) < ROOMS_MIN
@@ -469,6 +474,8 @@ class WalkOrders(Orders):
             new_id(self._heads or ()), stand.net, self.box.now(), box=self.stand.in_, stood=self._strengths(run),
             stand=stand.id))
         if not why:
+            self.things.look()             # the walk may have made some of its rooms
+            self._heed_rooms()
             self._only_the_walk()
         return Answer(not why, why)
 
@@ -488,7 +495,7 @@ class WalkOrders(Orders):
 
     def _asked_room(self, said: Any) -> str:
         """Which room of the walk that goes on is meant, by its id or its name; "" for none."""
-        book = room_book.load(self.box.config)
+        book = self.walk.list
         if not isinstance(said, str) or not self.walk.going:
             return ""
         word = same_room(room_book.name_of(said))

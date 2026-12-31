@@ -160,6 +160,9 @@ class Words:
     def home(self, id_: str) -> str:
         return ""
 
+    def home_of(self, net: str) -> None:
+        return None
+
     def now(self, id_: str) -> str:
         return id_
 
@@ -185,8 +188,9 @@ class RoomWalk:
         self._fits: Optional[bool] = None  # do all arrive as strong as on the walk? None: not known yet
         self._sure = False                 # ... and most of them were heard
         self._now: Ears = {}               # the extra ears that there are now
-        self._list: Any = Words()          # ``room_book.Book``
+        self.list: Any = Words()           # ``room_book.Book``, as it was heeded last
         self._heeded: Any = None           # the rooms of the model for which it was asked
+        self._done = False                 # all is made that what was learned needs
         self._tapped = 0.0                 # when something was tapped last
         self._waits = False                # paused since then
         self._made: Dict[str, Tuple[Any, Any]] = {}            # what is shown, and what it was made of
@@ -197,7 +201,7 @@ class RoomWalk:
         """This walk belongs to the place where the box stands. Without ``rooms`` there is none."""
         self.about, self._learned, self.loads = about, rooms or Rooms(), ""
         self._learned.run, self._fits, self._sure = self._run, None, False
-        self.heed(self._list)
+        self.heed(self.list)
         self.follow(self._now)
 
     @property
@@ -251,19 +255,19 @@ class RoomWalk:
         return self._learned.temper
 
     def heed(self, list_: Any) -> None:
-        """The list of rooms. When it is another one, only what is said changes. Costs nothing when it is not."""
+        """The list of rooms. When it is another one, only what is said changes."""
         rooms = self._learned.rooms
-        if list_ is self._list and rooms is self._heeded:
+        if list_ is self.list and rooms is self._heeded:
             return
-        self._list, self._heeded = list_, rooms
+        self.list, self._heeded, self._done = list_, rooms, False
         into = {id_: self._today(id_) for id_ in rooms}
         if into != self._learned.into:
             self._learned.into = into
 
     def _today(self, room: str) -> str:
         """Which room of the home of now this is, "" when it was deleted. Rooms of another home are never shown."""
-        now = self._list.now(room)
-        return now if self._list.home(now) == self._list.here else ""
+        now = self.list.now(room)
+        return now if self.list.home(now) == self.list.here else ""
 
     def check(self, now: Mapping[str, int], lead: Callable[[str], str] = str) -> None:
         """Every second, until it is certain: does everybody arrive (``now``) as strong as on the walk? What does not
@@ -278,7 +282,7 @@ class RoomWalk:
     def follow(self, now: Ears) -> None:
         """Which extra ears there are now. An ear is itself only in the room of the walk: elsewhere what it has heard
         there rests, and so it does when the ear is gone."""
-        self._now = now
+        self._now, self._done = now, False
         self._learned.rest = frozenset(self._moved(self.about.ears))
         for letter in self._moved(self.going.about.ears) if self.going else ():
             del self.going.about.ears[letter]          # it begins anew where it stands now
@@ -289,10 +293,10 @@ class RoomWalk:
                 or self._same(self._now[k][1]) != self._same(room)]
 
     def _same(self, room: str) -> str:
-        return same_room(self._list.now(room))
+        return same_room(self.list.now(room))
 
     def _name(self, room: str) -> str:
-        return self._list.name(room)
+        return self.list.name(room)
 
     # --- once a second --------------------------------------------------------------------
     def second(self, at: float, moves: bool, lines: Mapping[str, Level], rooms: Mapping[str, str],
@@ -310,12 +314,14 @@ class RoomWalk:
         elif self.taught and self.fits:
             self._learned.ears = {**now, **{k: room for k, (_, room) in self.about.ears.items()}}
             self._learned.second(at, moves, lines, rooms)
+            self._done = False
 
     def look(self) -> None:
-        """Once a second, on or off."""
-        self.heed(self._list)
-        if self.taught and not self.going:
-            self._learned.look()
+        """Once a second, on or off: is there still something to be made? Costs nothing as long as there is not."""
+        if self._done or self.going:
+            return
+        self.heed(self.list)               # the model may have other rooms than a second ago
+        self._done = not self.taught or self._learned.look()
 
     def left_alone(self, at: float) -> bool:
         """Has nobody tapped anything for so long that the walk is over?"""
@@ -467,7 +473,7 @@ class RoomWalk:
         the radar is off."""
         return {"busy": self.busy, "say": self._say(by), "gave_up": self.gave_up, "walk": self._walk(paused),
                 "proof": None if self.walking else self._once(
-                    "proof", (self.result, self.about, self._list), self._proof)}
+                    "proof", (self.result, self.about, self.list), self._proof)}
 
     def _say(self, by: Optional[str]) -> str:
         """Why no room is named although somebody has walked here, or that an ear does not take part."""
@@ -496,7 +502,7 @@ class RoomWalk:
     def _walk(self, paused: bool) -> Optional[Dict[str, Any]]:
         if not self.going:
             return None
-        here = self._list.now(self.rooms.room) if self.rooms.room else ""
+        here = self.list.now(self.rooms.room) if self.rooms.room else ""
         return {"rooms": self.visits(self.going), "in": here, "back": bool(here), "done": self.enough,
                 "say": words.walk(self._name(here) if here else "", self._waits, paused, self.enough,
                                   self._name(self.missed) if self.missed else "")}
@@ -505,7 +511,7 @@ class RoomWalk:
         proof = self.result
         if proof is None or len(proof.by_room) < ROOMS_MIN:
             return None
-        order = {r.id: n for n, r in enumerate(self._list.shown())}
+        order = {r.id: n for n, r in enumerate(self.list.shown())}
         always, alone = self._name(proof.always_room), proof.alone
         said, follows = words.proved(replace(proof, always_room=always))
         if alone is not None:              # ears took part: were they worth it?
