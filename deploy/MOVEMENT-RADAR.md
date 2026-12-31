@@ -236,9 +236,11 @@ was the right one in so many of 100 looks:
 | the same, made harder: thick walls, few answers | 46 | 58 | 60 | 37 |
 | 12 other harder ones, with which no rule was chosen | 28 | 50 | 57 | 32 |
 
-So the first ear helps much, a second one little more. A room that is named is right less often than the
-walk promised: in the harder flats, with two ears, in 71 of 100 looks instead of 84. That somebody walked was
-told in 92 of 100 seconds with two ears and in 76 with the box alone (24 harder invented flats). In empty
+Right means here: the room in which somebody was one and a half seconds before. For so long the answer takes;
+compared with the same moment it is right less often (with two ears about 49, 46 and 38 instead of 71, 60 and
+57). So the first ear helps much, a second one little more. A room that is named is right less often than the
+walk promised: in 24 harder invented flats, with two ears, in 67 of 100 looks instead of 84. That somebody
+walked was told there in 89 of 100 seconds with one ear or two, and in 74 with the box alone. In empty
 flats, 65 minutes each, no movement was told with no ear, with one or with three.
 
 **A fan is worse with ears.** After a fan had started in an empty invented flat, movement was told in 5 of

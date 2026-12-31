@@ -34,9 +34,10 @@ GUIDE = (
      "one walk through the rooms, the likeliest room was the right one in 49 of 100 looks with the "
      "box alone, in 68 with one ear and in 71 with two. In 12 other invented flats, with thick "
      "walls and few answers, it was 28, 50 and 57. Always saying the largest room was right in 37 "
-     "and in 32. So the first ear helps much, a second one little more. A room that is named is "
-     "right less often than the walk promised: in harder invented flats, with two ears, in 71 of "
-     "100 looks instead of 84."),
+     "and in 32. Right means: the room in which somebody was one and a half seconds before, for so "
+     "long the answer takes. So the first ear helps much, a second one little more. A room that is "
+     "named is right less often than the walk promised: in 24 harder invented flats, with two "
+     "ears, in 67 of 100 looks instead of 84."),
 )
 
 # Of the walk through the rooms, beside its result.

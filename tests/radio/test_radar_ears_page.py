@@ -85,8 +85,9 @@ def test_the_guide_says_what_to_buy_and_what_nobody_knows(section):
     said = " ".join(t for pair in words.GUIDE for t in pair)
     for needed in ("WROOM-1", "N16R8", "WROOM-2", "4 MB", "Not one with", "not tried on a real board",
                    "invented flats", "49 of 100 looks with the box alone", "68 with one ear",
+                   "one and a half seconds before", "67 of 100 looks instead of 84",
                    "71 with two", "28, 50 and 57", "37 and in 32",
-                   "71 of 100 looks instead of 84", "beside a fan", "in 42 with three"):
+                   "beside a fan", "in 42 with three"):
         assert needed in said, needed
     assert "N16R8" in page
 
