@@ -34,7 +34,7 @@
   function known(all) {
     var now = L.now();
     el.dispatchEvent(new CustomEvent("happened", { detail: list(all).filter(function (e) { return e && typeof e.ago === "number" && typeof e.lasts === "number"; })
-      .map(function (e) { return { at: now - e.ago, lasts: e.lasts, on: e.on === true, much: e.much === true, speed: L.quick(e.speed), room: typeof e.room === "string" ? e.room : "", lines: list(e.lines) }; }) }));
+      .map(function (e) { return { at: now - e.ago, lasts: e.lasts, on: e.on === true, much: e.much === true, speed: L.quick(e.speed), room: typeof e.room === "string" ? e.room : "", "in": typeof e["in"] === "string" ? e["in"] : "", lines: list(e.lines) }; }) }));
   }
   function fetchAll() {
     asked = true;

@@ -10,7 +10,8 @@
      RadarHome.rooms(), .room(id), .name(id)      as the owner has ordered and called them
      RadarHome.things()                   everything that stands somewhere: [{key, name, kind, in, ear, line, point}]
      RadarHome.took(data)                 the page has an answer with a newer plan already (plan_put, plan_back)
-     RadarHome.order(verb, args, undo)    an order whose answer is told as the message of the page
+     RadarHome.order(verb, args, undo)    an order whose answer is told as the message of the page; `undo` false: when it
+                                          has worked, that is to be seen anyway, and only a refusal is told
      RadarHome.say(words, undo, bad)      that message: ten seconds with "Undo"; `bad`: it is not saved, "Try again"
                                           stays there until somebody has pressed it
 
@@ -86,7 +87,7 @@
   function order(verb, args, undo) {
     return R.ask("motion", verb, args || {}, true).then(function (a) {
       var again = !a.ok && (a.lost || /could not be saved/i.test(a.words));
-      if (a.ok) say(a.words, undo);
+      if (a.ok) { if (undo !== false) say(a.words, undo); }
       else if (!a.data.ask && !a.data.join) say(a.words, again ? function () { order(verb, args, undo); } : null, again);
       return a;
     });
