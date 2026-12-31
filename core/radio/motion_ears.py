@@ -19,8 +19,7 @@ from core import device_names
 from core.oui import mac_key
 from core.radio import motion_ear_words as words, outpost_book as book_
 from core.radio.known import Device
-from core.radio.motion_lines import EDGE, Line, Lines
-from core.radio.motion_sure import NO_FIVE, NO_LINE, NO_PERCENT
+from core.radio.motion_lines import Line, Lines
 from core.radio.motion_walk import offered
 from core.radio.outpost_kit import SOCKET, Kit, Updates, judged
 from core.radio.outposts import Ear, Heard, Outposts
@@ -110,10 +109,10 @@ class Ears:
 
     # --- whom they listen to --------------------------------------------------------------------
     def turn(self, lines: Lines, near: Collection[str], names: Mapping[str, str], at: float,
-             listens: bool, close: Mapping[str, str]) -> List[Tuple[str, Heard]]:
+             listens: bool, close: Mapping[str, Sequence[str]]) -> List[Tuple[str, Heard]]:
         """What they have heard since the last time, each wave with the key of its line. ``near``: who
-        has answered the box on its network; ``close``: lines of which one ear should send as many
-        waves as there are."""
+        has answered the box on its network; ``close``: letter -> lines of which this ear should send
+        every wave."""
         if not listens:
             self.rest()
             return []
@@ -174,14 +173,11 @@ class Ears:
         d = self._box.known().by_key(x.ident)
         return mac_key(x.ident) or (d.mac if d else "")
 
-    def _closely(self, lines: Lines, close: Mapping[str, str]) -> Dict[str, List[int]]:
-        out: Dict[str, List[int]] = {}
-        for key, letter in close.items():
-            line = lines.all.get(key)
-            number = self._numbers.get(self._address(line)) if line else None
-            if number is not None and letter in self.book:
-                out.setdefault(letter, []).append(number)
-        return out
+    def _closely(self, lines: Lines, close: Mapping[str, Sequence[str]]) -> Dict[str, List[int]]:
+        out = {letter: [n for k in keys if (x := lines.all.get(k)) is not None
+                        and (n := self._numbers.get(self._address(x))) is not None]
+               for letter, keys in close.items() if letter in self.book}
+        return {letter: numbers for letter, numbers in out.items() if numbers}
 
     # --- once a second -----------------------------------------------------------------------
     def second(self, well: bool) -> None:
@@ -290,34 +286,24 @@ class Ears:
         """Twice a second, for "How it calculates": which ear is surest of a line now, and who else
         hears it, with its waves a second."""
         return {"by_ear": {k: letter for k, letter in by_ear.items() if letter},
-                "heard_by": {k: {letter: round(n, 1) for letter, n in by.items()}
+                "heard_by": {k: {letter: round(n, 1) for letter, n in by.items()
+                                 if n >= HEARS or letter == by_ear.get(k)}
                              for k, by in heard_by.items()}}
 
-    def only(self, say: str, now: str, unseen: bool, lines: Mapping[str, Line],
-             by_ear: Mapping[str, str]) -> str:
-        """What stands beside "movement" or "no movement": ``say``, or that only extra ears tell it.
-        ``unseen``: something moves, and the box's own lines do not show it. Nobody has measured how
-        often an ear is right alone, so it gets no percentage."""
+    def instead(self, now: str, shown_at: Sequence[str], lines: Mapping[str, Line],
+                by_ear: Mapping[str, str]) -> str:
+        """What stands in the place of a percentage while only extra ears tell what is said ``now``,
+        "" while the box does so itself. ``shown_at``: the ears that show a movement, "" for the box.
+        Nobody has measured how often an ear is right alone, so it gets no percentage."""
         if now != self._now:
             self._now, self._alone = now, []
-        if now == "moving" and unseen:
-            self._alone = self._whose(lines, by_ear, EDGE) or self._alone
-        elif now == "still":
-            self._alone = self._whose(lines, by_ear, -1.0)
-        if not self._alone:
-            return say
-        mine = words.alone(self._alone) if now == "moving" else words.ONLY_EARS
-        for sentence in (NO_PERCENT, NO_FIVE, NO_LINE):
-            say = say.replace(sentence, mine)
-        return say
-
-    def _whose(self, lines: Mapping[str, Line], by_ear: Mapping[str, str], above: float
-               ) -> List[str]:
-        """The rooms of the ears that stand for all lines ``above`` this share; [] when the box's own
-        board is among them."""
-        loud = {by_ear.get(k, "") for k, x in lines.items() if x.counts and x.band == "2.4"
-                and x.share is not None and x.share > above}
-        return [] if "" in loud else [self.book[k].room for k in sorted(loud) if k in self.book]
+        if now == "still":
+            told = {by_ear.get(k, "") for k, x in lines.items() if x.counts and x.share is not None}
+            return words.ONLY_EARS if told and "" not in told else ""
+        if now == "moving" and shown_at:                       # else the word still stands
+            self._alone = [] if "" in shown_at else \
+                [self.book[k].room for k in shown_at if k in self.book]
+        return words.alone(self._alone) if self._alone else ""
 
 
 def _room(args: Mapping[str, str]) -> str:

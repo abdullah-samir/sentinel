@@ -61,7 +61,7 @@ from core.radio.motion_record import Records
 from core.radio.motion_rooms import Guess
 from core.radio.motion_round import SHOWN_S, LookRound
 from core.radio.motion_shape import Shapes
-from core.radio.motion_signals import BEAM, Signals
+from core.radio.motion_signals import Signals
 from core.radio.motion_sure import Sure
 from core.radio.motion_test import STEPS, Said, Trial
 from core.radio.motion_walk import FILE as WALK, Homes, RoomWalk, seconds_ago
@@ -124,7 +124,6 @@ class _Run:
     told: float = -1e9                                 # ... and the last one that was measured
     past: Past = field(default_factory=Past)
     sure: Sure = field(default_factory=Sure)
-    sure_say: str = ""                                 # its sentence, or that only an ear shows it
     sky: Sky = field(default_factory=Sky)
     carried_off: Moved = field(default_factory=Moved)
     turns: plan.Turns = field(default_factory=plan.Turns)
@@ -772,9 +771,8 @@ class MotionPart(Part):
         listens = self.extra.there and run.bands != "5" and self._pause() in ("", *BOARD)
         if listens and run.is_due("names", mono, NAMES_S):
             run.names = self._names()
-        close = {k: self.signals.by_ear.get(k, "") for k, rate in self.signals.wants.items()
-                 if rate >= BEAM} if listens else {}
-        heard = self.extra.turn(run.lines, self._seen_at.values(), run.names, run.at, listens, close)
+        heard = self.extra.turn(run.lines, self._seen_at.values(), run.names, run.at, listens,
+                                self.signals.ear_beams(run.lines))
         self.signals.hear_ears(heard, self.extra.ids, run.at)
 
     def _go_on(self, run: _Run, mono: float) -> None:
@@ -1144,13 +1142,13 @@ class MotionPart(Part):
             else run.now, run.lines.all
         sure.hear(signals.evidence if signals.said else None, signals.shows)
         if run.is_due("sure", self.box.mono(), 1.0) or now != sure.now:    # never beside another word
-            low = [b for b in signals.breaths(all_) if any(all_[k].band == "2.4" for k in b.keys)]
+            low = [b for b in signals.breaths(all_)
+                   if not b.ears and any(all_[k].band == "2.4" for k in b.keys)]
             count = {x.band for x in all_.values() if x.counts and x.share is not None}
             five = signals.moving and not signals.shows if now == "moving" else count == {"5"}
             sure.second(now, signals.seen_by(all_), len(low), self._least(run),
-                        self.trial.results, five)
-        run.sure_say = sure.say if not self.extra.there else self.extra.only(
-            sure.say, run.now, signals.moving and not signals.shows, all_, signals.by_ear)
+                        self.trial.results, five, self.extra.instead(
+                            now, signals.shown_at, all_, signals.by_ear) if self.extra.there else "")
 
     def _remember(self, run: _Run) -> None:
         """This second, for who looks back: ten minutes in memory, days on the card. There nothing is
@@ -1250,7 +1248,8 @@ class MotionPart(Part):
                                         if not self._is_alone(x.ident)},
                                        self._may, asker.pace.now, angles, mono,
                                        TURN_RATE if self._turning(run) else plan.FULL,
-                                       self.signals.wants, bool(self.signals.said)), harm)
+                                       self.signals.wants, bool(self.signals.said),
+                                       self.extra.hears), harm)
 
     def _ask_beam(self, run: _Run, mono: float) -> None:
         """The board thins every line out to 33 waves a second. Not those that the signal chain
@@ -1453,7 +1452,7 @@ class MotionPart(Part):
                 chain["state"], chain["breath_in"])}, test=self._test(run),
             people=self._people(run), round=run.round.view() if run.round else None,
             teach=self._lessons(run, phones), exam=self._exam(), sure=dict(run.sure.said),
-            sure_say=run.sure_say, falls=self._falls(run), rooms=self._rooms(run),
+            sure_say=run.sure.say, falls=self._falls(run), rooms=self._rooms(run),
             kept={"say": words.kept(**self.signals.kept)})
         if self.extra.there:
             own["ears"] = self._ears(lines, self.signals.heard_by())
@@ -1656,7 +1655,7 @@ class MotionPart(Part):
                 "chain": signals.shown(), "asks": signals.wants, "inside": signals.inside,
                 "prints": signals.prints, "whose": signals.owners, "rooms": self._heard_in(run),
                 "doubt": signals.doubt,
-                "sure": dict(sure.said), "sure_say": run.sure_say, "evidence": sure.evidence,
+                "sure": dict(sure.said), "sure_say": sure.say, "evidence": sure.evidence,
                 "test": {"left": left[0], "of": left[1]} if left else None,
                 **(self.extra.pulse(signals.by_ear, signals.heard_by()) if self.extra.there else {})}
 

@@ -132,7 +132,7 @@ def test_the_page_knows_one_line_for_each_device(radar):
     assert radar.lines.all["d1"].chain.rate == 28.0
     assert s.heard_by() == {"d1": {"": 5.0, "b": 28.0}, "d2": {"": 28.0, "b": 28.0}}
     assert s.shown_at == ["b", ""] and s.wants == {"d1": 90}
-    assert s.beams(radar.lines) == [1] and s.ear_beams(radar.lines) == {"b": [1]}
+    assert s.beams(radar.lines) == [1] and s.ear_beams(radar.lines) == {"b": ["d1"]}
 
 
 def test_a_percentage_comes_from_the_board_alone(radar):

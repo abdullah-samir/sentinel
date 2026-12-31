@@ -9,13 +9,13 @@ import pytest
 
 from core import device_names
 from core.radio import motion_ear_words as words, motion_lines, outpost_book as book_, settings
-from core.radio.motion_lines import EDGE, ROUTER
-from core.radio.motion_sure import NO_LINE, NO_PERCENT
+from core.radio.motion_lines import ROUTER
 from core.radio.outpost_kit import Shown
 from core.radio.part_motion import MotionPart
 from tests.radio import simboard as sim
 from tests.radio.earlab import EarLab, with_chain
 from tests.radio.helpers import Lab
+from tests.radio.simsignals import answer, line
 
 EAR = "02:00:00:00:0B:01"
 KITCHEN = {"b": "Kitchen"}
@@ -102,8 +102,7 @@ def test_a_number_belongs_to_one_device_for_good(make):
 def test_a_line_that_the_chain_wants_closely_gets_a_beam_of_its_ear(make, monkeypatch):
     lab = make()
     lamp, chain = lab.line(sim.LAMP).key, lab.motion.signals
-    monkeypatch.setattr(type(chain), "wants", {lamp: 80.0, ROUTER: 80.0})
-    chain.stands = {lamp: "b"}
+    monkeypatch.setattr(type(chain), "ear_beams", lambda self, lines: {"b": [lamp, "d99"], "x": [lamp]})
     lab.run(3)
     number = next(n for n, (mac, _p) in lab.flat.outposts._who.items() if mac == sim.LAMP)
     assert lab.flat.outposts._beams == {"b": [number]}
@@ -113,7 +112,7 @@ def test_a_line_that_the_chain_wants_closely_gets_a_beam_of_its_ear(make, monkey
 def test_a_wave_goes_to_the_line_of_its_device(make):
     lab = make()
     assert {lab.line(sim.LAMP).key, lab.line(sim.CAMERA).key, ROUTER} == heard(lab)
-    assert lab.motion.signals.ears == {"b": str(lab.ears.book["b"].id)}
+    assert lab.motion.signals._ears == {"b": str(lab.ears.book["b"].id)}
 
 
 def test_whom_only_an_ear_hears_is_a_line_too_and_lies_far_off(make, monkeypatch):
@@ -232,7 +231,7 @@ def test_a_forgotten_ear_is_told_so_and_until_then_the_page_says_what_it_still_k
     view = lab.view("motion")["ears"]
     assert view["all"] == [] and view["leaving"] == [words.leaving("Kitchen")]
     lab.run(3)
-    assert lab.motion.signals.ears == {} and lab.flat.outposts._who is None
+    assert lab.motion.signals._ears == {} and lab.flat.outposts._who is None
     lab.flat.ears["b"].begin(lab.steady)                   # it is plugged in once more
     lab.run(60)
     assert lab.flat.ears["b"].empty and lab.view("motion")["ears"]["leaving"] == []
@@ -319,32 +318,26 @@ def test_an_ear_without_power(make):
 def test_the_page_says_which_ear_shows_it_and_gives_no_percentage(make):
     lab = make()
     ears, lines = lab.ears, lab.motion.run.lines.all
-    lamp = lab.line(sim.LAMP)
+    said = ears.instead("moving", ["b"], lines, {})
+    assert said.startswith("The ear in Kitchen shows it") and "no percentage" in said
+    assert ears.instead("moving", [], lines, {}) == said, "calm again, and the word still stands"
+    assert ears.instead("moving", ["b", ""], lines, {}) == "", "the box shows it, too"
+    assert ears.instead("moving", [], lines, {}) == ""
+    assert ears.instead("still", [], lines, {}) == ""
+    assert ears.instead("moving", [], lines, {}) == "", "that was the movement before"
     for x in lines.values():
         x.share = 0.0
-    lamp.share = 2 * EDGE
-    ears.only("", "still", False, lines, {})
-    said = ears.only(NO_PERCENT, "moving", True, lines, {lamp.key: "b"})
-    assert said.startswith("The ear in Kitchen shows it") and "no percentage" in said
-    lamp.share = 0.0                                       # calm again, and the word still stands
-    assert ears.only(NO_PERCENT, "moving", False, lines, {lamp.key: "b"}) == said
-    assert ears.only("About 90 % for movement.", "moving", False, lines, {}) == \
-        "About 90 % for movement."
-    lines[ROUTER].share = 2 * EDGE                         # a line of the box shows it, too
-    ears.only("", "still", False, lines, {})
-    assert ears.only(NO_PERCENT, "moving", True, lines, {lamp.key: "b"}) == NO_PERCENT
-    by_ears = {k: "b" for k in lines}
-    assert ears.only(NO_LINE, "still", False, lines, by_ears) == words.ONLY_EARS
+    assert ears.instead("still", [], lines, {k: "b" for k in lines}) == words.ONLY_EARS
 
 
 def test_how_it_calculates_can_look_at_one_ear(make):
     lab = make()
     lamp, chain = lab.line(sim.LAMP).key, lab.motion.signals
     assert lab.ask("motion", "inside", key=lamp, ear="b").ok
-    assert chain.inside_of == (lamp, "b")
+    assert chain.worker.asked == "b" + lamp
     lab.ask("motion", "inside", key=lamp, ear="x")
-    assert chain.inside_of == (lamp, "")
-    chain.stands = {lamp: "b", ROUTER: ""}
+    assert chain.worker.asked == lamp
+    lab.signals.says = answer({ROUTER: line(), lamp: line(rate=0.0), "b" + lamp: line(rate=6.0)})
     lab.engine.watch("motion")
     lab.run(1)
     pulse = lab.engine.pulses["motion"]

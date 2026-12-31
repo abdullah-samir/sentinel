@@ -336,14 +336,13 @@ class Signals:
             out.setdefault(key, {})[ear] = x["rate"]
         return out
 
-    def ear_beams(self, lines: Lines) -> Dict[str, List[int]]:
-        """For ``Outposts.want``: the numbers of the lines that an ear should not thin out."""
-        out: Dict[str, List[int]] = {}
+    def ear_beams(self, lines: Lines) -> Dict[str, List[str]]:
+        """letter -> the lines that this ear should not thin out."""
+        out: Dict[str, List[str]] = {}
         for w in self._each.get("ask") or ():
             ear, key = parted(w["line"])
-            line = lines.all.get(key)
-            if ear and w["rate"] >= BEAM and line is not None and line.number is not None:
-                out.setdefault(ear, []).append(line.number)
+            if ear and w["rate"] >= BEAM and key in lines.all:
+                out.setdefault(ear, []).append(key)
         return out
 
     def seen_by(self, lines: Mapping[str, Line]) -> List[Tuple[float, float, float]]:

@@ -7,8 +7,7 @@ one clock::
     lab.flat.ears["b"].die(); lab.run(20)          # its charger was pulled out
 
 :class:`Kit` stands for the helper that writes a board: the test says which step is on.
-:class:`Knows` is the radar's side of the signal chain, as far as the wiring needs it: it says of a
-line what the test wrote down, and by which ear."""
+:class:`Knows` is the radar's side of the signal chain, which remembers what it got."""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -51,32 +50,22 @@ class Kit:
 
 
 class Knows(Signals):
-    """The signal chain with ears, as the wiring sees it."""
+    """The radar's side of the signal chain, and it remembers what it got. ``stands``: line -> ear;
+    a test says who stands for whom, instead of the invented chain."""
 
     def __init__(self, worker: Any) -> None:
         self.waves: List[Tuple[str, Any]] = []
-        self.ears: Optional[Dict[str, str]] = None
         self.stands: Dict[str, str] = {}
-        self.inside_of: Tuple[str, ...] = ()
         super().__init__(worker)
 
     def hear_ears(self, waves: Sequence[Tuple[str, Any]], ears: Mapping[str, str], at: float
                   ) -> None:
         self.waves += waves
-        self.ears = dict(ears)
-        if waves:
-            self._came(at)
+        super().hear_ears(waves, ears, at)
 
     @property
     def by_ear(self) -> Dict[str, str]:
-        return self.stands
-
-    def heard_by(self) -> Dict[str, Dict[str, float]]:
-        return {key: {letter: 6.0} for key, letter in self.stands.items()}
-
-    def look_inside(self, key: str, at: float, ear: str = "") -> None:
-        self.inside_of = key, ear
-        super().look_inside(key, at)
+        return self.stands or super().by_ear
 
 
 class EarLab(Lab):

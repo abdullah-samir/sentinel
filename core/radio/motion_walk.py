@@ -264,7 +264,7 @@ def _proof(proof: Optional[Proof]) -> Optional[Dict[str, Any]]:
     if proof is None:
         return None
     said, follows = words.proved(proof)
-    alone = getattr(proof, "alone", None)
+    alone = proof.alone
     if alone is not None:                  # ears took part: were they worth it?
         said += " " + ear_words.without(alone.right, alone.of, proof.right)
         follows = follows if proof.limit is not None else ear_words.NOT_WITH_THEM
