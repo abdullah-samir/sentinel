@@ -44,10 +44,16 @@ def path(config) -> Path:
     return files.folder(config) / "places.json"
 
 
+_at: Dict[str, str] = {}                   # the file as text: this is asked every second, day and night
+
+
 def stamp(config) -> tuple:
     """Changes whenever :func:`places` may say something else: another place, or another name of a
     room. For whoever keeps something that was made of them."""
-    return files.stamp(path(config)), room_book.stamp(config)
+    root = str(config.root)
+    if root not in _at:
+        _at[root] = str(path(config))
+    return files.stamp(_at[root]), room_book.stamp(config)
 
 
 # --- reading ------------------------------------------------------------------------------------

@@ -254,11 +254,21 @@ def last_path(config) -> Path:
 
 
 _read: Dict[str, Tuple[tuple, Book]] = {}
+_at: Dict[str, Tuple[str, str]] = {}       # the two files as text: this is asked many times a second, and to
+#                                            put a path together costs five times as much as the look
+
+
+def _where(config) -> Tuple[str, str]:
+    root = str(config.root)
+    if root not in _at:
+        _at[root] = str(path(config)), str(last_path(config))
+    return _at[root]
 
 
 def stamp(config) -> tuple:
     """Changes whenever the list does: for whoever keeps something that was made of it."""
-    return files.stamp(path(config)), files.stamp(last_path(config))
+    list_, last = _where(config)
+    return files.stamp(list_), files.stamp(last)
 
 
 def lost(config) -> bool:
@@ -268,7 +278,7 @@ def lost(config) -> bool:
 
 def load(config) -> Book:
     """Never raises. The same object until the file is another one: this runs every second."""
-    mark, where = stamp(config), str(path(config))
+    mark, where = stamp(config), _where(config)[0]
     if where not in _read or _read[where][0] != mark:
         said = _said(path(config))
         _read[where] = mark, book_of(_said(last_path(config)) if said is None else said)

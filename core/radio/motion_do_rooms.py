@@ -379,7 +379,7 @@ class RoomOrders(HomeOrders):
 
     def _room_was_wrong(self, room: Optional[room_book.Room]) -> Answer:
         """The box stood in this room all the time: the room was wrong, and nothing was carried."""
-        return self._do_box_room({"id": room.id if room else "", "carried": False})
+        return self._box_in(room.id if room else "")
 
     def _room_of_box(self) -> str:
         """The id of the room of the box, "" when nobody has said one, or it was deleted."""
