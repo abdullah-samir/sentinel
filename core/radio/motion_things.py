@@ -206,10 +206,13 @@ class Things:
         were only found in other networks, and what people carry about, unless the owner has put it into a
         room."""
         home, known = self._box.home(), self._box.known()
+        mine = self._list.home_of(self._list.net)
+        moved = mine is not None and len(mine.nets) > 1        # who was found behind the old router is at home, too
         found = [Thing(e, outpost_book.called(room), "ear", True, True) for e, room in self._ears.items()]
         for d in known.devices:
             stands = d.kind not in CARRIED and not private(d.mac) or bool(self.word(d.key))
-            if d.here is not False and d.mac not in home.own and d.kind != "appliance" and stands:
+            here = d.here is not False or moved and bool(self.shown(d.key))
+            if here and d.mac not in home.own and d.kind != "appliance" and stands:
                 found.append(Thing(d.key, d.name, "router" if d.mac and d.mac == home.router[1] else "fixed",
                                    d.name != device_kinds.called(d.kind, d.vendor), d.in_last_run))
         found += [Thing(p.bssid.lower(), p.ssid or "Access point", "router" if p.linked else "fixed",

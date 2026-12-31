@@ -456,3 +456,22 @@ def test_a_room_that_was_not_walked_is_walked_first(box):
         ("well", "Noticed in 38 of 45 seconds on your walk.", [38, 45], [17, 20, "well"], True)
     assert box.room("Hall")["apart"] == [3, 20, "not"] and box.room("Hall")["help"].startswith("A device that stands in Hall")
     assert box.room("Study")["say"].endswith("Not on your walk, so it is never named.") and not box.room("Study")["walk"]
+
+
+@pytest.mark.parametrize("on", [True], indirect=True, ids=["radar on"])
+def test_while_nothing_changes_nothing_is_read_or_worked_out_again(box, monkeypatch):
+    from core.radio import motion_do_rooms
+    kitchen = box.id("Kitchen")
+    box.part.walk = Walk(box, {kitchen: fact()})
+    box.do("watch_rooms", ids=[kitchen])
+    box.run(30)                                            # until everybody has come and lies in his ring
+    made, read = [], []
+    state, read_json = motion_do_rooms.states.state, files.read_json
+    monkeypatch.setattr(motion_do_rooms.states, "state", lambda *a, **k: made.append(1) or state(*a, **k))
+    monkeypatch.setattr(files, "read_json", lambda path, *a, **k: read.append(path.name) or read_json(path, *a, **k))
+    for _ in range(20):
+        box.run(1)
+        assert box.rooms["watched"] == [kitchen]
+    assert made == [] and not {"rooms.json", "places.json", "outposts.json", "motion-more.json"} & set(read)
+    box.do("room_name", id=box.id("Hall"), name="Landing")
+    assert len(made) == 3 and "rooms.json" in read

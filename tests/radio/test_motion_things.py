@@ -258,3 +258,15 @@ def test_a_file_is_only_read_when_it_is_another_one(box, things, monkeypatch):
                      link=Link("wlan9", NEAR, "Lab-WiFi", 6, signal=-40), ready=True)              # only its strength
     things.look()
     assert things.stamp == stamp + 6
+
+
+def test_behind_a_new_router_the_devices_of_the_home_are_there_before_the_next_scan(box, things):
+    places.set_place(box.config, TV, "Hall")               # found in another network only ...
+    places.set_place(box.config, LAMP, "Hall")
+    things.look()
+    assert TV.lower() not in {t.entry for t in things.without_line()}
+    home = room_book.load(box.config).here
+    room_book.enter(box.config, "02:00:00:00:77:01")
+    room_book.same(box.config, home)
+    things.look()
+    assert TV.lower() in {t.entry for t in things.without_line()}                      # ... that is the same home now
