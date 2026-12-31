@@ -9,9 +9,10 @@ how it works, what it does to your network, and what is proven. The short versio
 ## What you do
 
 The page **Radar** is one picture with the answer beside it. The bar at its edge (on a phone the lower one) has
-five buttons: *History*, *Devices*, *Set up*, *Details* and *Help*. Each opens its view beside the picture; the
-same button, the cross or Escape closes it again. *Switch off* stands apart from them. What is named below as
-something to press, to teach or to choose is under *Set up* or *Devices*.
+six buttons: *Rooms*, *History*, *Devices*, *Set up*, *Details* and *Help*. Each opens its view beside the picture;
+the same button, the cross or Escape closes it again. *Switch off* stands apart from them; on a phone it is under
+*More*, with *Details* and *Help*. What is named below as something to press, to teach or to choose is under *Set up*
+or *Devices*.
 
 1. Put the box where it is to stay and press **Switch on**. No scan, no list and no certain network is
    needed. The first answer comes within seconds, and after a minute it knows how restless each line
@@ -80,7 +81,7 @@ devices arrive as they did when it was taught.
 
 **What the page shows** is measured, all of it. A light that runs along a line is a wave that has arrived (a
 slow computer shows one for several). A line that trembles is disturbed. The wreath around a device is its
-pattern in the waves. *Sonar* and *Room* are one place, seen from above and from the side. The strip under it
+pattern in the waves. The *Sonar* shows the place from above, and *From the side* when you press that. The strip under it
 goes back ten minutes, *Last hour* warms the lines that were busy, and *Details*, *How it calculates* shows one line
 step by step, from the raw waves to the word; its numbers are sent only while it is open.
 
