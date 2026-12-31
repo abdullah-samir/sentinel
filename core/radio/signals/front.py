@@ -751,13 +751,13 @@ def kind(row: Row) -> str:
 
 
 class Front:
-    """All lines. ``ident`` says who a line is, "" when nobody finds him again: what was learned of
-    him lies on the ``shelf`` by that name (see ``shelf.py``). ``wave`` says how long its waves
-    are."""
+    """All lines of one receiver. ``ident`` says who a line is, "" when nobody finds him again: what
+    was learned of him lies on the ``shelf`` by that name (see ``shelf.py``). ``wave`` says how long
+    its waves are, ``chip`` by which name the gains of this receiver lie on the shelf."""
 
     def __init__(self, ident: Callable[[str], str] = lambda key: "",
-                 wave: Callable[[str], float] = lambda key: WAVE) -> None:
-        self.shelf, self.ident, self.wave = Shelf(), ident, wave
+                 wave: Callable[[str], float] = lambda key: WAVE, chip: str = BOARD) -> None:
+        self.shelf, self.ident, self.wave, self.chip = Shelf(), ident, wave, chip
         self.knew: Set[str] = set()        # lines that went on where they had stopped
         self.gains = Gains()
         self._lines: Dict[Tuple[str, str], _Line] = {}
@@ -835,7 +835,7 @@ class Front:
 
     def load(self, shelf: Shelf) -> None:
         """Who has begun a moment ago and lies on it begins once more, with that."""
-        self.shelf, was = shelf, shelf.of(BOARD, "gains")
+        self.shelf, was = shelf, shelf.of(self.chip, "gains")
         for key in [k for k, x in self._lines.items() if x.put_by() is None
                     and shelf.of(self.ident(k[0]), f"line {k[1]}")]:
             del self._lines[key]
@@ -847,7 +847,7 @@ class Front:
 
     def put_by(self) -> None:
         """All that is known now goes on the shelf."""
-        self.shelf.put(BOARD, "gains", self.gains.put_by())
+        self.shelf.put(self.chip, "gains", self.gains.put_by())
         for key in list(self._lines):
             self._put_by(key)
 

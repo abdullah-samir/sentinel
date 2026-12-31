@@ -65,6 +65,19 @@ def test_nothing_is_said_where_nothing_can_be_said():
     assert s.said["still"] == s.said["many"] == sure.BREATH and "keeps still: about 70 %" in s.say
 
 
+def test_where_only_an_extra_ear_sees_it_a_sentence_stands_instead_of_the_number():
+    s, words = Sure(), "The ear in the kitchen shows it."
+    s.second("moving", GOOD, 0, 1, {}, instead=words)
+    assert s.said["word"] is None and s.say == words
+    told(s, "moving", STRONG, 2)
+    s.hear(STRONG, True)
+    s.second("moving", GOOD, 0, 1, {}, instead=words)
+    assert s.said["word"] and words not in s.say, "the board shows it by itself"
+    s = Sure()
+    s.second("still", [], 0, 0, {}, instead=words)
+    assert s.said["word"] is None and s.say == words
+
+
 def test_one_who_moves_is_as_sure_as_the_word_and_two_have_no_number():
     s = Sure()
     told(s, "moving", STRONG, 2)

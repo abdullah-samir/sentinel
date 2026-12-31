@@ -71,7 +71,7 @@ def test_it_starts_takes_answers_and_ends(world):
 def test_a_full_pipe_never_makes_it_wait_and_no_wave_is_torn(world):
     world.worker.begin()
     begin = time.monotonic()
-    world.worker.feed([ROW] * 5000)
+    world.worker.feed([ROW] * (WAIT_MAX // len(pack(ROW)) + 5000))
     assert time.monotonic() - begin < 5 and world.worker.lost > 1000
     p, got = world.made[0], b""
     while world.worker._out:

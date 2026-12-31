@@ -32,6 +32,9 @@ WANTED_MAX, WELL = .6, 10.0                # ... and to the lines that the signa
 PER_PING = 2                               # waves of the router for each ping to it, at least
 TRY_S, REST_S = 20.0, 120.0                # a line that brings nothing after so long rests so long
 WORTH_IT = 3.0                             # samples a second
+FOR_EARS = 3.0                             # pings a second that are enough for a line while extra
+#                                            ears listen: each ear hears the same answer, but in
+#                                            every 2.5 seconds there must be five of them
 TURN_S = 5.0                               # so long one of the waiting ones is tried
 LOOK = 1.0                                 # pings to a device of which only the strength is wanted
 BESIDE = 20                                # degrees: two lines so close say nearly the same
@@ -51,12 +54,14 @@ class Turns:
 
     def share_out(self, lines: Mapping[str, Line], may_ask: Callable[[str], bool], pace: float,
                   angles: Mapping[str, float], at: float, full: float = FULL,
-                  wants: Mapping[str, float] = MappingProxyType({}), wide: bool = False
-                  ) -> List[Wish]:
+                  wants: Mapping[str, float] = MappingProxyType({}), wide: bool = False,
+                  ears: bool = False) -> List[Wish]:
         """Who gets how many pings a second, in the order round the picture. ``angles``: where
         the devices stand in the picture, by key. ``full``: what one line needs. ``wants``: lines
         that the signal chain wants to see more closely, and with how many waves a second.
-        ``wide``: every wave is used, so all lines get as many as the pace allows."""
+        ``wide``: every wave is used, so all lines get as many as the pace allows. ``ears``: extra
+        ears listen, too; then it matters more that nobody waits than that each line gets many."""
+        full = min(full, FOR_EARS) if ears else full
         router = lines.get(ROUTER)
         ask = [x for x in lines.values() if x.key != ROUTER and x.watched and x.ip
                and may_ask(x.ip)]
@@ -84,7 +89,7 @@ class Turns:
             room = max(1, int(left // full))
         if len(fixed) > room:                      # one place is for those who wait
             room = max(1, room - 1)
-        chosen = self._chosen(fixed, room, at, angles)
+        chosen = self._chosen(fixed, room, at, angles, full / 2 if ears else WORTH_IT)
         taken = {x.key for x in chosen}
         waiting = [x for x in fixed if x.key not in taken]
         self.waits = len(waiting)
@@ -106,12 +111,12 @@ class Turns:
             self._looked[key] = since = at
         return at - since < TRY_S
 
-    def _chosen(self, fixed: List[Line], room: int, at: float, angles: Mapping[str, float]
-                ) -> List[Line]:
+    def _chosen(self, fixed: List[Line], room: int, at: float, angles: Mapping[str, float],
+                worth_it: float) -> List[Line]:
         if len(fixed) <= room:
             return fixed
         for x in fixed:
-            if at - self._since.get(x.key, at) > TRY_S and x.measured < WORTH_IT:
+            if at - self._since.get(x.key, at) > TRY_S and x.measured < worth_it:
                 self._rests[x.key] = at + REST_S
         out: List[Line] = []
 

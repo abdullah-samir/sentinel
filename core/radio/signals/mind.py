@@ -21,9 +21,10 @@ from typing import Any, Callable, Deque, Dict, FrozenSet, List, Mapping, Optiona
 
 import numpy as np
 
+from core.radio.signals.ears import Ear, Moments
 from core.radio.signals.front import GONE, Front, Stream
 from core.radio.signals.letters import letters
-from core.radio.signals.pipe import DOUBT, LEARNS, SHIFT
+from core.radio.signals.pipe import DOUBT, LEARNS, SHIFT, parted
 from core.radio.signals.rows import WAVE, Row, length
 from core.radio.signals.shelf import ODD, Shelf, Thing
 from core.radio.signals.shift import Shift
@@ -121,6 +122,12 @@ class Watch:
     def fair(self, chance: float) -> float:
         """The chance as it is here."""
         return chance ** self.keeps
+
+
+def of_board(line: str, wave: float) -> bool:
+    """Is this a line of the box's own board? How often a movement is true in percent was counted on
+    such lines only: not on 5 GHz, and not at an extra ear."""
+    return wave == WAVE and not parted(line)[0]
 
 
 def _evidence(by_chance: float) -> float:
@@ -222,7 +229,7 @@ class Mind:
             return said
         groups = [g for g in ([k for k in g if k not in doubted] for g in said.groups) if g]
         board = said.board
-        if board is not None and not any(streams[k].wave == WAVE for g in groups for k in g):
+        if board is not None and not any(of_board(k, streams[k].wave) for g in groups for k in g):
             board = 1.0
         return Movement(lines, min(said.least, len(groups)), said.sure if groups else 0.0, groups,
                         said.chance if groups else 1.0, board)
@@ -369,11 +376,16 @@ class Chain:
     A second ear may hear on 5 GHz. Its waves come with the names of their senders, are shorter
     (:func:`~core.radio.signals.rows.length`) and look like none of the board's. So they are
     never given to ``whose.py``, and go through the front by themselves: what is found on the
-    lines of the board is to the last digit what it is without them."""
+    lines of the board is to the last digit what it is without them.
+
+    Extra ears may stand in other rooms (``ears.py``). Their lines have the letter of the ear before
+    the key (``pipe.parted``), and each ear a front of its own. From the movers on all lines are
+    looked at together."""
 
     def __init__(self) -> None:
         self.lines: Dict[str, Dict[str, Any]] = {}
         self.other: FrozenSet[str] = frozenset()   # those of the second ear
+        self.ears: Dict[str, Ear] = {}     # the extra ones, by their letter
         self.asked = ""                    # the line of which somebody wants to see the inside
         self.aside: FrozenSet[str] = frozenset()   # lines that nobody watches: known, but silent
         # What shift.py finds comes only when it is asked for; without that no answer is another one.
@@ -396,7 +408,9 @@ class Chain:
         self.heard: Counter = Counter()    # waves of each line, since it was there
         self.prints: Dict[str, str] = {}
         self._printed = -1e9
+        self.ears, self.moments = {}, Moments()
         self.load(self.shelf)
+        self._who_hears()
 
     # --- what outlasts the run --------------------------------------------------------------
     def ident(self, key: str) -> str:
@@ -410,7 +424,7 @@ class Chain:
 
     def _keepers(self) -> List[Any]:
         return [x for x in (self.front, self.mind, self.whose, self.movers, self.shift)
-                if x is not None]
+                if x is not None] + [x for e in self.ears.values() for x in (e.front, e.whose)]
 
     def load(self, shelf: Shelf) -> None:
         """What was learned before: each device goes on with it as soon as it is heard."""
@@ -426,7 +440,7 @@ class Chain:
     @property
     def knew(self) -> int:
         """So many devices went on where they had stopped."""
-        return len(self.front.knew)
+        return len(self.front.knew.union(*(e.front.knew for e in self.ears.values())))
 
     def who(self, who: Any) -> None:
         """What the lines are; None instead: it is gone."""
@@ -438,27 +452,52 @@ class Chain:
                 self.lines[key] = what
             else:
                 self.lines.pop(key, None)
-                self.front.forget(key)
+                ear = self.ears.get(parted(key)[0])
+                (ear.front if ear else self.front).forget(key)
         self.other = frozenset(key for key in self.lines if self.wave(key) != WAVE)
         self.whose.news = True
+        self._who_hears()
+
+    def _who_hears(self) -> None:
+        """The ears of which a line is told. One with another number is another ear."""
+        there = {parted(key)[0]: str(what.get("ear") or "") for key, what in self.lines.items()}
+        there.pop("", None)
+        for letter in [k for k, e in self.ears.items() if there.get(k) != e.number]:
+            del self.ears[letter]
+        for letter, number in there.items():
+            if letter not in self.ears:
+                ear = self.ears[letter] = Ear(letter, number, self.ident, self.wave, self.moments)
+                ear.front.load(self.shelf)
+                ear.whose.load(self.shelf)
+            self.ears[letter].whose.news = True
 
     def pings(self, said: Mapping[str, Any]) -> None:
         """The answers of the devices that were asked, for the names."""
         if isinstance(said.get("asked"), list):
             asked = [p for p in said["asked"] if p[0] not in self.other] if self.other \
                 else said["asked"]
-            self._try("pings", None, self.whose.told, asked, said.get("lag"), said.get("to"))
+            if said.get("lag") is not None or "ears" not in said:
+                self._try("pings", None, self.whose.told, asked, said.get("lag"), said.get("to"))
+            for ear in self.ears.values() if "ears" in said else ():
+                self._try("pings", None, ear.whose.told, asked, said["ears"], said.get("to"))
 
     def look(self, rows: Sequence[Row], now: float) -> Dict[str, Any]:
         if now < self._now - NEW_CLOCK_S:
             self._begin()
         self._now = now
+        far: Dict[str, List[Row]] = {}
+        if self.ears:
+            for r in rows:
+                far.setdefault(parted(r.line)[0], []).append(r)
+            rows = far.pop("", [])
         self.whose.who, self.whose.aside = self.lines, self.aside
         named: List[Row] = []
         if self.other:
             self.whose.who = {k: v for k, v in self.lines.items() if k not in self.other}
             named = [r for r in rows if r.line in self.other]
             rows = [r for r in rows if r.line not in self.other]
+        if self.ears:
+            self.whose.who = {k: v for k, v in self.whose.who.items() if not parted(k)[0]}
         rows = self._try("whose", [r for r in rows if r.how != NAMELESS and r.line != PI],
                          self.whose.sort, rows, now, self.front.gains.believed)
         for key in self.whose.leave():
@@ -466,8 +505,11 @@ class Chain:
         self._try("front", None, self.front.add, rows)
         self._try("front", None, self.front.add, named)
         rows = [*rows, *named] if named else rows
+        rows = [*rows, *self._from_ears(far, now)] if self.ears else rows
         self.heard.update(r.line for r in rows)
         known = self._try("front", {}, self.front.streams, now)
+        for ear in self.ears.values():
+            known = {**known, **self._try(f"ear {ear.letter}", {}, ear.front.streams, now)}
         streams, self.mind.aside = {k: s for k, s in known.items() if k not in self.aside}, self.aside
         movement = self._try("movers", Movement(), self.movers.look, now, streams, self.lines) \
             if self.movers else Movement()
@@ -481,9 +523,30 @@ class Chain:
         said["prints"] = self._try("prints", {}, self._look_like, now, known)
         if self.whose.works(now):
             said["whose"] = self._try("whose", None, self.whose.answer)
+        if self.ears:
+            said["ears"] = {k: round(e.whose.kept / max(1.0, e.whose.kept + e.whose.lost), 3)
+                            if e.whose.works(now) else None for k, e in self.ears.items()}
         if self.asked:
             said["inside"] = self._try("inside", None, self._inside, now, streams, rows)
         return said
+
+    def _from_ears(self, rows: Mapping[str, List[Row]], now: float) -> List[Row]:
+        """The waves of all extra ears, each with its owner. Another one begins at each look: what
+        the first one finds out helps those behind it."""
+        order, out = sorted(self.ears), []
+        first = int(2 * now) % len(order)
+        by: Dict[str, Dict[str, Any]] = {letter: {} for letter in order}
+        for key, what in self.lines.items():
+            letter, plain = parted(key)
+            if letter:
+                by[letter][plain] = what
+        for letter in order[first:] + order[:first]:
+            ear, name = self.ears[letter], f"ear {letter}"
+            aside = {parted(k)[1] for k in self.aside if parted(k)[0] == letter}
+            got = self._try(name, [], ear.hear, rows.get(letter, []), now, by[letter], aside)
+            self._try(name, None, ear.front.add, got)
+            out += got
+        return out
 
     def _shifts(self, now: float, streams: Mapping[str, Stream], said: Dict[str, Any]
                 ) -> Dict[str, Any]:
@@ -545,4 +608,5 @@ def _part(file: str, name: str, *more: Any) -> Any:
         return None
 
 
-__all__ = ["Breath", "Chain", "Mind", "Movement", "Moving", "Watch", "doubted", "goes_on"]
+__all__ = ["Breath", "Chain", "Mind", "Movement", "Moving", "Watch", "doubted", "goes_on",
+           "of_board"]

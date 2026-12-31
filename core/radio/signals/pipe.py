@@ -6,19 +6,23 @@ A frame of the pipe is a mark, a kind, a length and the content, all little-endi
 kinds: a wave (always 126 bytes) and a small JSON object with what else changes (who is who). A pipe
 loses nothing, but a writer can be stopped in the middle, so the reader finds the next frame by
 itself after something that it does not know.
+
+**Names.** A line of the box's own board goes by its key alone, "d12". The same device at an extra
+ear (``core/radio/outposts.py``) is another line, with the ear's letter before the key: "bd12".
 """
 from __future__ import annotations
 
 import json
 import math
 import struct
-from typing import Any, Dict, List, NamedTuple, Optional, Union
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple, Union
 
 CARRIERS = 52
 IQ_BYTES = 2 * CARRIERS
 KEY_MAX = 8                                # letters in the key of a line
 SAY_MAX = 60_000                           # bytes of one JSON object
 SHIFT, DOUBT, LEARNS = "shift", "doubt", "learns"          # what may be asked for, see Chain.more
+EARS = "bcdefghi"                          # the letters of the extra ears, as in outpost_book.py
 
 _MARK, _ROW, _SAY = 0xA5, 1, 2
 _HEAD = struct.Struct("<BBH")
@@ -43,8 +47,20 @@ class Row(NamedTuple):
     #                                        23 those of 802.11n. None: not told
 
 
+def parted(line: str) -> Tuple[str, str]:
+    """``("b", "d12")`` of "bd12", and ``("", "d12")`` of "d12", a line of the box itself. A key
+    has a digit behind its letter, and "router" and "pi" begin with none of the ears'."""
+    if len(line) > 1 and line[0] in EARS and line[1].isalpha():
+        return line[0], line[1:]
+    return "", line
+
+
 def pack(row: Row) -> bytes:
-    body = _BODY.pack(row.t, row.line.encode("ascii", "replace")[:KEY_MAX], row.how.encode()[:1],
+    """Raises ValueError when the name is too long: cut off, it would be somebody else's."""
+    line = row.line.encode("ascii", "replace")
+    if len(line) > KEY_MAX:
+        raise ValueError("the name of a line is too long for the pipe")
+    body = _BODY.pack(row.t, line, row.how.encode()[:1],
                       _NO_DBM if row.rssi is None else max(-128, min(126, row.rssi)),
                       _NONE if row.agc is None else row.agc,
                       _NONE if row.fft is None else row.fft,
@@ -107,5 +123,5 @@ def _said(body: bytes) -> Optional[Dict[str, Any]]:
     return said if isinstance(said, dict) else None
 
 
-__all__ = ["CARRIERS", "DOUBT", "IQ_BYTES", "KEY_MAX", "LEARNS", "Reader", "Row", "SHIFT", "pack",
-           "pack_say"]
+__all__ = ["CARRIERS", "DOUBT", "EARS", "IQ_BYTES", "KEY_MAX", "LEARNS", "Reader", "Row", "SHIFT",
+           "pack", "pack_say", "parted"]

@@ -24,7 +24,8 @@ from core.radio.signals.pipe import Row, pack, pack_say
 log = logging.getLogger("sentinel.radio")
 
 ROOT = Path(__file__).resolve().parents[3]
-WAIT_MAX = 128 * 1024                      # bytes that may wait for the pipe: five seconds
+WAIT_MAX = 512 * 1024                      # bytes that may wait for the pipe: twenty seconds of the
+#                                            board alone, seven of it and three extra ears
 AGAIN = (2.0, 10.0, 60.0)                  # seconds until it is started again: three times
 OLD_S = 3.0                                # an answer older than that is none
 HANGS_S = 30.0                             # waves came for so long, but no answer: it hangs
@@ -200,11 +201,14 @@ class Worker:
                 self._out += pack_say({"more": what})
                 self._write()
 
-    def answered(self, pings: Iterable[Sequence[Any]], lag: float, to: float) -> None:
+    def answered(self, pings: Iterable[Sequence[Any]], lag: Optional[float], to: float,
+                 ears: Optional[float] = None) -> None:
         """Who was asked when and answered when, up to ``to``, by this program's steady clock; and
-        how much later than the board's that is (see ``whose.py``)."""
+        how much later than the board's that is (see ``whose.py``). ``ears``: how much later than
+        the times of the waves from extra ears. None: from there comes nothing without a name."""
         if self._proc is not None and len(self._out) <= WAIT_MAX:
-            self._out += pack_say({"asked": [list(p) for p in pings], "lag": lag, "to": to})
+            self._out += pack_say({"asked": [list(p) for p in pings], "lag": lag, "to": to,
+                                   **({} if ears is None else {"ears": ears})})
             self._write()
 
     def inside(self, line: str) -> None:

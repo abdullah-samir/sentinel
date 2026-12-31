@@ -38,7 +38,8 @@ log = logging.getLogger("sentinel.radio")
 
 VERSION = 1
 BOARD = "board"                            # whose the things are that belong to no device
-THINGS_MAX, OLD_MAX = 600, 60              # so many; nobody has asked for it in so many runs
+THINGS_MAX, OLD_MAX = 2000, 60             # so many: twelve devices at the box and at eight extra
+#                                            ears; nobody has asked for it in so many runs
 FILE_MAX = 40_000_000                      # bytes
 NETS_MAX = 12                              # files: the networks where the box was last
 FIRST_S, EVERY_S = 120.0, 1200.0           # written so long after the beginning, then so often
