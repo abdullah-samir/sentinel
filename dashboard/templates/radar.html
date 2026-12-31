@@ -202,7 +202,7 @@
 {% set kept = v.kept.say if v.kept is mapping and v.kept.say is string else "" %}{% set falls = v.falls.say if v.falls is mapping and v.falls.say is string else "" %}
 {% set b = v.bands if v.bands is mapping else {} %}{% set five = b.five if b.five is mapping else {} %}{% set on = b.lines if b.lines is mapping else {} %}
 {% set hand = count(w.hand) | int %}{% set part = count(w.on) | int < count(w.of) | int %}
-{% set planned = v.plan.rooms if v.plan is mapping else 0 %}{# so many rooms lie on the plan, or on the guess of the box #}
+{% set rooms = v.rooms if v.rooms is mapping else {} %}{% set planned = v.plan.rooms if v.plan is mapping else 0 %}{# so many rooms lie on the plan, or on the guess of the box #}
 <section class="radar rd-live{{ ' is-off' if not runs }}{{ ' has-house' if count(planned) | int >= 2 }}" id="radar" data-part="motion" aria-label="Movement radar">
 {# The address says which view of the drawer is open, and this browser which picture somebody chose last: known before
    anything is drawn, so nothing jumps (then drawer.js and show.js go on). Without scripts there is no data-view, and all
@@ -402,7 +402,7 @@
     {# how long everything is kept (js/radar/records.js) #}
     <details class="rd-lane" data-mo="kept-lane" hidden>
       <summary>What the box keeps by itself<span data-mo="kept-now"></span></summary>
-      <p class="mo-say">So long everything stays on its card, and you can look back at it and save parts of it. Saved records stay until you delete them.</p>
+      <p class="mo-say">So long you can look back at everything and save parts of it. Saved records stay until you delete them.</p>
       <p class="rd-chips" data-mo="keep-days" role="group" aria-label="How long everything is kept">
         {%- for d, name in ((0, "Nothing"), (1, "1 day"), (7, "7 days"), (30, "30 days")) %}<button type="button" class="rd-chip" data-days="{{ d }}" aria-pressed="false">{{ name }}</button>{% endfor -%}
       </p>
@@ -505,7 +505,8 @@
     <div data-mo="ears-leaving"></div>
     <div class="rd-ear-add">
       <button type="button" class="btn sm" data-mo="ears-add"{{ " hidden" if ear.can is not true }} disabled>{{ words.ears.more if ears_ else words.ears.add }}</button>
-      <p class="mo-say">A small board in another room can tell the box more about that room. Not tried on a real board yet. <a href="#ears-guide" data-mo="ears-guide-go">What you need and how it goes</a></p>
+      <p class="mo-say">A small board in another room can tell the box more about that room. Not tried on a real board yet.</p>
+      <a class="rd-link" href="#ears-guide" data-mo="ears-guide-go">What you need and how it goes</a>
     </div>
     <div class="mo-guide rd-walk rd-ear-set" data-mo="ears-set" tabindex="-1" role="group" aria-label="Set up an ear" hidden>
       <h3 data-mo="ears-title"></h3>
@@ -526,7 +527,7 @@
   <div class="rd-group rd-simple" data-mo="simple-row"{{ " hidden" if not runs }}>
     <h3 class="rd-h">How it measures</h3>
     <button type="button" class="btn" data-mo="simple" aria-pressed="{{ 'true' if v.simple is sameas true else 'false' }}" disabled>Use the old simple measure as a backup: <b data-mo="simple-is">{{ 'on' if v.simple is sameas true else 'off' }}</b></button>
-    <p>Off: only the signal processing decides, and a line counts as soon as its noise is known. On: the board's simple measure helps out for lines that are not known yet or get too few waves. That brings more false movement.</p>
+    <p>Off: only the signal processing decides. On: the board's simple measure helps with lines that are not known yet. That brings more false movement.</p>
   </div>
   <div class="rd-group rd-over" data-mo="over"{{ " hidden" if not runs }}>
     <h3 class="rd-h">Start over</h3>

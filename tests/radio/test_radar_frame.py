@@ -18,7 +18,7 @@ HOUSE = DRAWER + """
       const words = { ...D.answers }, sent = []; let done = 0;
       const box = async () => { for (let i = 0; i < 9; i++) { await settle(); if (done === asked.length) return;
         const [url, args] = asked[done++], verb = url.split("/").at(-1), all = [].concat(words[verb] || { ok: true });
-        sent.push(verb + " " + args); if (all.length > 1) words[verb] = all.slice(1); reply({ words: "", ...all[0] }); } };
+        sent.push(verb + " " + args); if (all.length > 1) words[verb] = all.slice(1); replies[done - 1]({ words: "", ...all[0] }); } };
 """
 # A browser with a history: `steps` [address, state], `go` as somebody presses back and forward.
 HISTORY = """

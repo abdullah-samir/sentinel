@@ -376,7 +376,7 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 
 # As much of a browser as core.js and motion.js use. `written`: elements that were written to.
 BROWSER = r"""
-let written = [], streams = [], asked = [], every = [], later = [], clock = 1e12, reply = null, active = null;
+let written = [], streams = [], asked = [], every = [], later = [], clock = 1e12, reply = null, replies = [], active = null;
 class Node {
   constructor(tag, attrs = {}, kids = [], up = null) {
     Object.assign(this, { tag, attrs: { ...attrs }, on: {}, up, dataset: {}, style: {} });
@@ -453,7 +453,7 @@ function load(tree) {
   const EventSource = class { constructor() { this.on = {}; streams.push(this); }
     addEventListener(w, fn) { this.on[w] = fn; } close() {} };
   const fetch = (url, how) => new Promise(done => { asked.push([url, how.body ? how.body.get("args") : null]);
-    reply = (a, status = 200) => done({ status, json: () => Promise.resolve(a) }); });
+    replies.push(reply = (a, status = 200) => done({ status, json: () => Promise.resolve(a) })); });
   const NOW = class extends Date { static now() { return clock; } };
   const run = src => new Function("document", "window", "EventSource", "fetch", "setInterval",
     "setTimeout", "clearTimeout", "location", "Date", src)(document, window, EventSource, fetch,

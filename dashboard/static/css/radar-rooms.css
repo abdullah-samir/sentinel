@@ -120,6 +120,7 @@
 .rd-chosen .r-acts{display:flex;flex-wrap:wrap;gap:8px;margin:0} .rd-chosen .btn{flex:1 1 auto;min-height:42px;justify-content:center}
 .rd-chosen .rd-ask{border:0;border-radius:0;padding:0;background:none}
 @media (max-width:900px){.rd-chosen{margin:14px -16px 0;padding:12px 16px 14px} .rd-chosen .btn{min-height:46px}}
+@media (max-height:599px),(max-width:319px){.rd-chosen{bottom:calc(59px + max(4px,env(safe-area-inset-bottom)));padding-block:8px 10px;gap:6px}}      /* here the page scrolls and not the drawer: the bar of the page lies at its lower edge */
 
 /* ================= History: today's rows, the room first (em.rd-in) ================= */
 .rd-event .rd-in{display:inline;min-height:0;margin:0;font:inherit;font-style:normal;color:var(--ink)} .rd-event i{font-style:normal} .rd-drawer .rd-event .rd-in+i,.rd-last .rd-event .rd-else,.rd-last li.is-unknown .rd-in,.rd-last li.is-unknown .rd-in+i{display:none}
@@ -171,7 +172,14 @@
   .rd-rm-more{margin-left:0} .rd-rm-more>.rd-ask{margin-left:0} .rd-dev-more{margin-left:0}
   .rd-hour li{grid-template-columns:104px minmax(0,1fr) 44px} .rd-hour-ends{margin:6px 56px 0 116px}
   .rd-visits li{min-height:52px} .rd-rm.is-gone .btn{min-height:44px} .rd-link{min-height:44px} .rd-how summary{min-height:44px}
+  .rd-live :is(.rd-rm,.rd-dev) .rd-rename :is(input,.btn),.rd-live .mo-rooms :is(input,.btn),.rd-live .rd-roomer .btn{min-height:44px} .rd-ear-add .rd-link{display:flex;align-items:center}
   .rd-chip.is-ready,.rd-ready .rd-chip{min-height:44px;padding:6px 15px;font-size:14px} .rd-ready{margin-left:0}
 }
-@media (forced-colors:active){.rd-rm.is-lit .rd-grade,.rd-rm-watch[aria-pressed=true],.rd-drawer .rd-events li.is-watched,.rd-dev.is-chosen .rd-dev-mark,.rd-chip[aria-pressed=true],.rd-door.is-in{border:2px solid Highlight} .rd-hour .h-on{fill:CanvasText} .rd-hour .h-hole{fill:GrayText} .rd-devs.is-choosing .rd-dev.is-chosen .rd-dev-mark{background:Highlight;forced-color-adjust:none} .rd-ask,.rd-told,.rd-offer{border:1px solid}}
+/* colours of the person's own (Windows' contrast themes): what is only a coloured mark elsewhere takes one of them */
+@media (forced-colors:active){
+  .rd-rm.is-lit .rd-grade,.rd-rm-watch[aria-pressed=true],.rd-drawer .rd-events li.is-watched,.rd-dev.is-chosen .rd-dev-mark,.rd-chip[aria-pressed=true],.rd-door.is-in{border:2px solid Highlight} .rd-ask,.rd-told,.rd-offer{border:1px solid}
+  .rd-grade[data-word=here]::after,.rd-rm.is-lit .rd-rm-now::before,.rd-dev:not(.k-none) .rd-dev-mark,.rd-switch>i::after,.mo-dots i.on,.mo-clock i i,.rd-wait::after{background:CanvasText} .rd-switch[aria-checked=true]>i::after{background:Canvas} .rd-devs .mo-meter{background:GrayText} .rd-devs .mo-meter>i{background:Highlight}
+  .rd-devs.is-choosing .rd-dev:not(.is-chosen) .rd-dev-mark{background:none} .rd-devs.is-choosing .rd-dev.is-chosen .rd-dev-mark{background:Highlight;forced-color-adjust:none}
+  .rd-hour svg{background:Canvas;outline:1px solid GrayText} .rd-hour .h-on{fill:Highlight} .rd-hour .h-hole,.rd-hour .h-tick{fill:GrayText} .rd-hour li.is-unknown .h-on{fill:CanvasText} .rd-hour-key i{background:Highlight} .rd-hour-key i.k3{background:CanvasText} .rd-hour-key i.k4{background:GrayText}
+}
 @media (prefers-reduced-motion:reduce){.rd-wait::after{width:100%;opacity:.5}}

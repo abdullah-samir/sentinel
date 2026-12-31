@@ -40,8 +40,7 @@ def used(section, scene, do, home="flat", views=None, first="", **answers):  # n
     """What ``do`` (javascript) gives on the page of this scene. ``views``: name -> what the box shows later;
     ``first``: what a browser has besides; ``answers``: of the box, by the name of the order."""
     h = scene if isinstance(scene, House) else House(home).scene(scene)
-    view = {**h.view(), **({} if h.on else {"records": None})}       # off, the list of what happened would ask at the same moment as home.js
-    data = {"view": view, "pulse": h.pulse(), **(views or {})}
+    data = {"view": h.view(), "pulse": h.pulse(), **(views or {})}
     return in_browser(first + LIST + "live(D.view); await box(); if (D.pulse) pulse(D.pulse);" + do + "\n return out;", page=whole(section(h.view())), **data,
                       answers={"plan": {"ok": True, "data": h.ask("plan").data}, **answers})
 

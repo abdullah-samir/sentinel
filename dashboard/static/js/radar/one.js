@@ -201,9 +201,9 @@
 
   /* --- the list --------------------------------------------------------------------------------------------------- */
   function draw() {
+    show(f["devices-off"], !H.runs()); if (!picks) show(f.chosen, false);
     if (!looked()) return;
     var them = devices(), keep = {}, before = null;
-    show(f["devices-off"], !H.runs());
     if (wanted && them.some(function (x) { return x.key === wanted; })) { open = wanted; }
     if (open && !them.some(function (x) { return x.key === open; })) { stop(true); open = ""; }
     f.devices.classList.toggle("is-choosing", !!picks);
