@@ -161,6 +161,43 @@ def test_an_ear_cannot_say_waves_of_the_past_or_of_whom_it_likes(flat):
     assert says(now, 3) == says(now, 65535) == says(now, 1, version=12) == 0
 
 
+def test_an_ear_cannot_say_more_waves_than_it_was_asked_for(tmp_path):
+    """A stolen one, that would drown the box in waves; the other ear is heard as before."""
+    flat = two(tmp_path)
+    flat.run(10)
+    flat.outposts.take()
+    ear, wave = flat.ears["b"], o.Wave(0, 1, 2, -60, 30, 4, 11, b"\5\7" * 52)
+    for _ in range(200):
+        flat.run(.05)
+        for _ in range(14):                                # 280 packets, 3,080 waves a second
+            now = ear.us(flat.at)
+            ear.count += 1
+            flat.outposts.hear(o.seal(ear.key, o.FROM_EAR, o.Head(
+                o.WAVES, ear.id, ear.its, ear.ours, ear.count), o.body(o.Waves(
+                    ear.version, 0, 0, now, 0, [wave._replace(at=now)] * o.WAVES_MAX))),
+                flat.address("b"), flat.at)
+    got = [w.ear for w in flat.outposts.take()]
+    assert posts.MOST * 10 < got.count("b") <= posts.MOST * (1.5 * 10 + 3) + 1
+    assert got.count("c") > 150
+
+
+def test_two_boards_with_the_same_key_are_told_and_nothing_of_them_counts(flat):
+    flat.run(20)
+    address = flat.address
+    flat.address = lambda k: ("192.0.2.150", o.PORT) if k == "x" else address(k)
+    flat.to_box["x"], flat.to_ear["x"] = Way(seed=50), Way(seed=51)
+    twin = flat.ears["x"] = SimEar(key_of(1), flat._sends("x"), rates={LAMP: 6}, seed=9)
+    twin.begin(flat.at)
+    flat.run(10)
+    flat.outposts.take()
+    flat.run(60)
+    ear = flat.ear()
+    assert flat.outposts.take() == [] and (ear.state, ear.say) == ("silent", posts.TWO_BOARDS)
+    twin.die()
+    flat.run(75)
+    assert flat.ear().state == "on" and flat.outposts.take()
+
+
 def test_a_packet_with_the_kinds_of_the_box_says_nothing(flat):
     flat.run(5)
     ear = flat.ears["b"]

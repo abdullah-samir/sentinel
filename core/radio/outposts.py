@@ -12,7 +12,9 @@ belongs to the talk that goes on, and is newer than what came before (``outpost.
 talk goes). All else is dropped and counted. The kernel drops what does not even claim to come from
 one of these ears, so a flood of it never reaches Python; of the rest so much is looked at in a
 second and no more. And even an ear that is known is not trusted: somebody may have stolen it. It
-can say how strong a wave was, but not when, beyond some seconds, and not of whom, beyond the list.
+can say how strong a wave was, but not when, beyond some seconds, and not of whom, beyond the list,
+and it cannot say more than it was asked for: too many waves would keep the arithmetic from the
+box's own lines.
 
 **Clocks.** An ear stamps its waves with a clock of its own, which begins again after 71 minutes. A
 packet says when it was sent on that clock. The quickest way of the last 20 seconds tells how both
@@ -67,6 +69,10 @@ AGAIN_S = 30.0                             # the port is taken: tried again so s
 TURN_S = .2
 UPDATE_S, GIVEN_UP_S = 5.0, 900.0          # a new program is offered so often, and so long
 
+TALKS_MOST = 10                            # so many talks begin in a minute only when two boards have
+#                                            the same key: they take the talk from each other
+TWO_BOARDS = "Two boards speak as this ear, so nothing of it counts. Unplug one of them, or forget " \
+             "the ear and set it up again."
 TAKEN = "Another program uses the port of the ears. It is tried again."
 
 
@@ -197,6 +203,8 @@ class _Talk:
         self.update: Optional[_Update] = None
         self.failed: Dict[int, float] = {}                         # program -> when it did not work
         self.byes = 0
+        self.begins: Deque[float] = deque(maxlen=TALKS_MOST)       # when the last talks began
+        self.room = _Bucket(1.5 * MOST, 3 * MOST)                  # for its waves
         self._from_it, self._from_anywhere = _Bucket(*FROM_IT), _Bucket(*FROM_ANYWHERE)
 
     @property
@@ -212,8 +220,13 @@ class _Talk:
         self.due[what] = at + every
         return True
 
-    def begin(self, its: int, offer: _Offer) -> None:
+    def twins(self, at: float) -> bool:
+        """Do two boards speak with this key? Then the waves of two rooms would be one line."""
+        return len(self.begins) == TALKS_MOST and at - self.begins[0] < MINUTE
+
+    def begin(self, its: int, offer: _Offer, at: float) -> None:
         """The first word in a new pair of numbers. The old one is worth nothing from now on."""
+        self.begins.append(at)
         self.its, self.ours, self.sent, self.count = its, offer.ours, offer.sent, 0
         self.state, self.clock, self.due, self.byes = offer.state, _Clock(), {}, 0
         self.offers.pop(its, None)
@@ -554,7 +567,7 @@ class Outposts:
                 if t.is_due("who", at, 1.0):                   # it talks as if we knew each other
                     self._put(t, o.WHO, None, sender, o.Head(o.WHO, t.ear.id, head.its, 0, 1))
                 return "old"
-            t.begin(head.its, offer)
+            t.begin(head.its, offer, at)
             self._begun(t)
         if head.count <= t.count:
             return "old"
@@ -622,13 +635,13 @@ class Outposts:
 
     def _waves(self, t: _Talk, said: o.Waves, at: float) -> None:
         t.clock.sent(said.made, at)
-        if self._who is None or t.ear.gone:
+        if self._who is None or t.ear.gone or t.twins(at):
             return
         by = self._lists.get(said.list, {})
         for w in said.waves:
             # By an older list the same number may have been somebody else's.
             number, when = self._numbers.get(by.get(w.number, "")), t.clock.of(w.at)
-            if number not in self._who or not at - LATE_S < when <= at + .05:
+            if number not in self._who or not at - LATE_S < when <= at + .05 or not t.room.take(at):
                 self.dropped["waves"] += 1
                 continue
             self._rows.append(Heard(t.ear.letter, min(when, at), number, o.HOWS[w.how], w.rssi,
@@ -708,7 +721,9 @@ class Outposts:
     # --- how it is --------------------------------------------------------------------------------
     def _show(self, t: _Talk, at: float) -> str:
         """Its state now, and since when."""
-        if at - t.at <= SILENT_S:
+        if t.twins(at):
+            state = "silent"
+        elif at - t.at <= SILENT_S:
             state = "updates" if t.update is not None and t.update.given else "on"
         elif not t.ear.heard:
             state = "never"
@@ -732,6 +747,8 @@ class Outposts:
     def _sentence(self, t: _Talk, state: str, at: float) -> str:
         if self.trouble:
             return self.trouble
+        if t.twins(at):
+            return TWO_BOARDS
         if state == "never":
             return "It is set up, but was not heard yet. Plug it into a charger in its room."
         if state == "starts":
