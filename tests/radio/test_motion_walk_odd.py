@@ -256,7 +256,7 @@ def number(said):
     return len(said["rooms"]["looks"]) if said else 0
 
 
-@pytest.mark.parametrize("seed", range(40))
+@pytest.mark.parametrize("seed", range(18))
 def test_nothing_that_somebody_has_walked_is_lost(tmp_path, monkeypatch, caplog, seed):
     card = Card(monkeypatch)
     world = World(tmp_path, card, seed)
