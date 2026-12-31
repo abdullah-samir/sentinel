@@ -303,6 +303,7 @@ class Kit:
         if not router:
             raise book_.NotDone("The box is in no network now.")
         before, key = self._was(), secrets.token_bytes(o.KEY_BYTES)
+        gone = book_.gone_of(self._config, self._mac)
         ear = book_.add(self._config, key, room, mac=self._mac, network=router,
                         wifi=network or self._shown.network)
         self._show(step="writes", say="It is being written. Do not pull it out.", percent=0,
@@ -318,7 +319,7 @@ class Kit:
                 pass
             self._until_done(sock, rest)
         except book_.NotDone:
-            book_.drop(self._config, ear.letter, before)
+            book_.drop(self._config, ear.letter, before, gone)
             raise
         # Whatever else breaks here: perhaps the board is finished. Then it is heard, and if it is
         # not, the owner can take it out of the list.

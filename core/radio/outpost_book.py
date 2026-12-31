@@ -216,14 +216,20 @@ def heard(config, letter: str, now: float, network: str = "") -> None:
         _set(config, letter, heard=ear.heard or now, network=network)
 
 
-def drop(config, letter: str, before: Optional[Ear] = None) -> None:
+def gone_of(config, mac: str) -> Optional[Ear]:
+    """The forgotten ear that this board was, and that may still have the password."""
+    return next((e for e in load(config).gone if mac and e.mac == mac_key(mac)), None)
+
+
+def drop(config, letter: str, before: Optional[Ear] = None, gone: Optional[Ear] = None) -> None:
     """Its set-up has failed: nothing of it is on the board. ``before``: what the same board was
-    until then, if it was an ear already."""
+    until then, if it was an ear already. ``gone``: what it was if it had been forgotten."""
     was = load(config).ear(letter)
     if was is not None:
         book = _change(config, lambda b: replace(b, ears=tuple(
             before if e.letter == letter else e for e in b.ears
-            if before or e.letter != letter)))
+            if before or e.letter != letter),
+            gone=((gone, *b.gone) if gone else b.gone)[:GONE_MOST]))
         if before:
             _call(config, before, book, was)
         else:
