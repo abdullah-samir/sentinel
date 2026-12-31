@@ -77,6 +77,7 @@ class Things:
         self._rooms: Dict[str, Tuple[str, str]] = {}           # entry -> (id as it was written, word of now)
         self._stands: Dict[str, Tuple[str, str]] = {}          # ... and for each ident that was asked for
         self._names: Dict[str, str] = {}   # entry -> what the owner calls it
+        self._unnamed: Set[str] = set()    # entries whose name was taken away since the start
         self._called: Dict[Tuple[str, str], str] = {}          # what was asked for since the last change: names ...
         self._placed: Dict[str, str] = {}                      # ... and places
         self._ears: Dict[str, str] = {}    # entry of an extra ear -> its room
@@ -103,7 +104,9 @@ class Things:
 
     def _read(self, config) -> None:
         self._list, self._said = room_book.load(config), places.places(config)
-        self._names, self.bonds = device_names.load(config), device_bonds.load(config)
+        names, self.bonds = device_names.load(config), device_bonds.load(config)
+        self._unnamed = (self._unnamed | (self._names.keys() - names.keys())) - names.keys()
+        self._names = names
         self._ears = {e.mac.lower(): e.room for e in outpost_book.load(config).ears if e.mac}
         rooms = places.rooms(config)
         spelt: Dict[str, str] = {}         # one spelling for each room, the newest
@@ -153,13 +156,14 @@ class Things:
         name, bond = self.name(entry), self.bonds.bond(entry)
         if name:
             return name
-        if bond is None:                               # the address book learns only later that a name is gone
-            d = book.by_key(entry)
-            return device_kinds.called(d.kind, d.vendor) if d is not None and d.named and own == d.name else own
-        found = [(d, device_kinds.called(d.kind, d.vendor)) for k in bond.of if (d := book.by_key(k)) is not None]
+        # The address book hears only later that a name was taken away.
+        found = [(d, device_kinds.called(d.kind, d.vendor), d.named and k in self._unnamed)
+                 for k in self.bonds.of(entry) if (d := book.by_key(k)) is not None]
+        if bond is None:
+            return next((what for d, what, gone in found if gone and own == d.name), own)
         # Not only what it is, and not "_gateway", as the Pi itself calls whoever is its router.
-        said = [d.name for d, what in found if d.name != what and not d.named and d.name[:1] != "_"]
-        return next(iter((*said, *(what for d, what in found if d.kind != "phone"))), "") \
+        said = [d.name for d, what, gone in found if d.name != what and not gone and d.name[:1] != "_"]
+        return next(iter((*said, *(what for d, what, _ in found if d.kind != "phone"))), "") \
             or ("Router" if self.is_router(entry) else own)
 
     def is_router(self, ident: str) -> bool:
