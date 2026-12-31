@@ -14,7 +14,7 @@ No clock, no network and no words of its own. ``motion_ask`` says how each devic
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Mapping, Optional
+from typing import Dict, Mapping, Optional, Tuple
 
 MOST = 25.0                                # pings a second to a chosen device. The board keeps one
 #                                            wave each 30 ms: asked 25 times 21 of them come through,
@@ -36,6 +36,7 @@ AFTER_FALL_S = 60.0                        # after a fall of the board: 7 of 24 
 FULL, FREE, FREE_S = 600.0, 450.0, 10.0    # frames a second that the board hears: too many, few
 #                                            enough again, and for so long
 CALM_S = 30.0                              # after everybody answered late
+SAME_S = 20.0                              # what one showed so long before all others was the air
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,7 @@ class _One:
     most: Optional[float] = None           # more than this brings nothing
     tried: float = 0.0                     # when that was found
     bears: Optional[float] = None          # it answered badly when it was asked more than this
+    before: Tuple[int, Optional[float]] = (0, None)        # ``bad`` and ``bears`` until that
 
 
 class More:
@@ -87,6 +89,9 @@ class More:
         times later than usual the device in the middle answers; then no single one is to blame."""
         if slower > LATER:
             self._hold(at + CALM_S, "full", at)
+            for x in self._all.values():   # who is asked more shows it first, and was no worse
+                if x.why == "late" and at - x.last < SAME_S and at < x.rest:
+                    (x.bad, x.bears), x.rest = x.before, at
         elif frames is not None and frames > FULL:
             self._hold(at + FREE_S, "full", at)
         elif frames is not None and frames > FREE and self.why == "full" and at < self._held:
@@ -127,6 +132,7 @@ class More:
         bad = "silent" if s.silent > SILENT_S else "away" if s.away >= AWAY else \
             "late" if _late(s) else ""
         if bad and x.step:
+            x.before = x.bad, x.bears
             x.bad += 1
             rest = DAY_S if bad == "silent" and x.bad > 1 else \
                 RESTS_S[min(x.bad, len(RESTS_S)) - 1]

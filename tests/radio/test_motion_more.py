@@ -121,6 +121,12 @@ def test_when_everybody_answers_late_no_single_device_is_blamed():
     m.air(100, 60, 2.0)
     assert m.turn(60, {"d": MOST}, {"d": Seen(2.0)}, 4.0) == {}
     assert m.state("d", 60)["is"] == "held"
+    n = More()                                       # it shows it first, because it is asked more
+    goes(n, 0, 60)
+    n.turn(60, {"d": MOST}, {"d": Seen(2.0)}, 4.0)
+    assert n.state("d", 61)["is"] == "rests"
+    n.air(100, 68, 2.0)
+    assert goes(n, 68, 68 + CALM_S + STEPS * STEP_S + 1) == {"d": MOST}
     assert goes(m, 60, 60 + CALM_S + STEPS * STEP_S + 1) == {"d": MOST}
 
 
