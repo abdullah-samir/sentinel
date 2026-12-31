@@ -367,6 +367,12 @@ def test_an_extra_ear_stands_on_it_with_its_letter(flat):
     assert (said["in"], said["ear"]) == (study, letter)
     assert ask(flat, "plan_put", rev=1, things={said["key"]: [study, .5, .1]}).ok
     assert ask(flat).data["things"] == {said["key"]: [study, .5, .1]}
+    # one of another home is not offered here
+    there, shed = "02:00:00:00:00:99", "00:00:5E:00:53:72"
+    outpost_book.add(flat.config, b"m" * 32, "Shed", mac=shed, network=there)
+    places.set_room(flat.config, shed, room_book.typed(flat.config, "Shed", net=there)[0].id)
+    flat.run(4)
+    assert [o["ear"] for o in ask(flat).data["others"] if o["kind"] == "ear"] == [letter]
 
 
 def test_of_many_devices_those_that_stand_somewhere_come_first(flat, monkeypatch):

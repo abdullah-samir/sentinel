@@ -18,7 +18,7 @@ import secrets
 from collections import Counter
 from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from core.radio import files, floor_plan, motion_words as words, places, room_book
+from core.radio import files, floor_plan, motion_words as words, outpost_book, places, room_book
 from core.radio.floor_plan import BOX, FEW, SITTING_S, Plan, Plans, Rect, laid_out, size_of
 from core.radio.motion_lines import ROUTER
 from core.radio.motion_lit import USUAL, Lit, lit
@@ -264,19 +264,23 @@ class PlanOrders(Orders):
 
     def _plan_others(self, plan: Plan, left: Iterable[Thing]) -> Tuple[List[Dict[str, Any]], int]:
         """Of the things without a line all that stand in a room or on the plan, and those of the newest scan that
-        somebody may want to put there. And how many there are beside these."""
+        somebody may want to put there. And how many there are beside these. An extra ear in another home is
+        none of them."""
+        ears = {e.mac.lower(): e for e in outpost_book.load(self.box.config).ears if e.mac}
+        home = self._plan_book.home_of(self.places.net)
+        nets = {self.places.net, *(home.nets if home else ())}
         placed, loose = [], []
         for x in left:
-            room = self._plan_in(x.entry)
-            if room or any(k in plan.things for k in self._plan_entries(x.entry)):
-                placed.append((x, room))
-            elif x.last:
-                loose.append((x, ""))
-        loose.sort(key=lambda t: not t[0].named)
-        told = [*placed[:PLACED_MAX], *loose[:LOOSE_MAX]]
-        return [{"key": self.things.key(x.entry), "name": x.name or "A device", "kind": x.kind, "in": room,
-                 **({"ear": self.extra.letter_of(x.entry)} if x.kind == "ear" else {})} for x, room in told], \
-            len(placed) + len(loose) - len(told)
+            of = self._plan_entries(x.entry)
+            room, ear = self._plan_in(x.entry), next((ears[k] for k in of if k in ears), None)
+            said = {"key": self.things.key(x.entry), "name": x.name or "A device", "kind": x.kind, "in": room,
+                    **({"ear": ear.letter} if ear and x.kind == "ear" else {})}
+            if room or any(k in plan.things for k in of):
+                placed.append(said)
+            elif x.last and (ear is None or ear.network in nets):
+                loose.append((not x.named, said))
+        told = [*placed[:PLACED_MAX], *(said for _, said in sorted(loose, key=lambda t: t[0])[:LOOSE_MAX])]
+        return told, len(placed) + len(loose) - len(told)
 
     def _plan_told(self) -> Dict[str, Any]:
         """The answer of the order ``plan``."""
