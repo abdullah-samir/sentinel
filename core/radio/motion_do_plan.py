@@ -18,7 +18,7 @@ import secrets
 from collections import Counter
 from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from core.radio import floor_plan, motion_words as words, places, room_book
+from core.radio import files, floor_plan, motion_words as words, places, room_book
 from core.radio.floor_plan import BOX, FEW, SITTING_S, Plan, Plans, Rect, laid_out, size_of
 from core.radio.motion_lines import ROUTER
 from core.radio.motion_lit import USUAL, Lit, lit
@@ -53,13 +53,15 @@ class PlanOrders(Orders):
         self._lit_at: Dict[str, float] = {}            # room -> the steady second in which it was named last ...
         self._lit_card: Dict[str, float] = {}          # ... and the same as the card knows it from before
         self._card_waits = False                       # what stands on the card has no age yet
-        # What was made of the two files stays until one of them is another one (``_plan_look``):
+        # What was made of the files stays until one of them is another one (``_plan_look``). Their paths as text and
+        # only once: a Path costs more than the look.
+        self._plan_paths = [str(of(self.box.config)) for of in (room_book.path, room_book.last_path, floor_plan.path)]
+        self._plan_files: Any = None
         self._plan_book: Optional[room_book.Book] = None               # the list of rooms ...
         self._plan_here: Dict[str, room_book.Room] = {}                # ... those of the home of now, in its order ...
         self._plan_ids: Dict[str, str] = {}                            # ... and which one each room is now
-        self._plan_of: Optional[Plans] = None                          # the plans of all homes ...
-        self._plan_now: Optional[Plan] = None                          # ... and the owner's one of this home as it is
-        #                                                                shown. None: nobody has drawn one
+        self._plan_now: Optional[Plan] = None                          # the owner's plan of this home as it is shown.
+        #                                                                None: nobody has drawn one
         self._plan_laid: Tuple[str, Dict[str, tuple]] = ("", {})
         self._plan_sat: Dict[str, float] = {}          # home -> when its plan was changed last. Empty after a start:
         #                                                what was read from the card is of another sitting
@@ -72,12 +74,12 @@ class PlanOrders(Orders):
         self._plan_look()
 
     def _enter_plan(self, run: Optional[Run], net: str) -> None:
-        self._lit_at, self._lit_card = {}, {}          # that was at another place
+        pass                                           # the list of rooms says to which home this belongs
 
     def _tick_plan(self, run: Optional[Run]) -> None:
-        self._plan_look()
         if run is None:
-            return
+            return                                     # a day in which nobody uses the radar costs nothing
+        self._plan_look()
         if self._card_waits and self.box.clock_ok():
             self._card_recall(run)
         if run.is_due("few", self.box.mono(), FEW_S):
@@ -118,6 +120,7 @@ class PlanOrders(Orders):
         return {}
 
     def _question_plan(self, run: Optional[Run]) -> List[Tuple[int, Question]]:
+        self._plan_look()
         if not self.places.net or self.walk.walking or self._plan_now is not None:
             return []
         say, yes = (GUESSED, "Edit") if len(self._plan_here) > 1 else (DRAW, "Begin")
@@ -130,15 +133,15 @@ class PlanOrders(Orders):
     # --- the rooms and the plan as they are now --------------------------------------------------
     def _plan_look(self) -> None:
         """Has somebody written another list of rooms, or another plan? Once a second, and before anything is told
-        or changed: looking at two files takes a quarter of a millisecond."""
-        book, plans = room_book.load(self.box.config), floor_plan.load(self.box.config)
-        if book is self._plan_book and plans is self._plan_of:
+        or changed."""
+        now = [files.stamp(path) for path in self._plan_paths]
+        if now == self._plan_files:
             return
-        if book is not self._plan_book:
-            self._plan_book, self._plan_ids = book, {}
-            self._plan_here = {r.id: r for r in book.shown()}
-        plan = plans.of(book.here)
-        self._plan_of, self._plan_now = plans, plan and plan.joined(book.now).only(self._plan_here)
+        self._plan_files = now
+        self._plan_book = book = room_book.load(self.box.config)
+        self._plan_here, self._plan_ids = {r.id: r for r in book.shown()}, {}
+        plan = floor_plan.load(self.box.config).of(book.here)
+        self._plan_now = plan and plan.joined(book.now).only(self._plan_here)
 
     def _plan_room(self, room: str) -> str:
         """Which room this one is now, by its id; "" when it was deleted or is one of another home. An older walk
