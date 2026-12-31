@@ -131,6 +131,7 @@ class RoomOrders(HomeOrders):
                 except outpost_book.NotDone as why:
                     self._rooms_again = mono + AGAIN_S
                     log.warning("movement radar: the list of ears does not know yet where one stands: %s", why)
+                self.extra.changed()
                 self.things.look()
             self._rooms_seen, self._rooms_book = self.things.stamp, room_book.load(self.box.config)
         book = self._rooms_book
@@ -294,7 +295,7 @@ class RoomOrders(HomeOrders):
         "Quiet now": whatever else the radar has to say (paused, disturbed, quiet on some lines) goes first, and
         then that is the word."""
         rooms, plain = view["rooms"], motion_words.RUNNING.get(view["now"], ("", ""))[1]
-        if not rooms["watched"]:
+        if not rooms.get("watched"):
             return view
         if view["now"] not in ("still", "moving") or view["headline"] != plain:
             rooms.update(tells="", tells_say={**rooms["tells_say"], "word": view["headline"], "small": ""})
@@ -318,7 +319,8 @@ class RoomOrders(HomeOrders):
         key, id_, word = args.get("key"), args.get("id"), args.get("room")
         entry = self.things.of(key) if isinstance(key, str) else ""
         if not entry or not isinstance(id_ if id_ is not None else word, str):
-            return Answer(False, NOT_NOW)
+            light = not entry and self.run and isinstance(key, str) and key in self.run.lines.all
+            return Answer(False, motion_words.NO_ROOM_THERE if light else NOT_NOW)
         why, now = self._no_rooms_now(), self._room_of_box() if entry == BOX else self.things.shown(entry)
         if why or not self._may_have_room(key, entry):
             return Answer(False, why or motion_words.NO_ROOM_THERE)

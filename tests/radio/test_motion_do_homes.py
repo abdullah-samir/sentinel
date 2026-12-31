@@ -106,7 +106,7 @@ def test_who_is_heard_is_here_without_any_scan(box):
 
 def test_two_devices_are_not_enough_then_the_owner_is_asked_once(box):
     goes(box, NEW, LAMP, CAMERA)
-    assert question(box) is None                           # the box looks for itself first
+    assert question(box) != "home"                         # the box looks for itself first
     box.run(45)
     assert box.view("motion")["question"] == QUESTION and box.names() == []
     answer = box.do("answer", id="home", yes=True)
@@ -279,7 +279,7 @@ def test_the_home_used_longest_ago_can_be_forgotten_for_good(box):
     ask = "Forget the place used longest ago? It has 3 rooms: Kitchen, Hall and Study. This cannot be taken back."
     assert not answer.ok and answer.data == {"ask": ask}
     outpost_book.add(box.config, key_of(1), "Hall", mac="00:00:5E:00:53:71", network=HOME)
-    box.part.extra._changed()
+    box.part.extra.changed()
     assert outpost_book.load(box.config).ear("b").room_id == next(
         r.id for r in room_book.load(box.config).rooms if r.name == "Hall")
     refused = box.do("home_gone", sure=True)

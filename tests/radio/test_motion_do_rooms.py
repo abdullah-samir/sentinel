@@ -72,7 +72,7 @@ def box(tmp_path, on):
 
 def ear(lab, room="Hall"):
     outpost_book.add(lab.config, key_of(1), room, mac=EAR, network=sim.ROUTER)
-    lab.part.extra._changed()
+    lab.part.extra.changed()
     lab.run(2)
 
 
@@ -116,6 +116,7 @@ def test_a_new_name_and_two_pages_at_once(box):
 
 def test_an_empty_room_goes_at_once_and_one_with_something_in_it_is_asked_about(box):
     assert box.do("room_gone", id=box.id("Hall"), sure=False).words == "Hall is deleted."
+    box.run(1)
     answer = box.do("room_gone", id=box.id("Kitchen"), sure=False)
     ask = "Delete Kitchen? 1 device will stand in no room. The radar will not name it any more. You can bring it back."
     assert not answer.ok and answer.words == ask and answer.data == {"ask": ask} and "Kitchen" in box.names()
@@ -389,10 +390,10 @@ class Walk:
         return getattr(self.was, name)
 
     def facts(self):
-        return self.said
+        return {} if self.busy else self.said
 
     def speaks(self, by):
-        return self.does
+        return self.does and not self.busy
 
 
 def fact(seen=(40, 45), apart=(17, 20), told=(17, 19)):

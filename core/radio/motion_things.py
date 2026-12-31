@@ -99,8 +99,9 @@ class Things:
         rooms, book = places.rooms(config), self._list
         self.waits = {k for k, (id_, _) in rooms.items() if not book.knows(id_)}
         spelt: Dict[str, str] = {}         # one spelling for each room that is only a word, the newest
-        for k in self.waits:
-            spelt.setdefault(same_room(rooms[k][1]), rooms[k][1])
+        for k, (_, word) in rooms.items():
+            if k in self.waits:
+                spelt.setdefault(same_room(word), word)
         self._rooms = {}
         for k, (id_, word) in rooms.items():
             if k in self.waits:
