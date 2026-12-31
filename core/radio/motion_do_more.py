@@ -80,6 +80,8 @@ class MoreOrders(Orders):
         if self._is_alone(line.ident) or not self._may(line.ip):
             return words.MORE_ALONE.format(name=line.name)
         chosen = self.kept.more(self.places.net)
+        if len(chosen) < MORE_MOST:                    # the usual case, and this is asked for every line
+            return ""
         others = sum(x.ident in chosen for x in self.run.lines.all.values() if x is not line)
         return words.MORE_MANY.format(n=MORE_MOST) if others >= MORE_MOST else ""
 

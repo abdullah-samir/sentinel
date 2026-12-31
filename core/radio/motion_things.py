@@ -64,6 +64,7 @@ class Things:
         self._list = room_book.Book()
         self._said: Dict[str, dict] = {}
         self._rooms: Dict[str, Tuple[str, str]] = {}           # entry -> (id as it was written, word of now)
+        self._stands: Dict[str, Tuple[str, str]] = {}          # ... and for each ident that was asked for
         self._names: Dict[str, str] = {}   # entry -> what the owner calls it
         self._ears: Dict[str, str] = {}    # entry of an extra ear -> its room
 
@@ -79,6 +80,7 @@ class Things:
             return
         self.stamp += 1
         self._around = around
+        self._stands.clear()
         if now != self._files:
             self._files = now
             self._read(config)
@@ -119,7 +121,10 @@ class Things:
 
     # --- in which room ------------------------------------------------------------------------
     def _room(self, ident: str) -> Tuple[str, str]:
-        return next((self._rooms[k] for k in self._entries(ident) if k in self._rooms), ("", ""))
+        """Remembered until the next change: each line asks for it several times a second."""
+        if ident not in self._stands:
+            self._stands[ident] = next((self._rooms[k] for k in self._entries(ident) if k in self._rooms), ("", ""))
+        return self._stands[ident]
 
     def written(self, ident: str) -> str:
         """The id of its room as it was written down, for whoever has learned something there. "" for none, and

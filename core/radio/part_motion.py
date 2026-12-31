@@ -1434,6 +1434,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def _points(self, run: Run) -> List[dict]:
         out, how = [], self.asker.seen()
+        more = [getattr(self, f"_point_{subject}") for subject in SUBJECTS]
         for key in run.lines.order():
             x, s = run.lines.all[key], run.spots.get(key)
             if s is None:                              # it came a moment ago
@@ -1449,7 +1450,8 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             letter = self.extra.letter_of(x.ident)
             if letter:
                 out[-1]["ear"] = letter                # it has a sign of its own
-            join(out[-1], self._each("point", run, Row(key, (key,), self.things.lead(x.ident))))
+            row = Row(key, (key,), self.things.lead(x.ident))
+            join(out[-1], filter(None, [fields(run, row) for fields in more]))
         return out
 
     def _rooms(self, run: Run) -> dict:
