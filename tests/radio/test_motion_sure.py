@@ -182,7 +182,7 @@ def test_every_line_of_the_table_says_how_it_was_tried_and_what_makes_it_wrong()
         for words in (x.right, x.tried, x.wrong):
             assert words and words.endswith(".") and "!" not in words and "%" not in words, words
             assert not re.search(r"\b(safe|accurate|reliable|guarantee\w*|always)\b", words)
-        assert re.search(r"\.md, \d+ \w+ 2026$", x.source), x.source
+        assert re.search(r"\.(md|log), \d+ \w+ 2026$", x.source), x.source
 
 
 def test_the_paper_has_the_same_table():

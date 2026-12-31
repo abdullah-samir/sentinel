@@ -206,6 +206,17 @@ KNOWN: Tuple[Known, ...] = (
           "Walls throw the waves back, so lines on the other side tremble, too. Which lines "
           "tremble is measured, the fog is only a hint.",
           "simulated", "done/show.md, 27 Dec 2026"),
+    Known("Which room",
+          "After two walks with taps, about 20 visits in all, one box alone named a room in 41 to "
+          "52 of 100 looks, and was then right in 63 to 67 of 100. Naming the largest room every "
+          "time would be right in 35 to 39.",
+          "32 invented flats with 3 to 5 rooms and 8 devices, 12 of them once more with harder "
+          "waves. In 15 of the 44 the walks did not pass their examination, so no room was named. "
+          "After only 7 short visits it was so in 36 of the 44, and in the others the room was right "
+          "in 46 to 61 of 100.",
+          "Rooms beside each other, few devices, moved furniture, two who walk in different rooms. "
+          "The examination had promised 78 to 82 of 100: expect less than your walk says.",
+          "simulated", "radar-deep/work/exam/proof.log, 31 Dec 2026"),
     Known("At least 2",
           "Never said of one alone in the last check. One who walks while another one sits: "
           "found in 10 of 12 places, there for 3 to 37 of 100 seconds.",

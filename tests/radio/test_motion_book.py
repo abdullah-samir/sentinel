@@ -228,7 +228,21 @@ def test_the_newest_line_about_an_event_counts(box):
                                        {"at": at, "lasts": 90, "much": True}])
     event, = book.events(box, NOON + 60, NOON + 120)           # the first line was over by then
     assert event == {"at": at, "lasts": 90, "much": True, "speed": "walk",
-                     "lines": ["lamp", "router"], "on": False}
+                     "lines": ["lamp", "router"], "room": "", "on": False}
+
+
+def test_the_room_of_a_movement_comes_back_and_goes_into_a_record(box):
+    at = int(NOON)
+    note(box, NOON, rows(60), events=[{"at": at + 5, "lasts": 9, "room": "Kitchen"},
+                                      {"at": at + 30, "lasts": 9, "room": ["Lab"]},
+                                      {"at": at + 45, "lasts": 9, "room": "a\x07b" + "c" * 90}])
+    long = "a b" + "c" * 37
+    assert [e["room"] for e in book.events(box, NOON, NOON + 60)] == ["Kitchen", "", long]
+    assert [e["room"] for e in book.recent(box, NET, NOON + 70)["events"]] == ["Kitchen", "", long]
+    rec = book.collect(box, NOON, NOON + 60)
+    id_ = book.new_id(NOON)
+    book.save(box, id_, {**rec, "name": "", "made": NOON})
+    assert [e["room"] for e in book.load(box, id_)["events"]] == ["Kitchen", "", long]
 
 
 def test_an_event_goes_on_only_while_somebody_says_so(box):
@@ -290,7 +304,7 @@ def test_the_last_ten_minutes_come_back_with_one_key_for_each_device(box):
     old, new = rows(1)[0][1], got["rows"][0][1][1]
     assert new == old                                       # the camera was d2 and is d1 now
     assert got["events"] == [{"at": NOON + 3, "lasts": 5, "much": False, "speed": "walk",
-                              "lines": ["d1"]}]
+                              "room": "", "lines": ["d1"]}]
 
 
 def test_only_what_belongs_to_this_network_comes_back(box):
@@ -507,7 +521,7 @@ def test_hostile_contents_lose_what_cannot_be(box, rec):
         == [(0, part["keys"], 4), (350, [], 0)]
     assert got["sum"]["measured"] == 310
     assert got["events"] == [{"at": NOON + 5, "lasts": 5, "much": False, "speed": None,
-                              "lines": ["a", "A device"], "on": False, "keys": []}]
+                              "lines": ["a", "A device"], "room": "", "on": False, "keys": []}]
     assert got["marks"] == [{"at": NOON, "what": "on", "why": "", "lasts": 0}]
 
 

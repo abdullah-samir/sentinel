@@ -139,6 +139,7 @@
       if (p.print && p.kind !== "light") { wreath(p, x, y, r, rgb, alpha * (1 - .85 * Math.min(1, p.glow))); if (p.glow > .06) wreath(p, x, y, r, D.MOVES, p.here * Math.min(1, 1.3 * p.glow)); }
       g.globalAlpha = alpha; D.sign(g, p.kind, x, y, core); g.fillStyle = g.strokeStyle = D.css(rgb);
       if (p.known || p.kind === "light") g.fill(); else { g.lineWidth = 1.5; g.stroke(); }
+      if (p.home && scene.back === null) { g.globalAlpha = p.here; g.lineWidth = 2.5; g.strokeStyle = D.css(D.MOVES); g.beginPath(); g.arc(x, y, r + 4, 0, ALL); g.stroke(); D.shine(g, D.MOVES, x, y, Math.max(26, 3 * r), .5); }
       if (p === picked) { g.globalAlpha = 1; g.lineWidth = 1.5; g.strokeStyle = D.INK; g.beginPath(); g.arc(x, y, r + 5, 0, ALL); g.stroke(); }
       tick(p, x, y, r);
     }

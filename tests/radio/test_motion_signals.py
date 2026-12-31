@@ -11,6 +11,7 @@ import pytest
 
 from core.radio import motion_words as words, protocol, settings
 from core.radio.motion_lines import EDGE
+from core.radio.motion_rooms import Level
 from core.radio.motion_test import BEFORE, PIECE, PIECES, STEPS, Said, Trial
 from core.radio.part_motion import MotionPart
 from core.radio.signals.worker import Worker
@@ -233,6 +234,41 @@ def test_the_lines_that_it_wants_get_more_pings_and_a_beam(lab):
     assert pulse(lab)["asks"] == {"d1": 90, "d2": 30}
 
 
+def shifted(now=-20.0, usual=-25.0, **more):
+    """A line of an answer that also tells its shift."""
+    return line(80, .99, shift={"now": now, "floor": -40.0, "usual": usual, "spread": 4.0,
+                                "loud": -18.0}, **more)
+
+
+def test_the_chain_is_asked_for_the_shifts_and_learns_only_while_it_listens(lab):
+    assert lab.signals.wanted == {"shift", "learns"}
+    signals, lines = lab.engine.parts["motion"].signals, lab.engine.parts["motion"].run.lines
+    signals.turn(lines, lab.steady, True, learns=False)            # the air is disturbed
+    assert lab.signals.wanted == {"shift"}
+    signals.turn(lines, lab.steady, False)                         # somebody turns round with it
+    assert lab.signals.wanted == {"shift"}
+
+
+def test_the_levels_are_those_of_everybody_who_stands_somewhere_and_counts(lab):
+    part = lab.engine.parts["motion"]
+    assert part.signals.levels(part.run.lines.all) == {} == part.signals.shifts()
+    assert part.signals.doubt == {"now": False, "on": False, "loud": 0}
+    lab.signals.says = {**answer({"router": shifted(), "d1": shifted(-30.0, None),
+                                  "d2": shifted(machine=True), "d3": line(),
+                                  "d99": shifted()}), "doubt": {"now": True, "on": False, "loud": 7}}
+    lab.run(1)
+    lines = part.run.lines.all
+    got = part.signals.levels(lines)
+    assert set(got) == {lines["router"].ident, lines["d1"].ident}
+    assert got[lines["router"].ident] == Level(-20.0, -40.0, -25.0, 4.0)
+    assert got[lines["d1"].ident].usual is None and part.signals.doubt["loud"] == 7
+    assert set(part.signals.shifts()) == {"router", "d1", "d2", "d99"}
+    lines["d1"].kind = "phone"                                     # it is carried
+    assert set(part.signals.levels(lines)) == {lines["router"].ident}
+    lines["d1"].kind, lines["d1"].band = "fixed", "5"              # there it has another pattern
+    assert set(part.signals.levels(lines)) == {lines["router"].ident, f"5 {lines['d1'].ident}"}
+
+
 def test_who_is_to_be_left_alone_gets_no_ping_however_much_it_is_wanted(lab):
     part = lab.engine.parts["motion"]
     x = part.run.lines.all["d1"]
@@ -370,16 +406,26 @@ def physics(root, *bodies, nameless=False) -> Lab:
 def test_real_arithmetic_finds_a_walk_at_once_and_nothing_before_it(tmp_path):
     lab = physics(tmp_path, simwaves.Walker(way=((1.0, 3.0), (4.2, 2.0)), begin=55, end=90))
     begins = lab.board.uptime / 1000
-    seen = []
+    seen, loud = [], []
+    part = lab.engine.parts["motion"]
     while lab.board.uptime / 1000 < 100:
         lab.run(1)
         seen.append((lab.board.uptime / 1000, view(lab)["now"], view(lab)["least"]))
+        loud.append((seen[-1][0], part.signals.levels(part.run.lines.all)))
     calm = [now for t, now, _ in seen if begins + 12 < t < 54.5]
     assert calm.count("still") == len(calm) > 20
     assert next(t for t, now, _ in seen if t > 55 and now == "moving") < 58
     walk = [now for t, now, _ in seen if 58 < t < 89]
     assert walk.count("moving") >= .9 * len(walk)
     assert max(least or 0 for _, _, least in seen) == 1, "one person is never two"
+    # How loud each line is, for the rooms: of all three, much more while he walks, and by then the
+    # radar knows what is usual.
+    calm = [x.shift for t, levels in loud if begins + 12 < t < 54.5 for x in levels.values()]
+    walk = [levels for t, levels in loud if 80 < t < 89]
+    assert {len(levels) for levels in walk} == {3} and calm
+    assert min(max(x.shift for x in levels.values()) for levels in walk) > max(calm) + 5
+    assert all(x.usual is not None and x.much >= x.floor for x in walk[-1].values())
+    assert part.signals.doubt["loud"] > 20 and not part.signals.doubt["on"]
 
 
 def test_a_restart_of_the_board_is_only_a_pause_for_what_was_learned(tmp_path):

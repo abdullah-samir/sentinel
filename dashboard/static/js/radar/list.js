@@ -66,17 +66,19 @@
 
   /* --- all devices ------------------------------------------------------------------------------------- */
   function row(key) {
-    var li = R.make("li"), name = R.make("b"), about = R.make("span", "mo-dev-about"), meter = R.make("span", "mo-meter"), fill = R.make("i"), b = R.make("button", "btn sm");
+    var li = R.make("li"), name = R.make("b"), line = R.make("span", "mo-dev-about"), about = R.make("span"), meter = R.make("span", "mo-meter"), fill = R.make("i"), b = R.make("button", "btn sm"), room = R.make("button", "rd-at");
+    room.type = "button"; line.appendChild(about); line.appendChild(room);
+    room.addEventListener("click", function () { el.dispatchEvent(new CustomEvent("room", { detail: { key: key, name: name.textContent } })); });
     b.type = "button"; meter.setAttribute("aria-hidden", "true"); meter.appendChild(fill);
     function pick() { if (rows[key].on) el.dispatchEvent(new CustomEvent("pick", { detail: String(key) })); }
-    li.addEventListener("click", function (e) { if (picks && !b.contains(e.target)) pick(); });
+    li.addEventListener("click", function (e) { if (picks && !b.contains(e.target) && !room.contains(e.target)) pick(); });
     b.addEventListener("click", function () {
       if (picks) { pick(); return; }
       b.disabled = true;
       R.ask("motion", "device", { key: key, on: !rows[key].on }).then(function () { b.disabled = false; });
     });
-    [name, about, meter, b].forEach(function (e) { li.appendChild(e); });
-    return { li: li, name: name, about: about, fill: fill, button: b, on: true };
+    [name, line, meter, b].forEach(function (e) { li.appendChild(e); });
+    return { li: li, name: name, about: about, room: room, fill: fill, button: b, on: true };
   }
   function devices() {
     var all = points(), keep = {}, before = null;
@@ -86,8 +88,10 @@
       var key = String(p.key), r = rows[key] = rows[key] || row(p.key), ring = { near: 1, middle: 2, far: 3 }[p.ring] || p.ring;
       keep[key] = true; r.on = p.on !== false; r.at = i;
       R.text(r.name, nameOf(p));
-      R.text(r.about, [p.kind === "light" ? "" : words.kind[p.kind], words.ring[ring], words.band[p.band], p.near ? "near " + p.near : "", !r.on ? words.device.off : p.watched === false ? words.device.out : p.used === false ? words.device.waits : p.carried === true ? words.device.carried : ""]
+      R.text(r.about, [p.kind === "light" ? "" : words.kind[p.kind], words.ring[ring], words.band[p.band], p.near && p.near !== p.room ? "near " + p.near : "", !r.on ? words.device.off : p.watched === false ? words.device.out : p.used === false ? words.device.waits : p.carried === true ? words.device.carried : ""]
         .filter(Boolean).join(", "));
+      r.room.hidden = typeof p.room !== "string"; R.text(r.room, p.room || words.room); r.room.classList.toggle("is-none", !p.room);
+      r.room.setAttribute("aria-label", nameOf(p) + ", " + (p.room || words.room));
       var look = "mo-dev k-" + (/^(router|phone|light)$/.test(p.kind) ? p.kind : "fixed") + (picks ? picks[key] && r.on ? " is-picked" : "" : r.on && p.watched !== false ? "" : " is-off");
       if (r.li.className !== look) r.li.className = look;
       R.text(r.button, picks ? picks[key] && r.on ? words.picked : words.pick : r.on ? words.off : words.use); r.button.hidden = picks ? !r.on : p.kind === "router";

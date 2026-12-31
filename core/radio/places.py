@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import unicodedata
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List
 
@@ -46,6 +48,21 @@ def places(config) -> Dict[str, dict]:
         if place:
             out[str(key).lower()] = {"place": place, "at": files.number(value.get("at"), 0.0)}
     return out
+
+
+def room_of(place: str) -> str:
+    """"Kitchen, on a shelf" is in the "Kitchen"; "" when a place says only the spot."""
+    said = [p.strip() for p in str(place or "").split(",") if p.strip()]
+    ready = {r.casefold(): r for r in ROOMS}
+    spots = {s.casefold() for s in SPOTS}
+    return next((ready[p.casefold()] for p in said if p.casefold() in ready), "") \
+        or next((p for p in said if p.casefold() not in spots), "")
+
+
+@lru_cache(512)                            # the same few names every second
+def same_room(name: str) -> str:
+    """What two spellings of one room have in common: "Kitchen", "kitchen"."""
+    return unicodedata.normalize("NFKC", name).casefold()
 
 
 def set_place(config, key: str, place: str, now: float = 0.0) -> str:

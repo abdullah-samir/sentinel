@@ -34,7 +34,7 @@ project in plain English (26 pages).
 <td width="50%" valign="top"><b>Tripwire: see who searches your network.</b> It keeps a few false doors open that nobody at home needs. Whoever touches one, or goes through the addresses, appears within a second on the dashboard and lights up the front panel, as a short story with what to do. Off until you switch it on. <a href="deploy/TRIPWIRE.md">How it works</a><br><br><img src="docs/images/tripwire.webp" alt="Tripwire page with an alarm: a laptop searched the network and then tried to sign in at the false camera page"></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><b>Movement radar: the Wi-Fi notices who walks by.</b> The sensor board measures how the waves of the devices around change when somebody walks between them. It calibrates itself, goes on by itself after a restart, and you can save any time span of the last seven days. An experiment. <a href="deploy/MOVEMENT-RADAR.md">How it works</a><br><br><img src="docs/images/radar.webp" alt="Radar page: the box in the middle, a line to every device, and a green cloud where lines are disturbed"></td>
+<td width="50%" valign="top"><b>Movement radar: the Wi-Fi notices who walks by.</b> The sensor board measures how the waves of the devices around change when somebody walks between them. It calibrates itself, goes on by itself after a restart, and you can save any time span of the last seven days. Walk through your rooms once or twice with your phone, and it can name the room, too. An experiment. <a href="deploy/MOVEMENT-RADAR.md">How it works</a><br><br><img src="docs/images/radar.webp" alt="Radar page: the box in the middle, a line to every device, and a green cloud where lines are disturbed"></td>
 <td width="50%" valign="top"><b>One report with a grade.</b> The main reason and the totals come first, then the worst risks, attack chains that join the evidence of several modules, and every device. It also says what was skipped or cut short.<br><br><img src="docs/images/report-summary.webp" alt="Top of a report with the grade F and the number of findings"></td>
 </tr>
 </table>
@@ -449,7 +449,7 @@ pip install -e '.[dev]'
 python -m pytest tests/core      # or tests/red, blue, dashboard, reporting, display, radio
 ```
 
-There are about 20,700. They use synthetic data and stand-ins for every tool, network and pin, so
+There are about 20,800. They use synthetic data and stand-ins for every tool, network and pin, so
 they send nothing. Some compare this file with the code: modules, workflows, depths, commands.
 
 ## Limits and what has not been verified
@@ -472,6 +472,10 @@ they send nothing. Some compare this file with the code: modules, workflows, dep
   now and then, and two who walk look like one. While it measures, the sensor board restarts now and
   then, often when a burst of traffic fills the channel; why its Wi-Fi falls is not known. The radar
   goes on after 6 to 9 seconds.
+- That the radar names the *room* was tried only in invented flats. After two walks with about 20
+  visits the box named one in 41 to 52 of 100 looks, and was then right in 63 to 67 of 100; always
+  naming the largest room is right in 35 to 39. It examines itself after every walk and names no room
+  when that is not good enough, as in 15 of the 44 flats.
 - The *Tripwire* hears only what reaches the box. A quiet attack on another device is not noticed, so
   silence proves nothing. It was tried with real nmap scans in a private test network, not in a home.
 - The *Scan receipt* shows that a device fell silent while it was asked, not why. In a closed test

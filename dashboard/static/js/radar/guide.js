@@ -1,5 +1,5 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
-   The three guided dialogues of the movement radar: "Look round" (turn once with the box in the hands,
+   Three guided dialogues of the movement radar (the walk through the rooms is in rooms.js): "Look round" (turn once with the box in the hands,
    so that the directions of the devices are known), "Teach" (a minute with 0, 1, 2 or 3 people,
    twice, so that it may say how many there are) and "Test it" (how often it is right here). What happens is decided by the box: here stand only
    the step it is at and what a person has to do now. Closing the dialogue also ends it on the box. */
@@ -7,7 +7,7 @@
   "use strict";
   var R = window.Radio;
   if (!R) return;
-  var el, f = {}, words, v = {}, quick = null, open = "", what = "people", most = 3, cells = {}, tries = {}, busy = false;
+  var el, f = {}, words, v = {}, quick = null, open = "", most = 3, cells = {}, tries = {}, busy = false;
   var read = false, closed = { round: false, teach: false, test: false };   /* here; the box may still show it for a moment */
 
   function show(e, yes) { if (e) e.hidden = !yes; }
@@ -26,7 +26,7 @@
 
   function set(name) {
     if (open === name) return;
-    open = name; el.dataset.guide = name;
+    open = name; if (name || el.dataset.guide !== "walk") el.dataset.guide = name;
     el.dispatchEvent(new CustomEvent("guide"));
     draw();
     if (name) { f.guide.focus({ preventScroll: true }); if (f.guide.scrollIntoView && f.guide.getBoundingClientRect().top < 0) f.guide.scrollIntoView({ block: "start" }); }
@@ -75,7 +75,7 @@
     var b = R.make("button", "mo-num"), big = R.make("b", "", n), dots = R.make("span", "mo-dots"), said = R.make("small");
     b.type = "button"; [1, 2].forEach(function () { dots.appendChild(R.make("i")); });
     [big, dots, said].forEach(function (e) { b.appendChild(e); });
-    b.addEventListener("click", function () { ask("teach", { what: "people", n: n }); });
+    b.addEventListener("click", function () { ask("teach", { n: n }); });
     return { b: b, dots: dots, said: said };
   }
   function next(done) {                          /* what would help most: first every number once, then twice */
@@ -83,19 +83,16 @@
     return -1;
   }
   function drawTeach() {
-    var t = teach() || { step: "choose", what: what }, step = t.step, exam = v.exam && typeof v.exam === "object" ? v.exam : null, n, c, want;
-    var choosing = !teaching(t), rooms = (choosing ? what : t.what) === "rooms", q = quick && quick.teach || {};
-    R.text(f["guide-title"], choosing ? words.teach.title : rooms ? String(t.room || words.teach.room) : words.teach.people[t.n] || t.n + " people");
+    var t = teach() || { step: "choose" }, step = t.step, exam = v.exam && typeof v.exam === "object" ? v.exam : null, n, c, want;
+    var choosing = !teaching(t), q = quick && quick.teach || {};
+    R.text(f["guide-title"], choosing ? words.teach.title : words.teach.people[t.n] || t.n + " people");
     show(f["round-steps"], false); show(f["teach-box"], choosing); show(f["test-box"], false);
-    /* what the box says of its next step, but only about the list that is shown */
-    R.text(f["guide-say"], (!choosing || teach() && t.what === what) && t.say || (choosing ? words.teach[rooms ? "choose_rooms" : "choose"] : step === "walk" ? words.teach.walk : ""));
+    R.text(f["guide-say"], t.say || (choosing ? words.teach.choose : step === "walk" ? words.teach.walk : ""));
     clock(choosing ? null : q.left, q.of);
     show(f["guide-go"], false); R.text(f["guide-end"], choosing ? words.close : words.stop);
-    show(f.numbers, !rooms); show(f.rooms, rooms); show(f["numbers-more"], !rooms && most < 6);
-    R.each(f["teach-what"].querySelectorAll("[data-what]"), function (b) { b.setAttribute("aria-pressed", String(b.dataset.what === what)); });
+    show(f["numbers-more"], most < 6);
     if (!choosing) return;
-    var done = Array.isArray(t.done) ? t.done.filter(Array.isArray) : [], names = {};
-    done.forEach(function (d) { if (typeof d[0] === "string") names[d[0]] = (names[d[0]] || 0) + 1; });
+    var done = Array.isArray(t.done) ? t.done.filter(Array.isArray) : [];
     want = typeof t.proposed === "number" && !(has(t.done, t.proposed, 1) && has(t.done, t.proposed, 2)) ? t.proposed : next(t.done);
     for (n = 0; n <= most; n++) {
       if (!cells[n]) { cells[n] = c = cell(n); f.numbers.insertBefore(c.b, f["numbers-more"]); }
@@ -105,11 +102,9 @@
       R.text(c.said, two ? words.teach.both : one ? words.teach.once : words.teach.never);
       c.b.setAttribute("aria-label", (words.teach.people[n] || n + " people") + ", " + c.said.textContent);
     }
-    R.text(f.phones, !rooms && typeof t.proposed === "number" ? words.teach.phones.replace("{n}", t.proposed) : "");
-    R.text(f.exam, (!teach() || t.what === what) && exam && exam.say || words.teach[rooms ? "noexam_rooms" : "noexam"]);
+    R.text(f.phones, typeof t.proposed === "number" ? words.teach.phones.replace("{n}", t.proposed) : "");
+    R.text(f.exam, exam && exam.say || words.teach.noexam);
     f.exam.className = "mo-exam" + (exam && exam.say ? exam.ok === true ? " good" : " odd" : "");
-    f["room-go"].disabled = busy;
-    R.text(f["rooms-done"], Object.keys(names).map(function (n) { return n + ": " + (names[n] > 1 ? words.teach.both : words.teach.once); }).join(", "));
     show(f.forget, done.length || exam);
   }
 
@@ -154,12 +149,8 @@
       f["guide-end"].addEventListener("click", close);
       f["guide-go"].addEventListener("click", function () { ask("round"); });
       f["numbers-more"].addEventListener("click", function () { most = 6; draw(); });
-      R.each(f["teach-what"].querySelectorAll("[data-what]"), function (b) { b.addEventListener("click", function () { what = b.dataset.what; draw(); }); });
-      f.rooms.addEventListener("submit", function (e) {
-        e.preventDefault();
-        var name = f.room.value.trim();
-        if (name) ask("teach", { what: "rooms", room: name }, function (a) { if (a.ok) f.room.value = ""; }); else f.room.focus();
-      });
+      f["teach-rooms"].addEventListener("click", function () { close(); el.dispatchEvent(new CustomEvent("walk-open")); });
+      el.addEventListener("teach", function () { set("teach"); }); el.addEventListener("walk", function () { if (open) set(""); });
       f.forget.addEventListener("click", function () { if (window.confirm(words.teach.sure)) ask("teach_forget"); });
       f.guide.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
     },

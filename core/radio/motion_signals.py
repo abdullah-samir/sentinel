@@ -30,8 +30,9 @@ from core.radio import protocol
 from core.radio.measure import Measured
 from core.radio.motion_lines import EDGE, Heard, Line, Lines
 from core.radio.motion_ask import Answer
+from core.radio.motion_rooms import FIVE, Level
 from core.radio.motion_sure import CURVE
-from core.radio.signals.pipe import Row
+from core.radio.signals.pipe import DOUBT, LEARNS, SHIFT, Row
 from core.radio.signals.worker import Worker
 
 # Waves a second, and the share of its noise that is known: from there on the chain is surer of a
@@ -52,6 +53,8 @@ KEYS = 3                                   # breaths that are shown
 LAG_S = 20.0                               # the quickest way from the board in so many seconds
 CLOCKS_S = .05                             # the two clocks may drift apart by so much
 LIGHT = 299.792458                         # metres and MHz
+DOUBTS = False                             # is a movement that is doubted none? No, it is only told:
+#                                            the doubt would hide real walks, see shift.py
 
 
 @dataclass(frozen=True)
@@ -199,8 +202,9 @@ class Signals:
         self.worker.aside(_name(k, x.band) for k, x in lines.all.items() if _out(x))
 
     # --- answers out ----------------------------------------------------------------------
-    def turn(self, lines: Lines, at: float, listens: bool) -> None:
-        """Four times a second. ``listens``: not paused, and nobody turns round with the box."""
+    def turn(self, lines: Lines, at: float, listens: bool, learns: bool = True) -> None:
+        """Four times a second. ``listens``: not paused, and nobody turns round with the box.
+        ``learns``: nothing disturbs the air, so what is heard now may count for what is usual."""
         if at - self._last > SILENT_S:
             self._first = None
         if at >= self._due or at < self._due - 2 * WHO_S:
@@ -209,6 +213,7 @@ class Signals:
         if self._asked and at > self._until:
             self._asked = ""
             self.worker.inside("")
+        self.worker.more([SHIFT, *[DOUBT] * DOUBTS, *[LEARNS] * (listens and learns)])
         self.worker.turn()
         said = _keys((self.worker.answer() or {}) if listens and self.raw else {})
         self.said = _without(said, {k for k, x in lines.all.items() if _out(x)})
@@ -286,6 +291,32 @@ class Signals:
             return None
         known = [x for x in self.said["lines"].values() if x["speed"] and x["sure"] > .5]
         return max(known, key=lambda x: x["move"])["speed"] if known else None
+
+    # --- in which room, and the doubt ---------------------------------------------------------
+    def levels(self, lines: Mapping[str, Line]) -> Dict[str, Level]:
+        """How loud each line is now and usually, for ``motion_rooms.py``: of the router and of all
+        devices that stand somewhere and count, by ``Line.ident``. On 5 GHz a device has another
+        pattern, so there it goes by another name (``FIVE``)."""
+        out = {}
+        for key, x in (self.said.get("lines") or {}).items():
+            line, told = lines.get(key), x.get("shift")
+            if told and line is not None and line.counts and line.kind in ("router", "fixed") \
+                    and line.ident and not x["machine"]:
+                out[FIVE * (line.band == "5") + line.ident] = Level(
+                    told["now"], told["floor"], told["usual"], told["spread"])
+        return out
+
+    def shifts(self) -> Dict[str, Dict[str, Optional[float]]]:
+        """Of each line in dB beside its whole wave: "now", its shift; "floor", what it can show;
+        "usual" and "spread", while somebody walks somewhere; "loud", usual in the loudest hundred
+        seconds. None: not known yet."""
+        return {k: x["shift"] for k, x in (self.said.get("lines") or {}).items() if x.get("shift")}
+
+    @property
+    def doubt(self) -> Dict[str, Any]:
+        """"now": the movement is far too faint on every line for somebody who walks; "on": then it
+        is none (else it is only told); "loud": loud seconds that are known, of a hundred."""
+        return self.said.get("doubt") or {"now": False, "on": DOUBTS, "loud": 0}
 
     # --- what it wishes for ------------------------------------------------------------------
     @property

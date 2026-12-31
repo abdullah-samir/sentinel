@@ -19,6 +19,7 @@ how it works, what it does to your network, and what is proven. The short versio
    keep still, walk, and with a second person both at once. It compares and says "Right in 9 of 10".
    Nothing is learned from it, and nothing needs it.
 6. If you want numbers of people, press **Teach**: one minute for each number, and then all of it again.
+7. If it is to name rooms, walk through them once with your phone: see *Which room* below.
 
 **Which lines count** you choose above the picture: switch *Near*, *Middle* or *Far* off (strength, not
 metres), or press *Choose lines*, tap devices and *Watch only these*. Every other device is out at once: not
@@ -64,6 +65,7 @@ backup, a camera.
 | Walking, slowly, quickly | how soon the waves of a line forget what they were. Only where the board can send 50 waves a second of it |
 | Something turns steadily | the same again and again for a minute, or quicker than any body: a fan, a pump. Its line then counts only when more than that happens |
 | About so many people | only after *Teach*. The second round is the examination: every number that was taught must be right in 7 of 10 pieces of 5 seconds, else none is ever said |
+| Kitchen, likely | only after a walk through your rooms: how loud all lines are now, each beside what is usual on it, against how loud they were in every room. See *Which room* |
 | A phone that moves | its changing strength. Its direction only when one phone is carried and something moves in one place. With the page open on it, its steps and compass, when *Look round* was done with such a phone |
 
 When many devices suddenly arrive with quite another strength for a minute, the box was moved: then
@@ -84,6 +86,49 @@ cable, the newer addition on the board, *Look round*. It works without any of it
 (it confirms or doubts a line by its strength); the two small radios, which look at the band once a
 minute and when all lines become restless at once (a microwave oven is told as *Disturbed*); the
 jamming alarm, the ear check, the address book, and the places that you gave to devices.
+
+## Which room
+
+Nobody draws a plan, and nobody types metres. Without any of this the radar says what it always said.
+
+**The rooms of the devices.** In the list of all devices, and on a device that you tap in the picture, stands
+the room it is in. It is the same place as on *Assets* and in *Find it*. The room of the box stands above the
+list; it belongs to the place, and is forgotten when the box is moved. Both help, neither is needed.
+
+**The walk.** Leave the box where it is and take a phone with this page along. Choose your rooms (2 to 12),
+press *Begin*, and tap each room when you go in. Walk about there as usual for half a minute. Three visits of
+each room are wanted, two are the least. *Take back* undoes a tap by mistake. A scan, a restart of the board or
+*Pause* only ends the visit: tap the room that you are in, and it goes on. The screen may lock and the page may
+be loaded again. When the phone's Wi-Fi is weak, a tap is sent again for up to 15 seconds and counts from the
+moment of the touch. After five minutes without a tap nothing more is learned from that visit, and after half an
+hour the walk ends by itself. *Stop* leaves everything as it was before.
+
+**The examination.** Every visit is judged by a model that knows nothing of the whole round it belongs to. You
+see in how many looks it was right, and beside it how often it would be right to name always the same room. A
+look is two seconds. Only when it is right in 7 of 10 looks in which it is sure, and clearly better than always
+the same room, in five visits at least, does it name one afterwards: "Kitchen, likely". Then the devices of that room have a green ring
+in the picture, and a second room is told when it is close. When it is not sure enough it says "Not sure which
+room". When the examination is not passed it never names one. After a short walk it says that this was not enough
+to tell your rooms apart, after twenty visits that the box alone cannot. Both will happen often: one box hears the
+home from one place only. In 44 invented flats it passed 29 times after two walks with about 20 visits in all, but
+only 8 times after 7 short visits. Luck passes, too: with invented lines that say nothing, one walk of eight did in
+a home of two rooms, one of eleven with three. So a second walk helps: it is added to the first. On other days it is right
+less often than on the walk: after about 20 visits in 63 to 67 of 100 looks in which it named a room, where the
+examination had said 78 to 82. A room in which nobody walked is never named. "Kitchen" and "kitchen" are one room.
+
+**What it is worth.** The examples count for this place of the box, this choice of lines and this network. When
+the box is moved they are thrown away, and the page says so. After a new start they wait until the devices
+arrive as strong as they did on the walk. A second walk adds to the first. Only the walks of one network are
+kept: one in another network takes their place. A walk that is going on is lost when the dashboard starts anew.
+Phones and laptops never count: whoever carries one would teach where the phone is. When a device lies still at
+first and is carried about later in the walk, all that it had taught on this walk goes. In *What happened* and in
+the table for a spreadsheet a movement has its room when one was named for more than half of it.
+
+**A doubt that is only told.** Whoever walks through the home makes some line nearly as loud as walking usually
+does there. When not a single one is, step 8 of *How it calculates* says so. The movement counts all the same.
+In a recording that others made of one empty room this doubt took away nearly all false movement: 37 and 65 of
+100 seconds became 1. But of real walks it took up to 8 of 100 looks with four boards, and up to 30 with one
+line alone. Up to 1 was allowed, so it is switched off.
 
 ## How it calibrates itself
 
@@ -177,16 +222,17 @@ and the page says so in one sentence.
 
 The box notes on its card what the radar noticed, so that a restart loses nothing and you can look back:
 for every second whether something moved, how much each line was disturbed and that somebody kept still
-near one; for every movement when it began, how long it lasted and which lines trembled. After 7 days that
-is deleted. On the page, under *What the box keeps by itself*, you choose 1, 7 or 30 days or nothing, and
+near one; for every movement when it began, how long it lasted, which lines trembled and, after a walk
+through your rooms, in which room it probably was. After 7 days that is deleted. On the page, under *What the box keeps by itself*, you choose 1, 7 or 30 days or nothing, and
 delete all of it at once. What you save yourself (up to 24 hours in one record) stays until you delete
 it; the devices' addresses are not in a saved record, so you can give it to somebody.
 
 Never noted are the breath of somebody (only that somebody kept still), and anything about devices of
-other networks. Kept are also the examples of *Teach*, numbers without a time (*Forget* deletes them),
-which lines you chose, where the devices stand around the box, and how their waves usually look, all of
-it for your own network. A read-only dashboard shows only whether the radar is on. A pet or somebody
-behind the wall counts too. It is no alarm system.
+other networks. Kept are also the examples of *Teach* and of the walk through the rooms: numbers without a
+time, and when the walk ended (*Forget* deletes them). And the room of each device and of the box, which lines
+you chose, where the devices stand around the box, and how their waves usually look, all of it for your own
+network. A read-only dashboard shows only whether the radar is on. A pet or somebody behind the wall counts
+too. It is no alarm system.
 Tell the people there that it is on.
 
 
@@ -234,6 +280,7 @@ The same table stands on the page, under *How exact is it?*:
 | How sure, for movement | other boards with this chip: Where it said 65, 80, 92 and 95 of 100, somebody really walked in 79, 89, 91 and 98 of 100 such seconds. | 16 recordings in three rooms that were kept apart when the curve was made. They hold only the strength of the waves, which is half of what this box uses. | Somebody who only shifts on a chair counts as not walking. Movement that only the simple measure shows has no percentage. |
 | How often a walk would show, for quiet | other boards with this chip: On lines that hear very clearly 100 of 100 walks showed, on the others 57. | 21 recordings that were kept apart, one line each. 7 of them were clear ones, all with a sister chip. | On a weak line it can be every walk or none, that depends on the place. Your own test says how it is here. |
 | Where | simulated only: The green fog lay on the side of whoever walked in 63 of 100 looks. By chance it would be 33. | 12 invented rooms with 8 devices and one who walks. | Walls throw the waves back, so lines on the other side tremble, too. Which lines tremble is measured, the fog is only a hint. |
+| Which room | simulated only: After two walks with taps, about 20 visits in all, one box alone named a room in 41 to 52 of 100 looks, and was then right in 63 to 67 of 100. Naming the largest room every time would be right in 35 to 39. | 32 invented flats with 3 to 5 rooms and 8 devices, 12 of them once more with harder waves. In 15 of the 44 the walks did not pass their examination, so no room was named. After only 7 short visits it was so in 36 of the 44, and in the others the room was right in 46 to 61 of 100. | Rooms beside each other, few devices, moved furniture, two who walk in different rooms. The examination had promised 78 to 82 of 100: expect less than your walk says. |
 | At least 2 | simulated only: Never said of one alone in the last check. One who walks while another one sits: found in 10 of 12 places, there for 3 to 37 of 100 seconds. | Invented rooms. | Two who walk look like one. Before the last check a fan was once taken for a second one. |
 | Somebody keeps still | other boards with this chip: 2 to 5 of 31 who sat there were found, the others not. In empty rooms it was never said, and never in 67 quiet minutes on this box. | 31 recordings of somebody who sits, 3 minutes each, with one line. 14 of empty rooms, 1.2 hours. Some of them with two sister chips. | Most are missed, and small differences in the waves decide who is found. A pump that swings slowly, or a resting pet, can look the same. |
 | Breaths a minute | other boards with this chip: The right number was said in 7 of 16 recordings, a wrong one in none, and nothing in the other 9. | Somebody breathed to a metronome, 6 to 20 times a minute, 2 minutes each. | Below 6 breaths a minute nothing is said. A machine that swings slowly has a rate, too. |
@@ -275,14 +322,15 @@ your side in more than half of the seconds, and stay away for an hour when nobod
 `core/radio/part_motion.py` holds it together, `motion_five.py` has the ear for 5 GHz and `measure.py`
 reads what root's helper sends; the files `motion_*.py` beside it each do one thing and say
 it in their first lines. `tests/radio/simworlds.py` has whole invented places to try it in,
-`tests/radio/simwaves.py` rooms by physics, `simfive.py` the second ear, and `tests/radio/simsignals.py` puts the two together. The
+`tests/radio/simrooms.py` somebody who goes from room to room, `tests/radio/simwaves.py` rooms by physics, `simfive.py` the second ear, and `tests/radio/simsignals.py` puts the two together. The
 board's lines are `guard_motion` (the router, every addition), `guard_who`, `guard_lines` and
 `guard_shape` or, from the newest one, `guard_raw` (everybody; asked for with `guard waves on` for 20
 seconds at a time, and `guard beam` for more waves of up to three lines). `motion_signals.py` is the only
 file that talks to the process; `inside.py` there collects how it calculated on one line. What stays on
-the card has four files of its own: `motion_place.py` (who had which key, where each stands, and that
+the card has five files of its own: `motion_place.py` (who had which key, where each stands, and that
 somebody wants the radar on), `signals/shelf.py` (what the waves of each device look like; the process
-writes it), `motion_record.py` (the writer of the days) and `motion_book.py` (the files and how to read
+writes it), `motion_walk.py` (the walk through the rooms; the arithmetic is in `motion_rooms.py`),
+`motion_record.py` (the writer of the days) and `motion_book.py` (the files and how to read
 them). `GET /api/radar/log?from=...&to=...` gives a stretch of time, `POST /api/radio/motion/record_save`
 saves one. The curve and the table above stand in `motion_sure.py` and nowhere else; a test compares this
 paper with them.

@@ -52,6 +52,8 @@ def run(source: int, sink: int, stopped: Callable[[], bool] = lambda: False) -> 
                     chain.pings(got)
                     if isinstance(got.get("aside"), list):
                         chain.aside = frozenset(got["aside"])
+                    if isinstance(got.get("more"), list):
+                        chain.more = frozenset(got["more"])
                     if isinstance(got.get("inside"), str):
                         chain.asked = got["inside"]
                     if "keep" in got:

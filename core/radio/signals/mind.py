@@ -23,8 +23,10 @@ import numpy as np
 
 from core.radio.signals.front import GONE, Front, Stream
 from core.radio.signals.letters import letters
+from core.radio.signals.pipe import DOUBT, LEARNS, SHIFT
 from core.radio.signals.rows import WAVE, Row, length
 from core.radio.signals.shelf import ODD, Shelf, Thing
+from core.radio.signals.shift import Shift
 from core.radio.signals.whose import NAMELESS, PI, Whose
 
 log = logging.getLogger("sentinel.radio")
@@ -374,6 +376,10 @@ class Chain:
         self.other: FrozenSet[str] = frozenset()   # those of the second ear
         self.asked = ""                    # the line of which somebody wants to see the inside
         self.aside: FrozenSet[str] = frozenset()   # lines that nobody watches: known, but silent
+        # What shift.py finds comes only when it is asked for; without that no answer is another one.
+        # SHIFT: the numbers of each line, and whether it would doubt a movement; LEARNS: what is
+        # heard now counts for what is usual; DOUBT: a movement that is doubted is none.
+        self.more: FrozenSet[str] = frozenset()
         self._told: set = set()
         self.shelf = Shelf()               # what was learned of each device, see shelf.py
         self._begin()
@@ -386,6 +392,7 @@ class Chain:
         self.mind, self.whose = Mind(self.ident), Whose(self.ident)
         self.movers = _part("movers", "Movers", self.ident)
         self.still = _part("still", "Still")
+        self.shift = Shift(self.ident)
         self.heard: Counter = Counter()    # waves of each line, since it was there
         self.prints: Dict[str, str] = {}
         self._printed = -1e9
@@ -402,7 +409,8 @@ class Chain:
         return length(self.lines.get(key))
 
     def _keepers(self) -> List[Any]:
-        return [x for x in (self.front, self.mind, self.whose, self.movers) if x is not None]
+        return [x for x in (self.front, self.mind, self.whose, self.movers, self.shift)
+                if x is not None]
 
     def load(self, shelf: Shelf) -> None:
         """What was learned before: each device goes on with it as soon as it is heard."""
@@ -468,12 +476,28 @@ class Chain:
         said = self.mind.put(now, streams, movement, breaths)
         for key, line in said["lines"].items():
             line["heard"] = self.heard[key]
+        if SHIFT in self.more:
+            said = self._try("shift", said, self._shifts, now, streams, said)
         said["prints"] = self._try("prints", {}, self._look_like, now, known)
         if self.whose.works(now):
             said["whose"] = self._try("whose", None, self.whose.answer)
         if self.asked:
             said["inside"] = self._try("inside", None, self._inside, now, streams, rows)
         return said
+
+    def _shifts(self, now: float, streams: Mapping[str, Stream], said: Dict[str, Any]
+                ) -> Dict[str, Any]:
+        """The answer with what shift.py has to say. ``movers.py`` knows nothing of a doubt, and
+        neither does what is concluded from its movements, like whose breath may be trusted."""
+        lines, movers = said["lines"], said["movers"]
+        machines = [k for k, x in lines.items() if x["machine"]]
+        self.shift.look(now, streams, self.lines, machines, LEARNS in self.more)
+        doubts = bool(movers["least"]) and self.shift.doubts(
+            [k for k, x in lines.items() if x["sure"] > .5], machines)
+        out = {**said, "lines": {k: {**x, "shift": self.shift.told(k)} for k, x in lines.items()},
+               "doubt": {"now": doubts, "on": DOUBT in self.more,
+                         "loud": len(self.shift.loudest)}}
+        return doubted(out) if doubts and DOUBT in self.more else out
 
     def _look_like(self, now: float, streams: Mapping[str, Stream]) -> Dict[str, str]:
         """The still picture of every line, by which its waves are known: how strong each of the 52
@@ -501,6 +525,17 @@ class Chain:
             return otherwise
 
 
+def doubted(said: Dict[str, Any]) -> Dict[str, Any]:
+    """An answer without its movement. Whoever keeps still in it does so all the same."""
+    still = len(said["still"])
+    movers = {**said["movers"], "least": 0, "sure": 0.0, "groups": [], "evidence": 0.0}
+    if "board" in movers:
+        movers["board"] = 0.0
+    return {**said, "movers": movers, "least": still, "why": "still" if still else "",
+            "lines": {k: {**x, "move": 0, "sure": min(x["sure"], .5), "speed": None}
+                      for k, x in said["lines"].items()}}
+
+
 def _part(file: str, name: str, *more: Any) -> Any:
     """``movers`` and ``still``: None when it is not there or does not work."""
     try:
@@ -510,4 +545,4 @@ def _part(file: str, name: str, *more: Any) -> Any:
         return None
 
 
-__all__ = ["Breath", "Chain", "Mind", "Movement", "Moving", "Watch", "goes_on"]
+__all__ = ["Breath", "Chain", "Mind", "Movement", "Moving", "Watch", "doubted", "goes_on"]

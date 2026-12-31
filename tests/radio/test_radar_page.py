@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from core.radio.motion_words import GOES_ON, IS_OFF, PAUSED, RUNNING, goes_on_in, watching
+from core.radio.motion_words import (GOES_ON, IS_OFF, PAUSED, RUNNING, WALK_INVITE, goes_on_in,
+                                     watching)
 from core.radio.parts import complete
 from dashboard.radio import RADAR, scripts
 from tests.radio.helpers import Lab
@@ -54,6 +55,15 @@ LINES = [{"key": "router", "share": .1, "samples": 9, "limit": 3, "fitted": True
          {"key": "d1", "share": .8, "samples": 9, "limit": 3, "fitted": True, "hour": [0] * 58 + [40, 100]}]
 
 
+OFFER = ["Living room", "Kitchen", "Bedroom", "Bathroom", "Hallway"]
+
+
+def rooms(**more):
+    """What the box says of its rooms: here nobody has walked through them yet."""
+    return {"box": "", "offer": OFFER, "given": 0, "say": WALK_INVITE, "proof": None, "now": None,
+            "unsure": False, "gave_up": False, "walk": None, **more}
+
+
 def running(now, **more):
     state, headline, why, level = RUNNING[now]
     if now == "paused":
@@ -62,7 +72,7 @@ def running(now, **more):
                 **{"hour": HOUR, "fitted": now != "begins", "map": {"points": POINTS}, "lines": LINES,
                    "watch": watch(), "found": 9, "using": 3, "waits": 2, "helping": ["Sensor board", "Pi's Wi-Fi"],
                    "where": "To the right, towards lamp." if now == "moving" else "",
-                   "places": 1 if now == "moving" else 0, "carried": 1,
+                   "places": 1 if now == "moving" else 0, "carried": 1, "rooms": rooms(),
                    "many": "At least 1: one moves, 1 phone seems to be carried", **more})
 
 
@@ -236,7 +246,7 @@ def test_the_buttons_of_each_state_are_grey_until_the_script_runs(section):
               **{n: {"Look round": True, "Teach": True, "Test it": True, "Begin anew": True, "Switch off": True,
                       "Use the old simple measure as a backup: off": True,
                       **{b: True for b in ("Near", "Middle", "Far", "Choose lines")},
-                      **({"Hide the others": True} if RUNS[n]["watch"]["on"] < 4 else {}), **({"Use them again": True} if RUNS[n]["watch"]["hand"] else {}),
+                      "Walk through the rooms": True, "Which room?": True, **({"Hide the others": True} if RUNS[n]["watch"]["on"] < 4 else {}), **({"Use them again": True} if RUNS[n]["watch"]["hand"] else {}),
                       **({} if RUNS[n]["watch"]["every"] else {"All lines again": True}),
                       **({b: True for b in ("Both", "2.4 GHz", "5 GHz")} if "bands" in RUNS[n] and RUNS[n]["bands"]["five"]["there"] else {})}
                  for n in RUNS}}
@@ -643,10 +653,10 @@ def test_the_last_hour_has_a_strip_for_each_line_and_says_it_in_words(section):
 def test_every_device_can_be_left_out_and_comes_back(section):
     out = in_browser("""
       const el = load(D.page), list = mo(el, "list"); live(D.view);
-      const rows = () => mo(el, "devices").children.map(li => li.children.map(e => e.textContent));
+      const rows = () => mo(el, "devices").children.map(li => li.children.map((e, i) => (i === 1 ? e.children[0] : e).textContent));     // its room: test_radar_rooms_page
       const out = [mo(el, "list-title").textContent, rows().length];
       list.open = true; list.send("toggle"); out.push(rows());
-      const lamp = mo(el, "devices").children[1], press = lamp.querySelector("button");
+      const lamp = mo(el, "devices").children[1], press = lamp.querySelector(".btn");
       press.click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle();
       const off = structuredClone(D.view); off.map.points[1].on = false; live(off); out.push(rows()[1]);
       press.click(); out.push(asked.at(-1));
@@ -736,7 +746,7 @@ def test_the_old_simple_score_is_a_switch_that_is_off(section):
 @needs_node
 def test_lines_are_chosen_one_by_one_with_a_tick_in_the_picture_or_in_the_list(section):
     out = in_browser(BAR + """
-      const rows = () => at("devices").children.map(li => [li.children[0].textContent, li.querySelector("button").hidden ? "" : li.querySelector("button").textContent, li.className.includes("is-picked")]);
+      const rows = () => at("devices").children.map(li => [li.children[0].textContent, li.querySelector(".btn").hidden ? "" : li.querySelector(".btn").textContent, li.className.includes("is-picked")]);
       const go = () => [at("pick-go").textContent, at("pick-go").disabled];
       const v = structuredClone(D.view); v.map.points[3].on = v.map.points[3].watched = false; live(v);
       at("choose").click(); out.push(at("pickbar").hidden, go(), at("list").open, rows());
@@ -831,7 +841,7 @@ def test_teach_asks_for_a_number_twice_and_says_how_the_test_went(section):
     assert out[1] == [["0", "not yet", True], ["1", "not yet", False], ["2", "not yet", False], ["3", "not yet", False]]
     assert out[2] == [["0", "twice", False], ["1", "once", False], ["2", "not yet", True], ["3", "not yet", False]]
     assert out[3] == "By the phones that are carried: 2." and "only after it has passed a test" in out[4]
-    assert out[5] == ["/api/radio/motion/teach", '{"what":"people","n":2}']
+    assert out[5] == ["/api/radio/motion/teach", '{"n":2}']
     assert out[6] == ["2 people", "Walk about as you usually do.", "41", ["Stop"]]
     assert out[7] == "Passed: right in 8 of 10 tests here."
     assert out[8] == ["/api/radio/motion/teach_stop", "{}"], "Stop in the middle of a minute; Close asks nothing"
@@ -897,16 +907,6 @@ def test_a_phone_says_by_itself_which_way_it_faces_and_how_many_steps_were_made(
     assert out[4].startswith("Which of these is the phone in your hand?") and out[5] == ["Phone 1", "None of them"]
     assert out[6][1] == '{"deg":90,"steps":1,"key":"p1"}' and out[7].startswith("This phone helps")
     assert out[8:] == [0, 0], "and nothing at all when the radar is off"
-
-
-@needs_node
-def test_a_room_is_taught_by_its_name(section):
-    out = in_browser(GUIDE + """
-      at("teach").click(); el.querySelectorAll("[data-what]")[1].click();
-      const go = name => { at("room").value = name; at("rooms").send("submit", { preventDefault() {} }); };
-      out.push(at("numbers").hidden, at("rooms").hidden); go("  "); out.push(asked.length); go(D.evil); out.push(asked.at(-1));
-      return out;""", page=section(RUNS["still"])[1], view=RUNS["still"], evil="<b>Kitchen</b>")
-    assert out == [True, False, 0, ["/api/radio/motion/teach", '{"what":"rooms","room":"<b>Kitchen</b>"}']]
 
 
 def test_whose_phone_it_is_says_the_connection_and_not_the_page(site):  # noqa: F811

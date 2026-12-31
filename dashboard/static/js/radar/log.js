@@ -54,7 +54,7 @@ window.RadarLog = (function () {
   /* --- asking for a longer time -------------------------------------------------------------------------- */
   function event(e) {
     return e && number(e.at) !== null && number(e.lasts) !== null ? { at: e.at, lasts: Math.max(1, e.lasts), much: e.much === true, speed: quick(e.speed),
-      lines: list(e.lines).filter(function (n) { return typeof n === "string" && n; }), on: e.on === true } : null;
+      lines: list(e.lines).filter(function (n) { return typeof n === "string" && n; }), room: typeof e.room === "string" ? e.room : "", on: e.on === true } : null;
   }
   function events(all) { return list(all).slice(0, 5000).map(event).filter(Boolean); }
   function checked(a) {                          /* null: that was no answer */

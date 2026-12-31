@@ -236,6 +236,17 @@ def test_it_says_where_and_how_many_help_and_what_would_give_more():
     assert "Every other device on this Wi-Fi that is switched on helps." in words(shown("one-line"))
 
 
+def test_it_names_the_likely_room_and_says_whether_the_rooms_were_tested():
+    assert "Kitchen, likely, or Living room." in words(shown("room"))
+    assert "Rooms: right in 31 of 45 looks, always one room: 15." in words(shown("room"))
+    assert "Leave the box where it is." in words(shown("walk"))
+    for state in ("still", "moving"):
+        assert "Rooms:" not in words(shown(state)) and "Walk through" not in words(shown(state))
+    view, quick = STATES["moving"]
+    for odd in (None, 7, {"proof": 7}, {"proof": {"short": None}}):
+        assert "Rooms:" not in words(model(fakes.MODEL, {**view, "rooms": odd}, quick)), odd
+
+
 def test_it_says_how_sure_it_is_only_where_that_is_known():
     assert "95 %" in words(shown("moving")) and "80 %" in words(shown("little"))
     assert "7 of 10 walks would show. 6 of 9 devices help." in words(shown("still"))

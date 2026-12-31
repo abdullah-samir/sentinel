@@ -174,8 +174,8 @@ class Records:
     @_quietly
     def second(self, at: float, state: str, shares: Mapping[str, Optional[float]],
                clouds: Sequence[Mapping[str, float]] = (), speed: Optional[str] = None,
-               still: Sequence[str] = ()) -> None:
-        """What was shown in this second."""
+               still: Sequence[str] = (), room: str = "") -> None:
+        """What was shown in this second. ``room``: the one that was named."""
         sec = self._second(at) if self._run else None
         if sec is None:
             return
@@ -197,7 +197,7 @@ class Records:
                            {k: _noted(v) for k, v in ours.items()},
                            (spots, speed, kept) if spots or speed or kept else ()))
         if state in ("m", MUCH):
-            self._events.second(sec, state == MUCH, ours, speed)
+            self._events.second(sec, state == MUCH, ours, speed, room)
             self._tell_event()
         if len(self._rows) >= BLOCK:
             self._pack()
@@ -395,7 +395,8 @@ class Records:
         self._put({"k": "event", "at": event.began, "run": self._run, "lasts": lasts,
                    "much": event.much,
                    "speed": event.speeds.most_common(1)[0][0] if event.speeds else None,
-                   "lines": [k for k, _ in event.lines.most_common(LINES)], "on": not over})
+                   "lines": [k for k, _ in event.lines.most_common(LINES)], "on": not over,
+                   **({"room": event.room} if event.room else {})})
         if over or not same:
             self._soon()
 
