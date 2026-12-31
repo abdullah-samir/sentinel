@@ -245,6 +245,23 @@ def test_a_wrong_tap_costs_the_place_of_the_box_at_home_nothing(box):
     assert box.rooms["box_id"] == study and box.part.stand.walk == "w1a2b3c"
 
 
+def test_the_plans_go_where_their_rooms_go(box):
+    plan = lambda: {k: tuple(v) for k, v in box.do("plan").data["rooms"].items()} if not box.do("plan").data["guess"] else {}
+    home = {box.id("Kitchen"): ["f1", 0, 0, 4, 4], box.id("Hall"): ["f1", 4, 0, 4, 4], box.id("Study"): ["f1", 0, 4, 4, 4]}
+    assert box.do("plan_put", rev=0, floors=[["f1", "Ground floor"]], rooms=home).ok
+    goes(box, OFFICE, DESK)
+    for name in ("Lab", "Desk"):
+        box.do("room_add", name=name)
+    office = {box.id("Lab"): ["f1", 0, 0, 4, 4], box.id("Desk"): ["f1", 0, 4, 4, 4]}
+    assert box.do("plan_put", rev=0, floors=[["f1", "Office"]], rooms=office).ok
+    said = box.do("home_same")                             # a wrong tap: the plan of the home counts, and that is said
+    assert said.ok and "plan" in said.words and "are back" not in said.words
+    assert plan() == {k: tuple(v) for k, v in home.items()}
+    assert box.do("home_new").ok and plan() == {k: tuple(v) for k, v in office.items()}
+    goes(box, HOME, LAMP, CAMERA, PLUG)
+    assert plan() == {k: tuple(v) for k, v in home.items()}
+
+
 def test_the_only_network_of_a_home_has_rooms_of_its_own_already(box):
     before = room_book.load(box.config)
     answer = box.do("home_new")

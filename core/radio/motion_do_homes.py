@@ -169,6 +169,10 @@ class HomeOrders(Orders):
         for x in here:
             x.in_ = new.get(book.now(x.in_), x.in_)
         self._keep_stand()
+        try:                                           # and the plan that somebody has drawn of them
+            floor_plan.home_apart(self.box.config, home.id, room_book.load(self.box.config).here)
+        except OSError as why:
+            log.warning("movement radar: the plan of a home could not be moved: %s", why)
 
     # --- one is forgotten ----------------------------------------------------------------------------------
     def _do_home_gone(self, args: dict) -> Answer:
