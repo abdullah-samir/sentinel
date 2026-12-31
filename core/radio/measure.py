@@ -135,12 +135,13 @@ def wave(numbers: bytes, piece: Tuple[slice, slice]) -> Optional[bytes]:
     return out.tobytes()
 
 
-def fills(numbers: bytes, channel: int, width: int) -> int:
+def fills(numbers: bytes, channel: int) -> int:
     """How many MHz the frame filled: 20, 40 or 80. Eight carriers of each 20 MHz tell it."""
     all_ = array("h", numbers)
     if struct.pack("=H", 1) != struct.pack("<H", 1):
         all_.byteswap()
     many, wide = len(all_) // 2, 20
+    width = many * 20 // 64                                    # so wide the chip listened
     at = round((channel - middle_of(channel, width)) * 5 / CARRIER_MHZ)
     own = (at + many // 2) // 64                               # which 20 MHz of the whole width
     much = []
@@ -422,7 +423,7 @@ class Measurer:
         if iq is not None and -110 < dbm < 0:
             self._rows.append(Measured(at, ":".join(f"{x:02X}" for x in mac), dbm,
                                        OLD_WAY if how == 1 else NEW_WAY, point, iq,
-                                       fills(numbers, channel, self._ear.width)))
+                                       fills(numbers, channel)))
 
 
 __all__ = ["Chip", "Ear", "Measured", "Measurer", "NOT_THERE", "SILENT", "SOCKET", "fills",
