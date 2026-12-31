@@ -378,6 +378,8 @@ def more_now(state: str, why: str, left: float, heard: int) -> str:
         return f"Going up step by step. {heard} answers a second now."
     if state == "little":
         return f"No more than {heard} answers a second arrive, so it is not asked more than that."
+    if state == "bears":
+        return f"{heard} answers a second now. When it was asked more than that, it answered badly."
     if state == "fewer":
         return f"{heard} answers a second now. There is no room for more while the others get theirs."
     if state == "more":

@@ -6,8 +6,8 @@ share. More than that the sensor board does not hand on of one line without bein
 router is not among them: every question to anybody makes it send, so it is heard most of all.
 Whether a device bears it nobody knows beforehand, so the box goes up in three steps and looks at
 every one: are its answers later than usual, do they stay away, do more waves arrive at all? At the
-first bad sign it goes back to the usual share, rests, and tries again later, each time after a
-longer rest. A device that falls silent while it is asked more is left at its usual share for a day.
+first bad sign it goes back to the usual share, rests, and tries again with one step less, each time
+after a longer rest; so it finds what the device bears. A device that falls silent while it is asked more is left at its usual share for a day.
 
 No clock, no network and no words of its own. ``motion_ask`` says how each device answers,
 ``motion_plan`` shares the pings out, ``motion_watch`` keeps the choice."""
@@ -55,6 +55,7 @@ class _One:
     why: str = ""                          # "late", "away", "silent"
     most: Optional[float] = None           # more than this brings nothing
     tried: float = 0.0                     # when that was found
+    bears: Optional[float] = None          # it answered badly when it was asked more than this
 
 
 class More:
@@ -98,23 +99,25 @@ class More:
             if most <= usual:              # it gets as much as that already
                 x.step, x.since = 0, at - STEP_S
                 continue
-            self._one(x, at, most, seen.get(key) or Seen())
-            if x.step and at >= self._held:
-                top = most if x.most is None else min(most, x.most)
-                rate = usual + (top - usual) * x.step / STEPS
-                if rate > usual:
-                    out[key] = rate
+            if x.bears is not None and at - x.last > DAY_S:
+                x.bears, x.bad = None, 0
+            top = min(v for v in (most, x.most, x.bears) if v is not None)
+            self._one(x, at, top, max(usual, top), usual, seen.get(key) or Seen())
+            rate = usual + (top - usual) * x.step / STEPS
+            if x.step and at >= self._held and rate > usual:
+                out[key] = rate
         return out
 
-    def _one(self, x: _One, at: float, most: float, s: Seen) -> None:
+    def _one(self, x: _One, at: float, top: float, most: float, usual: float, s: Seen) -> None:
         if at < x.rest or at < self._held:
             return
         bad = "silent" if s.silent > SILENT_S else "away" if s.away >= AWAY else \
             "late" if s.later is not None and s.later > LATER else ""
         if bad and x.step:
-            x.bad = 1 if at - x.last > DAY_S else x.bad + 1
+            x.bad += 1
             rest = DAY_S if bad == "silent" and x.bad > 1 else \
                 RESTS_S[min(x.bad, len(RESTS_S)) - 1]
+            x.bears = usual + max(0.0, top - usual) * (x.step - 1) / STEPS
             x.why, x.last, x.rest, x.step, x.since = bad, at, at + rest, 0, at + rest - STEP_S
             return
         if bad or at - x.since < STEP_S:   # it is not well before it is asked more: wait
@@ -131,7 +134,8 @@ class More:
 
     def state(self, key: str, at: float) -> Dict[str, object]:
         """For the page. ``is``: "more" (it is asked more), "up" (on the way), "rests" (``why``,
-        ``left`` seconds), "held" (all of them, ``why``), "little" (no more waves arrive), "usual"."""
+        ``left`` seconds), "held" (all of them, ``why``), "little" (no more waves arrive), "bears" (it
+        answered badly when it was asked more), "usual"."""
         x = self._all.get(key)
         if x is None:
             return {"is": "usual", "why": "", "left": 0}
@@ -139,8 +143,8 @@ class More:
             return {"is": "rests", "why": x.why, "left": round(x.rest - at)}
         if at < self._held:
             return {"is": "held", "why": self.why, "left": round(self._held - at)}
-        if x.most is not None:
-            return {"is": "little", "why": "", "left": 0}
+        if x.most is not None or x.bears is not None and x.step in (0, STEPS):
+            return {"is": "little" if x.most is not None else "bears", "why": "", "left": 0}
         return {"is": "more" if x.step == STEPS else "up" if x.step else "usual", "why": "",
                 "left": 0}
 

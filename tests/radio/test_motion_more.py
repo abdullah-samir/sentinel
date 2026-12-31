@@ -43,7 +43,8 @@ def test_at_a_bad_sign_it_is_asked_as_usual_and_rests(bad, why):
     s = m.state("d", 60)
     assert (s["is"], s["why"], s["left"]) == ("rests", why, RESTS_S[0])
     assert goes(m, 61, 60 + RESTS_S[0]) == {}
-    assert goes(m, 60 + RESTS_S[0], 60 + RESTS_S[0] + STEPS * STEP_S + 1) == {"d": MOST}
+    again = goes(m, 60 + RESTS_S[0], 60 + RESTS_S[0] + STEPS * STEP_S + 1)
+    assert again == {"d": pytest.approx(4 + (MOST - 4) * (STEPS - 1) / STEPS)}   # one step less
 
 
 def test_it_rests_longer_each_time_and_a_day_when_it_falls_silent_again():
@@ -55,6 +56,18 @@ def test_it_rests_longer_each_time_and_a_day_when_it_falls_silent_again():
         rests.append(m.state("d", at)["left"])
         at += rests[-1]
     assert rests == [*RESTS_S, RESTS_S[-1], DAY_S]
+
+
+def test_it_finds_what_the_device_bears_and_stays_there_for_a_day():
+    m, at, out = More(), 0, {}
+    while at < 7200:                                 # it bears twelve a second
+        out = m.turn(at, {"d": MOST}, {"d": Seen(2.0 if out.get("d", 0) > 12 else 1.0, 0, 0.0,
+                                                 MOST)}, 4.0)
+        at += 1
+    assert 8 < out["d"] <= 12 and m.state("d", at)["is"] == "bears"
+    while at < 7200 + DAY_S:
+        out, at = m.turn(at, {"d": MOST}, {"d": GOOD}, 4.0), at + 10
+    assert out == {"d": MOST} and m.state("d", at)["is"] == "more"
 
 
 def test_a_device_that_is_not_well_is_not_asked_more_at_all():
