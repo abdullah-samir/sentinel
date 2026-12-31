@@ -323,12 +323,12 @@ class WalkOrders(Orders):
                 stand.walk, self._again_due = before, self.box.mono() + AGAIN_S
                 return
         self._over = None
-        if over.replaces and over.replaces != over.id and not self._named(over.replaces):
+        if over.replaces and over.replaces != over.id and not self._has_a_place(over.replaces):
             self._delete_walk(over.replaces)
         self._clear_draft(over.going.about.id)
         self._no_more_than_enough(over.id)
 
-    def _named(self, id_: str) -> bool:
+    def _has_a_place(self, id_: str) -> bool:
         return any(s.walk == id_ for s in self.stands.list)
 
     def _no_more_than_enough(self, keep: str) -> None:
@@ -349,7 +349,7 @@ class WalkOrders(Orders):
 
     def _walks_free(self) -> List[Head]:
         """Those that no place names."""
-        return [x for x in (self._heads or {}).values() if x.sound and not self._named(x.id)]
+        return [x for x in (self._heads or {}).values() if x.sound and not self._has_a_place(x.id)]
 
     def _nobodys_walk(self, run: Optional[Run]) -> None:
         """A walk that no place names: an older program has made it, the list of places was lost, or a place was given up
@@ -554,7 +554,7 @@ class WalkOrders(Orders):
                 stand.walk = id_
                 return Answer(False, words.NOT_SAVED)
         self._do_walk_stop({})
-        if id_ and not self._named(id_):
+        if id_ and not self._has_a_place(id_):
             self._delete_walk(id_)
             self._desk.ask("forget", partial(self._walks.forget_old, id_), keeps=True)
         self._whose_walk()
