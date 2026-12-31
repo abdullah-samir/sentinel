@@ -241,8 +241,9 @@ def test_a_wrong_tap_costs_the_place_of_the_box_at_home_nothing(box):
     goes(box, OFFICE, DESK)
     assert box.do("home_same").ok and box.rooms["box"] == "Study"
     assert box.do("home_new").ok and box.names() == [] and box.rooms["box"] == "" and box.part.stand.walk == ""
-    goes(box, HOME, LAMP, CAMERA, PLUG)
-    assert box.rooms["box_id"] == study and box.part.stand.walk == "w1a2b3c"
+    goes(box, HOME, LAMP, CAMERA, PLUG)                    # where the box stands there the strengths say, or its owner
+    [place] = [x for x in box.part.stands.list if x.walk]
+    assert (place.net, place.in_, place.walk) == (HOME, study, "w1a2b3c")
 
 
 def test_the_plans_go_where_their_rooms_go(box):
