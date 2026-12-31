@@ -118,6 +118,10 @@ def test_what_belongs_to_a_place_is_not_said_to_be_kept_before_the_network_is_kn
         said = lab.ask("motion", verb, **args)
         assert (said.ok, said.words) == (False, "The box is still looking for its network. Try again in a minute."), verb
     assert places.places(lab.config) == {} and part(lab).place.room == ""
+    light = points(lab)["Light 1"]["key"]                  # that is for this run only, wherever the box is
+    assert lab.ask("motion", "put", key=light, x=.5, y=.5).ok
+    lab.run(1)
+    assert points(lab)["Light 1"]["known"]
     at(lab, HOME).run(2)
     for verb, args in (("room", {"key": "box", "room": "Study"}), ("room", {"key": lamp, "room": "Study"}),
                        ("put", {"key": lamp, "x": .5, "y": .5})):

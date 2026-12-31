@@ -337,12 +337,13 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         line, where = self._line(args), point(args.get("x"), args.get("y"))
         if line is None or where is None:
             return Answer(False, NOT_NOW)
-        if not self.places.net:
+        kept = line.kind != "light"                    # nobody can find a light again: it is for this run only
+        if kept and not self.places.net:
             return Answer(False, room_book.NO_NET)
         hand = self.place.directions.hand
         before = dict(hand)
         hand[line.ident] = where
-        if not self._keep_place():                     # what is not on the card does not count
+        if kept and not self._keep_place():            # what is not on the card does not count
             self.place.directions.hand = before
             return Answer(False, words.NOT_SAVED)
         self.run.past.moved()
