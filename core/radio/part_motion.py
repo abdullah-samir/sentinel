@@ -114,9 +114,10 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         self.extra = self.make_ears(self.box)           # they outlive "off", too
         self._with_ears = False                        # does the signal chain know of any?
         self.trial = Trial()
-        self.stands = Stands(self.box.load(STANDS))    # they outlive "off": the box still stands
-        self.places = Places(self.box.load(PLACE), self.stands, self._meant_behind)
-        self._written: Dict[str, Tuple[str, str]] = {}         # what the card has of both, see _keep_place
+        kept = {name: self.box.load(name) for name in (STANDS, PLACE)}
+        self.stands = Stands(kept[STANDS])             # they outlive "off": the box still stands
+        self.places = Places(kept[PLACE], self.stands, self._meant_behind)
+        self._written = {name: (json.dumps(said), "") for name, said in kept.items()}      # see _keep_place
         self._router_at = self._home_due = self.box.mono()     # when a router was there last; see _follow_net
         self.wish = Wish(self.box.load(WISH))
         self._again_at = self.box.mono() + self.wish.wait
@@ -793,14 +794,14 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         place.room_id = place.room_id or self._room_meant(place.room)
         self.stand.at = self.stand.at or self.box.now()
         self._lessons_of(self.stand)
-        if self.stand.worth or left and left.worth:    # else there is nothing yet that could be lost
+        if self.stand.worth or left and left.worth or self.teacher.taught:     # else nothing can be lost yet
             self._keep_or_tell()
-        self._lessons_kept(self.stand)
         self._perhaps, self._carried_from = "", None
+        self._new = "" if self.stand is left else self.stand.id
+        self._since = self.box.mono()
         if run:
             run.lines.keys, run.stood = place.keys, dict(place.stood)
             if self.stand is not left:
-                self._new = self.stand.id
                 self._measure_anew(run)
             self._choice_of(run, net)
         self._each("enter", run, net)
@@ -847,13 +848,11 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             all_ = json.dumps(said)
             rows = said["list"] if name == STANDS else [{**p, "net": net} for net, p in said["nets"].items()]
             lasts = json.dumps([{k: v for k, v in row.items() if k not in ("stood", "beside")} for row in rows])
-            had = self._written.get(name, ("", ""))
-            if all_ == had[0] or slowly and lasts == had[1]:
-                continue
-            if not self.box.store(name, said):
-                return False
-            self._written[name] = all_, lasts
-        self.unsaved.pop("stands", None)
+            had = self._written[name]
+            if all_ != had[0] and not (slowly and lasts == had[1]):
+                if not self.box.store(name, said):
+                    return False
+                self._written[name] = all_, lasts
         return True
 
     def _other_place(self, run: Run) -> None:

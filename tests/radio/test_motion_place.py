@@ -182,7 +182,8 @@ def test_the_room_of_the_box_belongs_to_the_place_and_not_to_the_next_one():
     assert Places(stored).enter("Lab-WiFi").room == "Kitchen"
     back = Places(stored)
     assert back.enter("Other").room == "" and back.enter("Lab-WiFi").room == "", "it was carried"
-    known.now.moved()
+    assert [s.room for s in back.stands.list] == ["Kitchen", ""], "and what was known of the place waits there"
+    known.put(known.stands.new())
     assert known.now.room == ""
     for odd in (7, None, ["Kitchen"], {"a": 1}):
         stored["nets"]["Lab-WiFi"]["room"] = odd

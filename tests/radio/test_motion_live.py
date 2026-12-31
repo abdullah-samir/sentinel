@@ -892,16 +892,18 @@ def test_a_box_that_was_moved_while_it_was_off_forgets_its_directions(tmp_path, 
     assert part(lab).place.directions.any is kept
 
 
-def test_begin_anew_forgets_the_place_and_the_curve(fitted):
+def test_begin_anew_forgets_the_curve_and_not_the_place(fitted):
+    """What is usual on each line is learned again. The box has not been carried by that, so the directions stay."""
     fitted.air.scene("movement")
     fitted.run(5)
     p, before = turned(fitted), part(fitted).run
     fitted.air.scene("still")
     assert fitted.ask("motion", "anew").ok and p.run is not before
     v = view(fitted)
-    assert v["now"] == "begins" and not v["looked"] and p.teacher.here is None
+    assert v["now"] == "begins" and p.teacher.here is None
     fitted.run(10)
     assert now(fitted) == "still" and pulse(fitted)["moved"] is None and fitted.board.motion
+    assert view(fitted)["looked"] and p.place.north == 10.0
     fitted.ask("motion", "off")
     assert not fitted.ask("motion", "anew").ok                # it never starts it
 
