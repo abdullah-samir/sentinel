@@ -192,26 +192,44 @@ window.RadarHouse = (function () {
       (cls === "ghost" ? ["body"] : ["aura", "body", "light"]).forEach(function (n) { g.appendChild(make("rect", Object.assign({ "class": n }, d))); });
       return g;
     }
-    /* A block of text in a room: may it stand there? Nothing of this room stands in it, and no other room lies over it */
+    /* The lines of this floor, as they lie: a name is written where few of them run through it */
+    function lines() {
+      return V.edit ? [] : keys(at).map(function (k) { var b = at[V.to && V.to[k] || S.things[k].to], a = at[k]; return b && b !== a && !S.things[k].none ? [a[3], a[4], b[3], b[4]] : null; }).filter(Boolean);
+    }
+    function crossed(x1, y1, x2, y2) {           /* how much of a text there has lines behind it: 1 is one line along all of it */
+      return nodes.lines.reduce(function (sum, l) {
+        var from = 0, to = 1, dx = l[2] - l[0], dy = l[3] - l[1];
+        var in_ = [[-dx, l[0] - x1], [dx, x2 - l[0]], [-dy, l[1] - y1], [dy, y2 - l[1]]].every(function (e) {          /* the part of the line that is inside, cut side by side */
+          if (!e[0]) return e[1] >= 0;
+          if (e[0] < 0) from = Math.max(from, e[1] / e[0]); else to = Math.min(to, e[1] / e[0]);
+          return from <= to;
+        });
+        return sum + (in_ ? .1 + (to - from) * Math.hypot(dx, dy) / (x2 - x1) : 0);
+      }, 0);
+    }
+    /* A block of text in a room: may it stand there? Nothing of this room stands in it, no handle, and no other room lies over it */
     function open(id, x, y, w, h) {
-      var hit = scale() + 10, a = me.steps(x, y), b = me.steps(x + w, y + h), i;
+      var hit = scale() + 10, a = me.steps(x, y), b = me.steps(x + w, y + h), i, q = V.edit && id !== V.sel && S.rooms[V.sel] && S.rooms[V.sel].at && S.rooms[V.sel].floor === V.floor ? rect(V.sel) : null;
       if (keys(at).some(function (k) { var p = at[k]; return S.things[k].room === id && p[3] > x - hit && p[3] < x + w + hit && p[4] > y - hit && p[4] < y + h + hit; })) return false;
+      if (q && [[q[0] - 5, q[1] - 5], [q[0] + q[2] + 5, q[1] - 5], [q[0] - 5, q[1] + q[3] + 5], [q[0] + q[2] + 5, q[1] + q[3] + 5]].some(function (c) { return c[0] > x - 9 && c[0] < x + w + 9 && c[1] > y - 9 && c[1] < y + h + 9; })) return false;
       for (i = 0; i < 9; i++) if (top(S, all, a[0] + (b[0] - a[0]) * (i % 3) / 2, a[1] + (b[1] - a[1]) * Math.floor(i / 3) / 2) !== id) return false;
       return true;
     }
-    /* Its name with one small word below it: in the corner where they cover nothing, else along the upper wall; in a low
-       room both stand in one line; in a narrow one the name stands upright */
+    /* Its name with one small word below it: in the corner where they cover nothing and few lines run, else along the upper
+       wall; in a low room both stand in one line; in a narrow one the name stands upright */
     function room(id, g) {
       var r = S.rooms[id], q = rect(id), x = q[0], y = q[1], w = q[2], h = q[3], k = me.k, size = k >= 40 ? 16 : k >= 26 ? 14.5 : k >= 17 ? 12.5 : 11, small = size >= 14 ? 12.5 : 11;
       var side = size >= 14 ? 12 : 8, upright = h > 1.6 * w && wide(r.name, size, true) > w - 2 * side && w > size + 10, said = cut(r.name, size, true, (upright ? h : w) - 2 * side), long = wide(said, size, true);
       var two = !upright && h > size + small + 16, pad = Math.min(side, Math.max(4, (h - size - small - 7) / 2)), W = Math.max(long + 4, two ? 64 : 0), H = size + (two ? small + 6 : 0), spot = null, one = false, n = {};
-      function place(W_, H_) {                   /* [x, y, does it end there?] */
-        var c = [[x + side, y + pad, false], [x + w - side - W_, y + pad, true]], s;
-        if (h > 2 * H_ + 3 * pad) c.push([x + side, y + h - pad - H_ - 2, false], [x + w - side - W_, y + h - pad - H_ - 2, true]);
-        for (s = x + side + 12; s < x + w - side - W_; s += 12) c.push([s, y + pad, false]);
-        return c.filter(function (q) { return q[0] >= x + 2 && q[0] + W_ <= x + w - 2 && open(id, q[0], q[1], W_, H_); })[0] || null;
+      function place(W_, H_, more) {             /* [x, y, does it end there?, what speaks against it, one line?] */
+        var c = [[x + side, y + pad, false, 0], [x + w - side - W_, y + pad, true, .1]], s;
+        if (h > 2 * H_ + 3 * pad) c.push([x + side, y + h - pad - H_ - 2, false, .2], [x + w - side - W_, y + h - pad - H_ - 2, true, .3]);
+        for (s = x + side + 4; s < x + w - side - W_; s += 4) c.push([s, y + pad, false, .8]);
+        c.forEach(function (q) { q[3] += more + crossed(q[0], q[1], q[0] + W_, q[1] + H_); q.push(more > 0, W_, H_); });
+        return c;
       }
-      if (!upright) { spot = place(W, H); if (!spot && two) { spot = place(long + 4, size + 2); one = !!spot; } }
+      if (!upright) (two ? place(W, H, 0).concat(place(long + 4, size + 2, .9)) : place(W, H, 0)).sort(function (a, b) { return a[3] - b[3]; })
+        .some(function (q) { if (q[0] < x + 2 || q[0] + q[5] > x + w - 2 || !open(id, q[0], q[1], q[5], q[6])) return false; spot = q; one = q[4]; return true; });
       spot = spot || [x + side, y + pad, false];
       var right = !upright && spot[2], X = upright ? x + pad + size - 2 : right ? x + w - side : spot[0], Y = upright ? y + h - side : spot[1] + size - 2, end = right ? "end" : "start", few = wide(words.few[0], small) + 4;
       n.name = make("text", { "class": "pl-name", "font-size": size, "text-anchor": upright ? "start" : end, x: fixed(X), y: fixed(Y), transform: upright ? "rotate(-90 " + fixed(X) + " " + fixed(Y) + ")" : null }, said);
@@ -272,25 +290,20 @@ window.RadarHouse = (function () {
       /* names: the important things first, each where it covers nothing, best inside its own room; what finds no place keeps its sign alone */
       nodes.taken = nodes.fixed.slice();
       keys(nodes.things).sort(function (a, b) { return rank(a) - rank(b); }).forEach(function (k) { if (!V.few || rank(k) < 3) label(k, nodes.taken); });
+      if (!V.finger) keys(nodes.things).forEach(function (k) { var n = nodes.things[k]; if (!n.shown || n.label.textContent !== n.t.name) n.g.appendChild(make("title", {}, n.t.name)); });          /* for the mouse: the whole name */
     }
-    /* A name stands beside its sign, best on the side to which none of its lines runs, best inside its own room */
+    /* A name stands beside its sign, best where no line runs through it, best inside its own room */
     function label(k, taken) {
-      var n = nodes.things[k], p = at[k], s = nodes.s, size = nodes.size, r = rect(n.t.room), said = cut(n.t.name, size, false, V.finger || V.few ? 120 : 190), w = wide(said, size) + 2, to = [0, 0], i, q, l, t;
-      if (!said) return false;
-      if (!V.edit) keys(at).forEach(function (o) {
-        var a = V.to && V.to[o] || S.things[o].to, b = o === k ? at[a] : a === k ? at[o] : null, d = b && Math.hypot(b[3] - p[3], b[4] - p[4]);
-        if (d) { to[0] += (b[3] - p[3]) / d; to[1] += (b[4] - p[4]) / d; }
+      var n = nodes.things[k], p = at[k], s = nodes.s, size = nodes.size, r = rect(n.t.room), said = cut(n.t.name, size, false, V.finger || V.few ? 120 : 190), w = wide(said, size) + 2;
+      return !!said && [[s + 10, 4, "start", 0], [-s - 10, 4, "end", .1], [0, s + 20, "middle", .3], [0, -s - 12, "middle", .4]].map(function (t) {
+        var l = p[3] + t[0] - (t[2] === "start" ? 0 : t[2] === "end" ? w : w / 2), q = [l - 3, p[4] + t[1] - size + 1, l + w + 3, p[4] + t[1] + 4];
+        return { q: q, t: t, bad: t[3] + Math.min(3, crossed(q[0], q[1], q[2], q[3])) + (q[0] < r[0] + 3 || q[2] > r[0] + r[2] - 3 || q[1] < r[1] + 3 || q[3] > r[1] + r[3] - 2 ? 1.5 : 0) };
+      }).sort(function (a, b) { return a.bad - b.bad; }).some(function (o) {
+        var q = o.q, t = o.t;
+        if (q[0] < 2 || q[2] > me.size[0] - 2 || taken.some(function (b) { return q[0] < b[2] && b[0] < q[2] && q[1] < b[3] && b[1] < q[3]; })) return false;
+        taken.push(q); n.box = q; set(n.label, "x", fixed(t[0])); set(n.label, "y", fixed(t[1])); set(n.label, "text-anchor", t[2]); say(n.label, said);
+        return n.shown = true;
       });
-      l = Math.hypot(to[0], to[1]) || 1;
-      var where = [[s + 10, 4, "start", to[0] / l], [-s - 10, 4, "end", .1 - to[0] / l], [0, s + 20, "middle", .35 + to[1] / l], [0, -s - 12, "middle", .35 - to[1] / l]].sort(function (a, b) { return a[3] - b[3]; });
-      for (i = 0; i < 8; i++) {
-        t = where[i % 4]; l = p[3] + t[0] - (t[2] === "start" ? 0 : t[2] === "end" ? w : w / 2); q = [l - 3, p[4] + t[1] - size + 1, l + w + 3, p[4] + t[1] + 4];
-        if (q[0] < 2 || q[2] > me.size[0] - 2 || i < 4 && (q[0] < r[0] + 3 || q[2] > r[0] + r[2] - 3 || q[1] < r[1] + 3 || q[3] > r[1] + r[3] - 2)) continue;
-        if (taken.some(function (b) { return q[0] < b[2] && b[0] < q[2] && q[1] < b[3] && b[1] < q[3]; })) continue;
-        taken.push(q); n.box = q; set(n.label, "x", fixed(t[0])); set(n.label, "y", fixed(t[1])); set(n.label, "text-anchor", t[2]); say(n.label, said); n.shown = true;
-        return true;
-      }
-      return false;
     }
     /* A restless device that has no name yet gets one while it is restless, if there is a place for it */
     function louder(hot) {
@@ -344,6 +357,7 @@ window.RadarHouse = (function () {
       if (!(r.width > 60) || !(r.height > 60)) { nodes = me.nodes = null; return false; }
       fit(); all = layers(S, V.floor); at = {}; p = places(S, V.floor);
       for (k in p) at[k] = p[k].concat(px(p[k][0], p[k][1]));
+      nodes.lines = lines();
       wash = make("g"); ways = make("g"); names = make("g"); on_ = make("g"); hand = make("g");
       k = make("defs"); p = make("pattern", { id: "pl-hatch", width: 8, height: 8, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
       p.appendChild(make("rect", { "class": "pl-hatch-a", width: 8, height: 8 })); p.appendChild(make("rect", { "class": "pl-hatch-b", width: 1.6, height: 8 })); k.appendChild(p); svg.appendChild(k);

@@ -208,6 +208,7 @@
   var radar = document.getElementById("radar"), view = /^(about-motion|ears-guide)$/.test(at) ? "help" : /^(rooms|history|devices|setup|details|calc|exact|help)$/.test(at) ? at : "", tab = "", house = /\bhas-house\b/.test(radar.className);
   radar.dataset.view = view; radar.dataset.size = !view ? "" : /^(calc|exact|help)$/.test(view) ? "wide" : "narrow";
   try { tab = localStorage.getItem("sentinel_radar_tab"); } catch (e) { /* then the box decides */ }
+  if (house && /\bis-off\b/.test(radar.className)) tab = "plan";                /* while it is off the plan stays */
   radar.dataset.tab = tab === "sonar" || tab === "waves" ? tab : house ? "plan" : "sonar";
 })(location.hash.slice(1));</script>
 

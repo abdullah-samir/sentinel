@@ -18,7 +18,7 @@
   /* ms: between two paints; until the floor follows again; until a line belongs to another ear. Pixels: from this width on the small
      floors stand beside the plan, and all things have names */
   var OFTEN = 480, MINUTE = 60000, HOLDS = 3000, BESIDE = 620, FEW = 520;
-  var el = null, f = {}, words, v = {}, quick = null, S = null, picture, drawn = "", size = [0, 0], painted = 0, sel = "", graded = false, picking = null, picks = null, moment = null;                /* picking: a room is asked for; picks: devices are being chosen */
+  var el = null, f = {}, words, v = {}, quick = null, S = null, picture, drawn = "", size = [0, 0], painted = 0, sel = "", graded = false, picking = null, picks = null, moment = null, laid = [];     /* picking: a room is asked for; picks: devices are being chosen; laid: when the names were placed, and for which lines */
   var floor = "", chosen = "", touched = 0, loud = {}, heard = {}, ears = {}, pills = "", me;
 
   function list(x) { return Array.isArray(x) ? x : []; }
@@ -120,7 +120,7 @@
   function draw() {
     var box, beside, few, F, need;
     if (!el || !H.plan || !seen()) return;
-    S = gather(); drawn = sign(); floor = which();
+    S = gather(); drawn = sign(); floor = which(); laid = [Date.now(), !!quick, JSON.stringify(hearers(Date.now()))];
     /* a phone: the picture is as high as the plan needs, what is left over goes to what happened last */
     el.style.removeProperty("--house-h"); el.style.removeProperty("--house-b");
     beside = besides(); floors(beside); box = f.house.getBoundingClientRect(); few = phone() || box.width < FEW; F = field(beside);
@@ -135,11 +135,14 @@
     box = f.house.getBoundingClientRect(); size = [Math.round(box.width), Math.round(box.height)];
     paint();
   }
+  /* The names stand where few lines run. When a line runs to another ear, they may have to stand elsewhere: at once after
+     the first word of who hears what, later at most three times a minute */
+  function turned() { return !!quick && laid[2] !== JSON.stringify(hearers(Date.now())) && (!laid[1] || Date.now() - laid[0] > 20000); }
   function sign() { return JSON.stringify([S.floors, S.rooms, S.things, H.plan.guess]); }
   function look() {                              /* is anything else on it now? then it is drawn anew */
     if (!H.plan || !seen()) return;
     S = gather();
-    if (sign() !== drawn || which() !== floor || !picture.nodes) draw(); else { floors(besides()); paint(); }
+    if (sign() !== drawn || which() !== floor || !picture.nodes || turned()) draw(); else { floors(besides()); paint(); }
   }
   function paint() {
     if (!S || !seen()) return;
@@ -212,7 +215,7 @@
       if (!el) return;
       quick = p;
       if (!seen() || !S) return;
-      if (was !== moves()) look(); else if (performance.now() - painted > OFTEN) paint();
+      if (was !== moves()) look(); else if (performance.now() - painted > OFTEN) { if (turned()) draw(); else paint(); }
     }
   });
 })();

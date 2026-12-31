@@ -109,13 +109,13 @@
   function rooms() { return v.rooms && typeof v.rooms === "object" ? v.rooms : {}; }
   function strings(x) { return (Array.isArray(x) ? x : []).filter(wordsOf); }
   /* What is told now: null when every movement is. The word is that of the box; it comes once a second and the pulse is
-     quicker, so between the two it is only "Movement" or "Quiet" */
+     quicker, so between the two it is only "Movement" or "Quiet". where: null, as always; "": the word has said it already */
   function tells(now) {
     var r = rooms(), says = r.tells_say && typeof r.tells_say === "object" ? r.tells_say : {}, is = wordsOf(r.tells), W = words.watched;
     if (!strings(r.watched).length || now !== "moving" && now !== "still") return null;
     if (now === "still") return { word: W.quiet, small: "", where: "", bright: false };
     if (!is) return { word: W.moves, small: "", where: "", bright: false };
-    return { word: wordsOf(says.word) || W.moves, small: is === "all" ? wordsOf(says.small) : "", where: is === "all" ? "" : wordsOf(says.small), bright: is === "here" || is === "all" || is === "likely" && r.likely === true };
+    return { word: wordsOf(says.word) || W.moves, small: is === "all" ? wordsOf(says.small) : "", where: is === "all" ? null : wordsOf(says.small), room: is === "elsewhere", bright: is === "here" || is === "all" || is === "likely" && r.likely === true };
   }
   function eye() {
     var r = rooms(), names = {}, only, says = r.tells_say && typeof r.tells_say === "object" ? r.tells_say : {};
@@ -132,10 +132,11 @@
   function facts(now, to, is) {
     var found = count(v.found), waits = count(v.waits), helps = (Array.isArray(v.helping) ? v.helping : []).filter(wordsOf);
     var w = watch();
-    var lit = v.lit && typeof v.lit === "object" ? v.lit : {}, said = is && is.where || wordsOf(v.where);
+    var lit = v.lit && typeof v.lit === "object" ? v.lit : {}, own = is && is.where !== null, said = own ? is.where : wordsOf(v.where);
     /* a room, or some that it may be, stand there in large letters */
-    f.named.classList.toggle("is-room", !!said && now === "moving" && (!is || is.bright || !!strings([lit.named]).concat(strings(lit.also)).length) && rooms().busy !== true && (!!rooms().now || !!wordsOf(lit.named) || strings(lit.also).length > 0));
-    R.text(f.where, said || (now === "moving" ? words.somewhere : wordsOf(w.none) ? words.nowhere_none : count(w.on) < count(w.of) ? words.nowhere_part : words.nowhere));
+    f.named.classList.toggle("is-room", !!said && now === "moving" && rooms().busy !== true && (!own || is.room) && (!!rooms().now || !!wordsOf(lit.named) || strings(lit.also).length > 0));
+    show(f.named, said || !own);
+    R.text(f.where, said || own && " " || (now === "moving" ? words.somewhere : wordsOf(w.none) ? words.nowhere_none : count(w.on) < count(w.of) ? words.nowhere_part : words.nowhere));
     R.text(f.many, many());
     say(f.why, v.why); say(f.still, v.still_say); show(f["still-name"], wordsOf(v.still_say));
     say(f.turning, v.turning_say); say(f.chain, v.signals && v.signals.say);

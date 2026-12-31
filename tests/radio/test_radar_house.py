@@ -23,11 +23,13 @@ SCREEN = """
         const r = { house: [0, 0, w, h], view: [0, 0, w, h], "house-top": [0, 6, w, 60], "edit-bar": [0, 8, w, 44], "edit-tray": [0, h - 70, w, 60], "edit-sel": [0, h - 140, 400, 56] }[n] || [0, 0, 0, 10];
         return { left: r[0], top: r[1], width: r[2], height: r[3], right: r[0] + r[2], bottom: r[1] + r[3] }; };
       Node.prototype.setPointerCapture = () => {};
-      phone = { ...phone, innerWidth: D.wide || 1536, requestAnimationFrame: fn => { fn(0); return 1; } };
+      phone = { ...phone, innerWidth: D.wide || 1536, requestAnimationFrame: fn => frames.push(fn) };
+      let frames = []; const frame = () => frames.splice(0).forEach(fn => fn(clock - 1e12));
 """
 # at: the elements of the page by name; room, thing: those of the plan; box(): every order is answered; tapped: as by a mouse
-ON_PLAN = CANVAS + SCREEN + HISTORY + HOUSE + """
+ON_PLAN = CANVAS + HISTORY + SCREEN + HOUSE + """
       Object.defineProperty(globalThis, "performance", { configurable: true, value: { now: () => clock - 1e12 } });
+      g.measureText = words => ({ width: 7 * words.length });
       const svg = () => at("house"), room = id => svg().querySelector(`[data-room="${id}"]`), thing = k => svg().querySelector(`[data-thing="${k}"]`), cls = n => n.attrs.class.split(" ").slice(1);
       const texts = c => svg().querySelectorAll("." + c).map(n => n.textContent), shown = n => { const e = at(n); return !!e && !e.closest("[hidden]"); }, press = n => at(n).click();
       const tapped = n => svg().send("click", { detail: 0, target: n }), turn = async (view, pulse_) => { clock += 1000; live(view); await box(); if (pulse_ !== undefined) pulse(pulse_); };
@@ -44,7 +46,7 @@ def radar(section):  # noqa: F811
     """Run the page of a home: ``radar(house, scenario)``; ``answers`` beside that of the order `plan`."""
     def run(house, scenario, answers=None, **data):
         view = house.view()
-        return in_browser(ON_PLAN + "await open(D.view, D.pulse);" + scenario, page=whole(section(view)), view=view, pulse=house.pulse(),
+        return in_browser(ON_PLAN + "await open(D.view, D.pulse); {" + scenario + "}", page=whole(section(view)), view=view, pulse=house.pulse(),
                           answers={"plan": plan(house), **(answers or {})}, **data)
     return run
 
@@ -94,7 +96,7 @@ def test_a_new_room_gets_a_size_by_its_name_and_a_free_place_that_touches_what_i
 @needs_node
 def test_everything_stands_where_its_room_is_seen_also_without_a_place_of_its_own():
     at = rules("H.places(S, 'f1')")
-    assert set(at) == {"box", "a", "b"} and at["box"] == [2.8, 8, True] and at["a"][2] is False
+    assert set(at) == {"box", "a", "b"} and at["box"] == [pytest.approx(2.8), 8, True] and at["a"][2] is False
     assert at["b"][2] is True and not (6 <= at["b"][0] <= 16 and 4 <= at["b"][1] <= 6), "the hall lies over that corner"
     assert rules("(() => { const p = H.places(S, 'f1'); return ['a', 'b'].map(k => H.under(S, 'f1', p[k][0], p[k][1])); })()") == ["l", "l"]
 
@@ -128,8 +130,8 @@ def test_a_line_runs_to_the_ear_that_hears_it_and_changes_only_when_that_holds(r
       const ways = () => { const g = svg().querySelectorAll(".pl-way"), k = Object.keys(window.RadarHome.house.plan().things), to = n => thing(n).attrs.transform.match(/[\\d.]+/g).map(Number);
         const ends = g.filter(l => l.attrs.x2).map(l => [+l.attrs.x2, +l.attrs.y2].join()); return ["d12", "box"].map(n => ends.filter(e => e === to(n).join()).length); };
       const out = [ways()]; pulse(D.other); clock += 1000; await turn(D.view, D.other); out.push(ways()); clock += 3000; await turn(D.view, D.other); out.push(ways()); return out;""", other=other)
-    assert out[0][0] == 4 and out[1] == out[0], "a second is not enough"
-    assert out[2][0] == 0 and out[2][1] == sum(out[0])
+    assert out[0] == [3, 6] and out[1] == out[0], "a second is not enough"
+    assert out[2] == [0, 9]
 
 
 @needs_node
@@ -153,7 +155,7 @@ def test_on_a_phone_what_stands_close_together_is_one_dot_with_a_number(radar):
 def test_one_floor_is_large_a_tap_keeps_it_and_after_a_minute_it_follows_again(radar):
     h = House("house").scene("16")
     out = radar(h, """
-      const large = () => svg().querySelectorAll("[data-floor]").filter(g => g.attrs["aria-pressed"] === "true").map(g => g.dataset.floor)[0], minis = svg().querySelectorAll("[data-floor]");
+      const large = () => svg().querySelectorAll("[data-floor]").filter(g => g.attrs["aria-pressed"] === "true").map(g => g.attrs["data-floor"])[0], minis = svg().querySelectorAll("[data-floor]");
       const out = [minis.map(g => g.attrs["aria-label"]), large()]; tapped(minis[1]); out.push(large()); await turn(D.view, D.pulse); out.push(large());
       clock += 61000; await turn(D.view, D.pulse); out.push(large()); return out;""", size=[900, 560])
     assert out[0] == ["Upstairs, shown large, something moves there.", "Ground floor.", "Basement."]
@@ -180,22 +182,21 @@ def test_the_plan_stays_while_the_radar_is_off_whatever_picture_was_chosen(radar
 # --------------------------------------------------------------------------- #
 @needs_node
 @pytest.mark.parametrize("scene, word, small, where, large, bright", [
-    ("1", "Quiet now", "last movement 6 min ago", None, False, False),
+    ("1", "Quiet now", "last movement 6 min ago", "No line is disturbed now.", False, False),
     ("2", "Movement now", "a little, for 32 s", "Kitchen, likely. Or Hall.", True, True),
     ("3", "Movement now", "a little, for 4 s", "Not sure: Hall or Living room.", True, True),
     ("4", "Movement now", "a little, for 32 s", "Near the line to Speaker, Router, Lamp by the door.", False, True),
-    ("5", "Movement in Study", "for 32 s", "Study, likely.", True, True),
+    ("5", "Movement in Study", "for 32 s", False, False, True),
     ("5b", "Movement elsewhere", "for 32 s", "Kitchen, likely", True, False),
     ("5c", "Movement", "for 12 s", "It cannot say in which room.", False, False),
-    ("5d", "Movement", "for 9 s", "Not sure in which room. It may be Study.", True, False),
+    ("5d", "Movement", "for 9 s", "Not sure in which room. It may be Study.", False, False),
     ("21", "Movement now", "It cannot tell your rooms apart yet, so every movement is told.", "Near the line to Speaker, Router, Lamp by the door.", False, True),
     ("22", "Movement now", "a little, for 32 s", "One moment.", False, True)])
 def test_the_word_says_what_is_told_and_only_that_is_bright(radar, scene, word, small, where, large, bright):
-    out = radar(House().scene(scene), """return [at("word").textContent, at("small").textContent, at("where").textContent, at("named").className.includes("is-room"), at("tile").className.includes("is-moving"),
+    out = radar(House().scene(scene), """return [at("word").textContent, at("small").textContent, shown("named") && at("where").textContent, at("named").className.includes("is-room"), at("tile").className.includes("is-moving"),
       shown("told") && at("told-say").textContent, shown("ring"), shown("told-note")];""")
-    assert out[:2] == [word, small] and out[3:5] == [large, bright]
-    assert where is None or out[2] == where
-    assert out[5] == ("Watching only Study" if scene.startswith("5") or scene == "21" else False) and out[6] is (bright and scene != "1" or scene == "1" and out[6])
+    assert out[:3] == [word, small, where] and out[3:5] == [large, bright]
+    assert out[5] == ("Watching only Study" if scene.startswith("5") or scene == "21" else False) and out[6] is (bright or scene == "1")
     assert out[7] is (scene in ("5", "5b", "5c", "5d"))
 
 
@@ -381,7 +382,7 @@ def test_looking_back_the_plan_shows_the_rooms_and_the_lines_of_that_moment(rada
 EDIT = """
       const plan_ = () => window.RadarEdit.plan(), saved = async () => { for (let i = 0; i < 6; i++) { after(); await box(); } }, puts = () => sent.filter(s => /^(plan_put|room|box_room) /.test(s)).map(s => { const i = s.indexOf(" "); return [s.slice(0, i), JSON.parse(s.slice(i + 1))]; });
       const press_key = (k, n, more = {}) => svg().send("keydown", { key: k, target: n, preventDefault() {}, ...more }), ctrl = (k, shift) => seen.keydown.forEach(fn => fn({ key: k, ctrlKey: true, shiftKey: !!shift, target: body, preventDefault() {} }));
-      const drag = (from, to, how = "mouse") => { const p = { pointerId: 7, pointerType: how, button: 0 }, s = svg(); s.send("pointerdown", { ...p, clientX: from[0], clientY: from[1] }); for (let i = 1; i <= 4; i++) s.send("pointermove", { ...p, clientX: from[0] + (to[0] - from[0]) * i / 4, clientY: from[1] + (to[1] - from[1]) * i / 4 }); s.send("pointerup", { ...p, clientX: to[0], clientY: to[1] }); };
+      const drag = (from, to, how = "mouse") => { const p = { pointerId: 7, pointerType: how, button: 0 }, s = svg(); s.send("pointerdown", { ...p, clientX: from[0], clientY: from[1] }); for (let i = 1; i <= 4; i++) s.send("pointermove", { ...p, clientX: from[0] + (to[0] - from[0]) * i / 4, clientY: from[1] + (to[1] - from[1]) * i / 4 }); frame(); s.send("pointerup", { ...p, clientX: to[0], clientY: to[1] }); };
       const P = () => window.RadarHome.house.picture, mid = (id, u = .5, v = .7) => { const r = P().rect(id); return [r[0] + u * r[2], r[1] + v * r[3]]; }, chips = () => at("edit-tray").querySelectorAll("button").map(b => b.textContent);
       press("house-edit"); run(); const start = sent.length;
 """
@@ -562,7 +563,7 @@ def test_leaving_closes_only_and_the_back_gesture_leaves_it_too(edited):
 def test_no_scene_stops_a_script_on_the_picture(section, wide):  # noqa: F811
     houses = {n: House(SCENES[n].home).scene(n) for n in SCENES}
     out = in_browser(ON_PLAN + """
-      Node.prototype.scrollIntoView = () => {}; const out = [];
+      Node.prototype.scrollIntoView = () => {};
       for (const [name, view, pulse_, plan_, now_] of D.all) {
         words.plan = { ok: true, data: plan_ }; await open(view, pulse_); let n = 0;
         for (const q of ["[data-room]", "[data-thing]", "[data-dot]"]) for (const e of svg().querySelectorAll(q).slice(0, 4)) { tapped(e); after(); n += shown("cards") ? 1 : 0; tapped(svg()); after(); }
@@ -571,3 +572,77 @@ def test_no_scene_stops_a_script_on_the_picture(section, wide):  # noqa: F811
       return out;""", page=whole(section(houses["2"].view())), wide=wide, size=[860, 560] if wide > 900 else [370, 420], answers={"plan_put": {"ok": True, "data": {"rev": 99}}},
                      all=[[n, h.view(), h.pulse(), h.ask("plan").data, n] for n, h in houses.items()])
     assert len(out) == len(SCENES) and dict(out)["2"] >= 5 and dict(out)["16"] >= 5
+
+
+# --------------------------------------------------------------------------- #
+# a saved record: the plan of now stands behind it when it was made in this home
+# --------------------------------------------------------------------------- #
+@pytest.fixture
+def replayed(tmp_path):
+    """The page of a record of two minutes: something moves from 30 to 60. ``home``: that of its part; ``rooms``: what was noted of them."""
+    from core.radio import motion_book as book
+    from tests.dashboard.radio_web import make_web
+    from tests.radio.radar_noted import NOON, note, points, rows
+    from tests.radio.test_radar_page import _Tree
+    from tests.radio.test_radar_replay import ID, PAGE, PLAYER
+
+    def run(scenario, house=None, home="", rooms_=None, **data):
+        house = house or House().scene("1")
+        web = make_web(tmp_path, {"motion": house.view()})
+        web.engine.ask = lambda key, verb, args, by: house.ask(verb, **args)
+        keys = ["router", "d3", "d5", "d9"]
+        note(web.config, NOON, rows(120, [(30, 60)]), scene=points()[:4], end="off", events=[{"at": int(NOON) + 30, "lasts": 30}])
+        book.save(web.config, ID, {**book.collect(web.config, NOON, NOON + 120), "name": "Kitchen", "made": NOON})
+        page, hour = web.get(PAGE), web.get(f"/api/radar/record/{ID}?from=0").json()
+        assert page.status_code == 200
+        for part in hour["parts"]:
+            part.update(home=home or house.here, keys=keys, points=[{**p, "key": k, "name": n} for p, k, n in zip(part["points"], keys, ("Router", "Lamp by the door", "Speaker", "Camera"))], **(rooms_ or {}))
+        hour.update(home=house.here, names={KITCHEN: "Cooking", HALL: "Hall", "r000001": "Old room"}, events=[{**e, "in": KITCHEN} for e in hour["events"]])
+        files = [re.sub(r"^/static/js/|\?.*", "", x) for x in re.findall(r'<script src="([^"]+)"', page.text) if "/radar/" in x or "air_draw" in x]
+        size = SCREEN.replace("wide || 1536", "wide || 1536").replace("[0, 0, 0, 10]", "[0, 0, 600, 80]")
+        return in_browser(PLAYER.replace("load(D.page);", size + "load(D.page);") + """
+          const svg = () => mo(el, "house"), room = id => svg().querySelector(`[data-room="${id}"]`), cls = n => n.attrs.class.split(" ").slice(1), shown = n => { const e = mo(el, n); return !!e && !e.closest("[hidden]"); };
+          const to = async n => { key("Home"); for (let i = 0; i < n / 5; i++) key("ArrowRight"); await wait(.3); };
+          await box(); """ + scenario, files=files, page=_Tree(page.text).root, hours=[hour], now=NOON + 10**6, **data)
+    return run
+
+
+NOTED = {"in": [KITCHEN, HALL], "who": "-" * 30 + "0" * 30, "also": "-" * 90 + "1--" * 30}
+
+
+@needs_node
+def test_a_record_of_this_home_shows_the_plan_of_now_with_the_rooms_of_that_second(replayed):
+    out = replayed(f"""
+      await to(40); const out = [el.dataset.tab, shown("tabs"), shown("elsewhere"), cls(room("{KITCHEN}")), cls(room("{HALL}")), mo(el, "lines").textContent, mo(el, "lines").className.includes("is-room"), mo(el, "events").textContent.replace(/^[\\d:]+/, "")];
+      await to(80); out.push(cls(room("{KITCHEN}")), mo(el, "word").textContent); mo(el, "tabs").children[1].click(); await wait(.2); out.push(el.dataset.tab, shown("from-side")); return out;""", rooms_=NOTED)
+    assert out[:3] == ["plan", True, False] and out[3:5] == [["is-lit"], ["is-also"]]
+    assert out[5:7] == ["Kitchen, likely. Or Hall.", True] and out[7] == "Kitchen, likely, 30 s", "today's name, not that of then"
+    assert out[8:10] == [[], "Quiet"] and out[10:] == ["sonar", True]
+
+
+@needs_node
+def test_a_record_of_another_place_has_only_the_sonar_and_says_so(replayed):
+    out = replayed("""await to(40); return [el.dataset.tab, shown("tabs"), mo(el, "elsewhere").textContent, svg().children.length, mo(el, "lines").textContent];""", home="h999999", rooms_={"in": ["r000001"], "who": "-" * 30 + "0" * 30, "also": ""})
+    assert out == ["sonar", False, "This was at another place, so the plan of now does not fit.", 0, "Old room, likely."]
+
+
+@needs_node
+def test_a_record_of_before_rooms_were_noted_shows_the_lines_and_says_so(replayed):
+    out = replayed(f"""await to(40); return [el.dataset.tab, cls(room("{KITCHEN}")), mo(el, "lines").textContent];""")
+    assert out[0] == "plan" and out[1] == [] and out[2].startswith("Near the line to ") and out[2].endswith("In which room was not noted then.")
+
+
+def test_the_page_of_a_record_gets_the_home_of_now_without_any_address(tmp_path):
+    from dashboard import radio
+    from tests.dashboard.radio_web import ShownEngine
+    from tests.radio.house_fields import ADDRESS
+    house = House("house").scene("16")
+    engine = ShownEngine({"motion": house.view()})
+    engine.ask = lambda key, verb, args, by: house.ask(verb, **args)
+    home = radio.home_of(engine)
+    assert home["id"] == house.here and len(home["rooms"]) == 14 and set(home["plan"]) == {"guess", "floors", "rooms", "things"} and home["box"] == house.box
+    assert {t["kind"] for t in home["things"]} <= {"router", "fixed", "ear"} and all(set(t) == {"key", "name", "kind", "in", "ear"} for t in home["things"])
+    assert not ADDRESS.search(json.dumps(home))
+    assert radio.home_of(None) == {} and radio.home_of(ShownEngine({"motion": House().scene("6").view()})) == {}
+    old = {k: v for k, v in House().scene("1").view().items() if k not in ("plan", "rooms")}
+    assert radio.home_of(ShownEngine({"motion": old})) == {}, "a program without rooms"
