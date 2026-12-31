@@ -9,7 +9,8 @@ the mark away brings back everything.
 
     {"v": 1, "net": "02:00:00:00:00:01",
      "homes": [{"id": "h1a2b3c", "name": "", "nets": ["02:00:00:00:00:01"], "at": 1767186000.0}],
-     "rooms": [{"id": "r0c4d1e", "name": "Study", "home": "h1a2b3c", "was": ["Office"], "at": 1767186000.0},
+     "rooms": [{"id": "r0c4d1e", "name": "Study", "home": "h1a2b3c", "was": ["Office"], "at": 1767186000.0,
+                "net": "02:00:00:00:00:01"},
                {"id": "r77aa01", ..., "gone": 1767190000.0},                             deleted
                {"id": "r5b2c3d", ..., "gone": 1767190500.0, "into": "r0c4d1e"}],         joined
      "took": ["w1a2b3c"]}
@@ -117,6 +118,7 @@ class Room:
     at: float = 0.0
     gone: float = 0.0                      # when it was deleted or joined, 0: it is there
     into: str = ""                         # ... to this one
+    net: str = ""                          # the router behind which it was made
 
 
 @dataclass(frozen=True)
@@ -319,7 +321,7 @@ def _room(said: Mapping[str, Any]) -> Optional[Room]:
         return None
     return Room(id_, name, str(said.get("home")), _names(said.get("was"), WAS_MOST),
                 files.number(said.get("at"), 0.0), files.number(said.get("gone"), 0.0),
-                into if is_id(into) else "")
+                into if is_id(into) else "", device_names.clean(said.get("net")))
 
 
 def _change(config, change: Callable[[Book], Book]) -> Book:
@@ -419,7 +421,8 @@ def typed(config, name: str, home: str = "", net: str = "", now: float = 0.0) ->
         if old is not None:
             made.append((replace(old, name=called, gone=0.0, into=""), BACK))
             return _with(book, old.id, name=called, gone=0.0, into="")
-        made.append((Room(_new("r", (r.id for r in book.rooms)), called, in_, at=now or time.time()), NEW))
+        made.append((Room(_new("r", (r.id for r in book.rooms)), called, in_, at=now or time.time(),
+                          net=net or book.net), NEW))
         return book._replace(rooms=(*book.rooms, made[0][0]))
     _change(config, change)
     return made[0]
@@ -532,8 +535,9 @@ def same(config, id_: str, now: float = 0.0) -> Book:
 def apart(config, along: Mapping[str, bool], now: float = 0.0) -> Dict[str, str]:
     """The network of now is a place of its own, and no longer one of the home in which it is. ``along``: the
     rooms (as they are now) of which something stands only there. True: nothing of the old home stands in this
-    one, so it goes, with all that was learned in it. False: from now on both homes have a room of this name.
-    Returns the new ids of those: ``{old: new}``."""
+    one, so it goes, with all that was learned in it. False: from now on both homes have a room of this name; if
+    the network had one before it was taken for this home, that one is back. Returns which room stands for which
+    in the new home: ``{old: new}``."""
     copies: Dict[str, str] = {}
 
     def change(book: Book) -> Book:
@@ -546,8 +550,10 @@ def apart(config, along: Mapping[str, bool], now: float = 0.0) -> Dict[str, str]
         rooms = [replace(r, home=id_) if r.id in goes else r for r in book.rooms]
         for r in book.shown(old.id):
             if along.get(r.id) is False:
-                copies[r.id] = _new("r", (x.id for x in rooms))
-                rooms.append(Room(copies[r.id], r.name, id_, at=now or time.time()))
+                own = next((x for x in rooms if x.into == r.id and x.net == book.net), None)
+                copies[r.id] = own.id if own else _new("r", (x.id for x in rooms))
+                rooms = [x for x in rooms if x is not own] + [replace(own, home=id_, gone=0.0, into="") if own else Room(
+                    copies[r.id], r.name, id_, at=now or time.time(), net=book.net)]
         return new._replace(rooms=tuple(rooms), homes=tuple(replace(h, own=True) if h.id == id_ else h
                                                             for h in new.homes))
     _change(config, change)
@@ -598,7 +604,7 @@ def take(config, said: Iterable[Tuple[str, str]], now: float = 0.0) -> Dict[Tupl
                 if room is None:
                     if len(grown.shown(in_)) >= MOST:
                         raise NotDone(FULL)
-                    room = Room(_new("r", (r.id for r in grown.rooms)), name, in_, at=now or time.time())
+                    room = Room(_new("r", (r.id for r in grown.rooms)), name, in_, at=now or time.time(), net=net)
                     grown = grown._replace(rooms=(*grown.rooms, room))
             except NotDone as why:
                 log.warning("a room from before there was a list of rooms stays a word: %s", why)

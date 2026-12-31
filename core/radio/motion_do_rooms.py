@@ -64,6 +64,8 @@ class RoomOrders(HomeOrders):
 
     def _enter_rooms(self, run: Optional[Run], net: str) -> None:
         self._begin_homes()
+        if self.box.mono() - self.news[1] > 1:         # that was at another place
+            self.news = ("", 0.0)
         self._rooms_changed()
 
     def _tick_rooms(self, run: Optional[Run]) -> None:

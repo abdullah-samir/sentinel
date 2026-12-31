@@ -212,7 +212,8 @@ def test_names_of_another_home_are_not_shown_before_somebody_has_said_so(box):
 def test_a_place_that_was_taken_for_the_home_gets_its_own_rooms(box):
     ids = {n: box.id(n) for n in box.names()}
     goes(box, OFFICE, DESK, PRINTER)
-    assert box.do("home_same").ok                          # a wrong tap
+    box.do("room_add", name="Porch")
+    assert box.do("home_same").ok and box.names()[-1] == "Porch"                       # a wrong tap
     for mac, name in ((DESK, "Kitchen"), (PRINTER, "Lab")):
         places.set_place(box.config, mac, f"{name}, On a table")
         box.part.things.key(mac)                           # the radar has met it here
@@ -223,7 +224,8 @@ def test_a_place_that_was_taken_for_the_home_gets_its_own_rooms(box):
     box.part._keep_place()
     answer = box.do("home_new")
     assert answer.ok and answer.words.startswith("This place has rooms of its own now.")
-    assert sorted(box.names()) == ["Kitchen", "Lab"] and box.id("Lab") == lab and box.id("Kitchen") != ids["Kitchen"]
+    assert sorted(box.names()) == ["Kitchen", "Lab", "Porch"] and box.id("Lab") == lab
+    assert box.id("Kitchen") != ids["Kitchen"]
     assert box.rooms["box"] == "Lab" and box.room("Kitchen")["things"] == 1
     assert places.places(box.config)[DESK]["place"] == "Kitchen, On a table"
     goes(box, HOME, LAMP, CAMERA, PLUG)

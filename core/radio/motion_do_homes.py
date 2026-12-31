@@ -143,8 +143,9 @@ class HomeOrders(Orders):
         return Answer(True, said)
 
     def _home_apart(self, home: room_book.Home) -> None:
-        """The network of now leaves this home. Rooms in which something stands that no other network knows go with
-        it: whole, when nothing else stands there, else the new home gets one of the same name."""
+        """The network of now leaves this home. What was made behind its router goes with it, and so do rooms in which
+        something stands that no other network knows: whole, when nothing else stands there, else the new home gets
+        one of the same name."""
         book, net, nets = self._rooms_book, self.places.net, self.places.written()["nets"]
         elsewhere = {k for n, place in nets.items() if n != net for k in place["keys"]}
         only = {k for k in nets.get(net, {}).get("keys", ()) if k not in elsewhere}
@@ -155,6 +156,9 @@ class HomeOrders(Orders):
             room = book.now(id_)
             if room and book.home(room) == home.id:
                 goes.setdefault(room, []).append(entry) if entry in only else stays.add(room)
+        for r in book.shown(home.id):
+            if r.net == net and r.id not in stays:
+                goes.setdefault(r.id, [])
         box, new = self._room_of_box(), room_book.apart(self.box.config, {r: r not in stays for r in goes},
                                                         self.box.now())
         places.set_rooms(self.box.config, {k: new[r] for r in new for k in goes[r]})

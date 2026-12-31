@@ -329,6 +329,18 @@ def test_a_network_that_was_taken_for_the_home_leaves_it_with_its_rooms(config):
     assert [r.id for r in book_.load(config).shown()] == [kitchen.id, hall.id]
 
 
+def test_the_room_that_a_network_had_before_it_was_taken_for_the_home_is_back(config):
+    kitchen = book_.add(config, "Kitchen")
+    book_.enter(config, OFFICE)
+    second = book_.add(config, "kitchen")
+    book_.same(config, kitchen.home)
+    assert names(config) == ["Kitchen"] and book_.load(config).now(second.id) == kitchen.id
+    assert book_.apart(config, {kitchen.id: False}) == {kitchen.id: second.id}
+    book = book_.load(config)
+    assert [(r.id, r.name) for r in book.shown()] == [(second.id, "kitchen")] and book.now(second.id) == second.id
+    assert [r.id for r in book.shown(kitchen.home)] == [kitchen.id]
+
+
 def test_a_home_can_be_forgotten_but_never_the_one_of_now(config):
     kitchen = book_.add(config, "Kitchen")
     with pytest.raises(NotDone):
