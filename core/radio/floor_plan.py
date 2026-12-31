@@ -495,6 +495,27 @@ def home_moved(config, old: str, new: str) -> str:
     return says
 
 
+def home_apart(config, old: str, new: str) -> None:
+    """"It is the same home" was wrong: ``new`` is a place of its own again, and its rooms have gone along. The plan
+    that somebody had drawn of them goes along, too: :func:`home_moved` had given it to ``old``, or put it behind
+    the plan there. ``OSError`` as :func:`change`."""
+    book = room_book.load(config)
+    ours = {r.id for r in (*book.shown(new), *book.deleted(new))}
+
+    def drawn_there(plan: Plan) -> bool:
+        return 2 * sum(r in ours for r in plan.rooms) > len(plan.rooms)
+
+    def how(plans: Plans) -> Plans:
+        there = plans.of(old)
+        mine = there and not plans.of(new) and next(filter(drawn_there, (there, *there.before)), None)
+        if not mine:
+            return plans
+        left = None if mine is there else replace(there, rev=there.rev + 1,
+                                                  before=tuple(p for p in there.before if p is not mine))
+        return plans.put(old, left).put(new, mine)
+    change(config, how)
+
+
 def home_gone(config, home: str) -> None:
     """The home was forgotten with all that is in it. ``OSError`` as :func:`change`."""
     change(config, lambda plans: plans.put(home, None) if plans.of(home) else plans)
@@ -510,4 +531,5 @@ def key_moved(config, old: str, new: str) -> None:
 
 
 __all__ = ["BEFORE_MAX", "BOX", "FEW", "FLOOR_FULL", "FLOOR_USED", "NOT_SO", "Plan", "Plans", "Rect", "SITTING_S",
-           "Spot", "change", "home_gone", "home_moved", "key_moved", "laid_out", "load", "path", "size_of", "touch"]
+           "Spot", "change", "home_apart", "home_gone", "home_moved", "key_moved", "laid_out", "load", "path",
+           "size_of", "touch"]

@@ -4,6 +4,7 @@ import ast
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,9 +24,9 @@ def change(plan, said, alive=ALIVE, now=1000.0, anew=False):
     return plan.changed(said, alive, now, anew)
 
 
-def made(**said):
+def made(alive=ALIVE, **said):
     plan, why = change(Plan(), {"rooms": {LIVING: ["f1", 0, 0, 9, 7], KITCHEN: ["f1", 9, 0, 6, 5],
-                                          HALL: ["f1", 4, 7, 11, 2], BATH: ["f1", 0, 7, 4, 4]}, **said})
+                                          HALL: ["f1", 4, 7, 11, 2], BATH: ["f1", 0, 7, 4, 4]}, **said}, alive)
     assert why == ""
     return plan
 
@@ -326,6 +327,27 @@ def test_with_two_plans_that_of_the_known_home_counts_and_the_other_is_kept(conf
     assert HALL not in plan.rooms and LIVING in plan.rooms and plan.before[-1].rooms == drawn.rooms and len(plan.before) == 2
     mp.home_gone(config, known)
     assert mp.load(config).homes == []
+
+
+@pytest.mark.parametrize("known_had_one", [False, True])
+def test_a_wrong_tap_on_the_same_home_costs_nobody_his_drawing(config, known_had_one):
+    """"It is the same home", and then "This is another place": the plan that was drawn here is here again."""
+    known, new = two_homes(config)
+    here, there = (room_book.load(config).shown(h)[0].id for h in (new, known))
+    of_known = made(rooms={there: ["f1", 0, 0, 5, 5]}, alive=(*ALIVE, there)) if known_had_one else None
+    if of_known:
+        of_known = replace(of_known, rooms={there: of_known.rooms[there]})
+        put(config, known, of_known)
+    drawn = replace(made(rooms={here: ["f1", 3, 3, 4, 4]}, alive=(*ALIVE, here)), rooms={here: Rect("f1", 3, 3, 4, 4)})
+    put(config, new, drawn)
+    mp.home_moved(config, new, known)
+    assert mp.load(config).homes == [known]
+    mp.home_apart(config, known, new)
+    assert mp.load(config).of(new).rooms == drawn.rooms
+    left = mp.load(config).of(known)
+    assert left is None if of_known is None else (left.rooms, left.before) == (of_known.rooms, ())
+    mp.home_apart(config, known, new)                                  # once more changes nothing
+    assert mp.load(config).of(new).rooms == drawn.rooms
 
 
 # --------------------------------------------------------------------------- laid out by itself
