@@ -161,7 +161,7 @@ class Ears:
         out.update({e.mac: False for e in self.book.values()})
         around = [(d.mac, d) for d in book.devices if d.in_last_run and d.here is not False]
         for mac, d in (*around, *((mac_key(m), book.exact(m)) for m in sorted(near))):
-            if mac and self._stands(mac, d) and not lines.off & {mac.lower(), d.key if d else ""}:
+            if mac and self._stands(mac, d) and not any(map(lines.left_out, {mac.lower(), d.key if d else ""})):
                 out.setdefault(mac, False)
         return {mac: point for mac, point in list(out.items())[:MOST]
                 if mac and mac not in not_these}

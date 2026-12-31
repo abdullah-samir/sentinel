@@ -36,7 +36,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import escape
 
-from core import device_names, orchestrator, registry
+from core import device_bonds, device_names, orchestrator, registry
 from core.config import Config
 from core.events import EventBus
 from core import readiness as readiness_mod
@@ -45,7 +45,7 @@ from core import tools as tools_mod
 from core import updates as updates_mod
 from core.device_match import device_count
 from core import notify
-from core.radio import (KEYS, NAMES, air_five_words, air_record, doors_words, link, motion_book,
+from core.radio import (KEYS, NAMES, air_five_words, air_record, doors_words, floor_plan, link, motion_book,
                         motion_ear_words, motion_sure, notices, places)
 from core.radio import settings as radio_settings
 from core.radio.about import ABOUT
@@ -2269,6 +2269,16 @@ def create_app(core_config: Optional[Config] = None,
             workflow, target, run_config, run_state, *rest)))
 
     # --- assets inventory -------------------------------------------------
+    def follow_key(moves: dict) -> None:
+        """A device that was known by its network address has a hardware address now. All that a person has said of
+        it goes along with its name and its place: what it is one device with, where it stands on the plan, and
+        in the movement radar whether it counts and is asked more often."""
+        device_bonds.move(core_config, moves)
+        for old, new in moves.items() if hasattr(floor_plan, "key_moved") else ():      # J: part L brings it
+            floor_plan.key_moved(core_config, old, new)
+        if app.state.radio is not None:
+            app.state.radio.tell("motion", "entries_moved", moves)
+
     def known_here(inv: dict) -> dict:
         """What no scan can tell: which addresses are the appliance's own, and what the
         owner calls a device."""
@@ -2278,6 +2288,8 @@ def create_app(core_config: Optional[Config] = None,
         else:
             names = device_names.move(core_config, inv["moved"])
             stands = places.move(core_config, inv["moved"])
+            if inv["moved"]:
+                follow_key(inv["moved"])
         live, engine = radio_now(), app.state.radio
         return {"current_ips": sorted(scope_mod.local_ips()),
                 "own_macs": interfaces_mod.own_macs(), "names": names, "stands": stands,

@@ -186,6 +186,10 @@ class OneOrders(Orders):
         said = run.round.pulse(run.at) if run.round else None
         return said and {**said, "seen": self._by_device(said["seen"])}
 
+    def _dots(self, run: Run) -> List[list]:
+        """The phones that are carried about, each one once: key, where, how sure that is."""
+        return [[k, *dot[1:]] for k, dot in self._by_device({m[0]: m for m in run.dots.moving()}).items()]
+
     def _waiting(self, run: Run) -> int:
         """So many devices wait for their turn to be asked: those of which no line is asked all the time."""
         waits = run.turns.waiting
@@ -320,8 +324,8 @@ class OneOrders(Orders):
             if isinstance(key, str) and is_stranger(key):
                 return Answer(False, words.STRANGER)
             entry = self.things.of(key)
-            if not entry:
-                return Answer(False, NOT_NOW)
+            if not entry or entry == BOX:
+                return Answer(False, device_bonds.ITSELF if entry else NOT_NOW)
             entries.append(entry)
         return self._bind(entries, args)
 
@@ -466,6 +470,22 @@ class OneOrders(Orders):
             del self._undos[n]
         self._several_changed()
         return Answer(True, good, {"n": self._orders})
+
+    def entries_moved(self, moves: Mapping[str, str]) -> None:
+        """Devices that were known by their network address have a hardware address now (``known_here`` in
+        ``dashboard/app.py``, where their names, places, bonds and the plan go along): so does what the radar has
+        in its hands. Told by :meth:`Engine.tell`, and again each time that somebody opens Assets."""
+        moves = {str(k).lower(): str(v).lower() for k, v in moves.items()}
+        self.kept.moved(moves)
+        if self.watch.moved(moves):
+            self.box.store(CHOSEN, self.watch.written())
+        place = self.place
+        for table in (place.keys, place.directions.hand, place.directions.angles):
+            for old in [k for k in table if k in moves]:       # what stands under the new one already counts
+                value = table.pop(old)
+                table.setdefault(moves[old], value)
+        self._keep_place(slowly=True)                  # only if something in it is another one
+        self._several_changed()
 
     def _several_changed(self) -> None:
         """Other entries are one device now: the page and the pings hear of it at once."""

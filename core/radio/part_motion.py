@@ -902,7 +902,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if moves:
             run.moved = run.at
             self.place.beside.second(list(dict.fromkeys(row_of(x.key) for x, v in zip(telling, levels) if v > 1)))
-        phones = [x for x in every if x.kind == "phone" and x.watched]
+        phones = [x for x in every if x.kind == "phone" and x.watched and self.rows.of(x.key).stands == x.key]
         run.dots.second(phones, run.sky.now, self._facing(run), run.at)
         self._teach(run, telling)
         self._in_rooms(run, bool(moving) and level is not None)
@@ -1598,7 +1598,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                "waves": run.lines.rows.shown([r.key for r in rows]),
                "beam": self.rows.row_of(self.asker.beam) or None,
                "cloud": clouds[0] if clouds else None, "clouds": clouds,
-               "trail": run.sky.trail(run.at), "moves": [[self.rows.row_of(m[0]), *m[1:]] for m in run.dots.moving()],
+               "trail": run.sky.trail(run.at), "moves": self._dots(run),
                "shape": run.shapes.shown(run.at),
                "round": self._turns_round(run),
                "teach": {"left": self.teacher.left(run.at), "of": AWAY + MINUTE}

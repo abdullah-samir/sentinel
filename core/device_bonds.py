@@ -258,5 +258,5 @@ def move(config, moves: Mapping[str, str]) -> Bonds:
         return load(config).follow(moves)
 
 
-__all__ = ["BOX", "Bond", "Bonds", "CHANGED", "YOU", "change", "load", "move", "path", "put_aside", "read",
+__all__ = ["BOX", "Bond", "Bonds", "CHANGED", "ITSELF", "YOU", "change", "load", "move", "path", "put_aside", "read",
            "readable", "stamp", "step"]

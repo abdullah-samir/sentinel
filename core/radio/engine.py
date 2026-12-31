@@ -511,6 +511,7 @@ class Engine:
         self._singles = Singles()
         self._single: Optional[dict] = None            # the last answer that is one pass
         self._asked: "queue.SimpleQueue[tuple]" = queue.SimpleQueue()
+        self._to_do: "queue.SimpleQueue[tuple]" = queue.SimpleQueue()      # see tell
         self._finished: "queue.SimpleQueue[tuple]" = queue.SimpleQueue()
         self._jobs: Dict[str, bool] = {}
         self._lent: List[threading.Thread] = []        # jobs with a borrowed adapter
@@ -599,6 +600,11 @@ class Engine:
         except queue.Empty:
             return Answer(False, "No answer in time. Try again.")
 
+    def tell(self, key: str, what: str, *args: Any) -> None:
+        """Have a part do something at the engine's next turn. For the dashboard itself: nobody waits for it, and
+        nobody can ask for it from outside, as with :meth:`ask`."""
+        self._to_do.put((key, what, args))
+
     def watch(self, key: str) -> None:
         """Somebody looks at this part; say it again every few seconds."""
         if key in KEYS:
@@ -650,6 +656,10 @@ class Engine:
             key, verb, args, by, until, answer = self._asked.get()
             if mono <= until:                          # else nobody waits for it any more
                 answer(self._answer(key, verb, args, by))
+        for _ in range(self._to_do.qsize()):
+            key, what, args = self._to_do.get()
+            if key in self.parts:
+                self._run(self.parts[key], what, *args)
         for p in self.parts.values():
             self._run(p, "tick", now)
         self._publish(now, mono)
