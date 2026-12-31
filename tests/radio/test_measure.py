@@ -116,12 +116,12 @@ def frame(channel, width, filled, weaker=6, empty=27):
     (36, 80), (40, 80), (44, 80), (48, 80), (149, 80), (161, 80), (36, 40), (40, 40), (36, 20)])
 def test_how_wide_a_frame_was_shows_in_the_frame(channel, width, filled):
     if filled <= width:
-        assert fills(frame(channel, width, filled), channel, width) == filled
+        assert fills(frame(channel, width, filled), channel) == filled
 
 
 def test_the_receipts_of_the_recording_were_40_mhz_wide():
     m = sim.load()
-    assert {fills(m.measurement(p, 0xe02a, 256)[4], 36, 80) for _, p in recorded()} == {40}
+    assert {fills(m.measurement(p, 0xe02a, 256)[4], 36) for _, p in recorded()} == {40}
 
 
 # --- the conversation -------------------------------------------------------------------------------
@@ -208,6 +208,23 @@ def test_it_measures(helper, ear):
     assert ear._thread is not None                             # it waits until it is back
     helper.close()
     assert until(lambda: ear._thread is None)
+
+
+def test_frames_that_come_while_it_is_switched_off_are_no_fault(helper, ear, caplog):
+    """The radar has said "off", and the thread still reads what was on its way."""
+    ear.want(36)
+    helper.answer()
+    helper.say(ready=True, width=80)
+    assert until(lambda: ear.ear.state == "on")
+    ear._ear = Ear("off")                                      # the first thing that want() does
+    for _ in range(8):
+        helper.measured()
+    assert until(lambda: ear._rows)
+    ear.want(None)
+    helper.measured()
+    helper.close()
+    assert until(lambda: ear._thread is None)
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
 
 def test_of_an_access_point_only_its_calls(helper, ear):
