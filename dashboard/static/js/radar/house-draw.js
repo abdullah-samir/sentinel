@@ -159,10 +159,11 @@ window.RadarHouse = (function () {
 
   /* === the picture of one floor ================================================================================== */
   /* `words` as in radar/house.html. `view` of draw: { floor, field: [x, y, width, height] in which nothing else lies, guess,
-     finger: a phone, few: only the important names, minis: the small floors beside it, sel, and while somebody edits also
+     finger: a phone, few: only the important names, minis: the small floors beside it, to: {key: who hears it}, sel, and while somebody edits also
      edit, below: the floor that shines through, zoom, pan: [x, y], still: the ground keeps its place }.
      `now` of paint: { live: it moves, or did at the moment that is shown, named, also: [ids], ago: {id: seconds}, few: [ids], watched: [ids],
-     hot: {key: 0 to 1}, to: {key: who hears it}, grades: {id: word} after a tap on the box, pick: a room is asked for, sel, off } */
+     hot: {key: 0 to 1}, to: {key: who hears it}, grades: {id: word} after a tap on the box, pick: a room is asked for, sel, off,
+     picks: {key: true} while somebody chooses devices (choose.js) } */
   function picture(svg, words) {
     var me = { k: 1, high: 0, size: [0, 0], plan: null, view: null }, S = null, V = {}, org = [0, 0], all = [], at = {}, last = {}, nodes, names, loudest = "";
 
@@ -177,6 +178,8 @@ window.RadarHouse = (function () {
       org = [F[0] + (F[2] - me.k * (b[0] + b[2])) / 2 + pan[0], F[1] + (F[3] - me.k * (b[1] + b[3])) / 2 + pan[1]];
     }
 
+    function scale() { return me.k < 17 ? 5 : me.k < 30 ? 6.5 : 8; }                     /* how large a sign is; the ring around it is 7 larger */
+
     /* --- rooms ------------------------------------------------------------------------------------------------ */
     function rect(id) { var a = S.rooms[id].at, p = px(a[0], a[1]); return [p[0], p[1], a[2] * me.k, a[3] * me.k]; }
     function walls(id, cls) {
@@ -186,7 +189,7 @@ window.RadarHouse = (function () {
     }
     /* A block of text in a room: may it stand there? Nothing of this room stands in it, and no other room lies over it */
     function open(id, x, y, w, h) {
-      var hit = V.sel || V.edit ? 9 : 10, a = me.steps(x, y), b = me.steps(x + w, y + h), i;
+      var hit = scale() + 10, a = me.steps(x, y), b = me.steps(x + w, y + h), i;
       if (keys(at).some(function (k) { var p = at[k]; return S.things[k].room === id && p[3] > x - hit && p[3] < x + w + hit && p[4] > y - hit && p[4] < y + h + hit; })) return false;
       for (i = 0; i < 9; i++) if (top(S, all, a[0] + (b[0] - a[0]) * (i % 3) / 2, a[1] + (b[1] - a[1]) * Math.floor(i / 3) / 2) !== id) return false;
       return true;
@@ -243,7 +246,7 @@ window.RadarHouse = (function () {
     }
     function rank(k) { var t = S.things[k]; return k === V.sel ? 0 : t.kind === "box" ? 1 : t.kind === "router" || t.kind === "ear" ? 2 : 3; }
     function things(into) {
-      var s = me.k < 17 ? 5 : me.k < 30 ? 6.5 : 8, dots = gather(), inside = {};
+      var s = scale(), dots = gather(), inside = {};
       nodes.s = s; nodes.size = me.k < 17 ? 11 : V.finger || V.few ? 11.5 : 12.5; nodes.fixed = [];
       dots.forEach(function (q, i) { q.keys.forEach(function (k) { inside[k] = i; }); nodes.fixed.push([q.x - 14, q.y - 14, q.x + 14, q.y + 14]); });
       keys(nodes.rooms).forEach(function (id) { nodes.fixed.push(nodes.rooms[id].box); });
@@ -265,15 +268,21 @@ window.RadarHouse = (function () {
       nodes.taken = nodes.fixed.slice();
       keys(nodes.things).sort(function (a, b) { return rank(a) - rank(b); }).forEach(function (k) { if (!V.few || rank(k) < 3) label(k, nodes.taken); });
     }
+    /* A name stands beside its sign, best on the side to which none of its lines runs, best inside its own room */
     function label(k, taken) {
-      var n = nodes.things[k], p = at[k], s = nodes.s, size = nodes.size, r = rect(n.t.room), said = cut(n.t.name, size, false, V.finger || V.few ? 120 : 190), w = wide(said, size) + 2, i, q, l, t;
+      var n = nodes.things[k], p = at[k], s = nodes.s, size = nodes.size, r = rect(n.t.room), said = cut(n.t.name, size, false, V.finger || V.few ? 120 : 190), w = wide(said, size) + 2, to = [0, 0], i, q, l, t;
       if (!said) return false;
-      var where = [[s + 8, 4, "start"], [-s - 8, 4, "end"], [0, s + 19, "middle"], [0, -s - 11, "middle"]];
+      if (!V.edit) keys(at).forEach(function (o) {
+        var a = V.to && V.to[o] || S.things[o].to, b = o === k ? at[a] : a === k ? at[o] : null, d = b && Math.hypot(b[3] - p[3], b[4] - p[4]);
+        if (d) { to[0] += (b[3] - p[3]) / d; to[1] += (b[4] - p[4]) / d; }
+      });
+      l = Math.hypot(to[0], to[1]) || 1;
+      var where = [[s + 10, 4, "start", to[0] / l], [-s - 10, 4, "end", .1 - to[0] / l], [0, s + 20, "middle", .35 + to[1] / l], [0, -s - 12, "middle", .35 - to[1] / l]].sort(function (a, b) { return a[3] - b[3]; });
       for (i = 0; i < 8; i++) {
         t = where[i % 4]; l = p[3] + t[0] - (t[2] === "start" ? 0 : t[2] === "end" ? w : w / 2); q = [l - 3, p[4] + t[1] - size + 1, l + w + 3, p[4] + t[1] + 4];
         if (q[0] < 2 || q[2] > me.size[0] - 2 || i < 4 && (q[0] < r[0] + 3 || q[2] > r[0] + r[2] - 3 || q[1] < r[1] + 3 || q[3] > r[1] + r[3] - 2)) continue;
         if (taken.some(function (b) { return q[0] < b[2] && b[0] < q[2] && q[1] < b[3] && b[1] < q[3]; })) continue;
-        taken.push(q); set(n.label, "x", fixed(t[0])); set(n.label, "y", fixed(t[1])); set(n.label, "text-anchor", t[2]); say(n.label, said); n.shown = true;
+        taken.push(q); n.box = q; set(n.label, "x", fixed(t[0])); set(n.label, "y", fixed(t[1])); set(n.label, "text-anchor", t[2]); say(n.label, said); n.shown = true;
         return true;
       }
       return false;
@@ -283,7 +292,7 @@ window.RadarHouse = (function () {
       var now = keys(nodes.things).filter(function (k) { return hot(k) && (!nodes.things[k].shown || nodes.things[k].lent); }), taken, is = now.join();
       if (is === loudest) return;
       loudest = is; taken = nodes.taken.slice();
-      keys(nodes.things).forEach(function (k) { var n = nodes.things[k]; if (n.lent) { n.lent = n.shown = false; say(n.label, ""); } });
+      keys(nodes.things).forEach(function (k) { var n = nodes.things[k]; if (n.lent) { n.lent = n.shown = false; n.box = null; say(n.label, ""); } });
       now.forEach(function (k) { if (label(k, taken)) nodes.things[k].lent = true; });
     }
 
@@ -365,7 +374,7 @@ window.RadarHouse = (function () {
       last = now;
       if (!nodes) return;
       function hot(t) { return !!live && !!now.hot && now.hot[t] > LIMIT; }
-      set(svg, "class", "rd-house" + (V.edit ? " is-edit" : "") + (V.guess ? " is-guess" : "") + (watching ? " is-watching" : "") + (grades ? " is-words" : "") + (now.pick ? " is-pick" : "") + (now.off && !V.edit ? " is-quiet" : ""));
+      set(svg, "class", "rd-house" + (V.edit ? " is-edit" : "") + (V.guess ? " is-guess" : "") + (watching ? " is-watching" : "") + (grades ? " is-words" : "") + (now.pick ? " is-pick" : "") + (now.picks ? " is-choosing" : "") + (now.off && !V.edit ? " is-quiet" : ""));
       keys(nodes.rooms).forEach(function (id) {
         var n = nodes.rooms[id], named = !!live && !grades && now.named === id, also = !!live && !grades && !named && has(now.also, id), few = !V.edit && !grades && !named && !also && has(now.few, id);
         var watched = watching && has(now.watched, id), was = !V.edit && !grades && !named && !also && now.ago && id in now.ago ? ago(now.ago[id]) : "", grade = grades ? grades[id] || "unknown" : "", kind = grade.replace(" ", "-");
@@ -386,7 +395,9 @@ window.RadarHouse = (function () {
       for (k in nodes.ways) way(k, now);
       for (k in nodes.things) {
         var n = nodes.things[k], h = hot(k);
-        set(n.g, "class", n.cls + (h ? " is-hot" : "") + (sel === k ? " is-sel" : ""));
+        var can = !!now.picks && k !== "box" && !n.t.none && !n.t.out, yes = can && now.picks[k] === true;
+        set(n.g, "class", n.cls + (h ? " is-hot" : "") + (sel === k ? " is-sel" : "") + (can ? " is-choice" : "") + (yes ? " is-chosen" : ""));
+        if (can) set(n.g, "aria-pressed", String(yes)); else if (n.g.getAttribute("aria-pressed") !== null) n.g.removeAttribute("aria-pressed");
         set(n.g, "aria-label", n.t.name + (n.t.room && S.rooms[n.t.room] ? fill(words["in"], { room: S.rooms[n.t.room].name }) : "") + (h ? ", " + words.hot : n.t.none ? ", " + words.no_line : "") + ".");
       }
       if (!V.edit) louder(hot);
@@ -401,7 +412,8 @@ window.RadarHouse = (function () {
       });
     };
 
-    /* What lies under a finger or the mouse: the nearest thing within `reach` pixels, not the one that was drawn last */
+    /* What lies under a finger or the mouse: the nearest thing within `reach` pixels, not the one that was drawn last; else the
+       thing whose name was touched */
     me.hit = function (X, Y, reach) {
       var best = null, i, p, d, a, m;
       if (!nodes) return { kind: "ground", id: "" };
@@ -410,6 +422,7 @@ window.RadarHouse = (function () {
       for (i in nodes.things) near("thing", i, at[i][3], at[i][4]);
       nodes.dots.forEach(function (q, n) { near("dot", String(n), q.x, q.y); });
       if (best) return best;
+      for (i in nodes.things) { m = nodes.things[i].box; if (m && nodes.things[i].shown && X >= m[0] && X <= m[2] && Y >= m[1] - 4 && Y <= m[3] + 4) return { kind: "thing", id: i }; }
       for (i = 0; i < nodes.minis.length; i++) { m = nodes.minis[i].g.getBoundingClientRect(); a = svg.getBoundingClientRect(); if (X >= m.left - a.left && X <= m.right - a.left && Y >= m.top - a.top && Y <= m.bottom - a.top) return { kind: "floor", id: nodes.minis[i].id }; }
       p = me.steps(X, Y); i = top(S, all, p[0], p[1]);
       return i ? { kind: "room", id: i } : { kind: "ground", id: "" };

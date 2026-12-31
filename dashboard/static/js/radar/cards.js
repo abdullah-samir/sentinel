@@ -159,7 +159,8 @@
   function stands(id) {
     var now = word(rooms().box_id);
     if (id === now) return;
-    to = id; if (now) inside("box-q"); else moved(false);
+    to = id; if (!now) { moved(false); return; }
+    R.text(f["box-q-then"], fill(words.box.then, { room: H.name(id) })); inside("box-q");
   }
   function moved(carried) {
     var before = word(rooms().box_id), id = to;
@@ -195,7 +196,7 @@
     ["room", "card"].forEach(function (n) { show(f[n + "-rename"], what === n + "-rename"); show(f[n + "-name"], what !== n + "-rename"); });
     show(f["room-into"], what === "into");
     ["room", "card", "box"].forEach(function (n) { show(f[n + "-acts"], !what || !/^(room|card|box)-q$/.test(what) && what !== "into"); });
-    show(f["room-body"], what !== "room-q"); show(f["card-body"], what !== "card-q"); if (what) { show(f["room-more"], false); show(f["card-rest"], false); folded(); }
+    show(f["room-body"], what !== "room-q"); show(f["card-body"], what !== "card-q"); show(f["box-body"], what !== "box-q"); if (what) { show(f["room-more"], false); show(f["card-rest"], false); folded(); }
     if (what && !was) steps().over("ask", function () { inner = ""; inside(""); again(); }); else if (!what && was) steps().done("ask");
     if (what && f[what] && /-q$/.test(what)) f[what].focus({ preventScroll: true });
   }

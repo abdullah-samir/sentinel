@@ -125,7 +125,10 @@
     show(f.told, only.length); if (only.length) R.text(f["told-say"], fill(words.watched.only, { rooms: only.join(", ") }));
     say(f["told-note"], only.length ? says.note : ""); show(f["one-room"], v.plan && v.plan.rooms === 1 && Array.isArray(r.list) && r.list.length === 1);
   }
-  var b_ = null, told = 0;
+  /* When it moved last, in seconds before now, where the pulse does not know it because the radar has just begun again:
+     the newest thing in the list of what happened (time.js) outlasts that */
+  function before() { var L = window.RadarLog, now = L ? L.now() : 0; return past && now > past ? now - past : null; }
+  var b_ = null, told = 0, past = 0;
   function facts(now, to, is) {
     var found = count(v.found), waits = count(v.waits), helps = (Array.isArray(v.helping) ? v.helping : []).filter(wordsOf);
     var w = watch();
@@ -175,6 +178,7 @@
       var lasts = p && typeof p.lasts === "number" ? p.lasts : 0;
       var moves = !!p && p.now === "moving", ago = p && typeof p.moved === "number" ? p.moved : null;
       var quiet = now === "still" ? wordsOf(watch().quiet) : "";                  /* never of the whole place when only some lines count */
+      if (p && ago === null && !quiet) ago = before();
       var only = now === "little" || now === "much" ? tells("moving") : now === "still" ? tells("still") : null;
       R.text(f.word, only ? only.word : quiet || words.tile[now][0]); f.tile.classList.toggle("is-part", !!quiet && !only);
       R.text(f.small, only && only.small ? only.small : now === "still" && ago === null ? quiet ? words.never_part : words.never : now === "paused" ? paused() :
@@ -212,6 +216,7 @@
       R.each(el.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       words = JSON.parse((f.top || f.readonly).dataset.words);
       if (f.hourlane) f.hourlane.addEventListener("toggle", function () { el.dispatchEvent(new CustomEvent("hours")); });
+      el.addEventListener("happened", function (e) { past = e.detail.reduce(function (m, x) { return x.on ? m : Math.max(m, x.at + x.lasts); }, 0); });
       if (f["told-all"]) f["told-all"].addEventListener("click", function () {
         var H = window.RadarHome, before = strings(rooms().watched), likely = rooms().likely === true;
         H.order("watch_rooms", { ids: [], likely: likely }, function () { H.order("watch_rooms", { ids: before, likely: likely }); });

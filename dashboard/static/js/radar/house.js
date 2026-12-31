@@ -18,7 +18,7 @@
   /* ms: between two paints; until the floor follows again; until a line belongs to another ear. Pixels: from this width on the small
      floors stand beside the plan, and all things have names */
   var OFTEN = 480, MINUTE = 60000, HOLDS = 3000, BESIDE = 620, FEW = 520;
-  var el = null, f = {}, words, v = {}, quick = null, S = null, picture, drawn = "", size = [0, 0], painted = 0, sel = "", graded = false, picking = null, moment = null;
+  var el = null, f = {}, words, v = {}, quick = null, S = null, picture, drawn = "", size = [0, 0], painted = 0, sel = "", graded = false, picking = null, picks = null, moment = null;                /* picking: a room is asked for; picks: devices are being chosen */
   var floor = "", chosen = "", touched = 0, loud = {}, heard = {}, ears = {}, pills = "", me;
 
   function list(x) { return Array.isArray(x) ? x : []; }
@@ -55,6 +55,7 @@
       if (!p || !S.things[p.key] || !S.things[p.key].to) return;
       line = p.one ? list(p.one.lines).filter(function (l) { return l.stands; })[0] : null;
       to = ears[by[line ? line.key : p.key]]; if (!to || to === p.key) to = "box";
+      if (!quick) { out[p.key] = heard[p.key] ? heard[p.key].to : "box"; return; }                 /* nobody has said it yet */
       h = heard[p.key] = heard[p.key] || { to: to, next: to, at: t };
       if (h.next !== to) { h.next = to; h.at = t; }
       if (h.to !== to && t - h.at >= HOLDS) h.to = to;
@@ -83,7 +84,7 @@
     var rooms = record(v.rooms), is = lit(), grades = null;
     if (graded) { grades = {}; list(rooms.list).forEach(function (r) { grades[r.id] = r.word; }); }
     return { live: is.moves, named: is.named, also: is.also, hot: moment ? record(moment.hot) : restless(), ago: moment ? {} : record(v.ago), few: moment ? [] : list(v.few), watched: list(rooms.watched),
-             to: hearers(Date.now()), sel: sel, pick: !!picking, off: !H.runs(), grades: grades };
+             to: hearers(Date.now()), sel: sel, pick: !!picking, picks: picks, off: !H.runs(), grades: grades };
   }
 
   /* --- which floor ------------------------------------------------------------------------------------------------ */
@@ -123,7 +124,7 @@
     /* a phone: the picture is as high as the plan needs, what is left over goes to what happened last */
     el.style.removeProperty("--house-h"); el.style.removeProperty("--house-b");
     beside = besides(); floors(beside); box = f.house.getBoundingClientRect(); few = phone() || box.width < FEW; F = field(beside);
-    function go() { picture.draw(S, { floor: floor, field: F, guess: H.plan.guess === true, finger: phone(), few: few, minis: beside ? 14 : null, sel: sel }); }
+    function go() { picture.draw(S, { floor: floor, field: F, guess: H.plan.guess === true, finger: phone() && !picks, few: few && !picks, minis: beside ? 14 : null, to: hearers(Date.now()), sel: sel }); }
     go();
     if (phone() && picture.nodes) {
       need = Math.ceil(F[1] + picture.high + 12);
@@ -162,6 +163,7 @@
     touched = Date.now();
     if (fn && at.kind === "thing" && S.things[at.id].room) at = { kind: "room", id: S.things[at.id].room };
     if (fn && at.kind !== "floor") { if (at.kind === "room") fn(at.id); return; }
+    if (picks && at.kind !== "floor") { if (at.kind === "thing" && at.id !== "box" && !S.things[at.id].none && !S.things[at.id].out) el.dispatchEvent(new CustomEvent("pick", { detail: at.id })); return; }
     el.dispatchEvent(new CustomEvent("tapped", { detail: { kind: at.kind, id: at.id, keys: at.kind === "dot" ? picture.dot(+at.id) : [] } }));
     if (at.kind === "floor") { choose(at.id); picture.focus("data-floor", at.id); }
   }
@@ -193,6 +195,7 @@
       words = JSON.parse(f["house-top"].dataset.words).plan; picture = me.picture = D.picture(f.house, words);
       el.addEventListener("plan", look); el.addEventListener("view", function () { setTimeout(resized, 0); });
       el.addEventListener("tab", tabbed); tabbed();
+      el.addEventListener("choosing", function (e) { var was = !!picks; picks = e.detail.picks; if (was !== !!picks) draw(); else paint(); });          /* choose.js */
       f.house.addEventListener("click", clicked); f.house.addEventListener("keydown", key);
       ["pointerdown", "keydown"].forEach(function (w) { el.addEventListener(w, function () { touched = Date.now(); }); });
       document.addEventListener("visibilitychange", function () { if (!document.hidden) { quick = null; look(); } });

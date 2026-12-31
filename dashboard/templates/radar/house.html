@@ -18,18 +18,25 @@
              "which": "Which room?", "line": "{dbm} dBm, {n} waves a second", "line_1": "{dbm} dBm, about one wave a second", "stands": "speaks for it now", "unknown": "no strength yet",
              "off": "Leave out", "use": "Use again", "more": "Ask more often", "less": "Leave it"},
   "box": {"none": "Say where it stands. Then it can tell that room from the others.", "walked": "On the plan now: how well it noticed you in each room on your walk.",
-          "before": "On the plan now: what it expects of each room. Not tested yet.", "one": "With one room there is nothing to tell apart.", "more": "More rooms"},
+          "before": "On the plan now: what it expects of each room. Not tested yet.", "one": "With one room there is nothing to tell apart.", "more": "More rooms", "then": "From now on it stands in {room}."},
   "dot": {"title": "{n} devices in {room}", "none": "no line now", "hot": "something moves near its line", "quiet": "quiet", "out": "left out"},
-  "edit": {"saved": "Saved", "saving": "Saving", "lost": "Not saved yet. The box does not answer.", "full": "Not saved. The card may be full.", "both": "The plan was changed somewhere else, too. Both changes are on it.",
-           "undone": "Taken back.", "redone": "Done again.", "floor": "Floor", "new_floor": "A new floor. The one below shows through.", "floor_name": "Name of the new floor", "touches": "{name} touches {rooms}.", "alone": "{name} touches no other room.", "off_plan": "{name} is not on the plan.",
-           "steps": "{w} by {h} steps.", "stands": "{name} stands in {room} now.", "stands_in": "{name} stands in {room}.", "nowhere": "{name} has no room now.", "taken_off": "{name} is off the plan. It is still there, below.",
-           "over": "A device stands in a room. Let it go over one.", "called": "It is called {name} now.", "moved": "{name} is on {floor} now.", "laid": "Laid out. Move each room to where it lies.", "rooms": "Rooms", "loose": "Without a room", "all": "All devices ({n})",
-           "every": "Put all on the plan", "new": "New room", "lost_1": "1 device stands in a room that is not on the plan.", "lost_n": "{n} devices stand in rooms that are not on the plan.", "to": "To {floor}", "off": "Off the plan", "gone": "Delete the room",
-           "which": "Which rooms are there?", "own": "Your own word", "add": "Add", "before": "The plan is as it was before.", "forth": "Take that back", "file": "The names of rooms and devices are in the file, no address.", "no_plan": "That is no plan.",
-           "read": "The plan of the file is here now.", "read_lost": "The plan of the file is here now. {n} of its devices are not here.", "list": "Show as a list", "picture": "Show the picture", "side": "Side", "sides": {"right": "right of", "left": "left of", "above": "above", "below": "below"},
-           "choose": "choose a room", "size": "Size of {name}", "sizes": {"small": "small", "middle": "middle", "large": "large", "long": "long"}, "by": "{w} by {h}", "room_of": "Room of {name}", "no_room": "no room", "things": "Devices and the box", "in_it": "stands in",
-           "unplaced": "not on the plan", "box_room": "Say in the card of the box where it stands.", "up": "Move this floor up", "down": "Move this floor down", "drop": "Remove this floor", "name_floor": "Rename this floor", "floors_most": "6 floors are the most.", "here": "this floor"}
+  "edit": {"saved": "Saved", "saving": "Saving", "save": "Save", "wait": "One moment, the plan is not here yet.", "lost": "Not saved yet. The box does not answer.", "full": "Not saved yet. The card may be full.",
+           "both": "The plan was changed somewhere else, too. Both changes are on it.", "undone": "Taken back.", "redone": "Done again.", "before": "The plan is as it was before.", "forth": "Take that back",
+           "touches": "{name} touches {rooms}.", "alone": "{name} touches no other room.", "off_plan": "{name} is not on the plan.", "steps": "{w} by {h} steps.", "stands": "{name} stands in {room} now.", "nowhere": "{name} has no room now.",
+           "taken_off": "{name} is off the plan. It is still there, below.", "over": "A device stands in a room. Let it go over one.", "called": "It is called {name} now.", "moved": "{name} is on {floor} now.", "laid": "Laid out. Move each room to where it lies.",
+           "rooms": "Rooms", "loose": "Without a room", "all": "All devices ({n})", "every": "Put all on the plan", "new": "New room", "lost_1": "1 device stands in a room that is not on the plan.", "lost_n": "{n} devices stand in rooms that are not on the plan.",
+           "which": "Which rooms are there?", "own": "Your own word", "new_name": "Name of the new room", "add": "Add", "rooms_ready": ["Living room", "Kitchen", "Bedroom", "Bathroom", "Hall", "Study", "Stairs", "Balcony", "Garage", "Basement", "Attic", "Garden"],
+           "floor": "Floor", "new_floor_go": "New floor", "floor_name": "Name of the floor", "floors_ready": ["Upstairs", "Basement", "Attic", "Outside"], "new_floor": "A new floor. The one below shines through.", "up": "Move up", "down": "Move down", "drop": "Remove it", "dropped": "That floor is gone.",
+           "to": "To {floor}", "off": "Off the plan", "gone": "Delete the room", "gone_yes": "Delete {name}", "keep": "Keep it", "box_ask": "Did you carry the box, or was the room wrong?", "carried": "I carried it", "wrong": "The room was wrong", "box_room": "The box always stands in a room. Drag it into another one.",
+           "list": "Show as a list", "picture": "Show the picture", "side": "Side", "sides": {"right": "right of", "left": "left of", "above": "above", "below": "below"}, "beside": "Beside which room", "choose": "choose a room", "size": "Size of {name}", "sizes": {"small": "small", "middle": "middle", "large": "large", "long": "long"},
+           "by": "{w} by {h}", "things": "Devices and the box", "in_it": "stands in", "room_of": "Room of {name}", "no_room": "no room", "no_floor": "No room on this floor yet.", "unplaced": "Not on the plan", "put": "Put it on {floor}",
+           "file": "The names of rooms and devices are in the file, no address.", "no_plan": "That is no plan.", "take": "Take this plan? It takes the place of yours, with {n} rooms. You can go back to yours.", "take_yes": "Take it", "take_no": "Keep mine", "read": "The plan of the file is here now.", "read_lost": "The plan of the file is here now. {n} of its devices are not here."}
 } %}
+
+{# a question inside a card, or in the bar while the plan is edited: the careful answer is the second button, and Escape gives it #}
+{% macro inside(name, cls="") %}<div class="rd-ask{{ " " ~ cls if cls }}" data-mo="{{ name }}-q" role="alertdialog" aria-labelledby="rd-{{ name }}-q" tabindex="-1" hidden><p id="rd-{{ name }}-q"><b data-mo="{{ name }}-q-say"></b></p><p data-mo="{{ name }}-q-then"></p>
+        <div class="r-acts"><button type="button" class="btn" data-mo="{{ name }}-q-yes"></button><button type="button" class="btn" data-mo="{{ name }}-q-no"></button></div></div>{% endmacro %}
+{% macro close(name) %}<button type="button" class="rd-x" data-mo="{{ name }}" aria-label="Close">{{ icon("x") }}</button>{% endmacro %}
 
 {# the plan. js/radar/house.js draws it once, then changes only attributes. It has the place of the canvas #}
 {% macro plan() %}<svg class="rd-house" data-mo="house" role="group" aria-label="Plan of your home"></svg>{% endmacro %}
@@ -48,20 +55,23 @@
         <button type="button" class="rd-ebtn" data-mo="edit-undo" aria-label="Undo" disabled>{{ icon("undo") }}<span>Undo</span></button>
         <button type="button" class="rd-ebtn" data-mo="edit-redo" aria-label="Redo" disabled>{{ icon("redo") }}<span>Redo</span></button>
         <button type="button" class="rd-ebtn" data-mo="edit-more" aria-expanded="false" aria-controls="rd-edit-menu"><span>More</span></button>
-        <span class="rd-edit-saved" data-mo="edit-saved" role="status"></span>
+        <span class="rd-edit-saved" data-mo="edit-saved" role="status"></span><span class="rd-edit-told" data-mo="edit-told" role="status"></span>
         <div class="rd-floors" data-mo="edit-floors" role="group" aria-label="Floor"></div>
         <button type="button" class="btn primary rd-edit-done" data-mo="edit-done">Done</button>
         <div class="rd-menu" id="rd-edit-menu" data-mo="edit-menu" hidden>
           <button type="button" data-mo="edit-list">Show as a list</button>
           <button type="button" data-mo="edit-lay">Lay the rooms out anew</button>
           <button type="button" data-mo="edit-before">As it was before</button>
+          <button type="button" data-mo="edit-forth" hidden>Take that back</button>
           <button type="button" data-mo="edit-file">Save as a file</button>
           <button type="button" data-mo="edit-read">Read from a file</button>
           <input type="file" accept="application/json,.json" data-mo="edit-pick" aria-label="A file with a plan" hidden>
           <p>Keep this file. The backup on the internet leaves the plan out.</p>
         </div>
+        <span data-mo="edit-plus" aria-hidden="true" hidden>{{ icon("plus") }}</span>
       </div>
       <div class="rd-sel" data-mo="edit-sel" role="toolbar" aria-label="What is chosen" hidden>
+        {{ inside("edit") }}
         <b class="rd-sel-name" data-mo="sel-name"></b>
         <span class="rd-sel-ask" data-mo="sel-ask" hidden>Tap the place where it stands.</span>
         <form class="rd-rename" data-mo="sel-form" hidden><input type="text" maxlength="40" autocomplete="off" data-mo="sel-word"><button type="submit" class="btn sm primary" data-mo="sel-ok">Save</button></form>
@@ -90,11 +100,6 @@
       <p data-mo="ask-then" hidden></p>
       <div class="r-acts"><button type="button" class="btn primary" data-mo="ask-yes"></button><button type="button" class="btn" data-mo="ask-no"></button></div>
     </div>{% endmacro %}
-
-{# a question inside a card: the careful answer is the second button, and Escape gives it #}
-{% macro inside(name, cls="") %}<div class="rd-ask{{ " " ~ cls if cls }}" data-mo="{{ name }}-q" role="alertdialog" aria-labelledby="rd-{{ name }}-q" tabindex="-1" hidden><p id="rd-{{ name }}-q"><b data-mo="{{ name }}-q-say"></b></p><p data-mo="{{ name }}-q-then"></p>
-        <div class="r-acts"><button type="button" class="btn" data-mo="{{ name }}-q-yes"></button><button type="button" class="btn" data-mo="{{ name }}-q-no"></button></div></div>{% endmacro %}
-{% macro close(name) %}<button type="button" class="rd-x" data-mo="{{ name }}" aria-label="Close">{{ icon("x") }}</button>{% endmacro %}
 
 {# the cards (js/radar/cards.js) share one place: lower left, on a phone a sheet above the bar #}
 {% macro cards() %}<div class="rd-cards" data-mo="cards" hidden>
@@ -152,7 +157,7 @@
         <p class="rd-stands"><span>Stands in</span><span class="rd-chips" data-mo="box-rooms" role="group" aria-label="This box stands in"></span></p>
         <p data-mo="box-say"></p>
       </div>
-      <div class="rd-ask" data-mo="box-q" role="alertdialog" aria-labelledby="rd-box-q" tabindex="-1" hidden><p id="rd-box-q"><b>Did you carry the box, or was the room wrong?</b></p>
+      <div class="rd-ask" data-mo="box-q" role="alertdialog" aria-labelledby="rd-box-q" tabindex="-1" hidden><p id="rd-box-q"><b>Did you carry the box, or was the room wrong?</b></p><p data-mo="box-q-then"></p>
         <div class="r-acts"><button type="button" class="btn" data-mo="box-carried">I carried it</button><button type="button" class="btn" data-mo="box-wrong">The room was wrong</button></div></div>
       <footer data-mo="box-acts"><span class="rd-quiet"><button type="button" data-open="rooms">All rooms</button><button type="button" data-mo="box-look">Look round</button></span></footer>
     </section>

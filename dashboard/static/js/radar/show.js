@@ -51,6 +51,7 @@
   /* --- which one --------------------------------------------------------------------------------- */
   function kept() { try { return localStorage.getItem(LAST) || ""; } catch (e) { return ""; } }
   function house() { return !!v.plan && typeof v.plan === "object" && v.plan.rooms >= 2; }              /* a plan, or the guess of the box */
+  function has(n) { return !!f.tabs && !!f.tabs.querySelector('[data-tab="' + n + '"]'); }                 /* a saved record has fewer pictures */
   function best() { return wish && (wish !== "plan" || house() || tab === "plan") ? wish : house() ? "plan" : "sonar"; }
   function choose(n) {
     if (n === tab && el.dataset.tab) return;
@@ -176,7 +177,7 @@
       el.addEventListener("choosing", function (e) { scene.picks = e.detail.picks; scene.faint = e.detail.faint; pick(null); touch(); });          /* choose.js */
       if (window.ResizeObserver) new window.ResizeObserver(resized).observe(f.canvas); else window.addEventListener("resize", resized);
       if (window.IntersectionObserver) new window.IntersectionObserver(function (all) { seen = all[all.length - 1].isIntersecting; wake(); }).observe(f.stage);
-      wish = f.house ? kept() : ""; tab = el.dataset.tab || "sonar"; delete el.dataset.tab;
+      wish = f.house && has(kept()) ? kept() : ""; tab = el.dataset.tab || "sonar"; delete el.dataset.tab;
       resized(); choose(tab);
     },
     view: function (view) {
