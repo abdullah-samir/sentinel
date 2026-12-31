@@ -527,7 +527,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if on is None:
             return ""                                  # the board has not said where it listens
         if not name and run:
-            here = run.lines.all.values()
+            here = [run.lines.all[ROUTER if ROUTER in r.lines else r.stands] for r in self.rows.rows(run.lines)]
             helping = [x for x in here if x.counts and x.key != ROUTER]
             alone = not any(x.stands and x.key != ROUTER for x in here)
             name = "pings" if self.asker.broken else \

@@ -132,7 +132,7 @@ def test_the_one_that_has_led_goes_on_when_two_of_them_are_in_the_scans():
 
 
 def test_one_order_is_taken_back_and_nothing_else(config):
-    before, after = bonds.step(config, Bonds.bind, [CABLE, LOW])
+    before, after = bonds.step(config, Bonds.bind, [CABLE, LOW], at=1800000023.99998)
     change(config, Bonds.bind, [HIGH, SECOND], BOX)
     change(config, Bonds.never, [CABLE, SECOND])
     b = change(config, Bonds.undone, before, after)

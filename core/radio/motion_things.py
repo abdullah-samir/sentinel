@@ -132,14 +132,16 @@ class Things:
     def called(self, ident: str, own: str = "") -> str:
         """What the page calls it: what its owner says, else what the scans know of it, else what it is. ``own``:
         what the line itself is called; that is all there is of a device with one entry."""
-        entry = self.entry(ident)
+        entry, book = self.entry(ident), self._box.known()
         name, bond = self.name(entry), self.bonds.bond(entry)
-        if name or bond is None:
-            return name or own
-        book = self._box.known()
-        found = [d for k in bond.of if (d := book.by_key(k)) is not None]
-        said = [d.name for d in found if d.name != device_kinds.called(d.kind, d.vendor)]      # not only what it is
-        return next(iter((*said, *(d.name for d in found if d.kind != "phone"))), "") \
+        if name:
+            return name
+        if bond is None:                               # the address book learns only later that a name is gone
+            d = book.by_key(entry)
+            return device_kinds.called(d.kind, d.vendor) if d is not None and d.named and own == d.name else own
+        found = [(d, device_kinds.called(d.kind, d.vendor)) for k in bond.of if (d := book.by_key(k)) is not None]
+        said = [d.name for d, what in found if d.name != what and not d.named]                 # not only what it is
+        return next(iter((*said, *(what for d, what in found if d.kind != "phone"))), "") \
             or ("Router" if self.is_router(entry) else own)
 
     def is_router(self, ident: str) -> bool:

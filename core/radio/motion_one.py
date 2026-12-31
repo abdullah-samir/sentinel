@@ -52,6 +52,7 @@ class Rows:
                  gone: Callable[[str], str] = str) -> None:
         own: Dict[str, str] = {}
         self._bonds, self._kept, self._gone = bonds, kept or (lambda: own), gone
+        self._run: Optional[Lines] = None              # those of the run that is on
         self._who: Optional[list] = None               # the lines as they were when this was worked out
         self._with: Optional[Bonds] = None
         self._rows: Tuple[Row, ...] = ()
@@ -61,6 +62,9 @@ class Rows:
 
     def rows(self, lines: Lines) -> Tuple[Row, ...]:
         """One for each device, in the order of its first line: that of the picture and of the list."""
+        if lines is not self._run:
+            self.forget()                              # another run: they come one after the other again
+            self._run = lines
         who, bonds = [(k, x.ident, x.since) for k, x in lines.all.items()], self._bonds()
         if who != self._who or bonds is not self._with:
             self._make(lines, bonds)
@@ -135,7 +139,8 @@ class Rows:
 
     def forget(self) -> None:
         """The run is over."""
-        self._who, self._with, self._rows, self._of, self._leads, self._past = None, None, (), {}, {}, {}
+        self._run, self._who, self._with, self._rows = None, None, None, ()
+        self._of, self._leads, self._past = {}, {}, {}
 
 
 def age(key: str) -> Tuple[int, str]:

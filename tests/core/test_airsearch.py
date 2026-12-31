@@ -64,6 +64,16 @@ def test_the_encryption_has_the_words_of_airodump(more, cap, security, cipher, a
     assert (f.security, f.cipher, f.auth) == (security, cipher, auth)
 
 
+def test_a_box_that_says_its_number_says_it_on_each_of_its_bands():
+    number = "8ddbbd1b-9ef3-5d6e-9a10-02000000500a"
+    said = f"\t\t * UUID: {number.upper()}\n\t\t * Manufacturer: Example\n"
+    low, high = parse(bss(NEXT, 6, more=WPS + said) + bss(HIGH, 36, more=rsn() + WPS + said))
+    assert low.uuid == high.uuid == number and low.wps and "uuid" not in low.row()
+    for none in ("", "\t\t * UUID: 00000000-0000-0000-0000-000000000000\n", "\t\t * UUID: (invalid, length=3)\n"):
+        assert parse(bss(NEXT, 6, more=WPS + none))[0].uuid == ""
+    assert parse(bss(NEXT, 6, more="\tVendor specific: UUID: " + number + "\n"))[0].uuid == "", "only in its own element"
+
+
 def test_wps_is_there_or_locked_or_not_known():
     def of(text):
         return parse(text)[0]

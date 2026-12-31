@@ -129,35 +129,32 @@ class OneOrders(Orders):
              "stands": k == row.stands} for k in row.lines for x in (run.lines.all[k],)]}}
 
     def _question_one(self, run: Optional[Run]) -> List[Tuple[int, Question]]:
-        out = []
-        for x, rows in self._proposed(run)[:1]:
-            out.append((RANKS["one"], Question(
-                f"one:{x.id}", words.look_like_one(self._listed(run, rows), x.why), *words.BOTH_BUTTONS,
-                answer=lambda yes: (self._do_one_yes if yes else self._do_one_no)({"id": x.id}))))
-        for x, bond, entry in self._twos[:1] if run else ():
-            name = self.things.called(entry, self._known_as(entry))
-            out.append((RANKS["two"], Question(
-                f"two:{x.id}", words.may_be_two(name, x.why), *words.TWO_BUTTONS,
-                answer=lambda yes: self._two_answered(bond, entry, yes))))
-        return out
+        return [(RANKS["one"], self._ask_one(run, *x)) for x in self._proposed(run)[:1]] + \
+            [(RANKS["two"], self._ask_two(*x)) for x in (self._twos[:1] if run else ())]
+
+    def _ask_one(self, run: Run, x: Alike, rows: Sequence[Row]) -> Question:
+        return Question(f"one:{x.id}", words.look_like_one(self._listed(run, rows), x.why), *words.BOTH_BUTTONS,
+                        answer=lambda yes: (self._do_one_yes if yes else self._do_one_no)({"id": x.id}))
+
+    def _ask_two(self, x: Alike, bond: Bond, entry: str) -> Question:
+        name = self.things.called(entry, self._known_as(entry))
+        return Question(f"two:{x.id}", words.may_be_two(name, x.why), *words.TWO_BUTTONS,
+                        answer=lambda yes: self._two_answered(bond, entry, yes))
 
     def _end_one(self, run: Run) -> None:
         self.rows.forget()
 
     # --- devices of several lines, for whoever shows them --------------------------------------
     def _whole(self, run: Run, row: Row) -> Union[Line, Whole]:
-        """The device of this row for the picture and the words. Where one line is all there is of it, that line;
-        but an access point goes by the name and the place that its owner has written down for this very
-        address."""
+        """The device of this row for the picture and the words: with the name and the place that its owner has
+        written down, also for an access point. Where that is what the one line of it says, that line."""
         x, things = run.lines.all[row.stands], self.things
-        bond, name = things.bonds.bond(row.lead), things.called(row.lead, x.name)
+        bond, name, room = things.bonds.bond(row.lead), things.called(row.lead, x.name), things.place(row.lead)
         if bond is None:
-            room = things.place(row.lead) if x.point else x.room
             return x if (name, room) == (x.name, x.room) else Whole(row.key, x.idents, name, x.kind, x.ring, room, x.share)
         lines = [run.lines.all[k] for k in row.lines]
         kind = "router" if things.is_router(row.lead) else next((y.kind for y in lines if y.ident == row.lead), x.kind)
-        return Whole(row.key, bond.of, name, kind, min((y.ring for y in lines if y.ring), default=None),
-                     things.place(row.lead), x.share)
+        return Whole(row.key, bond.of, name, kind, min((y.ring for y in lines if y.ring), default=None), room, x.share)
 
     def _device(self, run: Run, key: str) -> Union[Line, Whole]:
         """The device of this line."""
@@ -370,11 +367,12 @@ class OneOrders(Orders):
             return Answer(False, words.TOO_LATE)
         config = self.box.config
         try:
-            device_bonds.change(config, Bonds.undone, undo.before, undo.after)
+            device_bonds.load(config).undone(undo.before, undo.after)          # may it be?
             if undo.room and places.rooms(config).get(undo.lead, ("",))[0] == undo.room:
-                places.forget(config, [undo.lead])     # unless he has another room by now
+                places.forget(config, [undo.lead])     # unless he has given it another room by now
                 if undo.stood:
                     places.put_back(config, undo.stood)
+            device_bonds.change(config, Bonds.undone, undo.before, undo.after)
         except OSError:
             return Answer(False, words.NOT_SAVED)
         except ValueError as why:                      # these have been changed once more since
@@ -522,7 +520,8 @@ class OneOrders(Orders):
         radios, _ = self._radios()
         points = {p.bssid.lower() for p in self.box.home().points.values()}
         whole = {m for k in entries for m in bonds.of(k)}
-        if not cable or cable in whole or not whole & points or not wanted and not bonds.may([cable, *whole]):
+        if not cable or cable in whole or not whole & points or not wanted and not all(
+                bonds.may([cable, k]) for k in whole):
             return []
         near = any(k in radios and one_box.near(Entry(cable), radios[k]) for k in whole)
         return [cable] if wanted or near or points <= whole else []

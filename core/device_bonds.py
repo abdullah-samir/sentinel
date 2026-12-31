@@ -112,7 +112,8 @@ class Bonds:
         if len(rest) >= MOST:
             raise ValueError(FULL)
         pairs = {frozenset(p) for p in combinations(all_, 2)}
-        return Bonds((*rest, Bond(tuple(all_), by, at, sure or any(b.sure for b in had))),
+        # The time as the file will say it: what is read again must be the same.
+        return Bonds((*rest, Bond(tuple(all_), by, round(at, 1), sure or any(b.sure for b in had))),
                      self.apart - pairs if by == YOU else self.apart)
 
     def take_apart(self, keys: Sequence[str]) -> "Bonds":
@@ -167,7 +168,7 @@ class Bonds:
                      (self.apart - (after.apart - before.apart)) | (before.apart - after.apart))
 
     def written(self) -> Dict[str, Any]:
-        return {"v": VERSION, "one": [{"of": list(b.of), "by": b.by, "at": round(b.at, 1),
+        return {"v": VERSION, "one": [{"of": list(b.of), "by": b.by, "at": b.at,
                                        **({"sure": True} if b.sure else {})} for b in self.one],
                 "not": sorted(sorted(p) for p in self.apart)}
 

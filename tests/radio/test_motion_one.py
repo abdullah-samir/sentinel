@@ -19,6 +19,12 @@ def lines(*those) -> Lines:
     return out
 
 
+def later(run: Lines, *those) -> Lines:
+    """The same run a moment later: these lines are there."""
+    run.all = lines(*those).all
+    return run
+
+
 HERE = ((ROUTER, LOW, "router"), ("d3", LAMP, "fixed"), ("d4", HIGH, "fixed"), ("n1", "n1", "light"))
 
 
@@ -53,12 +59,12 @@ def test_a_line_leads_to_its_row_also_one_that_has_left():
 
 
 def test_the_key_of_the_row_stays_when_the_box_goes_to_another_radio_or_a_line_comes_back():
-    rows = bound()
-    assert rows.rows(lines(("d10", HIGH, "fixed"), ("d2", LOW, "fixed")))[0].key == "d2"
-    now = rows.rows(lines((ROUTER, HIGH, "router"), ("d2", LOW, "fixed")))
+    rows, run = bound(), lines(("d10", HIGH, "fixed"), ("d2", LOW, "fixed"))
+    assert rows.rows(run)[0].key == "d2"
+    now = rows.rows(later(run, (ROUTER, HIGH, "router"), ("d2", LOW, "fixed")))
     assert now[0].key == "d2" and now[0].lines == ("d2", ROUTER)
-    assert rows.rows(lines((ROUTER, HIGH, "router")))[0].key == ROUTER
-    assert rows.rows(lines((ROUTER, HIGH, "router"), ("d2", LOW, "fixed")))[0].key == ROUTER, "the other one had left"
+    assert rows.rows(later(run, (ROUTER, HIGH, "router")))[0].key == ROUTER
+    assert rows.rows(later(run, (ROUTER, HIGH, "router"), ("d2", LOW, "fixed")))[0].key == ROUTER, "the other one had left"
 
 
 def test_the_key_is_the_same_after_a_restart_although_the_lines_come_one_after_the_other():
@@ -136,8 +142,8 @@ def test_all_lines_of_the_row_hear_of_who_speaks():
 # --------------------------------------------------------------------------- one witness
 def test_three_restless_lines_of_one_box_are_one_witness():
     calm = [[.2, .2, .2] for _ in range(5)]
-    three = [[.2, 1.4, 1.4], [None, 1.6, 1.6], [.2, None, 1.5]]
-    assert as_one(three) == [.2, 1.6, 1.6]
+    three = [[.2, 1.3, 1.3], [None, 1.4, 1.4], [.2, None, 1.35]]
+    assert as_one(three) == [.2, 1.4, 1.4]
     assert maths.together([*three, *calm]) > 1 > maths.together([as_one(three), *calm])
 
 

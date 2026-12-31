@@ -13,7 +13,7 @@ from core.device_bonds import BOX, YOU, Bonds
 from core.radio import files, motion_words as words, places, room_book
 from core.radio.known import Device, Point
 from core.radio.motion_do_one import DAY_S, LOOK_S, UNDO_MAX
-from core.radio.motion_lines import ROUTER
+from core.radio.motion_lines import LEAVE_S, ROUTER
 from core.radio.part_motion import MotionPart
 from tests.radio.helpers import START, Lab, sim
 from tests.radio.simfive import Radio as Five
@@ -73,6 +73,12 @@ def bonds(lab) -> list:
     return [(b.of, b.by) for b in device_bonds.load(lab.config).one]
 
 
+def looks_again(lab) -> dict:
+    """The signs are looked at once more, as every ten minutes. The view after that."""
+    part(lab)._looked = None
+    return lab.run(2).view("motion")
+
+
 def full(lab, monkeypatch, *names):
     """The card is full: nothing can be written to these files any more."""
     real = files.write_raw
@@ -97,12 +103,12 @@ def test_two_devices_become_one_and_whatever_is_said_of_one_line_is_said_of_all(
     for on in (False, True):                               # by the key of the line below it
         said = ask(lab, "device", key=camera, on=on)
         assert said.ok and said.words == f"Door camera {'helps again' if on else 'is left out'}."
-        lab.run(.5)
+        lab.run(1.25)
         assert (all_[lamp].on, all_[camera].on, rows(lab)["Door camera"]["on"]) == (on, on, on)
         assert part(lab).watch.now.off == (set() if on else {LAMP, CAMERA})
     assert ask(lab, "put", key=camera, x=.3, y=.4).words == "Door camera stands there now."
     assert part(lab).place.directions.hand == {LAMP: (.3, .4)}, "written at the lead"
-    lab.run(.5)
+    lab.run(1.25)
     p = rows(lab)["Door camera"]
     assert (p["x"], p["y"], p["known"]) == (.3, .4, True)
     assert ask(lab, "watch", only=[camera]).words.startswith("Watching 1 of ")
@@ -169,7 +175,7 @@ def test_taken_apart_each_has_what_it_had_and_the_box_never_does_it_again(tmp_pa
     lab.run(1)
     assert "Lab-WiFi-5G" in rows(lab) and len(next(p for p in rows(lab).values() if p["key"] == ROUTER)["one"]["lines"]) == 2
     assert ask(lab, "one_apart", key=ROUTER).words == words.APART and bonds(lab) == []
-    v = lab.run(LOOK_S + 5, 1).view("motion")
+    v = looks_again(lab)
     assert bonds(lab) == [] and v["alike"] == [] and v["question"] is None
     for args in ({"key": ROUTER}, {}, {"key": "d99"}, {"key": 3}):
         assert not ask(lab, "one_apart", **args).ok
@@ -303,7 +309,10 @@ def test_the_box_waits_a_day_before_it_puts_radios_together_by_itself(tmp_path):
     lab = made(tmp_path, (FIVE, "Lab-WiFi-5G", 36), since=START - DAY_S + 1200)
     v = lab.view("motion")
     assert bonds(lab) == [] and v["alike"] == [] and v["question"] is None
-    lab.run(1300 + LOOK_S, 1)
+    lab.ask("motion", "off")
+    lab.run(1150, 30)
+    assert bonds(lab) == []
+    lab.run(LOOK_S + 60, 30)                               # it looks every ten minutes, also while the radar is off
     assert [(set(of), by) for of, by in bonds(lab)] == [({CABLE.lower(), FIVE.lower()}, BOX)]
 
 
@@ -387,7 +396,7 @@ def test_the_box_asks_once_and_a_yes_is_his_bond(tmp_path):
     assert v["alike"] == [{"id": "a1", "keys": [ROUTER, key(lab, FAR)], "why": "There is one radio of yours on each band."}]
     assert v["question"] == {"id": "one:a1", "say": "Router and Lab-WiFi-5G look like one device. There is one radio of yours "
                                                     "on each band.", "yes": "Make them one", "no": "No", "opens": ""}
-    assert lab.run(LOOK_S + 5, 1).view("motion")["alike"] == v["alike"], "the same question keeps its number"
+    assert looks_again(lab)["alike"] == v["alike"], "the same question keeps its number"
     said = ask(lab, "answer", id="one:a1", yes=True)
     assert said.ok and said.words == "router is one device now, with 2 lines." and bonds(lab)[0][1] == YOU
     v = lab.run(2).view("motion")
@@ -432,7 +441,7 @@ def test_two_that_he_has_put_together_and_that_look_like_two_boxes_are_asked_abo
     assert q["id"] == "two:a1" and q["say"] == f"router may be two boxes. Both call the name {sim.OWN_NAME} on channel 6. One box " \
         "does that only once." and (q["yes"], q["no"]) == ("Take apart", "Leave them together")
     assert ask(lab, "answer", id="two:a1", yes=False).ok
-    assert lab.run(LOOK_S + 5, 1).view("motion")["question"] is None and device_bonds.load(lab.config).one[0].sure
+    assert looks_again(lab)["question"] is None and device_bonds.load(lab.config).one[0].sure
     device_bonds.path(lab.config).unlink()
     lab.run(1)
     device_bonds.change(lab.config, Bonds.bind, [CABLE, FIVE, second], YOU)
@@ -478,16 +487,67 @@ def test_a_line_that_falls_silent_leaves_the_device_where_it_is(tmp_path):
     lab = made(tmp_path, (GUESTS, "Lab-Guests", 6))
     lamp, camera = key(lab, LAMP), key(lab, CAMERA)
     ask(lab, "one", keys=[lamp, camera])
-    lab.run(60)
+    lab.run(20)
     lab.air.radios[sim.LAMP].on = False
     seen = []
-    for _ in range(30):
+    for _ in range(15):
         lab.run(1)
         v = lab.view("motion")
         p = rows(lab)["lamp"]
         seen.append((p["key"], next(x["key"] for x in p["one"]["lines"] if x["stands"]), v["now"]))
     assert {k for k, _, _ in seen} == {lamp} and seen[-1][1] == camera and "moving" not in {n for *_, n in seen}
-    lab.run(610, 1)
+    part(lab).run.lines.all[lamp].heard -= LEAVE_S         # ten minutes later
+    lab.run(12)
     p = rows(lab)["lamp"]
     assert p["key"] == camera and [x["key"] for x in p["one"]["lines"]] == [camera], "he can still take it apart"
     assert ask(lab, "one_apart", key=camera).ok and "one" not in rows(lab)["camera"]
+
+
+def test_two_questions_at_once_are_answered_each_for_itself(tmp_path):
+    lab = made(tmp_path, (FAR, "Lab-WiFi-5G", 36))
+    me = part(lab)
+    bond = device_bonds.change(lab.config, Bonds.bind, [LAMP, CAMERA]).one[0]
+    me.things.look()
+    me._twos = [(me._ask_whether(bond.of, "Both call one name."), bond, CAMERA)]
+    (_, first), (_, second) = me._question_one(me.run)
+    assert (first.id, second.id) == ("one:a1", "two:a2") and second.say == "camera may be two boxes. Both call one name."
+    assert second.answer(True).ok and bonds(lab) == []
+    assert first.answer(True).ok and bonds(lab) == [((CABLE.lower(), FAR.lower()), YOU)] and me._alike == []
+
+
+def test_an_undo_that_the_card_did_not_take_can_be_tried_again(lab, monkeypatch):
+    places.set_place(lab.config, LAMP, "Kitchen", START)
+    places.set_place(lab.config, CAMERA, "Hall", START + 1)
+    lab.run(1)
+    n = ask(lab, "one", keys=[key(lab, LAMP), key(lab, CAMERA)], room=part(lab).things.shown(CAMERA)).data["n"]
+    for name in ("places", "device_bonds"):
+        with monkeypatch.context() as m:
+            full(lab, m, name)
+            said = ask(lab, "one_undo", n=n)
+            assert not said.ok and "could not be saved" in said.words
+    assert ask(lab, "one_undo", n=n).ok and bonds(lab) == [] and rows(lab)["lamp"]["room"] == "Kitchen"
+
+
+def test_a_device_whose_hardware_address_is_learned_keeps_what_was_said_of_it(lab, tmp_path):
+    """The dashboard tells it when somebody opens Assets, and each time again."""
+    me, old = part(lab), "192.0.2.30"
+    me.kept.ask_more(CABLE, [old], True)
+    me.watch.now.off.add(old)
+    me.place.directions.hand[old], me.place.keys[old] = (.1, .2), "d77"
+    for _ in range(2):
+        lab.engine.tell("motion", "entries_moved", {old: LAMP.upper()})
+        lab.run(1)
+        assert me.kept.more(CABLE) == {LAMP} and me.watch.now.off == {LAMP} and me.place.directions.hand == {LAMP: (.1, .2)}
+        assert not rows(lab)["lamp"]["on"] and rows(lab)["lamp"]["known"] and old not in me.place.keys
+    kept = json.loads((tmp_path / "data/state/radio/motion-watch.json").read_text())["nets"][CABLE]
+    assert kept["off"] == [LAMP]
+    assert me.things.key(LAMP) == key(lab, LAMP), "its line has its key already"
+
+
+def test_an_extra_ear_does_not_listen_to_a_device_that_is_left_out_and_does_when_one_line_counts(lab):
+    lines = part(lab).run.lines
+    ask(lab, "one", keys=[key(lab, LAMP), key(lab, CAMERA)])
+    lines.off.add(LAMP)
+    assert not lines.left_out(LAMP) and not lines.left_out(CAMERA)
+    lines.off.add(CAMERA)
+    assert lines.left_out(LAMP) and lines.left_out(CAMERA) and not lines.left_out(sim.LAPTOP.lower())
