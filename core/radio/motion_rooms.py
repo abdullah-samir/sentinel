@@ -412,6 +412,7 @@ class Rooms:
         self.proof: Optional[Proof] = None
         self._model = Model((), Places({}, {}, {}), ())
         self._track, self._last = Track(0), None
+        self._past: List[Tuple[float, Track]] = []                 # the last seconds of it
         self._made: Any = None             # what the model was made of, and the examination
         self._judged: Any = None
         self._took: FrozenSet[str] = frozenset()                   # the ears of the walk
@@ -448,9 +449,14 @@ class Rooms:
             self._teach(at, much)
         passed = None if self._last is None else at - self._last
         if passed is None or not 0 <= passed < HOLE_S:
-            self._track, passed = Track(len(self._model.rooms)), 0.0
+            self._track, passed, self._past = Track(len(self._model.rooms)), 0.0, []
         self._last = at
+        if any(self._hears[k] != BOX for k in much):
+            passed = self._go_back(at, passed)
+        else:
+            self._past = []
         self._track.go(passed)
+        self._past.append((at, self._track))
         self.now, self.chances = None, {}
         if not moves or len(self._model.rooms) < ROOMS_MIN:
             return
@@ -465,6 +471,20 @@ class Rooms:
         if proof is not None and proof.limit is not None and sure >= proof.limit \
                 and room in proof.by_room:                 # of the others nobody knows how it does
             self.now = Guess(room, sure, second, less)
+
+    def _go_back(self, at: float, passed: float) -> float:
+        """With extra ears each second goes on from the chances of LOOK_S before, so a look counts
+        whole and shares no waves with the one before it, as in the examination. That is quicker
+        than half of the weight each second: right in 3 to 4 of 100 seconds more (invented flats).
+        Returns how long ago that was, ``passed``: as long as the last look."""
+        if not self._past:
+            return passed
+        old = [x for x in self._past if x[0] <= at - LOOK_S + EARLY_S]
+        then, track = old[-1] if old else self._past[0]
+        self._past = [x for x in self._past if x[0] >= then]
+        self._track = Track(0)
+        self._track.p = list(track.p)
+        return at - then
 
     def _proof_of(self, ears: Set[str]) -> Optional[Proof]:
         """The examination by the lines of those ears of the walk that are there now."""
@@ -496,7 +516,7 @@ class Rooms:
             k: v for k, v in self._homes.items() if self._hears.get(k, BOX) in self._took | {BOX}}
         self._model = Model(self._looks, places._replace(homes=homes), rooms)
         if len(self._track.p) != len(rooms):
-            self._track = Track(len(rooms))
+            self._track, self._past = Track(len(rooms)), []
         judged = ({k: self._homes.get(k) for k in used}, {k: self._hears.get(k, BOX) for k in used},
                   places.ears, rooms, id(self._looks))
         if judged != self._judged:

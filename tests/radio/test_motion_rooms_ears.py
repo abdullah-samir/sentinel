@@ -230,3 +230,38 @@ def test_whatever_the_file_says_of_the_ears_it_starts(taught, hears):
     r = Rooms({**json.loads(json.dumps(taught)), "hears": hears})
     r.second(1.0, True, levels("Kitchen", random.Random(1)), HOMES)
     assert r.written()["looks"]
+
+
+# --- each second goes on from two seconds before ------------------------------------------------
+def heard(seconds, ears, room="Kitchen"):
+    rng = random.Random(5)
+    return [levels(room, rng, ears) for _ in range(seconds)]
+
+
+@pytest.mark.parametrize("ears", ["", "bc"])
+def test_with_ears_a_look_counts_as_in_the_examination_however_often_somebody_asks(taught, ears):
+    often, seldom, said = Rooms(taught), Rooms(taught), heard(41, ears)
+    for i, much in enumerate(said):
+        often.second(100.0 + i, True, much, HOMES)
+        if i % 2 == 0:
+            seldom.second(100.0 + i, True, much, HOMES)
+    same = all(often.chances[room] == pytest.approx(p) for room, p in seldom.chances.items())
+    assert same == bool(ears), "the box alone goes on with half of the weight each second"
+
+
+def test_an_ear_that_comes_or_goes_does_not_make_the_chances_jump(taught):
+    r, said = Rooms(taught), heard(60, "bc")
+    for i, much in enumerate(said):
+        there = "bc" if i % 20 < 10 else ""
+        r.second(100.0 + i, True, {k: x for k, x in much.items() if x.ear in ("box", *there)},
+                 HOMES)
+        assert sum(r.chances.values()) == pytest.approx(1.0)
+        assert not 6 <= i % 20 < 10 or max(r.chances, key=r.chances.get) == "Kitchen"
+
+
+def test_another_number_of_rooms_forgets_the_seconds_before(taught):
+    r, said = Rooms(taught), heard(12, "bc")
+    for i, much in enumerate(said):
+        homes = {**HOMES, "aa": "Attic"} if i == 6 else HOMES
+        r.second(100.0 + i, i != 3, much, homes)
+        assert i == 3 or sum(r.chances.values()) == pytest.approx(1.0)
