@@ -130,7 +130,9 @@ class Book(NamedTuple):
 
     # --- homes ------------------------------------------------------------------------------
     def home_of(self, net: str) -> Optional[Home]:
-        return next((h for h in self.homes if net and net in h.nets), None)
+        """The home to which this router belongs. Should two of them name it, the one used last has it: with the
+        other one the list would show now these rooms and now those."""
+        return next((h for h in reversed(self.homes) if net and net in h.nets), None)
 
     @property
     def here(self) -> str:

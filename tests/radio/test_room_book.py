@@ -168,6 +168,17 @@ def test_the_homes_stand_in_the_order_of_use(config):
     assert book_.load(config).homes[-1].id == homes[0]
 
 
+def test_a_router_that_two_homes_name_belongs_to_the_one_used_last(config):
+    """No order makes that, but a file may say so. Found by random files: the two took turns, with a write each time."""
+    files.write_json(book_.path(config), {"v": 1, "net": HOME, "homes": [
+        {"id": "h000001", "nets": [HOME]}, {"id": "h000002", "nets": [HOME]}], "rooms": [
+        {"id": "r000001", "name": "Kitchen", "home": "h000001"}, {"id": "r000002", "name": "Desk", "home": "h000002"}]})
+    before = book_.path(config).read_bytes()
+    for _ in range(3):
+        assert book_.enter(config, HOME).here == "h000002" and names(config) == ["Desk"]
+    assert book_.path(config).read_bytes() == before
+
+
 def test_twenty_other_networks_in_between_and_the_own_one_is_still_there(config):
     ids = [book_.add(config, n).id for n in ("Kitchen", "Study")]
     book_.delete(config, ids[1])
