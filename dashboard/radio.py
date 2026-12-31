@@ -65,7 +65,7 @@ def snapshot(engine: Optional[Engine], readonly: bool = False) -> dict:
     is often on a wall: it tells nobody whether something moves in the room."""
     if engine is None or not engine.running:
         why = NOT_RUNNING if engine is None else "The radio features are not running."
-        return {"running": False, "why": why, "at": 0.0, "board": {}, "parts": {},
+        return {"running": False, "why": why, "at": 0.0, "board": {}, "far": {}, "parts": {},
                 "titles": {p.key: p.title for p in discover()}}
     live = engine.live()
     parts = live["parts"]
@@ -76,6 +76,7 @@ def snapshot(engine: Optional[Engine], readonly: bool = False) -> dict:
                                      "level": "none", "now": "on" if on else "off",
                                      "headline": "Switched on" if on else "Switched off"}}
     return {"running": True, "why": "", "parts": parts,
+            "far": live.get("far", {}),
             **{k: live[k] for k in ("at", "board", "slot", "titles")}}
 
 

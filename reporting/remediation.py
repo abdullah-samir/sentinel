@@ -141,7 +141,8 @@ TYPE_REMEDIATION: Dict[str, Dict[str, str]] = {
         "risk": "It can be a new device of yours, a guest, or somebody who knows the password."},
     "radio_attack": {
         "fix": "Switch on \"protected management frames\" (802.11w, always on with WPA3) in the "
-               "router; use a cable or 5 GHz for what must not drop out.",
+               "router. Use a cable for what must not drop out, or the other band (2.4 or 5 GHz) "
+               "if only one is attacked.",
         "risk": "Forged messages throw devices off the Wi-Fi, so cameras and sensors can miss "
                 "something."},
     "radio_jam": {
@@ -270,7 +271,8 @@ _BY_SENDER: Dict[str, Dict[str, str]] = {
                 "a device could not stay connected."},
     "deauth:forged": {
         "fix": "Enable protected management frames (802.11w, always on with WPA3) in the access "
-               "point, and use a cable or 5 GHz for what must not drop out.",
+               "point. Use a cable for what must not drop out, or the other band (2.4 or 5 GHz) "
+               "if only one is attacked.",
         "risk": "Forged messages throw devices off the Wi-Fi and are often the first step of a "
                 "handshake capture or an evil-twin attack."},
 }

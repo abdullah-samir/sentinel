@@ -12,6 +12,7 @@
 .wifi-list .name bdi{font-weight:600;min-width:0}
 .wifi-list .kind{font-size:12px;color:var(--muted)}
 .wifi-list .pill{padding:1px 9px;font-size:11.5px} .wifi-list .pill.on{color:var(--ok);border-color:#1f5a4a}
+.wifi-list .pill.band{color:var(--ink-dim);white-space:nowrap}
 .wifi .btn.sm{min-height:34px} .wifi [data-all]{margin-top:8px}
 .bars{display:inline-flex;gap:2px;align-items:flex-end;width:22px;height:16px;flex:none}
 .bars i{flex:1;border-radius:1px;background:var(--surface-4)} .bars i.on{background:var(--cyan)}

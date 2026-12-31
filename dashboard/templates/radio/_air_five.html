@@ -1,0 +1,49 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Part of the live picture of the air: 5 GHz, from the names and lengths of real Wi-Fi frames that
+   a USB stick hears. js/radio/air_tab_five.js finds its places by `data-five` and draws. Without
+   JavaScript it says whether somebody can listen there, and what is missing. #}
+{% set f = v.five or {} %}
+<div class="air-five" data-band="5">
+  <h3>The picture on 5 GHz</h3>
+  <p class="air-about" data-five="missing"{{ ' hidden' if not f.missing }}>{{ f.missing or '' }}</p>
+  <div data-five="can"{{ ' hidden' if f.missing }}>
+    <div class="air-js" data-five="picture" hidden>
+      <p class="air-about" data-five="said" aria-live="polite"></p>
+      <div class="air-graph five-graph" data-five="frame">
+        <div class="air-ticks" data-five="ticks" aria-hidden="true"><span></span><span></span><span>0</span></div>
+        <div class="air-plot" data-five="plot"><canvas role="img" aria-label="How busy each channel of 5 GHz is" data-five="sky"></canvas></div>
+        <div class="five-axis" data-five="axis" aria-hidden="true"></div>
+        <div class="five-ago" aria-hidden="true"><span>now</span><span data-five="oldest"></span></div>
+        <canvas role="img" aria-label="The same in the last minutes, one line for each round" data-five="past"></canvas>
+      </div>
+      <p class="air-then r-note" data-five="spot"></p>
+      <div class="air-key r-note">
+        <span>Sent on so many MHz at once: {% for w in (20, 40, 80, 160) %}<span class="five-key-w"><i class="five-w{{ loop.index0 }}"></i> {{ w }}</span> {% endfor %}</span>
+        <span><i class="five-more"></i> {{ five_words.MORE }}</span>
+        <span><i class="air-hatch"></i> Not listened</span>
+      </div>
+      <div class="air-heard" data-five="whos" hidden>
+        <h4>Who used the time, in the last half minute</h4>
+        <ul class="air-who" data-five="who"></ul>
+      </div>
+    </div>
+    {% if not readonly %}<div class="r-acts air-js">
+      <button class="btn primary" type="button" data-five="start">Show 5 GHz</button>
+      <button class="btn" type="button" data-five="stop" hidden>Stop</button>
+      <button class="btn" type="button" data-five="quick" hidden>Record a minute of 5 GHz</button>
+      <span class="muted" data-five="left"></span>
+    </div>{% endif %}
+    <p class="r-note" data-five="why" role="status"{{ ' hidden' if not f.why }}>{{ f.why or '' }}</p>
+    <p class="r-note">{{ five_words.ABOUT }} {{ five_words.AT_LEAST }}</p>
+    <p class="r-note" data-five="away">{{ five_words.AWAY }} It ends by itself after 15 minutes.</p>
+    <details class="air-more air-js" data-five="numbers">
+      <summary>The numbers for each channel of 5 GHz</summary>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Channel</th><th>In use</th><th>Frames a second</th><th>Access points</th></tr></thead>
+        <tbody data-five="table"></tbody>
+      </table></div>
+      <p class="r-note">In use: at least so much of the last half minute. {{ five_words.MORE_LONG }}</p>
+    </details>
+  </div>
+  <p class="r-note">{{ five_words.ONLY_WIFI }}</p>
+</div>

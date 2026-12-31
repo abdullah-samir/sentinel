@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
 
 from core.radio import files, protocol
-from core.radio.guard_rules import GAPS_MAX, join, times
+from core.radio.guard_rules import GAPS_MAX, join, times, young_ones
 
 NAME = "guard"
 VERSION = 1
@@ -32,6 +32,7 @@ class Kept:
     new: Dict[str, dict] = field(default_factory=dict)
     gaps: List[dict] = field(default_factory=list)               # the oldest first
     off: Optional[dict] = None             # {"at", "by"}: who switched the guard off, and when
+    young: Dict[str, str] = field(default_factory=dict)          # guard_rules.Newcomers
 
     def dump(self) -> dict:
         return {"v": VERSION, **asdict(self)}
@@ -48,7 +49,7 @@ def parse(data: Any) -> Kept:
                 join(gaps if isinstance(gaps, list) else ())[-GAPS_MAX:],
                 {"at": files.number(off.get("at")),
                  "by": off["by"] if off.get("by") in BY else ""} if isinstance(off, dict)
-                else None)
+                else None, young_ones(data.get("young")))
 
 
 def _new(value: Any) -> Dict[str, dict]:

@@ -12,12 +12,13 @@ from __future__ import annotations
 
 from typing import Any, List, Optional, Tuple
 
-from core.radio import jam_words as words
+from core import bands
+from core.radio import jam_far_words as far_words, jam_words as words
 from core.radio.files import number
 
 SAY = words.REPORT
 # The same in every report: together.py puts them at the end, or says them for all.
-LIMITS, COMMON = words.NOTES[1:3], (words.NOTES[0], words.NOTES[3])
+LIMITS, COMMON = (*words.NOTES[1:3], far_words.NO_ENERGY), (words.NOTES[0], words.NOTES[3])
 SPELLS_MAX = 20
 SHORT = 60                                 # seconds of silence, or of listening, that say little
 LATEST = 4e9                               # epoch seconds (the year 2096): later is no date
@@ -28,14 +29,18 @@ def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
     until = _time(data.get("until"))
     spells = _spells(data, until)
     level, lead = _lead(data, until, spells, run)
-    trouble = _trouble(data)
+    trouble, far = _trouble(data), _far(data)
+    if far:
+        lead = f"{lead} {far[1]}".strip()
+        level = far[0] if far[0] == "warn" and level == "none" else level
     return {
         "title": "Jamming alarm", "level": level, "lead": lead,
         "facts": _facts(data, until),
         "columns": ["When", "How long", "What it was", "During this scan"] if spells else [],
         "rows": [[words.clock(s["from"], until), _length(s), words.STATES[s["verdict"]][2],
                   "yes" if s["in_run"] else "no"] for s in spells],
-        "notes": [*words.NOTES, _text(data.get("not_measured")),
+        "notes": [*(words.NOTES[1:] if far else words.NOTES), far_words.NO_ENERGY if far else "",
+                  _text(data.get("not_measured")),
                   trouble if trouble not in lead else ""]}
 
 
@@ -77,6 +82,28 @@ def _lead(data: dict, until: Optional[float], spells: List[dict],
     return level, said
 
 
+def _far(data: dict) -> Optional[Tuple[str, str]]:
+    """(level, a sentence) about 5 GHz; None when nobody ever listened there. What was not heard
+    cannot be called quiet, and what was not learned yet cannot be compared."""
+    far, say = data.get("far"), far_words.REPORT
+    if not isinstance(far, dict):
+        return None
+    silent, reserved, before = (_seconds(far.get(k)) for k in ("silent_s", "reserved_s",
+                                                               "before_s"))
+    channel, (learned, need) = far.get("channel"), _hours(far)
+    if reserved > 0:
+        return "warn", say["reserved"].format(took=words.took(reserved))
+    if silent > 0:
+        return "warn", say["silent"].format(took=words.took(silent))
+    if before >= SHORT:
+        return "warn", say["silent_before"].format(took=words.took(before))
+    if _listened(far)[0] < 10:
+        return "none", say["nobody"]
+    if learned < need or not _time(far.get("quiet_since")):
+        return "none", say["learning"]
+    return "none", say["nothing"].format(ch=channel) if bands.band(channel) == "5" else ""
+
+
 def _trouble(data: dict) -> str:
     """What kept the alarm from working. That it rests during a scan is no trouble."""
     return "" if data.get("state") in ("ok", "learning", "waiting") else _text(data.get("why"))
@@ -107,11 +134,22 @@ def _facts(data: dict, until: Optional[float]) -> List[Tuple[str, Any]]:
     signs = [s for s in _list(data.get("signs")) if isinstance(s, dict)]
     return [("Listened", listened),
             ("Channel", channel if 1 <= channel <= 14 else ""),
+            ("Listened on 5 GHz", _far_heard(data)),
             *((_text(s.get("name")), f"{_text(s.get('text'))} {_text(s.get('usual'))}".strip())
               for s in signs[:len(words.SIGNS)]),
             ("Learned here", f"{min(learned, need)} of {need} h" if need else ""),
             ("Steps that ran meanwhile",
              ", ".join(filter(None, map(_text, _list(data.get("steps"))[:SPELLS_MAX]))))]
+
+
+def _far_heard(data: dict) -> str:
+    """How long, and on which channel."""
+    far = data.get("far")
+    if not isinstance(far, dict):
+        return ""
+    now, channel = _listened(far)[0], far.get("channel")
+    return (f"{words.took(now)} of this scan" if now else "not during this scan") + (
+        f", channel {channel}" if now and bands.band(channel) == "5" else "")
 
 
 def _length(spell: dict) -> str:

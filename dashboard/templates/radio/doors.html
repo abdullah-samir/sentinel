@@ -10,6 +10,9 @@
       else (s / 3600 + 0.5) | int ~ ' h ago' if s < 172800
       else (s / 86400 + 0.5) | int ~ ' days ago' }}
 {%- endmacro %}
+{% macro channel(number) -%}
+  {{ 'not known' if not number else number ~ ' (5 GHz)' if number > 14 else number }}
+{%- endmacro %}
 {% macro signal(dbm) -%}
   {{ 'not known' if dbm is none or dbm is undefined else ('very strong' if dbm >= -50 else 'strong'
      if dbm >= -65 else 'fair' if dbm >= -78 else 'weak') ~ ' (' ~ dbm ~ ' dBm)' }}
@@ -19,17 +22,14 @@
   <p class="{{ class }}" data-f="{{ name }}"{{ ' hidden' if not words }}>{{ words or '' }}</p>
 {%- endmacro %}
 {% macro how() -%}
-  {% set c = v.checked %}{% set where = c.channels %}
+  {% set c = v.checked %}
   {# not when that scan, or the board after it, did hear one and its device is back since #}
   {%- set back = v.earlier and v.earlier[0].back and v.earlier[0].last >= c.at %}
   {%- if not v.doors and not v.burst and not back and c.networks and v.known %}
     {{- 'No hotspot of your one known device was heard. ' if v.known == 1
         else 'No hotspot of your ' ~ v.known ~ ' known devices was heard. ' }}
   {%- endif %}
-  {%- set s = (c.seconds or 0) | round | int %}
-  {{- 'Listened' }}{{ ' for' if s }}{{ ' %d min' % (s // 60) if s >= 60 }}{{ ' %d s' % (s % 60) if s % 60 }}
-  {%- if where == 'all' %} over all 2.4 GHz channels{% elif where %} on channel {{ where | join(' and ') }} only{% endif -%}
-  , {{ ago(c.at) }}.
+  {{- c.how or 'Listened' }}, {{ ago(c.at) }}.
 {%- endmacro %}
 {% macro door(d, first=false, old=false) %}
 {% set device = d.device or {} %}
@@ -52,10 +52,10 @@
       <dd data-f="ssid">{{ '“' ~ d.ssid ~ '”' if d.ssid else 'hidden' }}</dd>
       <dt>Its radio address</dt><dd class="mono" data-f="bssid">{{ d.bssid }}</dd>
       <dt>Password</dt><dd data-f="lock">{{ 'none' if d.open else 'asks for one' if d.open is false else 'not known' }}</dd>
-      <dt>Channel</dt><dd data-f="channel">{{ d.channel or 'not known' }}</dd>
+      <dt>Channel</dt><dd data-f="channel">{{ channel(d.channel) }}</dd>
       <dt>Signal</dt><dd data-f="signal">{{ signal(d.rssi) }}</dd>
       <dt>First heard</dt><dd data-f="first">{{ ago(d.first) }}</dd>
-      <dt>In scans</dt><dd data-f="scans">{{ d.seen ~ ' of ' ~ d.looks ~ ' that listened' if d.seen else 'not yet, only the sensor board has heard it' }}</dd>
+      <dt>In scans</dt><dd data-f="scans">{{ d.seen ~ ' of ' ~ d.looks ~ ' that listened' if d.seen else 'not yet, only ' ~ ('the adapter on 5 GHz' if (d.channel or 0) > 14 else 'the sensor board') ~ ' has heard it' }}</dd>
       <dt data-f="reason"{{ ' hidden' if d.one_of }}>{{ 'How we know' if d.kind == 'elsewhere' else 'Why yours' if d.sure else 'Why it may be yours' }}</dt>
       <dd data-f="why"{{ ' hidden' if d.one_of }}>{{ d.why }}</dd>
     </dl>
@@ -107,7 +107,7 @@
 <div class="door-ask" data-f="ask"{{ ' hidden' if not v.unknown_point }}>
   <p data-f="question">{{ point.count }} of your devices use{{ 's' if point.count == 1 }} an access point that is not known as yours. Is it yours?</p>
   {{ line('point-name', ('Its name: “' ~ point.ssid ~ '”' if point.ssid else 'Its name is hidden')
-          ~ (', channel ' ~ point.channel if point.channel else '') ~ '.' if point, 'door-how') }}
+          ~ (', channel ' ~ channel(point.channel) if point.channel else '') ~ '.' if point, 'door-how') }}
   <p class="door-how">Its radio address: <span class="mono" data-f="point">{{ point.bssid }}</span></p>
   {% if not readonly %}
   <div class="r-acts" data-f="answers" hidden>

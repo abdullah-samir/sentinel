@@ -84,7 +84,7 @@ class WifiBackend(net.NmcliBackend):
 
     def heard(self, ifname: str) -> list:
         return net.parse_wifi_scan("\n".join(self._lines(
-            "SSID,SIGNAL,SECURITY,IN-USE", "dev", "wifi", "list", "ifname", ifname,
+            net.SCAN_FIELDS, "dev", "wifi", "list", "ifname", ifname,
             "--rescan", "no") or ()))
 
     def join(self, ssid: str, password: str, ifname: str, timeout: int,
@@ -113,6 +113,9 @@ class WifiBackend(net.NmcliBackend):
         state = next((d["state"] for d in self.wifi_devices() or () if d["ifname"] == ifname),
                      "") if res.rc in (3, 124) else ""
         return replace(res, why=why_not_joined(res.reason, state))
+
+    def leave(self, ifname: str) -> bool:
+        return self._ask(["device", "disconnect", ifname], timeout=15) is not None
 
     def has_address(self, ifname: str) -> bool:
         try:

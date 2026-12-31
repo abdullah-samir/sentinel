@@ -201,6 +201,16 @@ def may_send(iface: str, channel: int) -> bool:
     return a is not None and _sends(a, rules, channel)
 
 
+def hotspot_channel(iface: str) -> int:
+    """The channel on 5 GHz for a hotspot of this adapter now, 0 when it may not open one there.
+    Only the lowest ones, 36 to 48: above them there is radar or less room."""
+    rules = _book.rules()
+    a = abilities().get(iface)
+    if a is None or not a.hotspot:
+        return 0
+    return next((c for c in (36, 40, 44, 48) if _sends(a, rules, c)), 0)
+
+
 def able(job: str, channels: Sequence[int] = (),
          there: Optional[Dict[str, Ability]] = None) -> List[Ability]:
     """The adapters that can do this work on all of these channels, whoever has them now. The
@@ -319,4 +329,4 @@ def lack(job: str, channels: Sequence[int] = (),
 _VERB = {"listen": "listen", "search": "look for networks", "hotspot": "open a hotspot"}
 
 __all__ = ["Ability", "IW", "JOBS", "NONE", "NO_EAR", "ONLY_SEARCHED", "abilities", "able",
-           "hotspot_order", "lack", "may_send", "pick", "taken"]
+           "hotspot_channel", "hotspot_order", "lack", "may_send", "pick", "taken"]

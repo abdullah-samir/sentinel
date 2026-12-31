@@ -435,6 +435,8 @@ class SavedWifi:
     name: str = ""
     signal: Optional[int] = None                # 0 to 100, as NetworkManager counts
     now: bool = False                           # the Pi is connected to it
+    bands: Tuple[str, ...] = ()                 # "2.4", "5": where it is heard; () = not known
+    way: str = ""                               # the other adapter that would join it, in words
 
 
 @dataclass(frozen=True)
@@ -593,6 +595,7 @@ class RadioNow:
     alarms: Tuple[Alarm, ...] = ()                      # core.radio.words.alarms
     places: Dict[str, str] = field(default_factory=dict)     # where a device stands, by its key
     brief: Dict[str, object] = field(default_factory=dict)   # see display/facts_radio.py
+    far: Dict[str, object] = field(default_factory=dict)     # the ear for 5 GHz: "on", "said"
 
     def part(self, key: str) -> dict:
         return self.parts.get(key, {})

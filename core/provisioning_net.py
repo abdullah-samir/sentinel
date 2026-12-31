@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
 
+from core import bands
 from core import provisioning_iface as iface_mod
 from core.provisioning_backend import JoinResult, NetworkBackend
 
@@ -57,12 +58,17 @@ def _split_terse(line: str) -> list:
     return fields
 
 
+SCAN_FIELDS = "SSID,SIGNAL,SECURITY,IN-USE,FREQ"
+
+
 def parse_wifi_scan(output: str) -> list:
-    """Parse `nmcli -t -f SSID,SIGNAL,SECURITY,IN-USE dev wifi list` into
-    ``[{ssid, signal, security, in_use}]``: drop empty/hidden SSIDs, de-dupe keeping
+    """Parse `nmcli -t -f SCAN_FIELDS dev wifi list` into
+    ``[{ssid, signal, security, in_use, bands}]``: drop empty/hidden SSIDs, de-dupe keeping
     the STRONGEST signal per SSID, sort strongest-first. Tolerant of short lines. An
-    SSID is kept exactly as announced: a space at its end belongs to the name."""
+    SSID is kept exactly as announced: a space at its end belongs to the name. ``bands``: the
+    strongest signal on each band where it was heard, {"2.4": 70, "5": 45}."""
     best: dict = {}
+    on: dict = {}
     for raw in (output or "").splitlines():
         if not raw.strip():
             continue
@@ -76,31 +82,39 @@ def parse_wifi_scan(output: str) -> list:
             signal = 0
         security = (f[2] if len(f) > 2 else "").strip()
         in_use = (f[3] == "*") if len(f) > 3 else False
+        mhz = (f[4] if len(f) > 4 else "").split(" ")[0]
+        band = bands.band(frequency=int(mhz)) if mhz.isdecimal() else None
+        if band:
+            there = on.setdefault(ssid, {})
+            there[band] = max(signal, there.get(band, 0))
         prev = best.get(ssid)
         if prev is None or signal > prev["signal"]:
             best[ssid] = {"ssid": ssid, "signal": signal,
                           "security": security or "--", "in_use": in_use}
         elif in_use:
             best[ssid]["in_use"] = True
-    return sorted(best.values(), key=lambda n: n["signal"], reverse=True)
+    return sorted(({**n, "bands": on.get(n["ssid"], {})} for n in best.values()),
+                  key=lambda n: n["signal"], reverse=True)
 
 
 def build_ap_profile_args(settings: dict, con_name: str = AP_CON_NAME) -> dict:
-    """The nmcli ARG LISTS to (re)create the dedicated AP profile. mode=ap, band=bg,
-    ipv4.method=shared with the PINNED gateway, WPA2 PSK, hidden per settings,
-    autoconnect=no. Returns ``{add, modify, up}`` arg lists. The PSK is an argument,
-    never shell-interpolated. Disturbs no other connection."""
+    """The nmcli ARG LISTS to (re)create the dedicated AP profile. mode=ap, band=bg (or
+    ``ap_channel``, a number on 5 GHz), ipv4.method=shared with the PINNED gateway, WPA2
+    PSK, hidden per settings, autoconnect=no. Returns ``{add, modify, up}`` arg lists. The
+    PSK is an argument, never shell-interpolated. Disturbs no other connection."""
     ifn = str(settings.get("ap_ifname", "wlan0"))
     ssid = str(settings.get("ap_ssid", "Sentinel-Setup"))
     psk = str(settings.get("ap_password", ""))
     ap_ip = str(settings.get("ap_ip", "10.42.0.1"))
     prefix = int(settings.get("ap_prefix", 24))
     hidden = "yes" if settings.get("ap_hidden") else "no"
+    channel = int(settings.get("ap_channel") or 0)
     add = ["connection", "add", "type", "wifi", "ifname", ifn,
            "con-name", con_name, "autoconnect", "no", "ssid", ssid]
     modify = ["connection", "modify", con_name,
               "802-11-wireless.mode", "ap",
-              "802-11-wireless.band", "bg",
+              *(("802-11-wireless.band", "a", "802-11-wireless.channel", str(channel))
+                if channel else ("802-11-wireless.band", "bg")),
               "802-11-wireless.ssid", ssid,
               "802-11-wireless.hidden", hidden,
               "ipv4.method", "shared",
@@ -109,6 +123,7 @@ def build_ap_profile_args(settings: dict, con_name: str = AP_CON_NAME) -> dict:
               "wifi-sec.psk", psk,
               # Protected management frames, which NetworkManager offers by default: the USB
               # adapters' driver cannot do them and then refuses to start the hotspot at all.
+              # On 5 GHz as well: with them on offer some phones fail to join the built-in chip.
               "wifi-sec.pmf", "disable",
               "connection.autoconnect", "no"]
     up = ["connection", "up", con_name]
@@ -608,7 +623,7 @@ class NmcliBackend(NetworkBackend):
             if attempt:
                 self._sleep(2)
             nets = parse_wifi_scan("\n".join(self._ask(
-                ["-t", "-f", "SSID,SIGNAL,SECURITY,IN-USE", "dev", "wifi", "list",
+                ["-t", "-f", SCAN_FIELDS, "dev", "wifi", "list",
                  "ifname", ifname, "--rescan", "yes"], timeout=30) or ())) or nets
             if any(n["ssid"] in want for n in nets) if want else nets:
                 break

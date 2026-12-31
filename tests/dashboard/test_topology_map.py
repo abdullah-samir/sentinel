@@ -829,6 +829,20 @@ def test_the_wifi_of_the_router_is_the_routers(config):
     assert "The ports of 1 device could not be checked" in _map(config, now)["texts"]["risk"]
 
 
+def test_an_open_wifi_on_5_ghz_is_the_routers_and_new_only_when_somebody_had_listened(config):
+    radio = {"ip": _own_wifi("medium")["target"], "kind": "wifi_ap", "alive": True, "ssid": "home",
+             "channel": "36", "encryption": "OPEN"}
+    before, now = _pair(found=[_own_wifi("medium")])
+    now["assets"].append(radio)
+    now["stats"]["wifi"] = {"bands": {"2.4": "listened", "5": "searched"}, "channels": {"5": [36, 40]}}
+    data = _map(config, before, now)
+    assert [f["title"] for f in _by_ip(data)["1"]["findings"]] == ["Open Wi-Fi network: home"]
+    assert "new finding" not in data["texts"]["changes"]
+    before["stats"]["wifi"] = now["stats"]["wifi"]
+    assert _map(config, before, now)["texts"]["changes"] == \
+        "1 known device has a new finding that needs attention."
+
+
 # --- what changed ----------------------------------------------------------- #
 def _two_scans() -> tuple:
     before = [ROUTER, _host(20, "NAS / file server", [22, 445]), _host(21, "Phone", hostname="tablet"),

@@ -60,12 +60,16 @@ def _networks(said: dict, now: dict) -> tuple:
     uuid = _text(now.get("uuid"))
     rows = [n for n in said.get("networks") or () if isinstance(n, dict)] \
         if isinstance(said.get("networks"), list) else []
+    # Where nothing is heard on 5 GHz the band goes without saying.
+    told = ("2.4", "5", "6") if any("5" in _dict(n.get("bands")) for n in rows) else ()
     found = {}
     for n in [*rows, *([{**now, "saved": uuid}] if uuid else [])]:
         key, share = _text(n.get("saved")), number(n.get("signal"))
         if key and key not in found:
             found[key] = SavedWifi(key, _text(n.get("ssid")), round(min(100, max(0, share)))
-                                   if share else None, key == uuid)     # 0: it was not heard
+                                   if share else None, key == uuid,     # 0: it was not heard
+                                   tuple(b for b in told if b in _dict(n.get("bands"))),
+                                   _text(n.get("with")))
     return tuple(sorted(found.values(), key=lambda n: (-(n.signal or 0), n.name, n.uuid)))
 
 

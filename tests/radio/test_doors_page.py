@@ -50,11 +50,14 @@ def door(of=LAMP, spot=None, signs=("next", "named", "missing"), sure=True, wher
 
 
 def view(doors=(), earlier=(), known=29, live="none", channel=None, scanning=False, ready=True,
-         burst=None, point=None, listened=True, problem="", **checked) -> dict:
+         burst=None, point=None, listened=True, problem="", ear5=None, **checked) -> dict:
     """The view of the part, with the real words."""
     seen = {"at": NOW - 2 * HOUR, "seconds": 150, "channels": "all", "networks": 9,
             "own_heard": True, "problem": problem, **checked} if listened else None
-    lives = {"state": live, "channel": channel, "words": words.between(live, channel)}
+    if seen:
+        seen["how"] = words.how(seen)
+    lives = {"state": live, "channel": channel, "five": ear5,
+             "words": words.between(live, channel, ear5)}
     said = words.picture(list(doors), seen, known, ready=ready, listened=listened,
                          problem=problem, live=lives, burst=burst, now=NOW,
                          earlier=earlier, question=point)
@@ -66,6 +69,9 @@ def view(doors=(), earlier=(), known=29, live="none", channel=None, scanning=Fal
 OPEN_LAMP = door(users=1)
 PRINTER_DOOR = door(PRINTER, Spot("02:00:5E:00:53:60", "DIRECT-ab-Printer", 6, False, -58),
                     ("marked", "joined"), False, "beside", now=True, last=NOW - 20, seen=0)
+PHONE_5 = door(CAMERA, Spot("02:00:00:00:00:4A", "camera setup", 149, True, -63), ("marked",
+               "missing"), last=NOW - HOUR, seen=0)    # heard only by the adapter on 5 GHz
+BOTH = {"five": [36, 40, 44, 48, 52, 56, 60, 64], "bands": {"2.4": "listened", "5": "listened"}}
 ELSEWHERE = door(CAMERA, Spot("00:00:5E:00:53:B1", "Corner Cafe", 11, None, None), ("other",),
                  False, "left", "elsewhere", last=NOW - 3 * DAY)
 TWINS = door(None, Spot("00:00:5E:00:53:71", "", 0, None, -70), ("next",), False, "unknown",
@@ -94,6 +100,11 @@ STATES = {
     "seen-back": view(earlier=[JUST_BACK, GONE]),
     "quiet-one-device": view(known=1, seconds=None, live="version"),
     "quiet-channel-6": view(channels=[6], seconds=45, live="on", channel=6),
+    "quiet-both-bands": view(**BOTH, live="on", channel=6, ear5=36),
+    "quiet-5-searched": view(bands={"2.4": "listened", "5": "searched"}),
+    "quiet-only-searched": view(channels=[1, 6, 11], seconds=None,
+                                bands={"2.4": "searched", "5": "searched"}),
+    "door-on-5": view([PHONE_5], **BOTH, ear5=36),
     "quiet-old": view(at=NOW - 7 * DAY, live="silent"),
     "not-at-home": view(own_heard=False, live="off"),
     "deaf": view(networks=0, own_heard=False, live="fault"),
@@ -255,6 +266,10 @@ def test_how_the_box_listened_is_told_in_the_words_of_the_report(page, name):
     if v["doors"] or name == "seen-back":      # then only how and how long it listened
         assert "No hotspot" not in how
         report = report[report.index("Listened"):]
+    if name == "door-on-5":
+        assert "149 (5 GHz)" in named(section(page(v)), "channel")
+        assert named(section(page(v)), "scans") == ["not yet, only the adapter on 5 GHz has "
+                                                    "heard it"]
     assert sentence + "." == report
     assert ago == ("7 days ago." if name == "quiet-old" else "2 h ago.")
 

@@ -1,0 +1,101 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   One recording of the live picture on 5 GHz (dashboard/radio_recording_five.py). Everything is
+   words, tables and one image: it needs no script. Names are changed and recordings deleted in the
+   list on the page Radio. #}
+{% extends "base.html" %}
+{% import "radio/_recording_parts.html" as parts %}
+{% import "radio/_recording_five_parts.html" as five %}
+{% block title %}{{ rec.title }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/static/css/radio.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/css/radio/air.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/css/radio/recording.css?v={{ asset_v }}">
+{% endblock %}
+{% block content %}
+<div class="rec" id="recording" data-id="{{ rec.id }}" data-state="{{ state }}">
+<p class="rec-back"><a href="/radio?band=5#radio-air">Live picture of the air</a></p>
+<h1>{{ rec.title }}</h1>
+<p class="muted rec-facts">5 GHz · {{ rec.when }} · {{ rec.long }}{% if rec.own %} · your Wi-Fi on channel {{ rec.own }}{% endif %}</p>
+
+<div class="panel rec-said">
+{% if study %}
+  <p class="rec-line">{{ study.sentence }}</p>
+  {% for line in study.more %}<p>{{ line }}</p>
+  {% endfor %}
+{% elif state == 'failed' %}
+  <p class="rec-line">The study did not work out.</p>
+  <p>{{ failed or 'The picture and the numbers are there.' }}</p>
+{% else %}
+  <p class="rec-line" role="status">The box is studying this recording.</p>
+  <p>That takes some seconds. Load this page again then. The picture and the numbers are there already.</p>
+{% endif %}
+  {% if rec.note and not study %}<p class="muted">{{ rec.note }}</p>{% endif %}
+  {% for p in rec.pauses[:3] %}<p class="muted">Nobody listened from {{ p.from }} to {{ p.to }}.</p>
+  {% endfor %}
+</div>
+
+<section class="panel rec-part" aria-labelledby="rec-h-picture">
+  <h2 id="rec-h-picture">The picture</h2>
+  {% if rec.visits %}
+  <a href="/radio/recording/{{ rec.id }}/picture.png?show"><img class="rec-image" src="/radio/recording/{{ rec.id }}/picture.png?show" alt="Time to the right, the channels upwards. {{ study.sentence if study }}" loading="lazy"></a>
+  {% else %}
+  <p>Nothing was heard in it.</p>
+  {% endif %}
+  <p class="r-note">{{ five_words.AT_LEAST }} {{ five_words.ONLY_WIFI }}</p>
+</section>
+
+{% if study %}
+<div class="rec-two">
+  {% if study.bars %}
+  <section class="panel rec-part" aria-labelledby="rec-h-busy">
+    <h2 id="rec-h-busy">How much each channel was used</h2>
+    {{ five.channels(study.bars) }}
+    <p class="r-note">{{ five.key() }} Your own devices and this box count as well.</p>
+  </section>
+  {% endif %}
+  <section class="panel rec-part" aria-labelledby="rec-h-who">
+    <h2 id="rec-h-who">Who used the air</h2>
+    {% if study.who %}{{ five.users(study.who) }}{% else %}<p>None of the senders could be told apart.</p>{% endif %}
+    <p class="r-note">From the first bytes of each frame, never from what is in it.</p>
+  </section>
+</div>
+
+<section class="panel rec-part" id="compare" aria-labelledby="rec-h-compare">
+  <h2 id="rec-h-compare">Compare with another recording</h2>
+  {% if others %}
+  <form class="rec-against" method="get" action="/radio/recording/{{ rec.id }}#compare">
+    <label for="rec-other">Before and after a change, for example a router on another channel.</label>
+    <select id="rec-other" name="against">{% for o in others %}<option value="{{ o.id }}"{{ ' selected' if o.id == against }}>{{ o.title }}</option>{% endfor %}</select>
+    <button class="btn" type="submit">Compare</button>
+  </form>
+  {% else %}<p>There is no other one of 5 GHz yet that has been studied.</p>{% endif %}
+  {% if compared %}
+  <p class="rec-line">{{ compared.sentence }}</p>
+  {% for line in compared.more %}<p>{{ line }}</p>
+  {% endfor %}
+  {% if compared.rows %}
+  <p class="rec-legend">{% for name in compared.names %}<span><i class="{{ 'this' if loop.index0 == compared.this else 'other' }}"></i> {{ 'Before' if loop.first else 'After' }}: {{ name }}{{ ' (this one)' if loop.index0 == compared.this }}</span>{% endfor %}</p>
+  <table class="rec-table rec-pair">
+    <thead><tr><th>Channel</th><th class="wide">In use <small>(the line ends at {{ compared.top }})</small></th><th class="num">Before</th><th class="num">After</th><th></th></tr></thead>
+    <tbody>{% for r in compared.rows %}
+      <tr><th scope="row">{{ r.channel }}{{ ', yours' if r.channel == rec.own }}</th><td class="wide">{{ parts.bar(r.wide[0], 'this' if compared.this == 0 else 'other') }}{{ parts.bar(r.wide[1], 'this' if compared.this == 1 else 'other') }}</td><td class="num">{{ r.words[0] }}</td><td class="num">{{ r.words[1] }}</td><td class="word">{{ r.word }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <p class="r-note">"Busier" and "calmer" stand only where the difference is clear. The rest can be chance.</p>
+  {% endif %}
+  {% elif against %}<p>That recording cannot be compared with this one.</p>{% endif %}
+</section>
+{% endif %}
+
+<section class="panel rec-part" aria-labelledby="rec-h-files">
+  <h2 id="rec-h-files">Download</h2>
+  <ul class="rec-list rec-files">
+    <li><a class="btn" href="/radio/recording/{{ rec.id }}/picture.png" download>Picture (PNG)</a> The whole recording with its axes.</li>
+    {% if study %}<li><a class="btn" href="/radio/recording/{{ rec.id }}/study.html" download>The study (HTML)</a> One page with the picture in it, to read, send or print.</li>{% endif %}
+    <li><a class="btn" href="/radio/recording/{{ rec.id }}/looks.csv" download>Numbers (CSV)</a> Every visit to a channel as one line, for a spreadsheet.</li>
+    <li><a class="btn" href="/radio/recording/{{ rec.id }}/recording.json" download>Everything (JSON)</a> For programs of your own. It also holds the hardware addresses of your devices that the adapter heard.</li>
+  </ul>
+  <p class="r-note">Names are only those of your own network and devices.{% if not readonly %} To rename or delete it, go to the list below the live picture.{% endif %}</p>
+</section>
+</div>
+{% endblock %}

@@ -30,8 +30,9 @@ class JamCheck(Module):
     manifest = Manifest(
         name="blue.jam_check", category="blue",
         title="Jamming check",
-        description="Says whether the 2.4 GHz radio was disturbed during this scan or since the "
-                    "last one. Only reads what the box has heard.",
+        description="Says whether the Wi-Fi was disturbed during this scan or since the last one: "
+                    "on 2.4 GHz, and on 5 GHz when a USB stick listens there. Only reads what the "
+                    "box has heard.",
         provides=["radio_disturbance"], produces=["observation"],
         phase="R", display="Jamming check")
 
@@ -78,6 +79,7 @@ class JamCheck(Module):
         ctx.store.add_finding(
             module=self.manifest.name, type="radio_jam", severity=Severity.MEDIUM,
             target=f"Wi-Fi channel {channel}" if channel else "Wi-Fi 2.4 GHz",
+            # only the board can measure strong signals, so this is never about 5 GHz
             title=_title(spell, count, now),
             detail=say["detail"].format(when=_when(spell, now), signs=heard).replace("  ", " ")
             + " " + (_during(hit) if spell["in_run"] else say["before"]),

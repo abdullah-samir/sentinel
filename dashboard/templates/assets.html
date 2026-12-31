@@ -74,7 +74,7 @@
     <li class="net{{ '' if n.recent else ' is-away' }}">
       <span class="bars bars-{{ (n.signal_word or 'none')|replace(' ', '-') }}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       <div class="net-name"><a class="dev-link" href="{{ n.href }}">{{ n.ssid }}</a>
-        <div class="dev-sub">{% if n.signal is not none %}{{ n.signal_word }} signal{% else %}signal unknown{% endif %}{% if n.channels %} · channel {{ n.channels|join(', ') }}{% endif %}{% if n.radios|length > 1 %} · {{ n.radios|length }} access points{% endif %}
+        <div class="dev-sub">{% if n.signal is not none %}{{ n.signal_word }} signal{% else %}signal unknown{% endif %}{% if n.channels %} · channel {{ n.channels|join(', ') }}{% endif %}{% if n.bands %} · {{ n.bands|join(' and ') }} GHz{% endif %}{% if n.points > 1 %} · {{ n.points }} access points{% endif %}
           {%- if n.hotspot %} · hotspot of {% if n.hotspot.key %}<a class="dev-over" href="/assets/{{ n.hotspot.key|urlencode }}">{{ n.hotspot.of }}</a>{% else %}{{ n.hotspot.of }}{% endif %}{% endif %}</div></div>
       <div>{% if n.security %}{% if n.security|upper in ('OPEN', 'OPN', 'NONE') %}<span class="risk risk-medium">No password</span>{% elif 'WEP' in n.security|upper %}<span class="risk risk-medium">WEP (broken)</span>{% else %}<span class="svc">{{ n.security }}</span>{% endif %}{% else %}<span class="muted">security unknown</span>{% endif %}</div>
       <div class="dev-seen">{{ when(n.last_seen) }}</div>

@@ -8,10 +8,11 @@ well. Times are epoch seconds.
 """
 from __future__ import annotations
 
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from core import registry
-from core.radio import client, files, history, jam_book, record
+from core.ears_words import LISTENED, NONE
+from core.radio import client, files, history, jam_book, jam_far, record
 from core.radio import jam_words as words
 
 DAY = 86400.0
@@ -21,12 +22,12 @@ SPELLS = 20                                # in the record; the newest
 STILL = ("strong", "reserved")             # something disturbed ("unclear": it was only silent)
 
 
-def spells(config, since: float, until: float) -> List[dict]:
+def spells(config, since: float, until: float, name: str = jam_book.NAME) -> List[dict]:
     """The disturbances that touch this time (``until`` is now), the oldest first, each with its
     true ``from`` and ``to``. ``lasts``: it is not over, and ``to`` is ``until``. When the
     alarm ended in the middle of one (a power cut), nobody knows how long it went on: then
     ``to`` is when it was last written down, and ``cut`` says so."""
-    book = jam_book.clean(files.read_json(jam_book.path(config)))
+    book = jam_book.clean(files.read_json(jam_book.path(config, name)))
     runs = client.live(config, until).fresh
     out = []
     for s in book["spells"]:
@@ -143,6 +144,30 @@ def _head(view: dict, inside: Sequence[dict], found: Sequence[dict], lasted: Dic
     return say("nothing", "none") if quiet else {}
 
 
+def _far(config, live, view: dict, since: float, began: float, now: float) -> Optional[dict]:
+    """The same about 5 GHz, much shorter; None on a box where nobody ever listened there. The
+    stick notes its hours every ten minutes, and how long it has listened now without a gap."""
+    said, ear = view.get("far"), live.far
+    said = said if isinstance(said, dict) else {}
+    if not said and not jam_book.path(config, jam_far.NAME).is_file():
+        return None
+    found = spells(config, since, now, jam_far.NAME)
+    inside = [s for s in found if s["to"] > began]
+    steady = files.number(ear.get("since")) if ear.get("on") is True else None
+    diary = history.diary(config, since, "5")
+    listened = [max(_listened(diary, a, now), round(now - max(a, steady)) if steady else 0)
+                for a in (began, since)]
+    lasted = {v: round(sum(_disturbed(s, began, now) for s in inside if s["verdict"] == v))
+              for v in jam_book.VERDICTS}
+    return {**{k: said.get(k) for k in ("state", "headline", "why", "channel", "learned_h",
+                                        "need_h", "quiet_since")},
+            "listened_s": listened, "silent_s": lasted["unclear"] + lasted["router_off"],
+            "reserved_s": lasted["reserved"],
+            "before_s": round(sum(s["to"] - s["from"] for s in found if s not in inside)),
+            "spells": [{k: s[k] for k in ("from", "to", "cut", "verdict", "lasts")}
+                       for s in found[-SPELLS:]]}
+
+
 def during(config, began: float, now: float, steps: Sequence[dict] = ()) -> dict:
     """The record of a run that began at ``began``. ``steps``: its ``stats["steps"]``."""
     live = client.live(config, now)
@@ -153,7 +178,11 @@ def during(config, began: float, now: float, steps: Sequence[dict] = ()) -> dict
     lasted = {v: sum(_disturbed(s, began, now) for s in inside if s["verdict"] == v)
               for v in jam_book.VERDICTS}
     listened = [_listened(diary, began, now), _listened(diary, since, now)]
+    far = _far(config, live, view, since, began, now)
     return {
+        "bands": {"2.4": LISTENED if listened[0] else NONE,
+                  "5": LISTENED if far and far["listened_s"][0] else NONE},
+        "far": far,
         **{k: view[k] for k in ("state", "why", "headline", "level")},
         **_head(view, inside, found, lasted, listened[0], now - began, now),
         "since": since, "until": now,

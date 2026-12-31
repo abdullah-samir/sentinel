@@ -3,8 +3,10 @@
 
 A lamp or a plug that cannot reach the Wi-Fi opens a hotspot of its own, often without a
 password: a door into the house beside the router. The Wi-Fi steps of the run have heard it;
-this one compares what they heard with the address book. It sends nothing and starts nothing,
-so it is always available, and it needs neither the dashboard nor the sensor board.
+this one compares what they heard with the address book. A band on which none of them has been is
+searched here (``core.airsearch``, some seconds, only listening), because phones open their
+hotspots on 5 GHz. It sends nothing, so it is always available, and it needs neither the
+dashboard nor the sensor board.
 
 What it says is decided in ``core.radio.doors_rules`` (whose is it, how sure is that) and
 ``core.radio.doors_runs`` (how often earlier scans heard it), and worded in
@@ -18,8 +20,9 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from core import airsearch, bands, ears_words, listening
 from core.module import Manifest, Module
-from core.oui import mac_key
+from core.oui import mac_key, maker_for
 from core.radio import doors_words, files, protocol, record
 from core.radio.doors_rules import LEVELS
 from core.radio.doors_runs import Looks, Story, checked_of, look_of, question_of, stories
@@ -31,8 +34,8 @@ from core.schema import Severity, host_assets, is_up, moment, utcnow_iso
 DOORS_MAX = 64
 _SEVERITY = {"bad": Severity.HIGH, "warn": Severity.MEDIUM}      # a note is no finding
 _LOCK = {True: "open", False: "protected", None: "cipher_unknown"}
-# The steps that listen on all channels, and the setting that says for how long.
-_SECONDS = {"red.wifi_scan": "wifi_scan_seconds", "blue.kismet_monitor": "kismet_duration_seconds"}
+# The steps that listen on all channels.
+_LISTENERS = (listening.WIFI_SCAN, listening.KISMET)
 
 
 @register
@@ -59,9 +62,11 @@ class SideDoors(Module):
                 detail=f"{type(e).__name__}: {e}", tags=["radio", "doors", "error"])
 
     def _compare(self, ctx) -> None:
+        found, book = _search(ctx), known(ctx.config)
+        net = home(ctx.config, book)           # it knows what the search has found out
+        for f in found:
+            _keep(ctx, f, net)
         run = _so_far(ctx)
-        book = known(ctx.config)
-        net = home(ctx.config, book)
         here = [d for d in book.devices if d.here is not False]
         since, until = moment(run["started_at"]), moment(run["finished_at"])
         said = {"since": since, "until": until, "doors": [], "checked": None,
@@ -125,6 +130,49 @@ class SideDoors(Module):
                 tags=_tags(ctx.store, story, e, hosts))
 
 
+def _search(ctx) -> Tuple[airsearch.Found, ...]:
+    """Look for networks on the bands where no step of this run has been."""
+    air, steps = ctx.store.annotation("wifi"), ctx.store.annotation("steps")
+    if isinstance(air, dict):
+        state = ears_words.of(air)
+    else:                                      # steps that do not write down where they were
+        said = _listening(ctx.config, steps)
+        state = {"2.4": ears_words.LISTENED if said["seconds"] is not None else ears_words.NONE,
+                 "5": ears_words.NONE}
+    left = [c for b in bands.BANDS if state[b] == ears_words.NONE for c in bands.on(b)]
+    if not left:
+        return ()
+    found = airsearch.search(ctx.config, left, getattr(ctx, "should_stop", None) or (lambda: False),
+                             first=True)
+    if not found.channels:
+        ctx.log.info("side_doors: %s was not searched. %s",
+                     " and ".join(f"{b} GHz" for b in bands.BANDS if state[b] == "none"), found.why)
+        return ()
+    if not isinstance(air, dict) and state["2.4"] == ears_words.LISTENED:
+        ears_words.note(ctx.store, bands.on("2.4") if said["channels"] == "all" else
+                        said["channels"], ears_words.LISTENED, said["seconds"])
+    ears_words.note(ctx.store, found.channels, ears_words.SEARCHED)
+    here = {mac_key(a.mac) for a in ctx.store.assets() if a.kind == "wifi_ap"}
+    return tuple(f for f in found.rows if f.bssid not in here)
+
+
+def _keep(ctx, f: airsearch.Found, net) -> None:
+    """A network that only the search has found is kept like what the other steps found, so that
+    the page judges the saved run in the same way."""
+    row, tie = f.row(), net.tie(f.bssid)
+    by, why = ("address", net.points[f.bssid].why or "known as yours") if f.bssid in net.points \
+        else ("host", "its address is next to that of an access point of yours") if tie else \
+        ("name", "it has the name of your network") if f.ssid and f.ssid in net.names \
+        and f.bssid not in net.not_mine else ("", "")
+    extra = {"observed_by": "search", "network": "own" if by else "neighbour",
+             **({"own_by": by, "own_because": why} if by else {}),
+             **({"wps": "locked" if f.locked else "on"} if f.wps else {})}
+    ctx.store.add_asset(ip=f.bssid, kind="wifi_ap", mac=f.bssid, alive=True,
+                        vendor=maker_for(f.bssid, ctx.config), hostname=f.ssid, ssid=f.ssid,
+                        channel=row["channel"], encryption=f.security, signal=row["signal"],
+                        extra=extra)
+
+
 def _so_far(ctx) -> dict:
     """This run as it would be saved now, with what only the run itself knows: how long and
     where its steps listened, and whom the roll call asked once more."""
@@ -141,9 +189,9 @@ def _listening(config, steps: Any) -> dict:
     seconds, ran = 0.0, set()
     for step in steps if isinstance(steps, list) else ():
         name = step.get("module") if isinstance(step, dict) else None
-        if name in _SECONDS and step.get("status") == "ran":
+        if name in _LISTENERS and step.get("status") == "ran":
             ran.add(name)
-            planned = files.number(getattr(config, _SECONDS[name], 0), 0.0)
+            planned = float(listening.seconds(config, name))
             # One that was stopped early did not listen as long as it was meant to.
             seconds += min(planned, files.number(step.get("seconds"), planned))
     fixed = str(getattr(config, "wifi_scan_channel", "") or "").strip()

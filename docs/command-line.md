@@ -97,7 +97,7 @@ written all the same.
 | `sentinel receipt [RUN]` | The scan receipt: how many packets a scan has sent, to whom, how fast, and whether one left the network. Without RUN: of the newest scan. `--all` lists every device, `--json` prints the record. Ends with status 0 when nothing left the network it was allowed in, 1 when something needs a look, 2 when there is no receipt |
 | `sentinel receipt test` | Sends a few packets whose number is known, to your router and to an address that nobody has, to see whether the witness counts every one of them |
 | `sentinel analyze FILE` | Examines a `.pcap` or `.pcapng` file, offline |
-| `sentinel wifi-check` | Looks at the Wi-Fi adapter for monitor mode, and its driver |
+| `sentinel wifi-check` | Looks at the Wi-Fi adapter for monitor mode, and its driver, and says who can listen on 2.4 and on 5 GHz |
 | `sentinel dashboard` | Runs the dashboard here; `--host` and `--port` change 127.0.0.1 and 8000 |
 | `sentinel dashboard-setpass` | Sets the admin password |
 

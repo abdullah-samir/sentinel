@@ -40,6 +40,16 @@ def test_parse_wifi_scan_dedupe_sort_escape_and_drop_hidden():
     assert nets[2]["security"] == "--"                                   # open -> placeholder
 
 
+def test_a_name_on_both_bands_is_one_network_with_a_strength_for_each():
+    out = "\n".join(["Home:70:WPA2:*:2437 MHz", "Home:45:WPA2::5180 MHz", "Home:52:WPA2::5500 MHz",
+                     "Far:30:WPA2::5180 MHz", "New:20:WPA3::5955 MHz", "Old:60:WPA2:", "Odd:9:::x"])
+    nets = {n["ssid"]: n for n in N.parse_wifi_scan(out)}
+    assert nets["Home"] == {"ssid": "Home", "signal": 70, "security": "WPA2", "in_use": True,
+                            "bands": {"2.4": 70, "5": 52}}
+    assert [nets[s]["bands"] for s in ("Far", "New", "Old", "Odd")] == [
+        {"5": 30}, {"6": 20}, {}, {}]
+
+
 def test_parse_wifi_scan_tolerates_junk():
     assert N.parse_wifi_scan("") == []
     assert N.parse_wifi_scan("\n::::\n:\n") == []      # empty-SSID lines dropped
@@ -64,6 +74,7 @@ def test_build_ap_profile_args_pins_everything():
     assert val("wifi-sec.key-mgmt") == "wpa-psk"
     assert val("wifi-sec.psk") == "a-strong-psk-123"      # arg, never shell-interpolated
     assert val("wifi-sec.pmf") == "disable"
+    assert "802-11-wireless.channel" not in m
     assert val("802-11-wireless.hidden") == "no"
     assert val("connection.autoconnect") == "no"
 

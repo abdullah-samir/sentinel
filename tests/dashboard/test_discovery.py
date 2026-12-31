@@ -12,12 +12,13 @@ import subprocess
 
 import pytest
 
-from core import hostdisc as hd
+from core import airsearch, hostdisc as hd
 from core import state as core_state
 from core.config import Config
 from core.state import InterfaceRegistry
 from dashboard import discovery as disc
 from dashboard import interfaces as ifm
+from tests.core.iw_world import CHIP, NANO, STICK_24, World
 
 CSV = (
     "\r\nBSSID, First time seen, Last time seen, channel, Speed, Privacy, Cipher, "
@@ -802,3 +803,65 @@ def test_background_monitor_dedicates_one_and_refreshes(tmp_path, monkeypatch):
 
     bm.stop()
     assert reg.busy_reason(dedicated, "x") == ""       # released on stop
+
+
+# --- both bands -----------------------------------------------------------------
+def _wifi_box(tmp_path, monkeypatch, *plugged):
+    pi = World(tmp_path, monkeypatch)
+    pi.plug("wlan0", CHIP, linked=True)
+    for i, model in enumerate(plugged, 1):
+        pi.plug(f"wlan{i}", model)
+    monkeypatch.setattr(ifm, "monitor_interface_choices", _choices(
+        [_wlan(f"wlan{i}") for i in range(len(plugged), 0, -1)]))
+    monkeypatch.setattr(core_state, "default_route_iface", lambda: "wlan0")
+    monkeypatch.setattr(core_state, "ssh_iface", lambda: "")
+    return Config(root=tmp_path), core_state.get_interface_registry(Config(root=tmp_path))
+
+
+def _five(channel):
+    return CSV.replace("AA:BB:CC:DD:EE:01, t, t, 6,", f"AA:BB:CC:DD:EE:05, t, t, {channel},") \
+        .replace("AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:05")
+
+
+def test_a_sweep_hears_both_bands_at_once(tmp_path, monkeypatch):
+    config, reg = _wifi_box(tmp_path, monkeypatch, STICK_24, NANO)
+    used = []
+
+    def airodump(iface, outdir, seconds):
+        used.append(iface)
+        (outdir / "disc-01.csv").write_text(CSV if iface == "wlan1" else _five(36))
+    res = disc.discover_wifi(config, reg, 7, airodump_fn=airodump,
+                             set_mode_fn=lambda i, m: (True, ""))
+    assert res["ok"] and res["iface"] == "wlan1" and sorted(used) == ["wlan1", "wlan2"]
+    assert {t["channel"] for t in res["targets"] if t["kind"] == "ap"} == {"6", "36"}
+    assert reg.reservations() == {}
+
+
+def test_without_an_ear_for_5_ghz_its_networks_are_searched_for(tmp_path, monkeypatch):
+    config, reg = _wifi_box(tmp_path, monkeypatch, STICK_24)
+    found = airsearch.Found("AA:BB:CC:DD:EE:05", "Net5", 36, 5180, -61, "WPA2", False)
+    how = []
+    monkeypatch.setattr(airsearch, "search", lambda *a, **k: how.append(k) or airsearch.Search(
+        (found,), "wlan0", ("5",), ""))
+    res = disc.discover_wifi(
+        config, reg, 7, set_mode_fn=lambda i, m: (True, ""),
+        airodump_fn=lambda i, outdir, s: (outdir / "disc-01.csv").write_text(CSV))
+    (five,) = [t for t in res["targets"] if t.get("channel") in (36, "36")]
+    assert five["value"] == "AA:BB:CC:DD:EE:05" and "ch 36" in five["display"]
+    assert how == [{"first": True}], "the Movement radar gives the built-in chip back for it"
+
+
+def test_a_failed_search_leaves_the_sweep_alone(tmp_path, monkeypatch):
+    config, reg = _wifi_box(tmp_path, monkeypatch, STICK_24)
+    monkeypatch.setattr(airsearch, "search", lambda *a, **k: 1 / 0)
+    res = disc.discover_wifi(
+        config, reg, 7, set_mode_fn=lambda i, m: (True, ""),
+        airodump_fn=lambda i, outdir, s: (outdir / "disc-01.csv").write_text(CSV))
+    assert res["ok"] and len(res["targets"]) == 2
+
+
+def test_airodump_is_told_the_channels_on_5_ghz(tmp_path, monkeypatch):
+    _wifi_box(tmp_path, monkeypatch, STICK_24, NANO)
+    assert disc._hop("wlan1") == [] and disc._hop("wlan9") == []
+    assert disc._hop("wlan2")[1].startswith("1,2,3,") and "165" in disc._hop("wlan2")[1]
+    assert disc._hop("wlan2", "5")[1].startswith("36,40,")

@@ -7,7 +7,8 @@
    last 10 seconds as they flow and below them the last minute; "zones" names them at its side.
    Above it is chosen which part of the band it shows (js/radio/air_range.js); "part" says how busy
    that part is. Recordings and the closer look with the USB adapter belong to js/radio/air_record.js,
-   which finds its places by `data-rec`. #}
+   which finds its places by `data-rec`. 5 GHz is a picture of its own, from another ear:
+   radio/_air_five.html and js/radio/air_tab_five.js, which also shows one band at a time (`data-band`). #}
 {% set say = v.say or {} %}{% set labels = v.labels or [] %}
 {# The last 30 seconds as a line: its scale at the left, the time below. #}
 {% macro graph(name, label, at='air') %}<div class="air-graph">
@@ -20,6 +21,9 @@
   </div>{% endmacro %}
 {% macro row(name, sure, about, odd=false) %}<li{% if odd %} class="odd"{% endif %}><b>{{ name }}</b><span class="pill"{{ ' hidden' if not sure }}>{{ sure }}</span><p>{{ about }}</p></li>{% endmacro %}
 <div class="air" data-air="all">
+<div class="air-chips air-tabs air-js" role="group" aria-label="Which band" data-five="tabs"></div>
+{% include "radio/_air_five.html" %}
+<div data-band="2.4">
 <div class="air-two">
   <div class="air-js" data-air="picture"{{ ' hidden' if v.state in ('unavailable', 'error') }}>
     <div class="air-show" data-air="choices"></div>
@@ -74,7 +78,9 @@
   <p class="r-note" data-air="kicks" hidden><i class="air-kick"></i> Disconnect messages. Routers send some themselves.</p>
   <p class="r-note">Frames are the small pieces in which Wi-Fi sends everything<span data-air="where"></span>.</p>
 </div>
+</div>
 {% include "radio/_air_record.html" %}
+<div data-band="2.4">
 <noscript><p class="r-note">The moving picture needs JavaScript.</p></noscript>
 <p class="r-note">Brighter means more often, not stronger. Only strong, near senders show, and only on 2.4 GHz: a dark spot may still be in use. The names tell the kind of sender, never which device.</p>
 
@@ -101,4 +107,5 @@
   <summary>How it tells them apart</summary>
   <p class="r-note">{% if v.model %}The names come from fixed rules and from a model of {{ v.model.made }}, trained with {{ v.model.examples }} examples from {{ v.model.days }} days. The rules ask how wide, how steady and how restless a patch is, and whether the box hears Wi-Fi there. In its exam the model was better than the rules on days that it had not seen, by the few examples that there were: take the names as a hint.{% else %}The names come from fixed rules: how wide, how steady and how restless a patch is, and whether the box hears Wi-Fi there. Nobody has measured yet how often they are right: take them as a hint.{% endif %} The picture itself is kept nowhere unless you record it; the examples that you save stay on the box, as numbers.</p>
 </details>
+</div>
 </div>

@@ -19,11 +19,19 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core import bands
 
 PROGRAM = "airodump-ng"
+# The channels it knows (version 1.7, read from the program). With any other one in "-c" it prints
+# its help and ends.
+_KNOWN = frozenset({*range(1, 15), *range(36, 65, 4), *range(100, 145, 4), *range(149, 174, 4)})
+
+
+def takes(channel: Any) -> bool:
+    """Can it be sent to this channel?"""
+    return bands.valid(channel) and channel in _KNOWN
 
 
 class Stopped(RuntimeError):
@@ -160,7 +168,7 @@ def listen(iface: str, seconds: float, channels: Sequence[int],
     (``core.adapters``): on another one airodump-ng hears nothing and does not say so. Raises
     :class:`Stopped` when ``stopping()`` has ended it early, ``RuntimeError`` when airodump-ng is
     missing or ends by itself."""
-    if not channels or not all(map(bands.valid, channels)):
+    if not channels or not all(map(takes, channels)):
         raise ValueError("channels are numbers of 2.4 or 5 GHz")
     folder = Path(tempfile.mkdtemp(prefix="sentinel-ears-"))
     args = _as_root([PROGRAM, "--output-format", "csv", "--write-interval", "1", "-w",

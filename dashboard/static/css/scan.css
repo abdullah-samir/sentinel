@@ -66,3 +66,10 @@
   .f-pick b:empty{display:none}
   .f-pick .muted{flex-basis:100%;margin-left:22px}
 }
+/* Who listens on which Wi-Fi band now, and what is missing there. */
+.wifi-ears{list-style:none;margin:8px 0 6px;padding:0;font-size:12.5px;max-width:560px}
+.wifi-ears li{display:grid;grid-template-columns:62px minmax(0,1fr);gap:8px;padding:3px 0}
+.wifi-ears b{font-weight:600;color:var(--ink)}
+.wifi-ears span{color:var(--ink-dim);overflow-wrap:anywhere}
+.wifi-ears .gap span{color:var(--muted)}
+.chip-btn.pale:not(.sel){opacity:.62;border-style:dashed}

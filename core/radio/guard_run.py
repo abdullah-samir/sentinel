@@ -12,22 +12,24 @@ from typing import Any, List, Optional, Tuple
 
 from core import esp_link
 from core.device_kinds import maker
+from core.ears_words import LISTENED, NONE
 from core.oui import maker_for
-from core.radio import client, files, guard_store, guard_words as words, history, known, \
-    protocol, record, settings
+from core.radio import client, files, guard_far, guard_store, guard_words as words, history, \
+    known, protocol, record, settings
 from core.radio.guard_rules import LEARN_S, heard
 
 log = logging.getLogger("sentinel.radio")
 
-GAPS, NEW, ATTACKS = 20, 10, 10            # rows in the record ...
+GAPS, NEW, ATTACKS, FAR_GAPS = 20, 10, 10, 5           # rows in the record ...
 BYTES = 4000                               # ... which stays small
 DEAF = ("silent", "closed", "restart", "nothing", "channel")     # Sentinel ran, but in vain. Not
 #   here: "unheard" (a router may be switched off at night) and "unlinked" (somebody wanted it)
 
 
 def has_run(config) -> bool:
-    """Has the guard ever listened here? Reads one small file."""
-    return guard_store.load(config).begun is not None
+    """Has the guard ever listened here, on any band? Reads two small files."""
+    return guard_store.load(config).begun is not None \
+        or guard_far.past(config, None, 0.0) is not None
 
 
 def since_last(config, until: float) -> Optional[dict]:
@@ -72,12 +74,17 @@ def _since_last(config, until: float) -> Optional[dict]:
     view = live.part("guard") if live.fresh else {}
     asked = files.number(view.get("begun")) is not None      # a guard that works has answered
     begun = view["begun"] if asked else kept.begun
-    if begun is None:
-        return None
+    far = guard_far.past(config, view.get("far"), until)       # the stick for 5 GHz
     # The view has only the latest gaps, and the file ends some minutes ago.
     gaps = [*(g for g in kept.gaps if g["to"] is not None), *(view.get("gaps") or ())] \
         if asked else list(kept.gaps)
-    if not live.fresh:
+    only_5 = begun is None and far is not None                 # no board was ever here
+    if only_5:
+        begun, gaps = far
+        asked = asked or live.fresh and view.get("mode") == "full"
+    elif begun is None:
+        return None
+    elif not live.fresh:
         # A line from the future was written before the clock was set back: it proves nothing.
         ends = (kept.alive, esp_link.last_recorded(config), begun)
         gaps.append({"from": max((t for t in ends if t and t <= until), default=until),
@@ -119,12 +126,18 @@ def _since_last(config, until: float) -> Optional[dict]:
         "new_n": len(new), "attacks": _attacks(config, since, until, full and live.part(
             "proof")["state"] == "ok" and not _short(watched, seconds)),
         "learning": learning, "learned_s": round(learned),
+        # What was done on each band, as in every record, and how long on 5 GHz.
+        "bands": {"2.4": LISTENED if seconds and not only_5 else NONE, "5": NONE},
+        "far": None if far is None else {
+            "channel": (view.get("far") or {}).get("channel"), **_on_5(far, since, until)},
         # Seconds in which a new device could be noticed; None: all of them, or (while it
         # learns, or without the addition) none, which has its own words.
         "noticed_s": round(max(0.0, watched - taught)) if full and not learning
         and _short(watched - taught, seconds) else None,
         "crowd": any(e["kind"] == "new_crowd" for e in history.events(
             config, since, until, "guard"))}
+    if rec["far"] and rec["far"]["heard_s"]:
+        rec["bands"]["5"] = LISTENED
     if not rec["heard_s"]:
         rec["state"] = view["state"] if asked and view["state"] != "ok" else "unavailable"
         rec["why"] = rec["why"] or (rec["gaps"][0]["words"] if rec["gaps"] else "")
@@ -133,6 +146,18 @@ def _since_last(config, until: float) -> Optional[dict]:
         (rec["gaps"] or rec["attacks"]).pop()
     rec["devices"] = [d for d in view.get("devices") or () if d.get("now")]
     return rec
+
+
+def _on_5(far: Tuple[float, List[dict]], since: float, until: float) -> dict:
+    """How long the stick has listened in this time. Before it was there for the first time
+    nobody missed it, but it did not listen either."""
+    begun, gaps = far
+    if begun > since:
+        gaps = [*gaps, {"from": since, "to": min(begun, until), "why": "no_stick"}]
+    seconds, gaps = heard(gaps, since, until)
+    return {"heard_s": round(seconds), "gaps": [
+        {"from": round(g["from"]), "to": round(g["to"]), "why": g["why"],
+         "words": words.gap(g["why"], "5")} for g in reversed(gaps)][:FAR_GAPS]}
 
 
 def _full(view: dict, kept: guard_store.Kept) -> bool:
@@ -173,6 +198,7 @@ def _attacks(config, since: float, until: float, judged: bool) -> Optional[List[
         if not any(first <= end and last >= begin for begin, end in told):
             out.append({"source": protocol.address(e["data"].get("source")),
                         "first": round(first), "last": round(last),
+                        "band": "5" if e["data"].get("band") == "5" else "2.4",
                         "signs": _signs(e["data"].get("signs"))})
     return out[:ATTACKS]
 

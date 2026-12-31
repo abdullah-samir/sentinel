@@ -157,8 +157,12 @@ class DeviceSheet(Sheet):
         heard = "in the scan" if v["source"] != "live" else "now" if d["now"] else "earlier"
         ways = [] if _running(v, m) or m.readonly else _ways(d, m)
         return [_who(d), parts.text("why", d["why"]), *ways,
-                _facts("facts", ("Last at", d["ip"]), ("Heard", heard), ("Signal", d["signal"]),
-                       ("MAC", d["mac"]))]
+                _facts("facts", ("Last at", d["ip"]), ("Heard", heard), ("On", _band(d)),
+                       ("Signal", d["signal"]), ("MAC", d["mac"]))]
+
+
+def _band(d: dict) -> str:
+    return "5 GHz" if d.get("band") == "5" else ""
 
 
 def _newest(before: dict, m: Model) -> dict:
@@ -223,7 +227,7 @@ class UnknownSheet(Sheet):
             return [parts.text("left", LEFT)]
         said = words.unknown_why(new["n"], new["proven"])
         out = [parts.warning("why", said) if new["proven"] else parts.text("why", said)]
-        out += [_facts(f"device {d['mac']}", ("Maker", d["maker"]), ("Signal", d["signal"]),
-                       ("MAC", d["mac"])) for d in new["list"]]
+        out += [_facts(f"device {d['mac']}", ("Maker", d["maker"]), ("On", _band(d)),
+                       ("Signal", d["signal"]), ("MAC", d["mac"])) for d in new["list"]]
         left = new["n"] - len(new["list"])
         return out + ([parts.text("more", f"And {few(left)} more.")] if left > 0 else [])

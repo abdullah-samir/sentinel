@@ -53,6 +53,11 @@ def old(pi):                                                             # noqa:
             "deploy/systemd/sentinel-witness@.service":
                 "[Service]\nExecStart=/usr/local/libexec/sentinel-witness\n",
             "deploy/sentinel-witness": "it counts\n",
+            "deploy/systemd/sentinel-stick.service":
+                "[Service]\nExecStart=/usr/local/libexec/sentinel-stick\n",
+            "deploy/sentinel-stick": "it loads a driver\n",
+            "deploy/stick/modprobe.d/sentinel-stick.conf": "blacklist some_driver\n",
+            "deploy/stick/udev/rules.d/90-sentinel-stick.rules": "a rule\n",
             "deploy/polkit/50-panel.rules": "may restart\n"}
     for name, text in ours.items():
         _write(pi.repo / name, text)
@@ -473,7 +478,9 @@ def test_every_program_and_rule_of_root_is_known_to_the_installer():
     script = INSTALL.read_text(encoding="utf-8")
     waits = dict(re.findall(r"(?m)^ +(\d\d)-\*\) u=(\S+) ;;", script))
     rules = {p.name[:2]: p.read_text() for p in (REPO / "deploy" / "polkit").glob("*.rules")}
-    # What a socket starts needs no rule: whoever may write to the socket starts it.
+    # What a socket starts needs no rule: whoever may write to the socket starts it. And the driver
+    # of a stick is loaded when udev sees the stick.
+    assert started.pop("sentinel-stick.service") == ["/usr/local/libexec/sentinel-stick"]
     sockets = {p.stem for p in (REPO / "deploy" / "systemd").glob("*.socket")}
     knocked = {name for name, got in started.items() if got and name.split("@")[0] in sockets}
     assert knocked == {"sentinel-measure@.service", "sentinel-witness@.service"}
@@ -774,12 +781,32 @@ def test_a_new_appliance_without_a_backup(old, new):
     assert (new.repo / "deploy" / "sentinel.env").read_text() == "SENTINEL_DASH_READONLY=0\n"
     units = {p.name for p in (new.etc / "systemd" / "system").iterdir()}
     assert units == {"sentinel-dashboard.service", "sentinel-tripwire.service",
-                     "sentinel-witness.socket", "sentinel-witness@.service"}
+                     "sentinel-witness.socket", "sentinel-witness@.service",
+                     "sentinel-stick.service"}
     assert "enable sentinel-tripwire.service" in new.called         # the others are a decision
     assert "enable sentinel-witness.socket" in new.called \
         and "enable sentinel-witness@" not in new.called
     program = new.root / "usr" / "local" / "libexec" / "sentinel-witness"
     assert program.read_text() == "it counts\n" and program.stat().st_mode & 0o777 == 0o755
+    assert program.with_name("sentinel-stick").read_text() == "it loads a driver\n"
+    assert (new.etc / "modprobe.d" / "sentinel-stick.conf").read_text() == "blacklist some_driver\n"
+    assert (new.etc / "udev" / "rules.d" / "90-sentinel-stick.rules").read_text() == "a rule\n"
+    assert "enable sentinel-stick" not in new.called                # a stick starts it
+
+
+@pytest.mark.parametrize("there", [True, False], ids=["it had them", "it had none"])
+def test_what_a_stick_needs_comes_back_as_it_was(old, new, there):
+    """With the code's newest files; and a Pi whose owner had taken them away stays without."""
+    if there:
+        _write(old.etc / "systemd" / "system" / "sentinel-stick.service",
+               (old.repo / "deploy" / "systemd" / "sentinel-stick.service").read_text())
+        _write(old.etc / "modprobe.d" / "sentinel-stick.conf", "of an older version\n")
+    old.backup("--small")
+    rc, said = new.install(*BARE, "--backup", old.archive())
+    assert rc == 0, said
+    config = new.etc / "modprobe.d" / "sentinel-stick.conf"
+    assert (config.read_text() if there else config.exists()) == ("blacklist some_driver\n" if there else False)
+    assert (new.etc / "systemd" / "system" / "sentinel-stick.service").exists() == there
 
 
 def _release(new, archive, size=None):

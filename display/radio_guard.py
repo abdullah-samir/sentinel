@@ -53,7 +53,7 @@ class GuardPanel(RadioPart):
         top, end = self._power(v, m, clock)
         why = [parts.text("why", _why(v, m))] if v.get("why") else []
         return [_state(v, m, clock), *why, *top, *_ears(v), *_attack(v, clock),
-                *self._new(v, clock), *self._heard(v), *_alarms(v, m), _gaps(v), *end,
+                *self._new(v, clock), *self._heard(v), *_alarms(v, m), _gaps(v), *_far(v), *end,
                 *_small_print(v)]
 
     # --- on and off -----------------------------------------------------------
@@ -326,6 +326,18 @@ def _gaps(v: dict) -> Block:
                      value_colour=INK, on_ok=lambda app: app.open(GapsSheet()))
 
 
+def _far(v: dict) -> List[Block]:
+    """The stick for 5 GHz: nothing on a box that never had one. The page says that once."""
+    far = v.get("far")
+    if not far or not v.get("on"):
+        return []
+    hours = far.get("learned_h")
+    value = "not heard" if not far.get("on") else f"{hours} of 24 h" if hours is not None \
+        else f"channel {far['channel']}" if far.get("channel") else "listening"
+    return [parts.row("far", "5 GHz", value=value, value_colour=INK,
+                      on_ok=lambda app: app.open(FarSheet()))]
+
+
 def _busy(name: str, said: str) -> Block:
     """In the place of a row that was pressed, and as that: the highlight stays there."""
     def paint(c: Canvas, box, look: Look) -> None:
@@ -341,7 +353,8 @@ def _small_print(v: dict) -> List[Block]:
         near, only = v.get("neighbours_now"), words.ONLY_LISTENS
         if near is not None:
             only += f" Neighbours: {words.neighbours(near)}."
-        return [parts.text("not heard", words.NOT_HEARD), parts.text("only", only)]
+        return [parts.text("not heard", str(v.get("not_heard") or words.NOT_HEARD)),
+                parts.text("only", only)]
     if v.get("state") == "ok" and v.get("frames_s") is not None:
         n = _count(v["frames_s"])
         where = f" on channel {v['channel']}" if v.get("channel") else ""
@@ -456,6 +469,7 @@ def _facts(d: dict, clock: Clock, *labels: str) -> List[Block]:
         "Address": str(d.get("ip") or ""),
         "Last heard": "just now" if d.get("now") else _time(d.get("last"), clock.now, ago),
         "Signal": str(d.get("signal") or "") if d.get("now") else "",
+        "On": "5 GHz" if d.get("band") == "5" else "",
         "Maker": str(d.get("maker") or ""), "MAC": str(d.get("mac") or "")}
     return values(labels[0], [(label, said[label]) for label in labels if said[label]])
 
@@ -472,7 +486,7 @@ class DeviceSheet(GuardSheet):
         if not d:
             return [_gone()]
         return [parts.row("name", _name(d), icon="device", lines=3),
-                *_facts(d, clock, "Address", "Last heard", "Signal", "Maker", "MAC"),
+                *_facts(d, clock, "Address", "Last heard", "Signal", "On", "Maker", "MAC"),
                 *radio_parts.find(d.get("key"), m)]
 
 
@@ -559,6 +573,9 @@ class GapsSheet(GuardSheet):
 
     title = "Gaps"
 
+    def gaps(self, v: dict) -> Sequence[dict]:
+        return v.get("gaps") or ()
+
     def rows(self, v: dict, m: Model, clock: Clock) -> List[Block]:
         def one(i: int, g: dict) -> Block:
             ends = g.get("to")
@@ -566,9 +583,28 @@ class GapsSheet(GuardSheet):
                         str(g.get("words") or "The reason is not known."),
                         value="ongoing" if ends is None else seconds(max(0, int(
                             ends - g["from"]))), colour=WARN if ends is None else INK)
-        out = parts.some(v.get("gaps") or (), LISTED, one, "{} older ones are not listed.")
+        out = parts.some(self.gaps(v), LISTED, one, "{} older ones are not listed.")
         return [*out, parts.text("counted", "What was over in less than a minute is not counted. "
                                             "Old ones are forgotten after some days.")]
+
+
+class FarSheet(GapsSheet):
+    """The stick for 5 GHz: does it listen, how much of the day, and when it did not."""
+
+    title = "On 5 GHz"
+
+    def gaps(self, v: dict) -> Sequence[dict]:
+        return (v.get("far") or {}).get("gaps") or ()
+
+    def rows(self, v: dict, m: Model, clock: Clock) -> List[Block]:
+        far = v.get("far") or {}
+        hours, share = far.get("learned_h"), _listened(far, clock.now.timestamp())
+        gaps = super().rows(v, m, clock) if self.gaps(v) else []
+        return [*([parts.text("said", str(far["said"]))] if far.get("said") else []),
+                *([parts.row("share", "Listened, 24 h", value=share)] if share else []),
+                *([parts.text("learns", f"{hours} of 24 hours learned. Until then it reports no "
+                                        "new device there.")]
+                  if far.get("on") and hours is not None else []), *gaps]
 
 
 class TurnOffSheet(GuardSheet):

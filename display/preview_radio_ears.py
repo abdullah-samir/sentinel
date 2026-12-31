@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Dict, Optional, Sequence, Tuple
 
+from core.adapters import NO_EAR
 from core.radio import ears_view as views
 from core.radio import hearing
 from core.radio.ears_checks import NO_CHECK, verdict
@@ -62,9 +63,10 @@ def view(share: Optional[float] = None, case: Optional[views.Case] = None, *,
          scan: Optional[dict] = None, less: Optional[Weaker] = None, advice: str = "",
          radios: Tuple[str, str] = ("ok", WELL), resting: Optional[bool] = True,
          link: Optional[Reading] = LINKED, refused: str = "", scanning: bool = False,
-         running: bool = False) -> dict:
+         running: bool = False, far: Optional[dict] = None) -> dict:
     """What the engine shows when the big antenna has heard this ``share``, or has none for the
-    reason ``case``. ``last``: share and age of an earlier check of the USB adapter."""
+    reason ``case``. ``last``: share and age of an earlier check of the USB adapter. ``far``: the
+    row of the stick for 5 GHz."""
     nowhere = case if case in (views.NO_ROUTER, views.FIVE_GHZ) else None
     usb = next((r for r in (check or {}).get("rows", ()) if r["key"] == "adapter"), None)
     last = (usb["share"], NOW - check["at"]) if usb else last
@@ -79,18 +81,37 @@ def view(share: Optional[float] = None, case: Optional[views.Case] = None, *,
         views.row("board", state="ok", level=hearing.level(share), of100=hearing.of_100(share),
                   value="", small=views.dbm(less.now if less else -53), share=share, at=NOW,
                   words=f"{hearing.words(share)}. This count is new and not proven yet.")
-    front = views.front(case, number, checked, fresh, ear, *radios)
+    front = views.front(case, number, checked, fresh, ear, *radios, far)
     front = views.running(front) if running else front
     return {"state": front.state, "why": front.why, "headline": front.headline,
             "level": front.level, "at": NOW, "main": front.main, "say": front.say,
             "watched": "board", "best": "", "busy": views.busy(
                 nowhere, case is not views.START, scanning),
-            "ears": [big, ear, views.link(link, NOW), views.radios(*radios, NOW, resting, case)],
+            "ears": [big, ear, views.link(link, NOW), views.radios(*radios, NOW, resting, case),
+                     *([far] if far else [])],
             "compare": {**NO_CHECK, "running": True, "at": NOW - 18, "by": "panel"} if running
             else check or NO_CHECK, "checks": []}
 
 
+def stick(share: Optional[float] = None, small: str = "", words: str = "",
+          state: str = "waiting") -> dict:
+    """The row of the stick for 5 GHz."""
+    if share is None:
+        return views.row("far", state=state, small=small, words=words)
+    return views.row("far", state="ok", level=hearing.level(share), of100=hearing.of_100(share),
+                     value="", small=views.dbm(-62), share=share, at=NOW, channel=36,
+                     words=f"{hearing.words(share)}. {views.UNPROVEN}")
+
+
 STATES: Dict[str, dict] = {
+    # with a stick for 5 GHz, or without one where the router is on both bands
+    "five": view(.97, scan=SCANNED, far=stick(.92)),
+    "five-badly": view(.97, scan=SCANNED, far=stick(.31)),
+    "five-no-ear": view(.97, scan=SCANNED, far=stick(
+        None, "no ear", NO_EAR["5"], "not_installed")),
+    "five-searching": view(.97, scan=SCANNED, far=stick(None, "looks for your Wi-Fi")),
+    "five-only": view(case=views.FIVE_ONLY, far=stick(.92)),
+    "five-speaks": view(case=views.NEEDS, far=stick(.92)),
     # with the addition
     "well": view(.97, scan=SCANNED),
     "some": view(.74, last=(.81, 27 * 60)),

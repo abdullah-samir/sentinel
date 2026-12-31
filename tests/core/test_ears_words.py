@@ -99,3 +99,59 @@ def test_every_sentence_is_short_and_plain():
     for text in (*adapters.NONE.values(), *adapters.NO_EAR.values(),
                  *adapters.ONLY_SEARCHED.values()):
         assert len(text) <= 90 and text.endswith(".") and "!" not in text
+
+
+class Run:
+    """The part of a store that a step uses to say where it was."""
+
+    def __init__(self) -> None:
+        self.stats = {}
+
+    def annotation(self, key):
+        return self.stats.get(key)
+
+    def annotate(self, key, value):
+        self.stats[key] = value
+
+
+def test_the_steps_of_a_run_say_where_they_were_and_the_better_word_stays():
+    run = Run()
+    ears_words.note(run, [36, 40], ears_words.SEARCHED)
+    assert run.stats["wifi"] == {"bands": {"2.4": "none", "5": "searched"}, "seconds": 0,
+                                 "channels": {"2.4": [], "5": [36, 40]},
+                                 "each": {"2.4": 0.0, "5": 0.0}}
+    ears_words.note(run, [6, 1, 36, 5000], ears_words.LISTENED, 30)
+    ears_words.note(run, [6, 149], ears_words.SEARCHED)
+    ears_words.note(run, [11], ears_words.LISTENED, 60.4)
+    assert run.stats["wifi"] == {"bands": {"2.4": "listened", "5": "listened"}, "seconds": 90,
+                                 "channels": {"2.4": [1, 6, 11], "5": [36, 40, 149]},
+                                 # 30 s over four channels (5000 is none, but was counted), 60 on one
+                                 "each": {"2.4": 67.9, "5": 7.5}}
+    assert ears_words.each(run.stats["wifi"]) == {"2.4": 67.9, "5": 7.5}
+    ears_words.note(run, [36], ears_words.LISTENED, 60, {"5": 2.5})
+    assert ears_words.each(run.stats["wifi"]) == {"2.4": 67.9, "5": 10.0}
+    assert ears_words.each({"each": {"5": "x"}}) == ears_words.each(None) == {"2.4": 0, "5": 0}
+    assert ears_words.of(run.stats["wifi"]) == run.stats["wifi"]["bands"]
+
+
+@pytest.mark.parametrize("low, high, words", [
+    ("listened", "listened", "This scan listened on 2.4 and 5\u00a0GHz."),
+    ("listened", "searched", "This scan listened on 2.4\u00a0GHz. 5\u00a0GHz was only searched for "
+     "networks, so devices there are not listed."),
+    ("listened", "none", "This scan listened on 2.4\u00a0GHz. Nobody listened on 5\u00a0GHz: what is "
+     "there is not in this list."),
+    ("none", "listened", "This scan listened on 5\u00a0GHz. Nobody listened on 2.4\u00a0GHz: what is "
+     "there is not in this list.")])
+def test_a_list_of_networks_says_what_it_cannot_know(low, high, words):
+    assert ears_words.told({"bands": {"2.4": low, "5": high}}) == words
+
+
+@pytest.mark.parametrize("record", [None, 5, {}, {"bands": "x"}])
+def test_a_run_from_before_5_ghz_is_reported_as_it_was(record):
+    assert ears_words.told(record) == ""
+
+
+@pytest.mark.parametrize("odd", [None, 5, {}, {"channels": "all"}, {"channels": {"5": "x"}},
+                                 {"channels": {"2.4": [None, "6", 36, [1]], "5": None}}])
+def test_a_record_that_does_not_say_where_it_was(odd):
+    assert ears_words.visited(odd) == {"2.4": [], "5": []}

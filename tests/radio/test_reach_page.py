@@ -36,9 +36,9 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 # --------------------------------------------------------------------------- #
 # invented tests, with the real sentences
 # --------------------------------------------------------------------------- #
-def spot(n, label="", signal=None, why="", sure=True, big=None, big_on=False):
+def spot(n, label="", signal=None, why="", sure=True, big=None, big_on=False, **more):
     return {"n": n, "label": label, "at": NOW, "signal": signal, "ap": "", "why": why,
-            "sure": sure, "big": big, "big_on": big_on}
+            "sure": sure, "big": big, "big_on": big_on, **more}
 
 
 def kept(number, outside, *spots, **more):
@@ -85,6 +85,10 @@ def walk(test, count, listens=False, top=None, **more):
                                "spots": spots, **more}, **(top or {})})
 
 
+ON_5 = [{"five": dbm, "five_on": True} for dbm in (-51, -84, None, -72)]
+BOTH = kept(10, False, spot(1, "Hallway", -46, **ON_5[0]), spot(2, "Kitchen", -61, **ON_5[1]),
+            spot(3, "Garage", -81, **ON_5[2]), spot(4, "Attic", why="high", **ON_5[3]),
+            five="search", high=[36])
 CUT_SHORT = kept(9, False, spot(1, "", -50), spot(2, why="scan"))
 GONE, IN_SCAN = words.WHY["gone"][1], words.WHY["scan"][1]
 STATES = {
@@ -97,6 +101,9 @@ STATES = {
     "listening": walk(INSIDE, 1, True), "word": walk(INSIDE, 3), "silent": walk(INSIDE, 4),
     "outside heard": walk(OUTSIDE, 1), "outside big": walk(OUTSIDE, 2),
     "outside silent": walk(OUTSIDE, 3),
+    "both": walk(BOTH, 2), "not on 5": walk(BOTH, 3), "only on 5": walk(BOTH, 4),
+    "both listening": walk(BOTH, 1, True), "both result": rest(BOTH, INSIDE),
+    "nobody on 5": walk(INSIDE, 1, no_five=words.WHY_5["none"]),
     "failed": walk(kept(9, False, spot(1, "", -50), spot(2, why="gone")), 2, blocked=GONE),
     "blocked": walk(INSIDE, 2, blocked=words.WHY["busy"][1]),
     "waiting": walk(CUT_SHORT, 2, blocked=IN_SCAN, top={"state": "waiting", "why": IN_SCAN}),
@@ -228,6 +235,14 @@ def seen(tree):
     ("outside heard", ["Can be heard here.", "Big antenna: -49 dBm"], []),
     ("outside big", ["Only the big antenna: -80 dBm"], ["Only the big antenna."]),
     ("outside silent", ["Not by this antenna.", "Big antenna: nothing"], []),
+    ("both", ["Strong", "-61 dBm", "5 GHz: strong, -51 dBm", "5 GHz: weak, -84 dBm"], []),
+    ("not on 5", ["Weak", "5 GHz: not heard"], []),
+    ("only on 5", ["Attic", "Fair", "Only at 5 GHz.", "5 GHz: fair, -72 dBm"],
+     ["Not measured", "Only the big antenna"]),
+    ("both result", ["5 GHz: not heard", "5 GHz was not heard at spot 3: devices there need",
+                     "5 GHz is weak at spot 2.", "compare each band only with itself"],
+     ["only at 2.4 GHz"]),
+    ("nobody on 5", [words.WHY_5["none"]], ["5 GHz: "]),
     ("failed", ["Not measured", GONE], ["Name of spot", "Nothing heard"]),
     ("blocked", [words.WHY["busy"][1]], []), ("waiting", [IN_SCAN], []),
     ("after the scan", ["Not measured", "A scan has started."], ["is running."]),

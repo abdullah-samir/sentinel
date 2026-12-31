@@ -490,7 +490,7 @@
   <div class="sec" id="wifi">
     <h2>Wi-Fi networks in range</h2>
     <p class="muted">Everything the Wi-Fi adapter could hear, including the neighbours. Only your own network
-      counts for the grade.</p>
+      counts for the grade.{% if wireless.heard %} {{ wireless.heard }}{% endif %}</p>
     {% if wireless.aps %}
     <p>{{ wireless.aps | length }} network{{ '' if wireless.aps | length == 1 else 's' }}{% if wireless.hidden %}, {{ wireless.hidden }} with a hidden name{% endif %}{% if wireless.open %}, {{ wireless.open }} without encryption{% endif %}.</p>
     <div class="scroll"><table class="sortable">

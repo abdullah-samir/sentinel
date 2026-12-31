@@ -1642,3 +1642,93 @@ def test_an_open_hotspot_ends_when_its_device_is_back():
         said.append([k for k in ("new", "resolved") if any(
             "own_device_hotspot" in key for key in changes.get(k, ()))])
     assert said == [["new"], [], [], ["resolved"]]
+
+
+# --- two bands ---------------------------------------------------------------
+_WIFI_24 = {"bands": {"2.4": "listened", "5": "none"}, "channels": {"2.4": [1, 6, 11], "5": []}}
+_WIFI_BOTH = {"bands": {"2.4": "listened", "5": "searched"},
+              "channels": {"2.4": [1, 6, 11], "5": [36, 40, 44, 48, 149]}}
+_NEAR = {"ip": "02:00:00:00:00:24", "kind": "wifi_ap", "channel": "6", "encryption": "WPA2"}
+
+
+def _radio_run(day, *radios, findings=(), wifi=None, others=()):
+    stats = _steps("red.recon_nmap", "red.wifi_scan", "blue.side_doors")
+    return _run(f"r{day}", f"2026-01-0{day}", findings=list(findings), stats={
+        **stats, **({"wifi": wifi} if wifi else {})}, assets=[
+            _host("10.77.1.5", M1), _NEAR, *others, *radios])
+
+
+def _open_on(channel):
+    who = "02:00:00:00:00:99"
+    return ({"ip": who, "kind": "wifi_ap", "channel": channel, "encryption": "OPEN"},
+            _finding("red.wifi_scan", "wifi_open", who, tags=["wireless", "own_network"]))
+
+
+def _groups(now, before, older=()):
+    return [g for g, rows in Comparison(now, before, older).finding_changes().items() if rows]
+
+
+@pytest.mark.parametrize("channel", ["36", "149", "36HT80"])
+@pytest.mark.parametrize("then", [None, _WIFI_24, {"bands": "?"}])
+def test_the_first_run_that_hears_5_ghz_finds_nothing_new_there(then, channel):
+    """The network was always there. Only nobody could hear it."""
+    radio, found = _open_on(channel)
+    before = _radio_run(1, wifi=then)
+    now = _radio_run(2, radio, findings=[found], wifi=_WIFI_BOTH)
+    assert _groups(now, before) == ["first_checked"]
+    assert Comparison(now, before).notes() == ["The previous run did not hear 5 GHz, so a "
+                                               "network there is not known to be new."]
+    # a run before that one had heard the band, and the network was not there
+    heard = _radio_run(1, wifi=_WIFI_BOTH)
+    assert _groups(_radio_run(3, radio, findings=[found], wifi=_WIFI_BOTH),
+                   _radio_run(2, wifi=then), [heard]) == ["new"]
+
+
+def test_a_band_that_nobody_heard_does_not_make_a_network_go_away():
+    radio, found = _open_on("36")
+    before, now = _radio_run(1, radio, findings=[found], wifi=_WIFI_BOTH), _radio_run(2)
+    assert _groups(now, before) == ["not_checked"]
+    assert RunRecord(now).settles(found, "", RunRecord(before)) is False
+    assert Comparison(now, before).notes() == [
+        "This run did not hear 5 GHz, so a network that is missing there may still be there."]
+
+
+def test_a_channel_of_5_ghz_that_was_not_visited_is_as_good_as_not_heard():
+    radio, found = _open_on("60")
+    now = _radio_run(2, radio, findings=[found], wifi={
+        **_WIFI_BOTH, "channels": {"5": [36, 60]}})
+    assert _groups(now, _radio_run(1, wifi=_WIFI_BOTH)) == ["first_checked"]
+    everywhere = {"bands": _WIFI_BOTH["bands"]}              # it does not say on which channels
+    assert _groups(now, _radio_run(1, wifi=everywhere)) == ["new"]
+
+
+@pytest.mark.parametrize("then", [None, _WIFI_24, _WIFI_BOTH])
+def test_on_2_4_ghz_all_is_as_it_was(then):
+    # Channel 3 is heard on 1 and on 6 as well, so there the visits prove nothing.
+    for channel in ("3", "11", "", "7"):
+        radio, found = _open_on(channel)
+        now = _radio_run(2, radio, findings=[found], wifi=_WIFI_24)
+        assert _groups(now, _radio_run(1, wifi=then)) == ["new"]
+        safe = {**radio, "encryption": "WPA2"}
+        assert _groups(_radio_run(3, safe, wifi=then), now) == ["resolved"]
+        assert Comparison(now, _radio_run(1, wifi=then)).notes() == []
+
+
+def test_a_network_that_changed_the_band_was_heard():
+    radio, found = _open_on("36")
+    before = _radio_run(1, radio, findings=[found], wifi=_WIFI_BOTH)
+    now = _radio_run(2, {**radio, "channel": "6", "encryption": "WPA2"}, wifi=_WIFI_24)
+    assert _groups(now, before) == ["resolved"]
+
+
+def test_a_side_door_on_5_ghz_is_not_closed_by_a_run_that_could_not_hear_it():
+    """A printer in the network can have its own hotspot at the same time."""
+    door = _finding("blue.side_doors", "own_device_hotspot", "02:00:00:00:00:99", tags=[
+        "radio", "doors", "wireless", "asset:10.77.1.5", f"own_device:{M2}"])
+    spot = {"ip": "02:00:00:00:00:99", "kind": "wifi_ap", "ssid": "printer", "channel": "44"}
+    printer = [_host("10.77.1.9", M2)]
+    open_ = _radio_run(2, spot, findings=[door], wifi=_WIFI_BOTH, others=printer)
+    for wifi, new, gone in ((None, "first_checked", "not_checked"),
+                            (_WIFI_BOTH, "new", "resolved")):
+        assert _groups(open_, _radio_run(1, wifi=wifi, others=printer)) == [new]
+        assert _groups(_radio_run(3, wifi=wifi, others=printer), open_) == [gone]

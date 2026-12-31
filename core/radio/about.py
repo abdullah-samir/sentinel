@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Dict, NamedTuple, Tuple
 
 ADDITION = "the radio addition on the board"
+STICK = "USB Wi-Fi stick that can listen on 5 GHz, for the same there"      # deploy/FIVE-GHZ.md
 
 
 class About(NamedTuple):
@@ -29,13 +30,15 @@ ABOUT: Dict[str, About] = {
         "learns who belongs here. After that it compares every device with your scans and with "
         "the days before, and reports each unknown one once.",
         ("ESP32-S3 board with the big antenna",
-         f"{ADDITION}, to tell devices apart"),
+         f"{ADDITION}, to tell devices apart",
+         STICK),
         ("Leave the box where it stands. It listens by itself.",
          "Look at \"Heard now\" during the first 24 hours: who is there then is not reported "
          "later.",
          "When a new device is shown, press \"I know it\" if it is yours. If it is not, change "
          "your Wi-Fi password."),
-        "It cannot stop anybody. Phones that hide their address are only counted, not named.",
+        "It cannot stop anybody. Phones that hide their address are only counted, not named. Each "
+        "ear hears one channel, that of your router.",
         "blue.radio_guard"),
     "rollcall": About(
         "Finds devices that are on your Wi-Fi but did not answer the scan.",
@@ -44,11 +47,12 @@ ABOUT: Dict[str, About] = {
         "with a likely reason, for example that it sleeps.",
         ("ESP32-S3 board with the big antenna",
          f"{ADDITION}, for the time between scans",
-         "USB Wi-Fi adapter, during a scan"),
+         "USB Wi-Fi adapter, during a scan",
+         STICK),
         ("Start the scan \"Roll call\", or any scan of your whole network.",
          "Open this section and look at \"Heard, no answer\".",
          "Wake a silent device, for example by using its app, and scan again."),
-        "It hears no device on a cable and none on 5 GHz.",
+        "It hears no device on a cable, and on 5 GHz only with such a stick.",
         "blue.roll_call"),
     "proof": About(
         "Tells you whether a Wi-Fi alarm is a real attack or only your own router.",
@@ -57,12 +61,13 @@ ABOUT: Dict[str, About] = {
         "their numbers and their strength fit your router? It says \"attack\" only when at least "
         "two signs do not fit.",
         ("ESP32-S3 board with the big antenna",
-         f"{ADDITION}, which keeps the messages as proof"),
+         f"{ADDITION}, which keeps the messages as proof",
+         STICK),
         ("Do nothing. Alarms are checked by themselves, day and night.",
          "When something stands under \"Needs a look\", open \"Why, and what to do\".",
          "If it shows a second access point that is yours, press \"It is mine\"."),
-        "It cannot say who the attacker is or where. Slow attacks and attacks on other "
-        "channels go unnoticed.",
+        "It cannot say who the attacker is or where. Slow attacks go unnoticed, and so do attacks "
+        "on a channel where nobody listens.",
         "blue.radio_guard"),
     "find": About(
         "Leads you to a device in your home, like \"hot and cold\".",
@@ -71,14 +76,15 @@ ABOUT: Dict[str, About] = {
         "box around.",
         (f"ESP32-S3 board with the big antenna and {ADDITION}, or",
          "USB Wi-Fi adapter, when the board cannot follow the device, or",
+         STICK,
          "Pi's own Wi-Fi, for the router only"),
         ("Choose the device and press \"Start\".",
          "Walk slowly through the rooms with the box and follow the word.",
          "Turn round once where it gets hotter: your body is in the way of the signal, too.",
          "At the device press \"Here it is\" and choose the room. The place then stands on the "
          "map and in reports."),
-        "It knows nearer and farther, never a direction or metres. It does not follow phones, "
-        "strangers or devices on 5 GHz.",
+        "It knows nearer and farther, never a direction or metres. It does not follow phones or "
+        "strangers, and devices on 5 GHz only with such a stick.",
         ""),
     "ears": About(
         "Checks how well the box hears, so that you know what \"nothing found\" is worth.",
@@ -87,6 +93,7 @@ ABOUT: Dict[str, About] = {
         ("ESP32-S3 board with the big antenna and its two small nRF24 radios",
          f"{ADDITION}, for the number of the big antenna",
          "USB Wi-Fi adapter",
+         STICK,
          "Pi's own Wi-Fi"),
         ("Press \"Check all ears\" and leave the box alone for about a minute.",
          "Read the number beside each radio.",
@@ -103,17 +110,18 @@ ABOUT: Dict[str, About] = {
         "your devices and says how sure it is.",
         ("USB Wi-Fi adapter, which can listen on all channels",
          f"ESP32-S3 board with {ADDITION}, between scans on its own "
-         "channel"),
+         "channel",
+         STICK),
         ("Press \"Listen now\". It takes about 3 minutes.",
          "When a device is named, open \"What it means, and what to do\".",
          "Usually it helps to bring the device back into your Wi-Fi and to set a password for "
          "its hotspot."),
-        "It hears nothing on 5 GHz and never tries a password. A hotspot that is not heard any "
-        "more is not proven to be closed.",
+        "It never tries a password, and hears hotspots on 5 GHz only with an adapter for it. A "
+        "hotspot that is not heard any more is not proven to be closed.",
         "blue.side_doors"),
     "air": About(
-        "Shows live what is sending around you on 2.4 GHz: Wi-Fi, Bluetooth, a microwave oven or "
-        "something unknown.",
+        "Shows live what is sending around you: Wi-Fi, Bluetooth or a microwave oven on 2.4 GHz, "
+        "and Wi-Fi on 5 GHz.",
         "Two small radios listen to about 80 channels one after the other, up to ten times a second, "
         "and say for each one whether there is a strong signal. From shape and rhythm the box tells "
         "what is probably sending. The graph counts the Wi-Fi traffic that the big antenna hears. A "
@@ -122,15 +130,19 @@ ABOUT: Dict[str, About] = {
         ("Two nRF24L01+ radios on the ESP32-S3 board, for the picture",
          "The board's own Wi-Fi with the big antenna, for the traffic graph",
          f"{ADDITION}, for ten traffic values a second",
-         "USB Wi-Fi adapter, to listen closely to one channel and see who sends"),
+         "USB Wi-Fi adapter, to listen closely to one channel and see who sends",
+         "USB Wi-Fi stick that can listen on 5 GHz, for the picture there"),
         ("Press \"Show the picture\". Left to right are the channels, the newest row is on top, and "
          "brighter means more often. Names come after about 20 seconds.",
          "Under \"Show\" choose your Wi-Fi channel or a range to see it larger, with how busy it is.",
          "Press \"Listen closely\" to see which of your devices use a Wi-Fi channel.",
+         "For the other band choose \"5 GHz\" above the picture and press \"Show 5 GHz\". Each "
+         "column is a channel, and its height the share of the time in use.",
          "Press \"Record a minute\", or choose a longer time and press \"Record\". When the study is "
          "done, open the recording: you can zoom, compare it with another one, and download it."),
         "Only strong senders nearby show up. It tells the kind of sender, never which device it is. "
-        "The radios say yes or no for each channel, so there is no wave form in a recording.",
+        "The radios say yes or no for each channel, so there is no wave form in a recording. On "
+        "5 GHz it sees Wi-Fi frames only, because the two small radios hear 2.4 GHz.",
         "ml.air_recogniser"),
     "jam": About(
         "Warns you when something blocks the Wi-Fi around the box.",
@@ -140,12 +152,14 @@ ABOUT: Dict[str, About] = {
         ("ESP32-S3 board with the big antenna, to hear the silence",
          "Its two nRF24L01+ radios, to find the strong signal",
          f"{ADDITION}, so that it notices more",
-         "Pi's own Wi-Fi, as a second witness"),
+         "Pi's own Wi-Fi, as a second witness",
+         "USB Wi-Fi stick that can listen on 5 GHz, to hear a silence there"),
         ("Leave the box in one place for 6 hours while it learns.",
          "After that it looks by itself. Press \"Look now\" for a check at once.",
          "At an alarm open the live picture: it may name the cause."),
         "It notices a disturbance, not who causes it or whether it is on purpose. A microwave "
-        "oven can look the same.",
+        "oven can look the same. On 5 GHz it notices a silence, but no radio here can measure what "
+        "caused it.",
         "blue.jam_check"),
     "reach": About(
         "Shows in which rooms your Wi-Fi is weak, and how far it can be heard outside.",
@@ -158,8 +172,8 @@ ABOUT: Dict[str, About] = {
          "Carry the box to a spot, press \"Measure here\" and turn round once.",
          "Give the spot a name and go to the next one.",
          "Press \"Finish\". The weak rooms and what helps are shown."),
-        "It measures strength on 2.4 GHz, not speed. A phone may hear a little better or worse "
-        "than this box.",
+        "It measures strength, not speed, and 5 GHz only with an adapter that hears it. A phone "
+        "may hear a little better or worse than this box.",
         "blue.reach_test"),
     "motion": About(
         "Shows where something moves around the box, by the radio waves of all devices near it. It "

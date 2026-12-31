@@ -14,7 +14,7 @@
 [data-level=warn]>.ear-bar i{background:var(--warn)}
 .ear-list{list-style:none;margin:0;padding:0}
 .ear-list li{display:grid;grid-template-columns:minmax(170px,1.1fr) minmax(110px,1fr) 128px minmax(200px,2fr);gap:4px 18px;align-items:center;padding:11px 0;border-top:1px solid var(--hairline)}
-.ear-list li:first-child{border-top:0}
+.ear-list li:first-child{border-top:0} .ear-list li[hidden]{display:none}
 .ear-list b{font-weight:600} .ear-list small{display:block;font-size:12px;color:var(--muted)}
 .ear-much{font-weight:600;font-variant-numeric:tabular-nums} .ear-list [hidden]+.ear-much{grid-column:2/4}
 [data-level=warn]>.ear-much{color:var(--warn)}
