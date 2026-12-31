@@ -53,7 +53,7 @@ from core.radio.motion_five import FiveEar
 from core.radio.motion_help import EAR_REST_S, PASSES, Disturber, SecondEar
 from core.radio.motion_lines import EDGE, ROUTER, TOP as TOP_SHARE, Line, Lines
 from core.radio.motion_map import MOVED_DB, Directions, Moved, Spot, angle_of, places, point
-from core.radio.motion_more import MOST, OF_PHONE, More
+from core.radio.motion_more import ASLEEP_MS, MOST, OF_PHONE, More, Seen
 from core.radio.motion_move import Dots
 from core.radio.motion_past import MUCH, STATES, Past
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
@@ -1586,7 +1586,7 @@ class MotionPart(Part):
                 "total": list(trial.total) if trial.total else None}
 
     def _points(self, run: _Run) -> List[dict]:
-        out = []
+        out, how = [], self.asker.seen()
         for key in run.lines.order():
             x, s = run.lines.all[key], run.spots.get(key)
             if s is None:                              # it came a moment ago
@@ -1596,7 +1596,7 @@ class MotionPart(Part):
                         "known": s.known, "ring": x.ring or 3, "on": x.on, "watched": x.watched,
                         "picked": x.ident in self.watch.now.chosen,
                         "used": x.watched and (x.share is not None or key in run.turns.asked),
-                        "more": self._asked_more(x, run),
+                        "more": self._asked_more(x, run, how),
                         "carried": x.carried() if x.kind == "phone" else None, "near": x.room,
                         "room": self.homes.of(x.ident) if x.kind in ("router", "fixed") else None})
             letter = self.extra.letter_of(x.ident)
@@ -1604,17 +1604,20 @@ class MotionPart(Part):
                 out[-1]["ear"] = letter                # it has a sign of its own
         return out
 
-    def _asked_more(self, x: Line, run: _Run) -> Optional[dict]:
-        """How often it is asked and heard now, and what became of the owner's wish. None: the
-        owner did not choose it."""
-        if x.ident not in self.watch.now.more:
+    def _asked_more(self, x: Line, run: _Run, how: Dict[str, Seen]) -> Optional[dict]:
+        """How often it is asked and heard now, and what became of the owner's wish. ``warn``: what
+        the owner is told before it is switched on. None: a light, which nobody can ask."""
+        if x.kind == "light":
             return None
-        s = self.more.state(x.key, self.box.mono())
+        on, usual = x.ident in self.watch.now.more, how.get(x.key, Seen()).usual
+        s = self.more.state(x.key, self.box.mono()) if on else {"is": "off", "why": "", "left": 0}
         if s["is"] == "more" and run.turns.fewer < ROOM_FOR:
             s["is"] = "fewer"                          # the others need the rest
         got = round(x.measured)
-        return {**s, "asked": round(self.asker.rates().get(x.key, 0.0)), "heard": got,
-                "say": words.more_now(s["is"], s["why"], s["left"], got)}
+        warn = "phone" if x.kind == "phone" else "sleeps" if (usual or 0) > ASLEEP_MS else ""
+        return {**s, "on": on, "heard": got, "asked": round(self.asker.rates().get(x.key, 0.0)),
+                "say": words.more_now(s["is"], s["why"], s["left"], got),
+                "warn": words.MORE_WARN.get(warn, ""), "cannot": self._cannot_more(x)}
 
     def _rooms(self, run: _Run) -> dict:
         """Where the devices stand, what the walk has shown, and the walk itself."""

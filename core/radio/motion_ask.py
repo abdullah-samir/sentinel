@@ -233,7 +233,8 @@ class Round:
 
     def seen(self, mono: float) -> Dict[str, Seen]:
         """How each device answers now, for ``motion_more``."""
-        return {k: Seen(r.slow(), r.lost(), mono - r.since if r.since is not None else 0.0)
+        return {k: Seen(r.slow(), r.lost(), mono - r.since if r.since is not None else 0.0,
+                        usual=r.usual)
                 for k, r in self.rows.items()}
 
     def slower(self) -> float:

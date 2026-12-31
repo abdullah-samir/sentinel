@@ -26,6 +26,7 @@ AWAY, SILENT_S = 5, 2.0                    # of its last forty answers stay away
 LOOK_S = 20.0                              # so long at the top, then: do more waves arrive?
 WORTH, ROOM = .6, 1.25                     # share of the questions that bring a wave; else it is
 #                                            asked so many times what arrives
+ASLEEP_MS = 25.0                           # who usually needs longer sleeps between answers
 AGAIN_S = 300.0                            # ... and after so long it is tried again
 RESTS_S = (60.0, 300.0, 1800.0)            # after the first bad sign, the second ...
 DAY_S = 86400.0                            # it fell silent; or a day without a bad sign
@@ -41,6 +42,7 @@ class Seen:
     away: int = 0                          # so many of its last forty answers stayed away
     silent: float = 0.0                    # seconds since the last answer, while it was asked
     waves: float = 0.0                     # a second that arrive, at the ear that hears it best
+    usual: Optional[float] = None          # ms until its usual answer
 
 
 @dataclass
@@ -143,4 +145,4 @@ class More:
                 "left": 0}
 
 
-__all__ = ["MOST", "More", "OF_PHONE", "Seen"]
+__all__ = ["ASLEEP_MS", "MOST", "More", "OF_PHONE", "Seen"]

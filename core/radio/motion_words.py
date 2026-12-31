@@ -347,6 +347,11 @@ MORE_ROUTER = "The router sends with every question to anybody, so it is heard m
 MORE_NO_IP = "{name} has no known address, so it cannot be asked."
 MORE_ALONE = "{name} is on the list of devices to leave alone, so it gets no questions."
 MORE_MANY = "{n} devices are asked more often already. Set one of them back to usual first."
+MORE_WARN = {
+    "phone": "This one runs on a battery. Being asked often keeps it awake and empties it sooner. "
+             "Ask it more often all the same?",
+    "sleeps": "It sleeps between its answers. More questions may bring little, and if it runs on a "
+              "battery they empty it sooner."}
 MORE_WHY = {
     "late": "Its answers came late, so it is asked as usual again. Next try in {left}.",
     "away": "Some of its answers stayed away, so it is asked as usual again. Next try in {left}.",
@@ -364,7 +369,9 @@ def asked_more(name: str, on: bool, phone: bool) -> str:
 
 
 def more_now(state: str, why: str, left: float, heard: int) -> str:
-    """One sentence for the card of a device that somebody wants to hear more often."""
+    """One sentence for the card of a device. ``state`` "off": it is asked as everybody is."""
+    if state == "off":
+        return f"{heard} answer{'s' * (heard != 1)} a second now."
     if why in MORE_WHY:
         return MORE_WHY[why].format(left=lasts(left))
     if state == "up":

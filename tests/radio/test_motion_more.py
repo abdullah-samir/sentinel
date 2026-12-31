@@ -160,20 +160,37 @@ def rate(lab, key):
 
 
 def test_the_choice_is_kept_and_shown_and_can_be_taken_back(lab, tmp_path):
-    key, before = some(lab), None
+    key = some(lab)
     before = rate(lab, key)
     said = lab.ask("motion", "more", key=key, on=True)
     assert said.ok and "more often" in said.words
     lab.run(25)
     assert rate(lab, key) > before or before >= MOST
     p = next(p for p in view(lab)["map"]["points"] if p["key"] == key)
-    assert p["more"]["is"] in ("more", "up", "little") and "answers a second" in p["more"]["say"]
+    assert p["more"]["on"] and p["more"]["is"] in ("more", "up", "little", "fewer")
+    assert "answers a second" in p["more"]["say"]
     ident = lines(lab)[key].ident
     kept = json.loads((tmp_path / "data/state/radio/motion-watch.json").read_text())
     assert any(ident in n["more"] for n in kept["nets"].values())
     assert lab.ask("motion", "more", key=key, on=False).ok
     lab.run(2)
-    assert next(p for p in view(lab)["map"]["points"] if p["key"] == key)["more"] is None
+    off = next(p for p in view(lab)["map"]["points"] if p["key"] == key)["more"]
+    assert (off["on"], off["is"], off["cannot"], off["warn"]) == (False, "off", "", "")
+
+
+def test_before_it_is_switched_on_the_page_knows_what_to_warn_of(lab):
+    key = some(lab)
+    lab.engine.parts["motion"].asker.how[key] = Seen(1.0, usual=80.0)
+    lab.run(2)
+    by = {p["key"]: p["more"] for p in view(lab)["map"]["points"]}
+    assert "sleeps" in by[key]["warn"] and "already" in by[ROUTER]["cannot"]
+
+
+def test_five_are_the_most(lab):
+    some_ = [k for k, x in lines(lab).items() if x.kind == "fixed" and x.ip and x.watched]
+    said = [lab.ask("motion", "more", key=k, on=True) for k in some_]
+    assert [s.ok for s in said] == [i < 5 for i in range(len(some_))]
+    assert len(some_) > 5 and "5 devices" in said[5].words
 
 
 def test_odd_wishes_and_who_is_left_alone(lab):
