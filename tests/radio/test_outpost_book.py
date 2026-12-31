@@ -223,6 +223,22 @@ def test_a_new_name_of_the_room_is_the_new_name_of_the_ear(config):
     assert (now.room, now.room_id) == ("Pantry", ear.room_id)
 
 
+def test_only_a_name_that_was_made_of_the_room_follows_it(config):
+    room_book.enter(config, ROUTER)
+    ear, second = add(config, 1), add(config, 2)
+    given = add(config, 3)
+    device_names.save(config, given.mac.lower(), "Radar ear upstairs")                 # the owner's own words
+    room_book.rename(config, ear.room_id, "Room 7")
+    book.follow(config)
+    assert names(config)[0] == {ear.mac.lower(): "Radar ear, Room 7", second.mac.lower(): "Radar ear, Room 7 2",
+                                given.mac.lower(): "Radar ear upstairs"}
+    room_book.rename(config, ear.room_id, "R" * 40)
+    book.follow(config)
+    room_book.rename(config, ear.room_id, "Den")
+    book.follow(config)
+    assert names(config)[0][second.mac.lower()] == "Radar ear, Den 2"
+
+
 def test_a_power_cut_between_the_two_files_heals_itself(config, monkeypatch):
     room_book.enter(config, ROUTER)
     add(config)

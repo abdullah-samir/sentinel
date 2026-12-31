@@ -248,7 +248,7 @@ def follow(config) -> None:
         elif rooms.room(id_) and (word, rooms.now(id_)) != (e.room, rooms.now(e.room_id)):
             moved = rooms.now(id_) != rooms.now(e.room_id)
             now = replace(e, room=word, room_id=id_ if moved else e.room_id)
-            _name(config, now, _set(config, e.letter, room=now.room, room_id=now.room_id), e)
+            _name(config, now, _set(config, e.letter, room=now.room, room_id=now.room_id), e, asked=False)
 
 
 def _room_id(config, room: str, mac: str, network: str) -> str:
@@ -337,6 +337,12 @@ def called(room: str) -> str:
     return device_names.clean(f"{SAID}, {room}")
 
 
+def _made_of(name: str, room: str) -> bool:
+    """Has this program made this name of the room, perhaps with a number behind it?"""
+    whole = called(room)
+    return name == whole or name[:-2] == whole[:device_names.MAX_LENGTH - 2] and name[-2:-1] == " " and name[-1].isdigit()
+
+
 def _call(config, ear: Ear, book: Book, was: Optional[Ear] = None) -> None:
     """Its name and room, where all of Sentinel looks."""
     if ear.mac:
@@ -344,12 +350,13 @@ def _call(config, ear: Ear, book: Book, was: Optional[Ear] = None) -> None:
         _where(config, ear)
 
 
-def _name(config, ear: Ear, book: Book, was: Optional[Ear] = None) -> None:
-    """What it is called. A name that the owner has given it stays."""
+def _name(config, ear: Ear, book: Book, was: Optional[Ear] = None, asked: bool = True) -> None:
+    """What it is called. A name that the owner has given it stays. ``asked``: a person has said where it stands;
+    else only the name that this program had made of the room ``was`` follows."""
     try:
         key, names = ear.mac.lower(), device_names.load(config)
         now = names.get(key, "")
-        if not now or now.startswith(SAID) or was and now == called(was.room):
+        if not now or asked and now.startswith(SAID) or was and _made_of(now, was.room):
             others = {names.get(e.mac.lower()) for e in book.ears if e.letter != ear.letter}
             name, n = called(ear.room), 1
             while name in others:
