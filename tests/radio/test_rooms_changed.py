@@ -43,6 +43,22 @@ def test_ids_say_exactly_what_names_said(taught):
     assert [IDS.get(r, "") for r in a] == named(ById(taught, BY_ID), KITCHEN) and any(a)
 
 
+def test_the_scoring_and_the_ids_live_together(taught):
+    """Two branches changed the same second: how steadily a line has told the rooms apart, and rooms that are ids, deleted or
+    joined. The same walk by word and by id: the same chances to the last digit, and what a deleted room had is nobody's."""
+    names = Home()
+    assert names.walk() == ""
+    assert Rooms(taught)._model._wanders and Rooms(taught)._model._wanders == names.rooms._model._wanders
+    word, id_, gone = Home(names.rooms.written()), ById(taught, BY_ID), ById(taught, BY_ID)
+    gone.rooms.into = {BEDROOM: ""}
+    for room in ("Kitchen", "Bedroom", "Living room") * 4:
+        for home in (word, id_, gone):
+            home.stay(room, 3)
+        assert {IDS[r]: p for r, p in word.rooms.chances.items()} == id_.rooms.chances == id_.rooms.raw == gone.rooms.raw
+        assert gone.rooms.chances == {r: p for r, p in id_.rooms.chances.items() if r != BEDROOM}
+        assert sum(gone.rooms.chances.values()) + gone.rooms.raw[BEDROOM] == pytest.approx(1)
+
+
 def test_a_new_name_is_not_examined_anew(taught, monkeypatch):
     home = ById(taught, BY_ID)
     named(home, KITCHEN, 3)
