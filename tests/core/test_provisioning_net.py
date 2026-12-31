@@ -278,6 +278,8 @@ def test_only_the_hotspots_own_clients_reach_its_address(share):
     others = 'ip daddr 10.42.7.1 iifname != { "wlan1", "lo" }'
     assert f"{others} meta l4proto tcp reject with tcp reset\n" in rules
     assert f"{others} reject\n" in rules and "hook input" in rules
+    # and they reach the box there only, not the dashboard at its address in another network
+    assert 'iifname "wlan1" ip daddr != 10.42.7.1 meta l4proto tcp reject' in rules
     limited = 'iifname "wlan1" drop' in rules and 'oifname "wlan1" drop' in rules
     assert limited is not share and ("hook forward" in rules) is not share
     assert "policy drop" not in rules                    # nothing else on the Pi is affected

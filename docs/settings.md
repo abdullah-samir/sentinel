@@ -74,6 +74,7 @@ Off by default, and tested without a real mail server or webhook only. Put the s
 | Setting | Default | Meaning |
 |---|---|---|
 | `SENTINEL_DASH_READONLY` | 0 | 1: the dashboard shows everything and starts nothing |
+| `SENTINEL_DASH_LAN_PORT` | off | 80: the dashboard is at `http://<name of the Pi>.local` for every device in the same network. [How that works](../deploy/README.md#the-dashboard-in-your-network) |
 | `SENTINEL_DASH_SHELL` | 0 | 1: the web terminal. Read [`deploy/README.md`](../deploy/README.md#web-terminal-full-shell--off-by-default) first |
 | `SENTINEL_PANEL_READONLY` | 0 | 1: the front panel shows everything and changes nothing |
 | `SENTINEL_TFT_SPEED_HZ` | 4000000 | The clock of the panel's screen |

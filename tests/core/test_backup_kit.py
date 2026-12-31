@@ -62,6 +62,7 @@ def old(pi):                                                             # noqa:
             "deploy/systemd/sentinel-ear-kit@.service":
                 "[Service]\nExecStart=/usr/local/libexec/sentinel-ear-kit\n",
             "deploy/sentinel-ear-kit": "it writes an ear\n",
+            "deploy/sysctl/60-sentinel-lan.conf": "port 80\n",
             "deploy/polkit/50-panel.rules": "may restart\n"}
     for name, text in ours.items():
         _write(pi.repo / name, text)
@@ -352,7 +353,7 @@ class NewPi:
             "uname": 'echo "6.18.50+rpt-rpi-2712"',
             "debconf-set-selections": "cat > /dev/null",
             **dict.fromkeys(("chown", "usermod", "adduser", "groupadd", "visudo", "setcap",
-                             "dpkg-reconfigure", "locale-gen", "depmod"), ""),
+                             "dpkg-reconfigure", "locale-gen", "depmod", "sysctl"), ""),
         }.items():
             self.command(name, body)
         # nobody but root may give a file away
@@ -808,6 +809,18 @@ def test_a_new_appliance_without_a_backup(old, new):
     program = program.with_name("sentinel-ear-kit")
     assert program.read_text() == "it writes an ear\n"
     assert program.stat().st_mode & 0o777 == 0o755
+    port = new.etc / "sysctl.d" / "60-sentinel-lan.conf"
+    assert port.read_text() == "port 80\n" and f"sysctl -p {port}" in new.called
+    assert "http://127.0.0.1:8000 on the Pi itself" in said and ".local on every" not in said
+
+
+def test_the_end_says_where_the_dashboard_is_in_the_network(old, new):
+    _write(old.repo / "deploy" / "sentinel.env", "SENTINEL_DASH_LAN_PORT=80\n")
+    _write(old.etc / "hostname", "OldPi\n")
+    old.backup("--small")
+    rc, said = new.install(*BARE, "--backup", old.archive())
+    assert rc == 0 and "The dashboard: http://oldpi.local on every device in the same" in said, said
+    assert "ssh -L" not in said
 
 
 @pytest.mark.parametrize("there", [True, False], ids=["it had them", "it had none"])
