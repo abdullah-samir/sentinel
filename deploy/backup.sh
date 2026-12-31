@@ -6,8 +6,8 @@
 # MANIFEST/REBUILD.txt inside the archive the same in short.
 #
 # Two sizes: the full one, and --small, which leaves out everything install.sh downloads
-# again, and what the radio features noted by themselves. The small one is what
-# deploy/publish-backup.sh uploads.
+# again, what the radio features noted by themselves, and the plan of the home. The small
+# one is what deploy/publish-backup.sh uploads, where everybody can read it.
 #
 # What it holds:
 #   repo/          sentinel.bundle: every commit of every branch, also those never pushed
@@ -44,7 +44,8 @@ Usage: deploy/backup.sh [--small] [--this-branch] [--dry-run] [--no-tools] [--no
 
   --small      only what cannot be downloaded again, packed tighter (.tar.zst). Leaves out
                what --no-tools and --no-feeds do, the leftovers of compiling, exported
-               assistant sessions, and what the radio features noted by themselves. deploy/install.sh downloads the rest
+               assistant sessions, what the radio features noted by themselves, and the plan of
+               the home. deploy/install.sh downloads the rest
   --this-branch
                only the commits of the branch that is checked out: for a backup that others can
                read, when another branch holds something that they should not
@@ -299,6 +300,9 @@ fi
 if [ "$SMALL" -eq 1 ]; then
   SKIP="$SKIP|^\.pytest_cache/|^[^/]*\.egg-info/|^[0-9]{4}(-[0-9]{2}){2}-[^/]*\.txt\$"
   left "exported assistant sessions, and what tests and pip leave behind"
+  # A list that could not be read any more is kept beside the new one, and the one before the last
+  # change as well: both are for this box only.
+  SKIP="$SKIP|^data/state/(.*/)?[^/]*(\.damaged(-[^/]*)?|\.last\.json)\$"
 fi
 others "the git-ignored files" "$STAGE/all-ignored.list" --ignored
 # -wal and -shm belong to a database in use: the copy of it has what is in them.
@@ -311,15 +315,21 @@ fi
 grep -zEv "$SKIP" "$STAGE/all-ignored.list" > "$STAGE/ignored.list" || true
 # Of the radio features a small backup has what a person made. What the box noted by itself it
 # learns again. This names what stays, so a new file is left out until somebody adds it here.
+# Two things that a person made must NOT be named here, because everybody can read this backup:
+# the plan of the home (floor-plan.json), and the walks through its rooms (walks/).
 if [ "$SMALL" -eq 1 ]; then
   mv "$STAGE/ignored.list" "$STAGE/both.list"
   { grep -zEv '^data/state/(radio|esp_link)/' "$STAGE/both.list" || true
-    grep -zE '^data/state/radio/(settings\.json$|places\.json$|motion-(watch|teach|place|records)\.json$|air/)' "$STAGE/both.list" || true
+    grep -zE '^data/state/radio/(settings\.json$|places\.json$|rooms\.json$|air/)' "$STAGE/both.list" || true
+    grep -zE '^data/state/radio/motion-(watch|teach|place|records|stands|more)\.json$' "$STAGE/both.list" || true
     # The extra ears of the radar: without their keys each one would have to be set up again.
     grep -zE '^data/state/radio/outposts\.json$' "$STAGE/both.list" || true
   } > "$STAGE/ignored.list"
   if [ -e "$REPO/data/state/radio" ]; then
     left "what the radio features noted by themselves (new devices, attacks, walks, hours, the radar's days)"
+  fi
+  if [ -e "$REPO/data/state/radio/floor-plan.json" ] || [ -e "$REPO/data/state/radio/walks" ]; then
+    left "the plan of the home, and the walks through its rooms (a full backup has them)"
   fi
   if [ -e "$REPO/data/state/radio/radar/saved" ]; then
     left "the records you saved of the radar (a full backup has them)"

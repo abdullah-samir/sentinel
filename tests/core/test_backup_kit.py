@@ -164,10 +164,14 @@ def test_the_small_backup_has_what_nobody_can_download(old):
 
 
 MADE = ("settings.json", "places.json", "outposts.json", "motion-watch.json", "motion-teach.json",
-        "motion-place.json", "motion-records.json", "air/oven-20260101-a1b2c3.json")    # by a person
+        "motion-place.json", "motion-records.json", "rooms.json", "motion-stands.json", "motion-more.json",
+        "air/oven-20260101-a1b2c3.json")                        # by a person
+HOME = ("floor-plan.json", "walks/w1a2b3c.json", "walks/draft.json")       # too, but not for everybody
 NOTED = ("guard.json", "proof.json", "jam.json", "reach.json", "notices.json", "events.jsonl",
          "diary.jsonl.1", "radar/day-2027-01-15.jsonl", "radar/saved/20270115-080000-4f3a.json.gz",
-         "learned/0a1b2c3d4e5f6071.npz", "motion-on.json", "later.json")   # one is of tomorrow
+         "learned/0a1b2c3d4e5f6071.npz", "motion-on.json", "later.json",   # one is of tomorrow
+         "rooms.last.json", "rooms.damaged", "floor-plan.damaged-2027-01-15", *HOME)
+ASIDE = ("device_names.damaged", "device_bonds.damaged-2027-01-15", "device_bonds.last.json")
 KEPT_HERE = "air/recordings/20270115-080000-4f3a.json.gz"       # stays on the box: in no backup
 
 
@@ -175,6 +179,11 @@ def _radio(old) -> None:
     radio = old.repo / "data" / "state" / "radio"
     for name in (*MADE, *NOTED, KEPT_HERE):
         _write(radio / name, '{"lamp": {"place": "Kitchen", "at": 1.0}}')
+    for name in HOME:
+        _write(radio / name, '{"rooms": {"r0c4d1e": ["f1", 0, 0, 9, 7]}, "for": "NOBODY-ELSE"}')
+    for name in ASIDE:
+        _write(old.repo / "data" / "state" / name, '{"of": "NOBODY-ELSE"')
+    _write(old.repo / "data" / "state" / "device_bonds.json", "{}")
     _write(old.repo / "data" / "state" / "esp_link" / "frames.jsonl", "{}")
     _write(old.home / "sentinel-board" / "copies" / "board.bin", "PRIVATE")
 
@@ -195,6 +204,22 @@ def test_the_small_backup_has_what_a_person_told_the_radio_features(old):
     assert "what the radio features noted by themselves" in out
     assert "the recordings of the live picture" in out and "the records you saved" in out
     assert "the raw lines of the sensor board" in out and "sentinel-board (a copy" in out
+
+
+def test_the_plan_of_the_home_is_in_no_backup_that_everybody_can_read(old):
+    """Nor the walks, nor a list that was put aside because nobody could read it. The words say that they are
+    missing, so nobody deletes the only one."""
+    _radio(old)
+    _rc, said = old.backup("--small")
+    top = _unpack(old.archive(), old.tmp / "new")
+    assert not [p for p in top.rglob("*") if p.is_file() and b"NOBODY-ELSE" in p.read_bytes()]
+    names = {p.name for p in top.rglob("*")}
+    assert not names & {"floor-plan.json", "walks", *ASIDE} and "device_bonds.json" in names
+    assert "the plan of the home" in said.split("Left out on purpose:")[1]
+    left = next(top.rglob("left-out.txt")).read_text()
+    assert "the plan of the home" in left
+    paper = (REPO / "deploy" / "RESTORE.md").read_text(encoding="utf-8")
+    assert "the plan of the home" in paper.split("## What a backup does not hold")[1].split("\n## ")[0]
 
 
 def test_the_small_backup_has_the_switches_of_the_tripwire_and_no_case(old):
@@ -233,6 +258,9 @@ def test_the_full_backup_has_everything_of_the_radio_features(old):
     assert _radio_files(next(to.iterdir())) == {
         "esp_link/frames.jsonl", *(f"radio/{name}" for name in (*MADE, *NOTED))}
     assert "sentinel-board (a copy" in said and "noted by themselves" not in said
+    state = next(to.iterdir()) / "repo-ignored" / "data" / "state"
+    assert "NOBODY-ELSE" in (state / "radio" / "floor-plan.json").read_text()
+    assert all((state / name).is_file() for name in ASIDE)
 
 
 def test_the_places_of_the_devices_come_back(old, new):
