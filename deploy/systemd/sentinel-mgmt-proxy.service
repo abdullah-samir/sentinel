@@ -1,8 +1,8 @@
 [Unit]
 # Socket-activated forwarder: accepts a connection on the hotspot IP (from the
 # .socket unit) and splices it to the existing dashboard on 127.0.0.1:8000. It
-# runs UNPRIVILEGED and holds no state; the dashboard, its localhost bind, and the
-# tunnel are entirely unaffected. Started on demand by sentinel-mgmt-proxy.socket.
+# runs UNPRIVILEGED and holds no state; the dashboard and the tunnel are entirely
+# unaffected. Started on demand by sentinel-mgmt-proxy.socket.
 Description=Sentinel mgmt-hotspot dashboard proxy (-> 127.0.0.1:8000)
 Documentation=file:/home/sentinel/sentinel/deploy/README.md
 Requires=sentinel-mgmt-proxy.socket

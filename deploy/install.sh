@@ -1062,6 +1062,14 @@ do_services() {
     log "OK: what a stick for 5 GHz needs (counts after a restart)"
   fi
 
+  # Port 80 for the dashboard, which is not root: http://<name of this Pi>.local
+  if [ -e "$to/sentinel-dashboard.service" ]; then
+    f="$SYS/etc/sysctl.d/60-sentinel-lan.conf"
+    install -D -m 0644 -o root -g root "$REPO/deploy/sysctl/60-sentinel-lan.conf" "$f"
+    if quiet sysctl -p "$f"; then log "OK: the dashboard may use port 80"
+    else log "OK: the dashboard may use port 80 after the restart"; fi
+  fi
+
   # Capturing without root, for the programs that need it.
   { printf 'setcap cap_net_admin,cap_net_raw=eip %s\n' /usr/bin/dumpcap /usr/bin/suricata /usr/sbin/p0f /opt/zeek/bin/zeek
     if [ -n "$A" ]; then grep '^setcap ' "$A/MANIFEST/file-capabilities.txt" || true; fi; } | sort -u > "$TMP/caps"
@@ -1388,7 +1396,7 @@ main() {
 }
 
 finish() {
-  local ok=0
+  local ok=0 name
   say ""
   say "========================================================================"
   apt-get clean || true
@@ -1402,8 +1410,13 @@ finish() {
     rm -rf "$STATE/backup" "$STATE/download" "$STATE/done-unpacked"      # can be fetched again
   fi
   if [ -s "$STATE/notes" ]; then say "  To know:"; awk '!seen[$0]++' "$STATE/notes" | sed 's/^/    - /'; fi
-  say "  The dashboard: http://127.0.0.1:8000 on the Pi itself. From your computer:"
-  say "    ssh -L 8000:127.0.0.1:8000 $OWNER@<address of the Pi>   then http://127.0.0.1:8000"
+  if grep -qx 'SENTINEL_DASH_LAN_PORT=80' "$REPO/deploy/sentinel.env" 2>/dev/null; then
+    name="$(tr 'A-Z' 'a-z' < "$SYS/etc/hostname" 2>/dev/null | tr -cd 'a-z0-9-' || true)"
+    say "  The dashboard: http://${name:-raspberrypi}.local on every device in the same network."
+  else
+    say "  The dashboard: http://127.0.0.1:8000 on the Pi itself. From your computer:"
+    say "    ssh -L 8000:127.0.0.1:8000 $OWNER@<address of the Pi>   then http://127.0.0.1:8000"
+  fi
   say "  Now restart the Pi: drivers, groups and the other services count from then on."
   say "========================================================================"
   if [ "$REBOOT" -eq 1 ] || { [ -n "$TTY" ] && [ "$ok" -eq 0 ] && yes_to "Restart now?" y; }; then systemctl reboot; fi

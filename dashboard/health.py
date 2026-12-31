@@ -100,21 +100,25 @@ def _extras(units: dict) -> List[dict]:
 _TUNNEL = {
     True: ("on", "ok", "A tunnel is running: whoever has its address can open the sign-in page "
                        "from the internet."),
-    False: ("off", "", "No tunnel is running. As installed, the dashboard answers on the Pi itself "
-                       "only; other ways in are a hotspot or an SSH connection."),
+    False: ("off", "", "No tunnel is running, so there is no public address."),
     None: ("unknown", "", "A tunnel may be starting, or its state could not be read."),
 }
 
 
 def services(tunnel: Optional[bool], hotspots: dict, units: Optional[dict] = None,
-             radio: Iterable[dict] = ()) -> List[dict]:
+             radio: Iterable[dict] = (), lan: Optional[dict] = None) -> List[dict]:
     """The programs that run beside a scan. `hotspots` is ``provisioning_discovery.
     service_status``, `units` its ``unit_states(UNITS)``, `radio`
-    ``radio_shown.services``. Something switched off on purpose is
-    no problem, so it has no level."""
+    ``radio_shown.services``, `lan` ``lan.Lan.words()``, None when the dashboard is not
+    offered in the local network. Something switched off on purpose is no problem, so it
+    has no level."""
     hotspots = hotspots if isinstance(hotspots, dict) else {}
     label, level, note = _TUNNEL.get(tunnel, _TUNNEL[None])
-    rows = [{"name": "Dashboard", "label": "running", "level": "ok", "notes": []},
+    ways = [lan["note"]] if lan else [] if tunnel is not False else [
+        "Unless it was started for another address, it answers on the Pi itself only. Other ways "
+        "in are a hotspot, an SSH connection, or your network (deploy/README.md)."]
+    rows = [{"name": "Dashboard", "label": "running", "level": lan["level"] if lan else "ok",
+             "notes": ways},
             {"name": "Public address (tunnel)", "label": label, "level": level, "notes": [note]}]
     for key, name in (("provisioning", "Wi-Fi set-up hotspot"), ("mgmt", "Management hotspot")):
         st = hotspots.get(key) if isinstance(hotspots.get(key), dict) else {}

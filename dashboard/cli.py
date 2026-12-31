@@ -15,6 +15,7 @@ import uvicorn
 from core.config import Config
 from dashboard.auth import hash_password
 from dashboard.config import load_dash_config, save_dash_config
+from dashboard.lan import Lan, limited
 
 _LOCAL = {"127.0.0.1", "localhost", "::1", ""}
 
@@ -52,28 +53,68 @@ def direct_port(port: int) -> Optional[int]:
     a port; the forwarder has to be pointed at the same one, or it reaches nobody.
     Without it everything arrives at the main port, tunnel and hotspot alike, and the
     sign-in lockout goes by address alone (see create_app). None when off or unusable."""
-    raw = (os.environ.get("SENTINEL_DASH_DIRECT_PORT") or "").strip().lower()
+    return _port_set_by("SENTINEL_DASH_DIRECT_PORT", taken=port)
+
+
+def lan_port() -> Optional[int]:
+    """The port on which the dashboard also answers in the network the box is in
+    (dashboard.lan). OFF unless SENTINEL_DASH_LAN_PORT names one; 80 is what a browser
+    asks for when only http://sentinel.local is typed."""
+    return _port_set_by("SENTINEL_DASH_LAN_PORT")
+
+
+def _port_set_by(variable: str, taken: int = 0) -> Optional[int]:
+    raw = (os.environ.get(variable) or "").strip().lower()
     if raw in ("", "off", "no", "0"):
         return None
     try:
         n = int(raw)
     except ValueError:
         n = 0
-    if not (1 <= n <= 65535) or n == port:
-        print(f"WARNING: SENTINEL_DASH_DIRECT_PORT={raw!r} is not usable - ignored.",
-              file=sys.stderr)
+    if not (1 <= n <= 65535) or n == taken:
+        print(f"WARNING: {variable}={raw!r} is not usable - ignored.", file=sys.stderr)
         return None
     return n
 
 
 class DashboardServer(uvicorn.Server):
-    """uvicorn, plus: tell the app the moment a stop is requested. uvicorn runs the
-    app's own shutdown only AFTER every open connection has ended, which is too late
-    to end the endless ones."""
+    """uvicorn, plus two things. It tells the app the moment a stop is requested: uvicorn
+    runs the app's own shutdown only AFTER every open connection has ended, which is too
+    late to end the endless ones. And while it runs it can answer at further sockets,
+    which is how the dashboard follows the box from network to network (`lan`)."""
 
-    def __init__(self, config: "uvicorn.Config", on_stop) -> None:
+    def __init__(self, config: "uvicorn.Config", on_stop, lan: Optional[Lan] = None) -> None:
         super().__init__(config)
         self._on_stop = on_stop
+        self._lan = lan
+        self._following: Optional[asyncio.Task] = None
+
+    async def startup(self, sockets=None) -> None:
+        await super().startup(sockets=sockets)
+        if self.started and self._lan is not None:
+            self._following = asyncio.create_task(self._lan.run(self.listen))
+
+    async def shutdown(self, sockets=None) -> None:
+        if self._following is not None:
+            self._following.cancel()
+        await super().shutdown(sockets=sockets)
+
+    async def listen(self, sock: socket.socket):
+        """Answer at one more socket, the way uvicorn's own start does it: its connections
+        are this server's, so they end with the service like all others. One device gets
+        only so many of them. Returns what closes the socket again."""
+        config = self.config
+        visit = limited(config.http_protocol_class)
+        more = await asyncio.get_running_loop().create_server(
+            lambda: visit(config=config, server_state=self.server_state,
+                          app_state=self.lifespan.state),
+            sock=sock, backlog=config.backlog)
+        self.servers.append(more)
+
+        def close() -> None:
+            self.servers.remove(more)
+            more.close()
+        return close
 
     def handle_exit(self, sig, frame) -> None:
         # A signal handler interrupts the event loop's own code, which may hold any
@@ -122,13 +163,15 @@ def dashboard(host: str = "127.0.0.1", port: int = 8000,
     if second:
         print(f"For the hotspot proxy: 127.0.0.1:{extra} (forwarded addresses ignored)")
     app = create_app(core_config, cfg, direct_ports=(extra,) if second else ())
+    in_network = lan_port() if host in _LOCAL else None      # else it is there already
+    app.state.lan = Lan(in_network, core_config) if in_network else None
     config = uvicorn.Config(
         app, host=host, port=port, log_level="info",
         # The app reads the tunnel's forwarded headers itself (TrustedProxyMiddleware):
         # uvicorn would believe them from every loopback peer, on the second port too.
         proxy_headers=False,
         timeout_graceful_shutdown=SHUTDOWN_GRACE_SECONDS)
-    server = DashboardServer(config, app.state.begin_shutdown)
+    server = DashboardServer(config, app.state.begin_shutdown, app.state.lan)
     try:
         server.run(sockets=[config.bind_socket(), second] if second else None)
     except KeyboardInterrupt:

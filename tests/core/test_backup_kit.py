@@ -58,6 +58,7 @@ def old(pi):                                                             # noqa:
             "deploy/sentinel-stick": "it loads a driver\n",
             "deploy/stick/modprobe.d/sentinel-stick.conf": "blacklist some_driver\n",
             "deploy/stick/udev/rules.d/90-sentinel-stick.rules": "a rule\n",
+            "deploy/sysctl/60-sentinel-lan.conf": "port 80\n",
             "deploy/polkit/50-panel.rules": "may restart\n"}
     for name, text in ours.items():
         _write(pi.repo / name, text)
@@ -345,7 +346,7 @@ class NewPi:
             "uname": 'echo "6.18.50+rpt-rpi-2712"',
             "debconf-set-selections": "cat > /dev/null",
             **dict.fromkeys(("chown", "usermod", "adduser", "groupadd", "visudo", "setcap",
-                             "dpkg-reconfigure", "locale-gen", "depmod"), ""),
+                             "dpkg-reconfigure", "locale-gen", "depmod", "sysctl"), ""),
         }.items():
             self.command(name, body)
         # nobody but root may give a file away
@@ -792,6 +793,18 @@ def test_a_new_appliance_without_a_backup(old, new):
     assert (new.etc / "modprobe.d" / "sentinel-stick.conf").read_text() == "blacklist some_driver\n"
     assert (new.etc / "udev" / "rules.d" / "90-sentinel-stick.rules").read_text() == "a rule\n"
     assert "enable sentinel-stick" not in new.called                # a stick starts it
+    port = new.etc / "sysctl.d" / "60-sentinel-lan.conf"
+    assert port.read_text() == "port 80\n" and f"sysctl -p {port}" in new.called
+    assert "http://127.0.0.1:8000 on the Pi itself" in said and ".local on every" not in said
+
+
+def test_the_end_says_where_the_dashboard_is_in_the_network(old, new):
+    _write(old.repo / "deploy" / "sentinel.env", "SENTINEL_DASH_LAN_PORT=80\n")
+    _write(old.etc / "hostname", "OldPi\n")
+    old.backup("--small")
+    rc, said = new.install(*BARE, "--backup", old.archive())
+    assert rc == 0 and "The dashboard: http://oldpi.local on every device in the same" in said, said
+    assert "ssh -L" not in said
 
 
 @pytest.mark.parametrize("there", [True, False], ids=["it had them", "it had none"])

@@ -87,6 +87,7 @@ from dashboard import esp as esp_mod
 from dashboard import esp_control as esp_control_mod
 from dashboard import health as health_mod
 from dashboard import interfaces as interfaces_mod
+from dashboard import lan as lan_mod
 from dashboard import terminal as terminal_mod
 from dashboard import provisioning_discovery as prov_disc
 from dashboard import launcher, manage, settings as settings_mod
@@ -278,6 +279,7 @@ def create_app(core_config: Optional[Config] = None,
     app.state.background_monitor = background_monitor
     app.state.esp_bridge = esp_bridge
     app.state.radio = radio
+    app.state.lan = None               # dashboard.lan.Lan, when the service offers it there
 
     # Offline static assets (vendored xterm.js for the terminal, etc.).
     _static = Path(__file__).parent / "static"
@@ -667,7 +669,8 @@ def create_app(core_config: Optional[Config] = None,
                           services=health_mod.services(
                               state["tunnel_active"], prov_disc.service_status(core_config),
                               prov_disc.unit_states(health_mod.UNITS),
-                              radio_shown.services(radio_now(), not core_config.radio_enabled)),
+                              radio_shown.services(radio_now(), not core_config.radio_enabled),
+                              app.state.lan.words() if app.state.lan else None),
                           modules=module_rows(),
                           updates=updates_view.page(core_config, state["feeds"]))
         try:
@@ -2003,8 +2006,12 @@ def create_app(core_config: Optional[Config] = None,
         """The box's Wi-Fi network, those in reach and how the last change went. Never scans."""
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        # "clock": a phone's own clock may be wrong, and the page says how long ago things were
-        return JSONResponse({**wifi_choice.state(), "clock": round(time.time())},
+        # "clock": a phone's own clock may be wrong, and the page says how long ago things were.
+        # "beside": the visitor is in the very network that the box would leave.
+        state = wifi_choice.state()
+        return JSONResponse({**state, "clock": round(time.time()),
+                             "beside": lan_mod.beside(request.scope.get("server"),
+                                                      state.get("iface", ""))},
                             headers={"Cache-Control": "no-store"})
 
     @app.post("/api/wifi/{verb}")
