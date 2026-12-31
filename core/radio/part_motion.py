@@ -149,7 +149,10 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if verb.startswith("ears_"):
             return self.extra.act(verb, args)
         do = getattr(self, f"_do_{verb}", None)
-        return do(args) if do is not None else super().act(verb, args, by)
+        if do is None:
+            return super().act(verb, args, by)
+        self.things.look()                             # who asks may have written something a moment ago
+        return do(args)
 
     def _do_off(self, _args: dict) -> Answer:
         self._want(False)
