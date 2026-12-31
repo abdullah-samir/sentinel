@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -23,9 +24,15 @@ from home import (BOOK_AT, EAR, EAR_IP, ROUTER_IP, Box, Ear, chip, flash, invent
                   recording, settings, udp)
 
 OUT = Path(os.environ.get("EAR_BENCH") or Path.home() / ".cache/ear-bench")
-#: The programs: the ear's own, and the next ones that the box could send.
-KINDS = {"one": [], "two": ["-DEAR_PROGRAM=2", "-DEAR_TRIAL_MS=40000"]}
+#: The programs: the ear's own, the next one that the box could send, and one for which few frames
+#: are too many already, because the emulator never comes near the real limit.
+KINDS = {"one": [], "two": ["-DEAR_PROGRAM=2", "-DEAR_TRIAL_MS=40000"],
+         "soon": ["-DEAR_FLOOD=40"]}
 DOGS = [f"-Wl,--wrap=esp_task_wdt_impl_timer_{what}" for what in ("feed", "reconfigure")]
+HERE = Path(__file__).resolve().parent
+#: ... and one with Espressif's Wi-Fi library in place of the invented one.
+REAL = [str(HERE / "real.cpp"), *(f"-Wl,--wrap=esp_wifi_{what}"
+                                  for what in ("init", "set_country", "set_config", "start"))]
 SCENES: Dict[str, Callable[[], None]] = {}
 
 
@@ -39,17 +46,17 @@ def say(*words: object) -> None:
 
 
 def build() -> None:
-    env = dict(os.environ, WITHOUT="net80211 pp")
     newest = max(f.stat().st_mtime for f in [*EAR.glob("src/*"), *EAR.glob("test/emulator/*.cpp"),
                                              EAR / "test/wave.h", EAR / "build.sh"])
-    for name, flags in KINDS.items():
+    ways = {name: ("net80211 pp", [str(HERE / "wifi.cpp"), *DOGS, *flags])
+            for name, flags in KINDS.items()}
+    for name, (without, flags) in dict(ways, real=("", REAL)).items():
         if (OUT / name / "ear.bin").exists() and \
                 (OUT / name / "ear.bin").stat().st_mtime > newest:
             continue
         print(f"builds {name}", flush=True)
-        done = subprocess.run([str(EAR / "build.sh"), str(OUT / name),
-                               str(EAR / "test/emulator/wifi.cpp"), *DOGS, *flags], env=env,
-                              capture_output=True, text=True)
+        done = subprocess.run([str(EAR / "build.sh"), str(OUT / name), *flags],
+                              env=dict(os.environ, WITHOUT=without), capture_output=True, text=True)
         if done.returncode:
             raise SystemExit((done.stdout + done.stderr)[-3000:])
 
@@ -58,8 +65,8 @@ FRAMES = recording()
 TAPE = invented.tape.tape(FRAMES)
 
 
-def board(sector: bytes = b"") -> Ear:
-    return Ear(bytes(flash(OUT / "one", sector or settings(), TAPE)), Box())
+def board(sector: bytes = b"", name: str = "one") -> Ear:
+    return Ear(bytes(flash(OUT / name, sector or settings(), TAPE)), Box())
 
 
 def board_with_two() -> Ear:
@@ -140,6 +147,18 @@ def no_settings() -> None:
             assert not ear.count and not ear.got and len(ear.lines) == ear.says("no settings")
             assert "Lab-WiFi" not in ear.said and "invented" not in ear.said
     say("one line on USB, and nothing in the air")
+
+
+@scene
+def the_real_library() -> None:
+    """Espressif's own library takes what we ask of it, as far as that goes without a radio."""
+    with board(name="real") as ear:
+        assert ear.turn(60, lambda: "REAL start " in ear.said), ear.said[-300:]
+        said = {what: (int(result), int(room)) for what, result, room in
+                re.findall(r"REAL (\w+) (-?\d+) (\d+)", ear.said)}
+        assert not any(result for result, _ in said.values()), said
+        say(f"free before it {said['before'][1]}, it takes {said['before'][1] - said['init'][1]}, "
+            f"when the radio is switched on {said['start'][1]} are left")
 
 
 @scene
@@ -325,6 +344,36 @@ def forget() -> None:
         assert b"an invented one" not in after and bytes(range(32)) not in after
         say("no trace of the password or the key in the whole flash")
         ear.start()
+
+
+@scene
+def too_many_frames() -> None:
+    """It takes only what it needs to stay, for ten seconds, and tries again: it neither falls nor
+    leaves the network, and when it is calm again it measures as before."""
+    with board(name="soon") as ear:
+        def on(line: dict) -> None:
+            if line["say"].startswith("began"):
+                ear.order("rate 20")
+        ear.on_line = on
+        ear.talks()
+
+        def waves_a_second(seconds: float) -> float:
+            n = len(ear.waves)
+            ear.turn(seconds)
+            return sum(len(g.says.waves) for g in ear.waves[n:]) / seconds
+
+        before, played = waves_a_second(20), ear.counts()[0]
+        ear.order("rate 1000")
+        ear.turn(3)
+        flood = waves_a_second(40)
+        played = (ear.counts()[0] - played) / 43
+        ear.order("rate 20")
+        ear.turn(15)
+        after = waves_a_second(20)
+        say(f"calm {before:.1f} waves/s, with {played:.0f} frames/s {flood:.1f}, calm again "
+            f"{after:.1f}")
+        assert restarts(ear) == ["power"], ear.lines
+        assert flood < played / 10 and after > before / 2
 
 
 def _junk(ear: Ear, chance) -> None:
