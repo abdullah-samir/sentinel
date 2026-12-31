@@ -133,8 +133,9 @@ def load(config) -> Book:
 
 def _plain(e: Ear) -> dict:
     return {"letter": e.letter, "id": f"{e.id:08x}", "key": e.key.hex(), "room": e.room,
-            **({"in": e.room_id} if e.room_id else {}), "mac": e.mac, "network": e.network, "wifi": e.wifi, "since": e.since,
-            "heard": e.heard, **({"gone": e.gone, "told": e.told} if e.gone else {})}
+            **({"in": e.room_id} if e.room_id else {}), "mac": e.mac, "network": e.network,
+            "wifi": e.wifi, "since": e.since, "heard": e.heard,
+            **({"gone": e.gone, "told": e.told} if e.gone else {})}
 
 
 def _change(config, how: Callable[[Book], Book]) -> Book:
