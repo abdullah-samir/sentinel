@@ -171,11 +171,11 @@ def lit(got: Mapping[str, Any], seconds: int) -> Optional[List[Tuple[str, ...]]]
     room = {sign: r for sign, r in zip(_SIGNS, got["in"]) if room_book.is_id(r)}
     who, also = (got[k] if isinstance(got.get(k), str) else "" for k in ("who", "also"))
     out: List[Tuple[str, ...]] = []
-    for i in range(seconds):
+    for i in range(min(seconds, max(len(who), math.ceil(len(also) / _OTHERS)))):
         named = room.get(who[i:i + 1], "")
         others = [room[c] for c in also[_OTHERS * i:_OTHERS * (i + 1)] if c in room]
         out.append((named, *others) if named or others else ())
-    return out
+    return out + [()] * (seconds - len(out))
 
 
 def _moved(rows: Iterable[Sequence[Any]]) -> bool:
