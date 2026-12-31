@@ -3,6 +3,7 @@
 afterwards. The arithmetic has tests of its own; here the lines are simply louder in his room."""
 import json
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -69,7 +70,7 @@ def test_it_never_names_a_room_when_the_rooms_cannot_be_told_apart():
     alone = Alone(clear=0.0).whole()
     assert alone.done() == ""
     said = alone.walk.view("", HOMES, [], "", True, False, True)
-    assert said["proof"]["ok"] is False and "cannot tell your rooms apart" in said["proof"]["then"]
+    assert said["proof"]["ok"] is False and "tell your rooms apart, so it names none" in said["proof"]["then"]
     for room in ROOMS:
         alone.run(12, room)
         assert alone.walk.guess("") is None
@@ -207,6 +208,28 @@ def test_a_damaged_file_teaches_nothing(stored):
     assert walk.check("x", STRENGTHS) == "" and walk.guess("") is None
 
 
+def test_a_box_that_is_moved_in_another_network_does_not_lose_the_walk_at_home(walked):
+    home, other = walked.walk.net, "02:00:00:00:00:99"
+    walk = RoomWalk(walked.walk.written())
+    walk.check(other, STRENGTHS)
+    assert walk.box_moved() is False and walk.taught           # nothing to write either
+    assert walk.view("", HOMES, [], "", False, False, True, other)["say"] == words.WALK_INVITE
+    walk.begin(ROOMS, 0.0, "")
+    assert walk.box_moved() is False and walk.taught and not walk.walking      # that walk is over
+    assert walk.check(home, STRENGTHS) == "same" and walk.box_moved() and not walk.taught
+
+
+def test_a_phone_that_begins_to_be_carried_during_the_walk_does_not_count():
+    alone = Alone()
+    alone.walk.begin(ROOMS, alone.at, "")
+    for i in range(3):
+        for room in ROOMS:
+            alone.goes(room)
+        alone.walk.second(alone.at, False, {}, {}, "", ["a"] if i == 1 else [])
+    assert alone.done() == ""
+    assert {k for *_, much in alone.walk.rooms.written()["looks"] for k in much} == {"b", "c"}
+
+
 # --------------------------------------------------------------------------- words
 def test_the_names_that_are_offered():
     stand = {"d1": "Lab", "d2": "Pantry", "d3": "Lab", "d4": ""}
@@ -235,8 +258,12 @@ def test_the_result_stands_beside_chance_and_says_what_follows():
     assert said == "Right in 31 of 45 looks of your walk. Always saying Living room would be right in 16."
     assert follows == "From now on it names a room when it is sure, about half of the time."
     assert "18 of 22" in words.when_sure(proof) and "by chance 16" in words.proved_short(proof)
-    none = Proof(17, 45, 16, "Lab", None, 0, 0, {})
+    assert "After so few visits" in words.when_sure(proof)
+    assert "few visits" not in words.when_sure(replace(proof, visits=21))
+    none = Proof(17, 45, 16, "Lab", None, 0, 0, {}, visits=20)
     assert "cannot tell your rooms apart" in words.proved(none)[1] and words.when_sure(none) == ""
+    short = words.proved(replace(none, visits=9))[1]           # that proves nothing about the box
+    assert "not enough" in short and "Another walk" in short and "cannot" not in short
 
 
 def test_the_second_room_is_told_only_when_it_is_close():
@@ -444,6 +471,18 @@ def test_the_spot_stays_while_the_room_does(lab):
     assert "Kitchen, On a shelf" in [v["place"] for v in places.places(lab.config).values()]
     lab.ask("motion", "room", key=key, room="Lab")
     assert "Kitchen, On a shelf" not in [v["place"] for v in places.places(lab.config).values()]
+
+
+def test_two_spellings_of_a_room_are_one_everywhere(lab):
+    keys = [p["key"] for p in lab.view("motion")["map"]["points"] if p["kind"] == "fixed"][:2]
+    for key, room in zip(keys, ("Sewing room", "sewing ROOM")):
+        lab.run(2)
+        assert lab.ask("motion", "room", key=key, room=room).ok
+    lab.run(1)
+    told = {p["room"] for p in lab.view("motion")["map"]["points"] if p["key"] in keys}
+    assert len(told) == 1
+    said = lab.part.walk.view("", {"d1": "Lab", "d2": "LAB"}, ["lab"], "", False, False, True)
+    assert [x for x in said["offer"] if x.casefold() == "lab"] == ["Lab"]
 
 
 @pytest.mark.parametrize("args", [{}, {"key": "d1"}, {"key": "d1", "room": 5}, {"room": "Lab"},

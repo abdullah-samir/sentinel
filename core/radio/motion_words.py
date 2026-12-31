@@ -176,6 +176,8 @@ WALK_NO_LINES = "It needs at least two devices that stand somewhere and are hear
 NO_WALK = "No walk is going on."
 WALK_FORGOTTEN = "What it learned on the walks is forgotten. The rooms of the devices stay."
 UNSURE = "Not sure which room."
+MANY_VISITS = 20                           # so many had the invented walks of which two of three passed;
+#                                            with 7 only 8 of 44 did (box alone, 8 devices)
 CLOSE = .25                                # the second room is told from here on
 
 
@@ -220,15 +222,20 @@ def proved(proof: Proof) -> Tuple[str, str]:
     """What came of the walk, beside chance, and what follows from it."""
     said = f"Right in {proof.right} of {proof.of} looks of your walk. Always saying " \
            f"{proof.always_room} would be right in {proof.always}."
+    if proof.limit is None and proof.visits < MANY_VISITS:
+        return said, "That is not enough to tell your rooms apart, so it names none. Another walk is " \
+                     "added to this one and may help. It goes on showing what is near."
     if proof.limit is None:
         return said, "The box alone cannot tell your rooms apart. It goes on showing what is near."
     return said, f"From now on it names a room when it is sure, {often(proof.speaks / proof.of)}."
 
 
 def when_sure(proof: Proof) -> str:
-    return "" if proof.limit is None else \
-        f"When it was sure enough to name a room, it was right in {proof.speaks_right} of " \
-        f"{proof.speaks} looks. On other days it is right less often."
+    few = "After so few visits perhaps much less: another walk is added to this one." \
+        if proof.visits < MANY_VISITS else ""
+    return "" if proof.limit is None else (
+        f"When it was sure enough to name a room, it was right in {proof.speaks_right} of "
+        f"{proof.speaks} looks. On other days it is right less often. {few}").strip()
 
 
 def proved_short(proof: Proof) -> str:

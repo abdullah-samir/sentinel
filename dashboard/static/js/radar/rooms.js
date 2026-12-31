@@ -82,7 +82,8 @@
     var names = offer(), n;
     if (!chosen) {                               /* those that somebody has named already */
       chosen = points().map(function (p) { return word(p.room); }).concat(word(rooms().box), list(proof() && proof().rooms).map(function (r) { return word(r[0]); }))
-        .filter(function (name, i, all) { return name && all.indexOf(name) === i; }).slice(0, MOST);
+        .filter(function (name, i, all) { return name && all.findIndex(function (x) { return same(x, name); }) === i; }).slice(0, MOST)
+        .map(function (name) { return names.filter(function (x) { return same(x, name); })[0] || name; });      /* as it stands on its button */
     }
     n = chosen.length;
     chips(f["walk-rooms"], names, function (name) { return chosen.indexOf(name) >= 0; }, function (name) {

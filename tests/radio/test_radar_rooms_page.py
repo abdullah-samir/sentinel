@@ -99,6 +99,16 @@ def test_the_walk_is_opened_from_the_invitation_and_begins_with_two_rooms(sectio
 
 
 @needs_node
+def test_a_room_with_two_spellings_is_chosen_once_and_can_be_left_out(section):
+    out = in_browser(PAGE + """
+      box(D.said); at("walk-open").click(); at("walk-go").click(); out.push(chips("walk-rooms"), at("walk-count").textContent);
+      chip("walk-rooms", "Kitchen").click(); out.push(chips("walk-rooms"), at("walk-count").textContent);
+      return out;""", page=section(running("still"))[1], still=running("still"),
+                     said=rooms(box="kitchen", offer=["Kitchen", "Hall"], proof=PROOF))
+    assert out == [["Kitchen", "Hall"], "2 rooms chosen", ["Hall"], "Choose at least two rooms."]
+
+
+@needs_node
 def test_a_tap_shows_at_once_where_somebody_is_and_the_visits_stand_as_dots(section):
     out = in_browser(PAGE + """
       box(D.walking); out.push(shown("walk"), at("walk-title").textContent);
