@@ -85,7 +85,8 @@ def test_the_guide_says_what_to_buy_and_what_nobody_knows(section):
     said = " ".join(t for pair in words.GUIDE for t in pair)
     for needed in ("WROOM-1", "N16R8", "WROOM-2", "4 MB", "Not one with", "not tried on a real board",
                    "invented flats", "49 of 100 looks with the box alone", "68 with one ear",
-                   "71 with two", "28, 50 and 57", "37 and in 32"):
+                   "71 with two", "28, 50 and 57", "37 and in 32",
+                   "71 of 100 looks instead of 84", "beside a fan", "in 42 with three"):
         assert needed in said, needed
     assert "N16R8" in page
 
@@ -198,7 +199,8 @@ def test_the_steps_lead_from_the_button_to_the_room(section):
     assert out[15] == 'ears_write {"room":"My den"}'
     assert out[16:19] == [["Writing the board", "It is being written. Do not pull it out.", False, ""], "40", "40%"]
     assert out[19] == ["Carry it to its room", carry("My den"), False, "Close",
-                       "This page says when it is connected."]
+                       "Not beside a fan, an air conditioner or a washing machine: they look like "
+                       "movement. This page says when it is connected."]
     assert out[20:22] == [["The ear is there", "The ear in My den is connected.", False, "Close"], GOOD]
     assert out[22:] == ["ears_stop {}", False]
 

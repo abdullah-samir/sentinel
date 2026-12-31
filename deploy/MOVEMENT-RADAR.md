@@ -165,8 +165,8 @@ long is left.
 **What it cannot see.** Most people who keep still: on one line of a stranger's recordings a breath was
 found in 2 to 5 of 31, and with few waves hardly ever. Two who walk: they look like one. Who walks from the
 moment on at which it is switched on, on lines with few waves: it takes them for noise until they pause. So
-keep still for the first half minute. A fan that has just begun can count as movement for two minutes, and
-a pump for a breath. One who keeps still while somebody walks in the same
+keep still for the first half minute. A fan that has just begun can count as movement for two minutes, with
+extra ears for up to seven, and a pump for a breath. One who keeps still while somebody walks in the same
 room: the walk hides them; from the next room both were found in 10 of 12 invented places, for a part of
 the time. A cat at rest breathes, too. It says nothing about anybody's health.
 
@@ -236,8 +236,15 @@ was the right one in so many of 100 looks:
 | the same, made harder: thick walls, few answers | 46 | 58 | 60 | 37 |
 | 12 other harder ones, with which no rule was chosen | 28 | 50 | 57 | 32 |
 
-So the first ear helps much, a second one little more. On another day it is right less often than in
-your walk.
+So the first ear helps much, a second one little more. A room that is named is right less often than the
+walk promised: in the harder flats, with two ears, in 71 of 100 looks instead of 84. That somebody walked was
+told in 92 of 100 seconds with two ears and in 76 with the box alone (24 harder invented flats). In empty
+flats, 65 minutes each, no movement was told with no ear, with one or with three.
+
+**A fan is worse with ears.** After a fan had started in an empty invented flat, movement was told in 5 of
+100 seconds of the next 7 minutes with the box alone, in 22 with one ear and in 42 with three (6 flats). Each
+ear stands near other things, so more of them are near some line. A fan that goes on running is quiet after
+that. Do not put an ear beside a fan, an air conditioner or a washing machine.
 
 **What you need.** An ESP32-S3 board with the module WROOM-1, best the one called N16R8, with 4 MB of flash
 or more. Not one with the module WROOM-2: the program does not start there. A USB cable that carries data, a
@@ -253,7 +260,8 @@ phone charger for the room, and your Wi-Fi on 2.4 GHz there. Root's helper has t
 4. Wait while the board is written. Then pull it out, and plug it into the charger in its room.
 5. The page says when the box hears it from there, and after a minute whether the place is good: it is when
    the ear hears at least half of the devices that keep their place, three times a second. Else move it higher,
-   away from televisions and cupboards, nearer to the middle of the home.
+   away from televisions and cupboards, nearer to the middle of the home. Never beside a fan, an air
+   conditioner or a washing machine.
 6. Walk through the rooms once more. The result says how often it was right with the ears, and beside it how
    often the box alone would have been. If the ears do not help, it says that, too.
 
