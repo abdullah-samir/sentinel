@@ -14,12 +14,33 @@ their own, each with one class:
 
 ``MotionPart`` is all of them together, so each uses what the others have with ``self``. None of them
 imports ``part_motion``: it imports them.
+
+**Hooks.** Each class has the same twelve, and each of them ends in the subject of its class: ``_tick_rooms``.
+``part_motion`` calls a hook at one place, for all subjects in the order of ``SUBJECTS``. Where ``run`` is None the
+radar is off.
+
+  ``_start_*()``                   at the end of ``start``: read what was stored
+  ``_enter_*(run, net)``           the network is known now, or it is another one
+  ``_tick_*(run)``                 once a second, always
+  ``_second_*(run, moves)``        one more second has been judged, and nothing of it is noted yet
+  ``_moved_*(run)``                the box was carried somewhere else
+  ``_fell_*(run)``                 the board fell and has begun again
+  ``_lines_*(run)``                a line came or went, or it is somebody else now
+  ``_view_*(run) -> dict``         fields for the view
+  ``_pulse_*(run) -> dict``        ... for the pulse
+  ``_point_*(run, row) -> dict``   ... for one entry of ``map.points`` (``row``: ``motion_one.Row``)
+  ``_question_*(run) -> list``     what this subject would like to ask now: ``[(RANKS["walk"], Question(...))]``
+  ``_end_*(run)``                  the run ends; it is still there
+
+What a hook gives for the view or the pulse is joined to the rest by :func:`join`.
 """
 from __future__ import annotations
 
+import logging
 from collections import deque
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Deque, Dict, List, Optional, Tuple
+from typing import (TYPE_CHECKING, Any, Callable, Deque, Dict, Iterable, List, Mapping, NamedTuple, Optional,
+                    Set, Tuple)
 
 from core.radio import motion_math as maths, motion_plan as plan, protocol
 from core.radio.motion_cloud import Sky
@@ -31,6 +52,7 @@ from core.radio.motion_past import Past
 from core.radio.motion_round import LookRound
 from core.radio.motion_shape import Shapes
 from core.radio.motion_sure import Sure
+from core.radio.parts import Answer
 
 if TYPE_CHECKING:
     from core.radio.engine import Box
@@ -45,6 +67,8 @@ if TYPE_CHECKING:
     from core.radio.motion_test import Trial
     from core.radio.motion_walk import Homes, RoomWalk
     from core.radio.motion_watch import Watch
+
+log = logging.getLogger("sentinel.radio")
 
 BEGINS_S = 10                              # so long it may listen before it says "cannot tell"
 RATE = 20                                  # pings a second to the router when it is asked alone
@@ -125,6 +149,7 @@ class Run:
     names: Dict[str, str] = field(default_factory=dict)            # of the networks around
     heard: Deque[bool] = field(default_factory=lambda: deque(maxlen=3600))         # each second: did
     #                                                    it listen, or was it paused?
+    who: Optional[tuple] = None                        # who had which line at the last turn, for _lines_*
 
     def is_due(self, what: str, mono: float, every: float) -> bool:
         if mono < self.due.get(what, 0.0):
@@ -154,7 +179,55 @@ class Orders:
     records: "Records"                     # what it notes on the card
 
 
-__all__ = ["BEAM_S", "BEGINS_S", "BOARD", "BROKEN_S", "FIND_S", "FIVE_S", "LEASE_S", "LINES_S", "MISSED",
-           "MISSED_OF", "MISSED_TIMES", "MORE_MOST", "NAMES_S", "Orders", "PLACE_S", "PLAN_S", "RATE",
-           "REPAIR_S", "ROOM_FOR", "ROUTER_S", "Run", "SCENE", "SHORT_S", "SKIPS", "SLOWLY_S", "SURELY",
-           "TAUGHT", "TOP", "TRIES", "TURN_RATE"]
+# --------------------------------------------------------------------------- #
+# the hooks
+# --------------------------------------------------------------------------- #
+SUBJECTS = ("one", "stands", "walk", "rooms", "plan", "more")      # called in this order, always
+HOOKS: Dict[str, Tuple[str, ...]] = {      # what each one gets
+    "start": (), "enter": ("run", "net"), "tick": ("run",), "second": ("run", "moves"), "moved": ("run",),
+    "fell": ("run",), "lines": ("run",), "view": ("run",), "pulse": ("run",), "point": ("run", "row"),
+    "question": ("run",), "end": ("run",)}
+
+twice: Set[str] = set()                    # fields that two of them gave. Always a mistake of ours: after each
+#                                            test of the radar conftest.py looks whether this is empty
+
+
+def join(into: Dict[str, Any], more: Iterable[Mapping[str, Any]]) -> Dict[str, Any]:
+    """Several subjects give fields of one view. What stands below "rooms" is joined one level deeper, because
+    the walk, the rooms and the watching all have something there. Who came first keeps a field."""
+    for fields in more:
+        for name, value in fields.items():
+            deeper = name == "rooms" and isinstance(into.get(name), dict) and isinstance(value, dict)
+            for to, key, x in [(into[name], k, x) for k, x in value.items()] if deeper else [(into, name, value)]:
+                if key not in to:
+                    to[key] = x
+                    continue
+                field_ = f"rooms.{key}" if deeper else key
+                if field_ not in twice:
+                    log.error("movement radar: two parts of it give the field %s", field_)
+                twice.add(field_)
+    return into
+
+
+class Question(NamedTuple):
+    """Something that only the owner knows. The box asks one thing at a time (``part_motion._question``)."""
+    id: str                                # a name of RANKS, or "one:a7" where there are several of a kind
+    say: str
+    yes: str                               # the words on the buttons
+    no: str = ""                           # "": there is only one. ``words.LATER`` puts the question away
+    opens: str = ""                        # what the page opens after "yes"; "": it sends the answer, and is done
+    answer: Callable[[bool], Answer] = lambda yes: Answer(True)            # what follows, when nothing opens
+
+    def shown(self) -> Dict[str, str]:
+        return {"id": self.id, "say": self.say, "yes": self.yes, "no": self.no, "opens": self.opens}
+
+
+# The first of them that applies is asked.
+RANKS = {name: rank for rank, name in enumerate((
+    "unsaved", "home", "moved", "same", "draft", "box-room", "faces", "walk", "plan", "one", "two", "look"), 1)}
+
+
+__all__ = ["BEAM_S", "BEGINS_S", "BOARD", "BROKEN_S", "FIND_S", "FIVE_S", "HOOKS", "LEASE_S", "LINES_S", "MISSED",
+           "MISSED_OF", "MISSED_TIMES", "MORE_MOST", "NAMES_S", "Orders", "PLACE_S", "PLAN_S", "Question",
+           "RANKS", "RATE", "REPAIR_S", "ROOM_FOR", "ROUTER_S", "Run", "SCENE", "SHORT_S", "SKIPS", "SLOWLY_S",
+           "SUBJECTS", "SURELY", "TAUGHT", "TOP", "TRIES", "TURN_RATE", "join", "twice"]

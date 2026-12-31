@@ -5,18 +5,56 @@ out in ``motion_more.py``."""
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.radio import motion_plan as plan, motion_words as words
 from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_more import ASLEEP_MS, MOST, OF_PHONE, Seen
-from core.radio.motion_run import MORE_MOST, ROOM_FOR, Orders, Run
+from core.radio.motion_one import Row
+from core.radio.motion_run import MORE_MOST, ROOM_FOR, Orders, Question, Run
 from core.radio.motion_watch import FILE as CHOSEN
 from core.radio.motion_words import NOT_NOW
 from core.radio.parts import Answer
 
 
 class MoreOrders(Orders):
+    # --- hooks: when each is called stands in ``motion_run.py`` ---------------------------
+    def _start_more(self) -> None:
+        pass
+
+    def _enter_more(self, run: Optional[Run], net: str) -> None:
+        pass
+
+    def _tick_more(self, run: Optional[Run]) -> None:
+        pass
+
+    def _second_more(self, run: Run, moves: bool) -> None:
+        pass
+
+    def _moved_more(self, run: Run) -> None:
+        pass
+
+    def _fell_more(self, run: Run) -> None:
+        self.more.fell(self.box.mono())
+
+    def _lines_more(self, run: Run) -> None:
+        pass
+
+    def _view_more(self, run: Optional[Run]) -> Dict[str, Any]:
+        return {}
+
+    def _pulse_more(self, run: Run) -> Dict[str, Any]:
+        return {}
+
+    def _point_more(self, run: Run, row: Row) -> Dict[str, Any]:
+        return {}
+
+    def _question_more(self, run: Optional[Run]) -> List[Tuple[int, Question]]:
+        return []
+
+    def _end_more(self, run: Run) -> None:
+        pass
+
     def _do_more(self, args: dict) -> Answer:
         """Ask this device more often, or as usual again."""
         line, on = self._line(args), args.get("on")

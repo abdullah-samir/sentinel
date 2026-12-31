@@ -33,7 +33,7 @@ import hashlib
 import json
 import logging
 import math
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.bands import BANDS
 from core.device_kinds import same_device
@@ -56,6 +56,7 @@ from core.radio.motion_help import EAR_REST_S, PASSES, SecondEar
 from core.radio.motion_lines import EDGE, ROUTER, TOP as TOP_SHARE, Line, Lines
 from core.radio.motion_map import Directions, Spot, angle_of, places, point
 from core.radio.motion_more import More
+from core.radio.motion_one import Row
 from core.radio.motion_past import MUCH, STATES
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
 from core.radio.motion_place import LASTED_S, PLACE, WISH, Place, Places, Wish
@@ -64,8 +65,8 @@ from core.radio.motion_rooms import Guess
 from core.radio.motion_round import SHOWN_S
 from core.radio.motion_run import (BEAM_S, BEGINS_S, BOARD, BROKEN_S, FIND_S, FIVE_S, LEASE_S, LINES_S,
                                    MISSED, MISSED_OF, MISSED_TIMES, NAMES_S, PLACE_S, PLAN_S, RATE,
-                                   REPAIR_S, ROUTER_S, SCENE, SHORT_S, SKIPS, SLOWLY_S, SURELY, TAUGHT,
-                                   TOP, TRIES, TURN_RATE, Run)
+                                   REPAIR_S, ROUTER_S, SCENE, SHORT_S, SKIPS, SLOWLY_S, SUBJECTS, SURELY,
+                                   TAUGHT, TOP, TRIES, TURN_RATE, Question, Run, join)
 from core.radio.motion_signals import Signals
 from core.radio.motion_test import STEPS, Said, Trial
 from core.radio.motion_walk import FILE as WALK, Homes, RoomWalk
@@ -118,10 +119,16 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         self._unable = ""                              # why the kernel cannot be told of the lost
         self.records = Records(self.box)               # what it notes on the card
         self.records.start()
+        self._second_due = 0.0                         # the next _tick_*
+        self._each("start")
 
     @property
     def place(self) -> Place:
         return self.places.now
+
+    def _each(self, hook: str, *args: Any) -> List[Any]:
+        """One hook of all subjects, always in the same order (``motion_run.py``)."""
+        return [getattr(self, f"_{hook}_{subject}")(*args) for subject in SUBJECTS]
 
     # --- asked by a person ----------------------------------------------------
     def act(self, verb: str, args: dict, by: str) -> Answer:
@@ -559,6 +566,9 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
     def tick(self, now: float) -> None:
         run, mono = self.run, self.box.mono()
         self.extra.look()
+        if mono >= self._second_due:
+            self._second_due = mono + 1.0
+            self._each("tick", run)
         if run:
             self._time(run, now)
             self._hear_five(run, mono)
@@ -612,6 +622,10 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if run.is_due("leave", mono, 10):
             for key in run.lines.leave(run.at):
                 run.shapes.forget(key)                 # with his place he may come back
+        who = tuple((x.key, x.ident, x.kind) for x in run.lines.all.values())
+        if who != run.who:
+            run.who = who
+            self._each("lines", run)
         if run.round is not None:
             self._look_round(run, paused)
         if paused:
@@ -623,7 +637,8 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         self.signals.answered(self.asker.told(), mono)
         self.signals.turn(run.lines, run.at, not paused and not self._turning(run),
                           learns=not self._disturbed(run))
-        if int(run.at) > run.second:
+        another = int(run.at) > run.second             # one more second has ended
+        if another:
             run.second = int(run.at)
             run.heard.append(not paused)
             if paused:                                 # a hole, not "no movement"
@@ -637,6 +652,8 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         self._picture(run)
         self._show(run, mono, paused)
         self._how_sure(run)
+        if another:
+            self._each("second", run, run.now == "moving")
         self._remember(run)
         self._ask(run, mono, paused)
         self._ask_beam(run, mono)
@@ -715,6 +732,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         for x in run.lines.all.values():               # who is there already keeps his key
             if x.kind != "light" and x.key != ROUTER:
                 run.lines.keys[x.ident] = x.key
+        self._each("enter", run, router)
         if self.signals.worker.state != "off":         # else begin() tells it
             self.signals.enter(self._learned())
             self._note(run)
@@ -850,7 +868,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             lived = self.box.mono() - run.listens
             run.restarts, run.back = board.restarts, True
             run.falls.append(run.at)
-            self.more.fell(self.box.mono())
+            self._each("fell", run)
             run.asked = run.missed = 0
             run.due.pop("waves", None)
             run.lines.numbers_anew()
@@ -963,6 +981,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
     def _end(self, why: str) -> None:
         """``why``, for the card: "off", "broken", or "stop" when the program ends."""
         if self.run:
+            self._each("end", self.run)
             self.run.ear_wanted = False                # the adapter goes back within a second
             self._stands_so(self.run)
             self._keep_place()
@@ -1190,6 +1209,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                "kept": {"say": ""}, "falls": {"n": 0, "last": None, "measured": None, "say": ""}}
         if run:
             return self._running(run, own, to)
+        self._joined(own, None)
         way = self._in_the_way()
         if way:
             own["hint"] = self._hint() if way["state"] == "not_installed" and self._ready() else ""
@@ -1205,7 +1225,18 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
     def _running(self, run: Run, own: dict, to: str) -> dict:
         state, headline, why, level = self._words(run)
         own.update(self._shown(run))
-        return self.short(state, why.format(to=to), headline, level, **own)
+        return self.short(state, why.format(to=to), headline, level, **self._joined(own, run))
+
+    def _joined(self, own: dict, run: Optional[Run]) -> dict:
+        """The view with what all subjects have for it, and the one question of now."""
+        question = self._question(run)
+        own["question"] = question.shown() if question else None
+        return join(own, self._each("view", run))
+
+    def _question(self, run: Optional[Run]) -> Optional[Question]:
+        """Many things could be asked at once. The box asks one: the first by its rank."""
+        asked = [x for each in self._each("question", run) for x in each]
+        return min(asked, key=lambda x: x[0])[1] if asked else None
 
     def _words(self, run: Run) -> Tuple[str, str, str, str]:
         """What is said in large letters, and why: state, headline, why, level."""
@@ -1346,6 +1377,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             letter = self.extra.letter_of(x.ident)
             if letter:
                 out[-1]["ear"] = letter                # it has a sign of its own
+            join(out[-1], self._each("point", run, Row(key, (key,), x.ident)))
         return out
 
     def _rooms(self, run: Run) -> dict:
@@ -1444,18 +1476,19 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         def ago(at: Optional[float]) -> Optional[int]:     # no older than the curve of the hour
             return None if at is None else min(3600, max(0, int(mono - at)))
         clouds = [c.shown() for c in run.sky.now]
-        return {"now": run.now, "lasts": ago(run.since), "much": run.judge.much,
-                "moved": ago(run.moved),
-                "series": [None] * (60 - len(run.curve)) + list(run.curve),
-                "waves": run.lines.rows.shown(run.lines.order()),
-                "beam": self.asker.beam or None,
-                "cloud": clouds[0] if clouds else None, "clouds": clouds,
-                "trail": run.sky.trail(run.at), "moves": [list(m) for m in run.dots.moving()],
-                "shape": run.shapes.shown(run.at),
-                "round": run.round.pulse(run.at) if run.round else None,
-                "teach": {"left": self.teacher.left(run.at), "of": AWAY + MINUTE}
-                if self.teacher.lesson else None,
-                **self._chain(run)}
+        own = {"now": run.now, "lasts": ago(run.since), "much": run.judge.much,
+               "moved": ago(run.moved),
+               "series": [None] * (60 - len(run.curve)) + list(run.curve),
+               "waves": run.lines.rows.shown(run.lines.order()),
+               "beam": self.asker.beam or None,
+               "cloud": clouds[0] if clouds else None, "clouds": clouds,
+               "trail": run.sky.trail(run.at), "moves": [list(m) for m in run.dots.moving()],
+               "shape": run.shapes.shown(run.at),
+               "round": run.round.pulse(run.at) if run.round else None,
+               "teach": {"left": self.teacher.left(run.at), "of": AWAY + MINUTE}
+               if self.teacher.lesson else None,
+               **self._chain(run)}
+        return join(own, self._each("pulse", run))
 
     def _chain(self, run: Run) -> dict:
         """What the signal chain hears, twice a second."""

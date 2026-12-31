@@ -5,13 +5,53 @@ What lies between the walk and the arithmetic is in ``motion_walk.py``, that in 
 # While the house view is built this file belongs to part W.
 from __future__ import annotations
 
+from typing import Any, Dict, List, Optional, Tuple
+
 from core.radio import motion_words as words
-from core.radio.motion_run import LINES_S, Orders, Run
+from core.radio.motion_one import Row
+from core.radio.motion_run import LINES_S, Orders, Question, Run
 from core.radio.motion_walk import FILE as WALK, seconds_ago
 from core.radio.parts import Answer
 
 
 class WalkOrders(Orders):
+    # --- hooks: when each is called stands in ``motion_run.py`` ---------------------------
+    def _start_walk(self) -> None:
+        pass
+
+    def _enter_walk(self, run: Optional[Run], net: str) -> None:
+        pass
+
+    def _tick_walk(self, run: Optional[Run]) -> None:
+        pass
+
+    def _second_walk(self, run: Run, moves: bool) -> None:
+        pass
+
+    def _moved_walk(self, run: Run) -> None:
+        pass
+
+    def _fell_walk(self, run: Run) -> None:
+        pass
+
+    def _lines_walk(self, run: Run) -> None:
+        pass
+
+    def _view_walk(self, run: Optional[Run]) -> Dict[str, Any]:
+        return {}
+
+    def _pulse_walk(self, run: Run) -> Dict[str, Any]:
+        return {}
+
+    def _point_walk(self, run: Run, row: Row) -> Dict[str, Any]:
+        return {}
+
+    def _question_walk(self, run: Optional[Run]) -> List[Tuple[int, Question]]:
+        return []
+
+    def _end_walk(self, run: Run) -> None:
+        pass
+
     def _do_walk(self, args: dict) -> Answer:
         """The walk through these ``rooms`` begins."""
         run, rooms = self.run, args.get("rooms")

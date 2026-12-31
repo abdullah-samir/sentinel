@@ -6,11 +6,13 @@ What is kept of a place is in ``motion_place.py``; turning round with the box in
 from __future__ import annotations
 
 import logging
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.radio import motion_math as maths, motion_words as words
 from core.radio.motion_map import MOVED_DB
+from core.radio.motion_one import Row
 from core.radio.motion_round import LookRound
-from core.radio.motion_run import TAUGHT, Orders, Run
+from core.radio.motion_run import TAUGHT, Orders, Question, Run
 from core.radio.motion_walk import FILE as WALK
 from core.radio.parts import Answer
 
@@ -18,6 +20,43 @@ log = logging.getLogger("sentinel.radio")
 
 
 class StandOrders(Orders):
+    # --- hooks: when each is called stands in ``motion_run.py`` ---------------------------
+    def _start_stands(self) -> None:
+        pass
+
+    def _enter_stands(self, run: Optional[Run], net: str) -> None:
+        pass
+
+    def _tick_stands(self, run: Optional[Run]) -> None:
+        pass
+
+    def _second_stands(self, run: Run, moves: bool) -> None:
+        pass
+
+    def _moved_stands(self, run: Run) -> None:
+        pass
+
+    def _fell_stands(self, run: Run) -> None:
+        pass
+
+    def _lines_stands(self, run: Run) -> None:
+        pass
+
+    def _view_stands(self, run: Optional[Run]) -> Dict[str, Any]:
+        return {}
+
+    def _pulse_stands(self, run: Run) -> Dict[str, Any]:
+        return {}
+
+    def _point_stands(self, run: Run, row: Row) -> Dict[str, Any]:
+        return {}
+
+    def _question_stands(self, run: Optional[Run]) -> List[Tuple[int, Question]]:
+        return []
+
+    def _end_stands(self, run: Run) -> None:
+        pass
+
     def _do_round(self, _args: dict) -> Answer:
         """"Look round": somebody turns with the box."""
         run = self.run
@@ -63,6 +102,7 @@ class StandOrders(Orders):
             self.box.store(TAUGHT, {})
         if self.walk.box_moved():
             self.box.store(WALK, {})
+        self._each("moved", run)
 
 
 __all__ = ["StandOrders"]
