@@ -16,7 +16,7 @@ TOO_LATE = "That can no longer be undone. Say in which room the box stands."
 NO_ROOM = "The box has no room now."
 WHICH_ANSWER = "Say yes or no."
 # As a hint: the box thinks so, and the owner has not said it.
-SEEMS_MOVED = "The box seems to have been moved. What it knew of directions waits until it is back."
+SEEMS_MOVED = "The box was moved, or so it seems. What it knew of directions waits until it is back."
 
 
 def moved(room: str) -> str:

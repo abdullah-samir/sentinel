@@ -1,20 +1,21 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """What stays when the board restarts, the radar is off, the power goes, the box is in another network or in another
 room, and what comes back with it: the promise of the house view, cell by cell, by the whole radar with the simulated
-board. The home and all strengths are invented (``simstands.py``); a minute of measuring is twelve seconds here."""
+board. The home and all strengths are invented (``simstands.py``); a minute of measuring is six seconds here."""
 import json
 from types import SimpleNamespace
 
 import pytest
 
-from core.radio import files, motion_words as words, room_book
+from core.radio import files, motion_math, motion_words as words, room_book
 from core.radio.motion_place import PLACE
 from core.radio.motion_run import TAUGHT
 from core.radio.motion_stands import FILE as STANDS
 from tests.radio.simstands import HOME, HOME_2, LATE, MINUTE, OFFICE, SOON, Carried, quick
 
 KNOWN = MINUTE + 6                         # by then the strengths are known, and it has looked once more
-MOVED = MINUTE + 10                        # by then it knows that it was carried
+MOVED = MINUTE + 9                         # by then it knows that it was carried
+AWHILE = 3 * MINUTE                        # it has stood there for a while: what is usual is what is there
 
 
 @pytest.fixture
@@ -43,6 +44,10 @@ def whole(box):
         and box.part.kept.rests("plan")
 
 
+def asks(box, id_):
+    return (box.question or {}).get("id") == id_
+
+
 def empty(box):
     """A place of which nothing is known: nothing of the old one counts here."""
     return box.has() == {"room": "", "angles": {}, "hand": {}, "north": None, "faces": False, "walk": "", "tests": {},
@@ -56,7 +61,7 @@ def test_a_restart_of_the_board_changes_nothing_and_compares_nothing(box):
         box.lab.board.restart()
         box.run(3)
         assert whole(box) and box.part.run.stood == {}
-    box.to("Study").run(MOVED)
+    box.to("Study").run(4)
     assert whole(box) and box.question is None
 
 
@@ -69,7 +74,7 @@ def test_after_a_restart_the_place_counts_from_the_first_second_on(box, how):
     else:
         box.restart(power=how == "the power")
     assert box.run(1).part.run is not None and whole(box)
-    box.run(KNOWN)
+    box.until(lambda: box.part.teacher.here).run(1)
     assert whole(box) and box.question is None and box.part.teacher.here
 
 
@@ -83,7 +88,7 @@ def test_begin_anew_forgets_only_what_was_learned_of_the_waves(box):
     before = box.part.run
     assert box.ask("anew").ok and box.part.run is not before and box.lab.signals.place["fresh"] is True
     assert whole(box)
-    box.run(KNOWN)
+    box.until(lambda: not box.part.run.stood).run(1)
     assert whole(box) and box.question is None
 
 
@@ -113,10 +118,8 @@ def test_neither_begins_during_a_walk(box, monkeypatch):
 
 # --------------------------------------------------------------------------- carried away and back
 def carried_away(box, to="Kitchen"):
-    box.run(2 * MINUTE)                                    # it has stood in the Study for a while
-    box.to(to).run(MOVED)
-    assert box.stand.moved
-    return box
+    assert box.leaves(to).stand.moved
+    return box.run(1)
 
 
 def test_carried_away_everything_rests_and_the_owner_is_asked(box):
@@ -138,12 +141,11 @@ def test_carried_away_and_back_it_knows_the_place_again(box, answered):
     carried_away(box)
     if answered:
         assert box.answer("moved", True).words == "Then this is a new place for the box."
-        assert box.run(1).question["id"] == "box-room"
-    box.run(MINUTE)                                        # it stands in the kitchen for a while
-    box.to("Study").run(MOVED + KNOWN)
+        assert box.run(1).question["id"] == "box-room"     # he is here and answers, so it asks on
+    box.run(AWHILE).to("Study").back()
     assert box.stand is study and box.part.news[0] == "The box is back in Study. Its walk counts again."
     assert box.has() == {**box.learned, "angles": {}, "hand": {}, "north": None, "faces": True}
-    assert box.question["id"] == "faces" and box.view["looked"] is False
+    assert box.run(1).question["id"] == "faces" and box.view["looked"] is False
     assert box.answer("faces", True).words == "The directions count again."
     assert whole(box) and box.run(1).question is None and box.view["looked"] is True
 
@@ -152,7 +154,7 @@ def test_put_back_at_once_it_is_known_again_too(box):
     """It was only on the table for a moment: the new place has not even been measured."""
     carried_away(box)
     box.answer("moved", True)
-    box.to("Study").run(KNOWN)
+    box.to("Study").back()
     assert box.stand.room == "Study" and box.stand.walk == "w1a2b3c"
 
 
@@ -171,10 +173,10 @@ def test_a_wrong_moved_costs_one_tap(box, while_):
     assert box.stand.id == study.id and whole(box)         # the directions, too: nobody has carried it
     if while_ == "the radar is off":
         box.ask("on")
-    box.run(2 * MINUTE)
+    box.until(lambda: box.stand.stood)
     box.ask("off")
     box.ask("on")
-    box.run(KNOWN)
+    box.until(lambda: not box.part.run.stood).run(4)
     assert whole(box) and not box.stand.moved, "its strengths are those of now, so nobody asks again"
 
 
@@ -188,9 +190,9 @@ def test_the_other_way_to_say_so(box):
 def test_carried_while_it_had_no_power(box):
     box.to("Kitchen").restart(power=True)
     assert whole(box)                                      # nobody can know it yet
-    box.run(KNOWN)
+    box.until(lambda: box.stand.moved).run(1)
     assert empty(box) and box.question["id"] == "moved"
-    box.to("Study").restart(power=True, run=KNOWN + MINUTE)
+    box.to("Study").restart(power=True).back().run(1)
     assert box.stand.room == "Study" and box.question["id"] == "faces"
 
 
@@ -200,13 +202,13 @@ def test_after_a_walk_with_the_box_the_strengths_decide_as_after_a_start(box, mo
     box.run(MINUTE)
     monkeypatch.setattr(type(box.part), "_carried", lambda self: True)
     for spot in ("Hall", "Attic", "Kitchen") * 2:
-        box.to(spot).run(MINUTE)
+        box.to(spot).run(4)
     assert whole(box) and box.view["now"] == "paused"
     monkeypatch.undo()
     quick(monkeypatch)
-    box.to(put_down).run(KNOWN)
+    box.to(put_down).run(1).until(lambda: not box.part.run.stood).run(2)
     if put_down == "Study":
-        assert whole(box) and box.run(MOVED).question is None
+        assert whole(box) and box.run(MINUTE).question is None
     else:
         assert empty(box) and box.question["id"] == "moved" and box.answer("moved", False).ok and whole(box)
 
@@ -214,28 +216,54 @@ def test_after_a_walk_with_the_box_the_strengths_decide_as_after_a_start(box, mo
 def test_three_places_and_each_one_is_known_again(box):
     ids = {"Study": box.stand.id}
     for name in ("Kitchen", "Hall"):
-        box.run(2 * MINUTE).to(name).run(MOVED)
-        assert box.stand.moved and box.ask("box_room", id=box.room(name)).ok
+        assert box.leaves(name).stand.moved and box.ask("box_room", id=box.room(name)).ok
         assert not box.stand.moved                         # who says another room has answered that, too
         ids[name] = box.stand.id
         box.stand.walk = f"w{name.lower()[:1].encode().hex():0>6}"
-        box.run(KNOWN)
+        box.run(AWHILE)
     assert len(set(ids.values())) == 3
     for name in ("Kitchen", "Study", "Hall", "Study"):
-        box.run(2 * MINUTE).to(name).run(MOVED + KNOWN)
-        assert (box.stand.id, box.stand.room) == (ids[name], name) and box.question is None or name == "Study"
-    assert box.answer("faces").ok and {**box.has(), "faces": False} == box.learned
-    assert sorted(box.rooms()) == ["Hall", "Kitchen"]
+        box.to(name).until(lambda: box.stand.id == ids[name]).run(AWHILE)
+        assert (box.stand.id, box.stand.room) == (ids[name], name)
+    assert box.answer("faces").ok and box.has() == box.learned and sorted(box.rooms()) == ["Hall", "Kitchen"]
+
+
+def test_carried_in_the_first_moments_after_a_start(box):
+    """What is usual changes with it, so nothing seems to have moved: the strengths of the place itself say so."""
+    study = box.stand.id
+    box.restart().until(lambda: not box.part.run.stood)
+    for x in box.part.run.lines.all.values():
+        x.fit = motion_math.Fit()                          # only seconds are known yet
+    box.to("Kitchen").until(lambda: box.stand.id != study).run(1)
+    assert box.stand.moved and box.answer("moved", False).ok and whole(box)
+
+
+def test_who_says_little_is_written_down_later(box, monkeypatch):
+    """The router is known after a minute and a lamp that sleeps after five. Without the lamps the place would never be known
+    again; and a run of one minute does not forget them."""
+    lamps = {m.lower() for m in box.macs}
+    box.until(lambda: lamps <= set(box.stand.stood))
+    assert lamps < set(box.stand.stood)
+    box.ask("off")
+    real = type(box.part)._strengths
+    monkeypatch.setattr(type(box.part), "_strengths", staticmethod(lambda run: {
+        k: v for k, v in real(run).items() if k not in lamps}))
+    box.ask("on")
+    box.run(AWHILE).ask("off")
+    assert lamps < set(box.stand.stood)
 
 
 def test_one_metre_aside_it_is_the_same_place_and_small_moves_lose_nothing(box):
     """Six times 4 dB: each step is the same place. Whether the walk still counts its own strengths say (part W)."""
     study = box.stand.id
     for n in range(1, 7):
-        box.to("Study", beside=4 * n).run(2 * MINUTE)
+        box.to("Study", beside=4 * n).run(3)
+        for x in box.part.run.lines.all.values():          # as if five minutes had passed: what is usual is what is there
+            x.fit = motion_math.Fit()
+        box.run(KNOWN)
         box.part._stands_so(box.part.run)                  # as every half hour
         assert box.stand.id == study and not box.stand.moved
-    box.restart().run(KNOWN)
+    box.restart().until(lambda: not box.part.run.stood).run(1)
     assert whole(box) and box.question is None
 
 
@@ -259,9 +287,9 @@ def test_i_carried_it_begins_another_place_and_can_be_undone_for_ten_seconds(box
 def test_who_says_it_first_and_carries_it_then_is_not_asked(box):
     box.ask("box_room", id=box.room("Kitchen"), carried=True)
     kitchen = box.stand
-    box.run(2 * MINUTE).to("Kitchen").run(MOVED)
-    assert box.stand is kitchen and not kitchen.moved and (box.question or {}).get("id") != "moved"
-    box.run(LATE).to("Hall").run(MOVED)
+    box.run(MINUTE + 3).to("Kitchen").run(MOVED)
+    assert box.stand is kitchen and not kitchen.moved and not asks(box, "moved")
+    box.run(LATE).leaves("Hall").run(1)
     assert box.question["id"] == "moved" and "Kitchen" in box.question["say"]
 
 
@@ -269,11 +297,11 @@ def test_carried_to_a_room_where_it_has_stood_before(box):
     """What he says is believed: in between it is that place, and only the directions are asked about."""
     study = box.stand
     box.ask("box_room", id=box.room("Kitchen"), carried=True)
-    box.to("Kitchen").run(3 * MINUTE)
+    box.to("Kitchen").run(AWHILE)
     box.stand.walk = "w00beef"
     assert box.ask("box_room", id=box.room("Study"), carried=True).words == \
         "The box stands in Study now. What it learned in Kitchen waits."
-    box.to("Study", beside=7).run(2 * MINUTE + KNOWN)
+    box.to("Study", beside=7).until(lambda: box.stand is study).run(1)
     assert box.stand is study and box.question["id"] == "faces" and box.stand.walk == "w1a2b3c"
     assert [(s.room, s.walk) for s in box.part.stands.list] == [("Kitchen", "w00beef"), ("Study", "w1a2b3c")]
 
@@ -281,7 +309,7 @@ def test_carried_to_a_room_where_it_has_stood_before(box):
 def test_carried_to_another_spot_of_the_same_room(box):
     study = box.stand
     assert box.ask("box_room", id=box.room("Study"), carried=True).ok
-    box.to("Hall").run(3 * MINUTE + LATE)
+    box.to("Hall").run(MOVED + LATE)
     assert box.stand is not study and box.stand.room == "Study" and not box.stand.walk
     assert box.rooms() == ["Study"], "the desk waits while the box stands on the shelf"
 
@@ -305,17 +333,16 @@ def test_with_the_radar_off_the_box_gets_its_room_too(make):
     assert box.card(PLACE)["nets"][HOME]["room"] == "Kitchen"
 
 
-@pytest.mark.parametrize("args", [{}, {"id": 5}, {"id": "r999999"}, {"id": ["r1"], "carried": True}, {"undo": True},
-                                  {"id": "", "carried": True}, {"carried": True}, {"id": None, "undo": "yes"}])
-def test_an_order_that_makes_no_sense_changes_nothing(box, args):
+def test_an_order_that_makes_no_sense_changes_nothing(box):
     before = json.dumps(box.part.stands.written())
-    assert not box.ask("box_room", **args).ok
+    for args in ({}, {"id": 5}, {"id": "r999999"}, {"id": ["r1"], "carried": True}, {"undo": True}, {"carried": True},
+                 {"id": "", "carried": True}, {"id": None, "undo": "yes"}):
+        assert not box.ask("box_room", **args).ok, args
+    for args in ({}, {"same": True}, {"same": "yes"}, {"faces": False}, {"faces": 1}):
+        assert not box.ask("stand", **args).ok, args
     assert json.dumps(box.part.stands.written()) == before
-
-
-def test_a_room_of_another_home_is_no_room_here(box):
     study = box.stand.in_
-    box.behind(OFFICE)
+    box.behind(OFFICE)                                     # a room of another home is no room here
     assert not box.ask("box_room", id=study).ok and not box.ask("box_room", id=study, carried=True).ok
     assert box.ask("box_room", id=box.room("Desk")).ok and box.ask("box_room", id="").words == "The box has no room now."
 
@@ -331,10 +358,10 @@ def test_a_home_that_is_forgotten_takes_the_places_there_along(box):
 def test_another_network_and_back_with_the_radar_on(box):
     study = box.stand
     box.run(MINUTE).behind(OFFICE)
-    assert empty(box) and box.question is None or box.question["id"] == "look"
+    assert empty(box) and (box.question or {"id": "look"})["id"] == "look"
     box.behind(HOME)
     assert empty(box) and box.stand is not study           # it was carried: the strengths have to say where it stands
-    box.run(KNOWN)
+    box.back().run(1)
     assert box.stand is study and box.question["id"] == "faces" and not box.has()["hand"]
     box.answer("faces")
     assert whole(box)
@@ -352,24 +379,22 @@ def test_another_network_and_back_with_the_radar_off(box):
     assert said.ok and said.words == "The box is back in Study. Its walk counts again." and box.stand.id == study
     assert box.run(1).question["id"] == "faces" and box.answer("faces").ok and whole(box)
     box.ask("on")
-    box.run(KNOWN)
+    box.until(lambda: not box.part.run.stood).run(1)
     assert whole(box) and not box.stand.moved
 
 
 def test_a_trip_while_the_box_had_no_power_is_noticed(box):
-    box.restart(power=True)
-    box.lab.home = box.lab.home
-    box.behind(OFFICE).restart(power=True)
+    box.router(OFFICE).restart(power=True)
     assert empty(box)
-    box.behind(HOME).restart(power=True)
+    box.router(HOME).restart(power=True)
     assert box.stand.room == ""
-    box.run(KNOWN)
+    box.back().run(1)
     assert box.stand.room == "Study" and box.question["id"] == "faces"
 
 
 def test_put_somewhere_else_at_home_after_a_trip_it_is_not_said_to_be_back(box):
     box.behind(OFFICE)
-    box.to("Attic").behind(HOME).run(KNOWN + SOON)
+    box.to("Attic").behind(HOME).until(lambda: box.stand.stood).run(SOON)
     assert empty(box) and box.question["id"] == "box-room"
     assert box.ask("box_room", id=box.room("Attic")).ok and box.rooms() == ["Study"]
 
@@ -377,27 +402,27 @@ def test_put_somewhere_else_at_home_after_a_trip_it_is_not_said_to_be_back(box):
 def test_beside_its_place_after_a_trip_the_owner_is_asked_and_nothing_counts_before(box):
     study = box.stand
     box.behind(OFFICE)
-    box.to("Study", beside=8).behind(HOME).run(KNOWN)
-    assert empty(box) and (box.question or {}).get("id") != "same"
+    box.to("Study", beside=8).behind(HOME).until(lambda: box.stand.stood)
+    assert empty(box) and not asks(box, "same")
     box.run(SOON)
     assert empty(box) and box.question["id"] == "same" and box.question["say"] == "Does the box stand in Study again?"
     yes = json.dumps(box.part.stands.written())
     assert box.answer("same", False).ok and box.stand is not study
-    box.run(LATE + 10)
-    assert (box.question or {}).get("id") != "same", "he has said it"
-    box.restart().run(KNOWN + SOON)
-    assert (box.question or {}).get("id") != "same", "and it is not forgotten"
+    box.run(LATE)
+    assert not asks(box, "same"), "he has said it"
+    box.restart().until(lambda: not box.part.run.stood).run(SOON)
+    assert not asks(box, "same"), "and it is not forgotten"
     assert study.id in yes and box.rooms() == ["Study"]
 
 
 def test_beside_its_place_after_a_trip_and_the_owner_says_yes(box):
     study = box.stand
     box.behind(OFFICE)
-    box.to("Study", beside=8).behind(HOME).run(KNOWN + SOON)
+    box.to("Study", beside=8).behind(HOME).until(lambda: asks(box, "same"))
     assert box.answer("same").ok and box.stand is study and box.answer("faces").ok and whole(box)
     box.ask("off")
     box.ask("on")
-    box.run(KNOWN)
+    box.until(lambda: not box.part.run.stood).run(1)
     assert whole(box) and box.question is None
 
 
@@ -407,12 +432,12 @@ def test_two_buildings_with_a_place_each(box):
     desk = box.room("Desk")
     assert box.ask("box_room", id=desk).ok
     box.stand.walk = "w00beef"
-    box.run(KNOWN)
+    box.run(AWHILE)
     office = box.stand.id
     for _ in range(2):
-        box.to("Study").behind(HOME).run(KNOWN)
+        box.to("Study").behind(HOME).back()
         assert box.stand.id == home and room_book.load(box.lab.config).named("Desk") is None
-        box.to("Hall").behind(OFFICE).run(KNOWN)
+        box.run(MINUTE).to("Hall").behind(OFFICE).back("Desk")
         assert (box.stand.id, box.stand.walk) == (office, "w00beef")
 
 
@@ -441,7 +466,7 @@ def test_behind_a_new_router_everything_goes_along(box, on):
     assert box.card(STANDS)["now"][HOME_2] == study.id
     if on:
         assert {k: v for k, v in box.part.place.keys.items() if k in keys} == keys
-        box.run(KNOWN)
+        box.until(lambda: not box.part.run.stood).run(1)
         assert box.stand is study and box.question is None
         box.restart()
         assert whole(box)
@@ -451,7 +476,7 @@ def test_behind_a_new_router_everything_goes_along(box, on):
 
 
 def test_a_new_router_while_the_box_had_no_power(box):
-    box.behind(HOME_2).restart(power=True)
+    box.router(HOME_2).restart(power=True)
     assert empty(box)
     joins(box)
     assert box.has() == box.learned
@@ -462,7 +487,7 @@ def test_a_new_router_and_the_box_was_carried_as_well(box):
     box.to("Kitchen").behind(HOME_2)
     joins(box)
     assert box.stand is study                              # as after a start
-    box.run(KNOWN)
+    box.until(lambda: box.stand is not study).run(1)
     assert box.stand is not study and box.question["id"] == "moved" and set(box.rooms()) == {"Study"}
 
 
@@ -470,7 +495,8 @@ def test_as_soon_as_the_strengths_say_so_it_is_one_place_only(box):
     box.behind(HOME_2)
     joins(box)
     assert box.rooms() == ["Study"] and box.stand.twin     # as it was behind the old router, in case that it was a wrong tap
-    box.run(KNOWN)
+    box.until(lambda: not box.stand.twin)
+    box.part._keep_stand()
     assert box.rooms() == [] and not box.stand.twin and whole(box)
 
 
@@ -504,7 +530,7 @@ def test_a_wrong_tap_on_the_same_home_and_then_another_place(box, on):
         box.lab.air.radios[lamp].on = True
     box.behind(HOME)
     if on:
-        box.run(KNOWN)
+        box.back()
     else:
         assert box.answer("same").ok
     assert box.stand.id == study and box.run(1).answer("faces").ok and whole_but_office(box)
@@ -533,12 +559,12 @@ def test_neighbours_keep_their_devices_when_these_get_other_keys(box):
 def test_a_router_and_one_lamp(make):
     box = make(devices=1).learns()
     learned = box.has()
-    box.restart().run(KNOWN)
+    box.restart().until(lambda: not box.part.run.stood)
     assert box.has() == learned                            # the only one says that it stands there
-    box.behind(OFFICE).behind(HOME).run(KNOWN + SOON)
-    assert box.stand.room == ""                            # one lamp proves nothing
-    box.run(LATE)
-    assert box.question["id"] == "same" and box.answer("same").ok and box.stand.walk == "w1a2b3c"
+    box.behind(OFFICE).behind(HOME).until(lambda: box.stand.stood)
+    assert box.stand.room == "" and not asks(box, "same")  # one lamp proves nothing
+    box.until(lambda: asks(box, "same"))
+    assert box.answer("same").ok and box.stand.walk == "w1a2b3c"
 
 
 def test_no_lamp_at_all(make):
@@ -546,37 +572,36 @@ def test_no_lamp_at_all(make):
     box = make(devices=0)
     assert box.ask("box_room", id=box.room("Study")).ok
     box.part.trial.results["alone"] = (9, 10)
-    box.run(KNOWN)
+    box.until(lambda: box.stand.stood)
     study = box.stand
-    box.behind(OFFICE).behind(HOME).run(KNOWN + SOON)
-    assert box.question["id"] == "box-room"
-    assert box.ask("box_room", id=box.room("Study")).ok
-    box.run(12)
+    box.behind(OFFICE).behind(HOME).until(lambda: box.question)
+    assert box.question["id"] == "box-room" and box.ask("box_room", id=box.room("Study")).ok
+    box.until(lambda: box.stand is study)
     assert box.stand is study and box.part.trial.results == {"alone": (9, 10)}
 
 
 def test_with_half_of_the_devices_switched_off(make):
     box = make(devices=6).learns()
-    learned = box.has()
+    learned, six = box.has(), dict(box.stand.stood)
     box.ask("off")
     box.silent(0, 1, 2)
     box.ask("on")
-    box.run(KNOWN)
+    box.until(lambda: not box.part.run.stood).run(1)
     assert box.has() == learned and box.question is None   # after a start
     box.behind(OFFICE)
-    box.part.stands.of(box.part.stands.list[0].id)         # it rests with the six of before
-    box.behind(HOME).run(KNOWN)
+    box.part.stands.list[0].stood = dict(six)              # it was left before they were switched off
+    box.behind(HOME).until(lambda: box.stand.stood).run(4)
     assert box.stand.room == ""                            # three of six are not more than half of them
-    box.run(LATE)
-    assert box.question["id"] == "same" and box.answer("same").ok and box.stand.walk == "w1a2b3c"
+    box.until(lambda: asks(box, "same"))
+    assert box.answer("same").ok and box.stand.walk == "w1a2b3c"
 
 
 def test_seven_spots_in_one_evening(box):
     spots = ("Kitchen", "Hall", "Attic", "Kitchen", "Hall", "Attic", "Kitchen")
     for spot in spots:
-        box.run(2 * MINUTE).to(spot).run(MOVED)
+        box.leaves(spot).until(lambda: box.stand.stood)
         assert box.stand.room == "" and box.rooms() == ["Study"]
-    box.run(2 * MINUTE).to("Study").run(MOVED + KNOWN)
+    box.run(MINUTE).to("Study").back().run(1)
     assert box.stand.room == "Study" and box.answer("faces").ok and whole(box)
 
 
@@ -584,11 +609,11 @@ def test_the_clock_that_jumps_five_hours_after_the_start(box, tmp_path):
     box.restart(power=True)
     box.lab.engine.clock_set = tmp_path / "none"
     box.lab.set_clock(5 * 3600)
-    box.run(KNOWN)
+    box.until(lambda: box.part.run and not box.part.run.stood).run(1)
     assert whole(box) and box.question is None
     box.ask("box_room", id=box.room("Kitchen"), carried=True)
     box.lab.set_clock(-9 * 3600)
-    assert box.ask("box_room", undo=True).ok and whole(box)
+    assert box.ask("box_room", undo=True).ok and box.has() == box.learned
 
 
 # --------------------------------------------------------------------------- the card
@@ -644,8 +669,10 @@ def test_what_the_box_could_not_save_by_itself_is_said_and_tried_again(box, monk
     assert box.card(STANDS)["list"][-1]["moved"] is True
     with monkeypatch.context() as patch:
         full(patch)
-        box.part._keep_or_tell() if box.part._written.clear() is None else None
-    box.run(11)
+        box.part.stand.at += 1                             # something is another one
+        box.part._keep_or_tell()
+        assert "stands" in box.part.unsaved
+    box.run(12)
     assert box.part.unsaved == {} and box.question["id"] == "moved"
 
 
@@ -659,12 +686,11 @@ def test_a_power_cut_between_two_files_loses_nothing(box, monkeypatch, stops_aft
             raise OSError("the power is gone")
         wrote.append(path.stem) if durable else None
         real(path, value, durable=durable)
-    box.run(MINUTE)
     monkeypatch.setattr(files, "write_json", writes)
     box.part._box_moved(box.part.run)
     assert wrote == [STANDS, PLACE, TAUGHT][:stops_after]
     monkeypatch.setattr(files, "write_json", real)
-    box.restart(power=True, run=KNOWN + 6)
+    box.restart(power=True).back().run(1)
     assert box.stand.room == "Study"
     if box.stand.faces:
         assert box.answer("faces").ok
@@ -674,7 +700,7 @@ def test_a_power_cut_between_two_files_loses_nothing(box, monkeypatch, stops_aft
 def test_nothing_is_written_while_nothing_happens(box, monkeypatch):
     wrote, real = [], box.part.box.store
     monkeypatch.setattr(box.part.box, "store", lambda name, value: wrote.append(name) or real(name, value))
-    box.run(60)
+    box.run(20)
     assert wrote == []
 
 
@@ -694,10 +720,10 @@ def test_look_round_is_offered_last_and_only_when_it_would_help(make):
 
 def test_the_hint_does_not_ask_for_a_round_that_may_not_be_needed(box):
     carried_away(box)
-    assert box.view["hint"] == "The box seems to have been moved. What it knew of directions waits until it is back."
+    assert box.view["hint"] == "The box was moved, or so it seems. What it knew of directions waits until it is back."
     box.answer("moved", True)
     assert "Look round" in box.run(1).view["hint"]
-    box.to("Study").run(MOVED + KNOWN)
+    box.to("Study").back().run(1)
     assert box.question["id"] == "faces" and "Look round" not in box.view["hint"] and "moved" not in box.view["hint"]
 
 

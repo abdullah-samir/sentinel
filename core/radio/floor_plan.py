@@ -147,6 +147,10 @@ class Plan:
         """Without the others that are kept with it."""
         return replace(self, before=(), after=())
 
+    def all(self) -> Tuple["Plan", ...]:
+        """With the others that are kept with it, the newest first."""
+        return (*reversed(self.after), self.bare(), *self.before)
+
     def back(self, now: float) -> "Plan":
         """As it was before the last sitting. Again: as it was before that. The same one when there is none."""
         if not self.before:
@@ -486,9 +490,11 @@ def home_moved(config, old: str, new: str) -> str:
         made, there = plans.of(old), plans.of(new)
         if made is None or old == new:
             return plans
-        if there is None or not there.rooms:
-            return plans.put(old, None).put(new, made)
-        if made.rooms:
+        if there is None:
+            there = made
+        elif not there.rooms:                          # somebody has cleared it: what is behind it is kept
+            there = replace(made, before=(*made.before, *(p for p in there.all() if p.rooms))[:BEFORE_MAX])
+        elif made.rooms:
             says = OTHERS_COUNT
             there = replace(there, rev=there.rev + 1, before=(*there.before[:BEFORE_MAX - 1], made.bare()))
         return plans.put(old, None).put(new, there)
@@ -497,23 +503,33 @@ def home_moved(config, old: str, new: str) -> str:
 
 
 def home_apart(config, old: str, new: str) -> None:
-    """"It is the same home" was wrong: ``new`` is a place of its own again, and its rooms have gone along. The plan
-    that somebody had drawn of them goes along, too: :func:`home_moved` had given it to ``old``, or put it behind
-    the plan there. ``OSError`` as :func:`change`."""
+    """"It is the same home" was wrong: ``new`` is a place of its own again. What somebody has drawn there goes along:
+    :func:`home_moved` had given it to ``old`` or put it behind the plan there, and since then somebody may have
+    gone back to it. The rest stays. ``OSError`` as :func:`change`."""
     book = room_book.load(config)
-    ours = {r.id for r in (*book.shown(new), *book.deleted(new))}
+    nets = next((h.nets for h in book.homes if h.id == new), ())
+    # Where a room was made says it, not where it is now: some of them stay joined to those of the other home.
+    ours = {r.id for r in book.rooms                                       # J: ``Room.net`` comes with part R
+            if (net in nets if (net := getattr(r, "net", "")) else r.home == new)}
 
     def drawn_there(plan: Plan) -> bool:
         return 2 * sum(r in ours for r in plan.rooms) > len(plan.rooms)
 
     def how(plans: Plans) -> Plans:
         there = plans.of(old)
-        mine = there and not plans.of(new) and next(filter(drawn_there, (there, *there.before)), None)
-        if not mine:
+        if there is None or plans.of(new):
             return plans
-        left = None if mine is there else replace(there, rev=there.rev + 1,
-                                                  before=tuple(p for p in there.before if p is not mine))
-        return plans.put(old, left).put(new, mine)
+        go, stay = [], []
+        for plan in there.all():
+            (go if drawn_there(plan) else stay).append(plan)
+
+        def pile(some: List[Plan]) -> Optional[Plan]:
+            """The one that counted until now, or the newest one, with the others behind it."""
+            if not any(p.rooms for p in some):
+                return None
+            i = some.index(there.bare()) if there.bare() in some else 0
+            return replace(some[i], rev=there.rev + 1, before=tuple(some[i + 1:]), after=tuple(reversed(some[:i])))
+        return plans.put(old, pile(stay)).put(new, pile(go)) if go else plans
     change(config, how)
 
 
