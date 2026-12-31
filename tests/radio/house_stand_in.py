@@ -284,6 +284,7 @@ class House:
         # --- not on the card
         self.on, self.busy, self.saves, self.quicker = True, False, True, False
         self.unread = ""
+        self.noted = "rooms"                             # what the past knows: "none", nobody had walked; "before", it is of the older program
         self.walk: Optional[Dict[str, Any]] = None
         self.draft_on = True
         self.few: List[str] = []
@@ -1373,14 +1374,16 @@ class House:
     def was_lit(self, at: float) -> Optional[Tuple[str, Tuple[str, ...]]]:
         """The rooms of that second as they were noted; None: nothing moved."""
         s = self.stay(at)
-        return None if s is None else (self.now_id(s.named), tuple(filter(None, map(self.now_id, s.also))))
+        if s is None or self.noted != "rooms":
+            return None if s is None else ("", ())
+        return self.now_id(s.named), tuple(filter(None, map(self.now_id, s.also)))
 
     def events(self) -> List[Dict[str, Any]]:
         """Every movement of the story, the newest first, by the clock of the box."""
         out, now = [], self.clock()
         for s in sorted(self.stays, key=lambda s: s.ago):
             at, end = self.zero - s.ago, now if s.to is None else self.zero - s.to
-            room = self.now_id(s.named)
+            room = self.now_id(s.named) if self.noted == "rooms" else ""
             out.append({"at": at, "lasts": max(1, round(end - at)), "much": False, "speed": "walk" if s.loud else None, "in": room,
                         "room": self.name(room), "lines": [k for k in s.loud if k in self.things][:3], "on": s.to is None})
         return out
@@ -1406,7 +1409,7 @@ class House:
             for i, (state, letters, *more) in enumerate(d["rows"]):
                 line = "".join((letters[n] if (n := at.get(k, 999)) < len(letters) else "-") for k in order).rstrip("-")
                 lit = self.was_lit(now - len(d["rows"]) + 1 + i)
-                if state in "mM" and lit is not None and self.walks():
+                if state in "mM" and lit is not None and self.noted != "before":
                     ids += [x for x in (lit[0], *lit[1]) if x and x not in ids]
                     places = [ids.index(x) if x else -1 for x in (lit[0], *lit[1])]
                     more = [*(more or ([], None, [])), (places + [-1] * 4)[:4]]
@@ -1449,8 +1452,8 @@ class House:
                 who += "0123456789abcdefghijklmnopqrstuvwxyz"[ids.index(named)] if named else "-"
                 also += "".join(["0123456789abcdefghijklmnopqrstuvwxyz"[ids.index(x)] for x in others][:3]).ljust(3, "-")
             used += ids
-            parts.append({**part, "in": ids, "who": who.rstrip("-"), "also": also.rstrip("-"), "home": self.here,
-                          "rooms": self._names(ids)})
+            parts.append({**part, "home": self.here, **({} if self.noted == "before" else {
+                "in": ids, "who": who.rstrip("-"), "also": also.rstrip("-"), "rooms": self._names(ids)})})
         told = [{**e, "in": self._in_at(e["at"], e["lasts"])} for e in data["events"]]
         for e in told:
             e["room"] = self.name(e["in"])
@@ -1522,7 +1525,7 @@ class Scene(NamedTuple):
 
 def _before_walk(h: House) -> None:
     h.ask("walk_forget")
-    h.few = [BED]
+    h.few, h.noted = [BED], "none"
 
 
 def _watch(*ids: str) -> Callable[[House], Any]:
@@ -1540,7 +1543,7 @@ def _new_place(h: House) -> None:
 def _interrupted(on: bool) -> Callable[[House], Any]:
     def make(h: House) -> None:
         h.ask("walk_forget")
-        h.book.draft, h.draft_on = {LIVING: 2, KITCHEN: 2, HALL: 2, STUDY: 1, BED: 0}, on
+        h.book.draft, h.draft_on, h.noted = {LIVING: 2, KITCHEN: 2, HALL: 2, STUDY: 1, BED: 0}, on, "none"
     return make
 
 
@@ -1621,6 +1624,8 @@ SCENES: Dict[str, Scene] = {
                  taps=(RAIL.format("devices"), "[data-mo=choose]", "[data-key=d2] .rd-dev-head", "[data-key=d13] .rd-dev-head")),
     "16": Scene("fourteen rooms on three floors, forty devices", "house", (), _upstairs),
     "17": Scene("looking back at a moment", stays=(IN_KITCHEN, Stay(104, 72, BED, (HALL,), {"d9": .7, "d7": .85}), *DAY[2:]), taps=("[data-mo=events] li:nth-child(2) .rd-event", "back:-10")),
+    "17b": Scene("... of before rooms were noted", stays=(IN_KITCHEN, Stay(104, 72, BED, (HALL,), {"d9": .7, "d7": .85}), *DAY[2:]),
+                 make=_set(noted="before"), taps=("[data-mo=events] li:nth-child(2) .rd-event", "back:-10")),
     "18": Scene("a new place", stays=(), make=_new_place, taps=(RAIL.format("rooms"),)),
     "19": Scene("the walk was interrupted", stays=QUIET, make=_interrupted(True), taps=(RAIL.format("setup"),)),
     "19b": Scene("... and the box stands somewhere else now", stays=QUIET, make=_interrupted(False), taps=(RAIL.format("setup"),)),

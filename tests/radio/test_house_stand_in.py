@@ -230,6 +230,17 @@ def test_a_question_that_was_put_away_does_not_come_again():
     assert h.ask("answer", id="walk", yes=False).ok and h.view()["question"] is None
 
 
+def test_the_past_names_rooms_only_when_somebody_had_walked_then():
+    at = {"keys": ["router", "d5"], "rows": [["s", "11"], ["m", "1Z", [], None, []], ["m", "1Z"]], "events": [{"ago": 20, "lasts": 21, "on": True, "lines": ["d5"]}]}
+    out = {n: House().scene(n).over_past(at) for n in ("2", "4", "17b")}
+    assert all(faults(d, PAST) == [] for d in out.values())
+    assert [[r[5:] for r in d["rows"]] for d in out.values()] == [[[], [[0, 1, -1, -1]]] + [[[0, 1, -1, -1]]], [[], [[-1] * 4], [[-1] * 4]], [[], [], []]]
+    assert [d["events"][0]["in"] for d in out.values()] == [KITCHEN, "", ""] and out["2"]["in"] == [KITCHEN, HALL]
+    record = {"parts": [{"at": round(House().zero) - 3, "keys": ["d5"], "rows": [["m", "Z"]] * 3}], "events": []}
+    parts = [House().scene(n).over_record(record)["parts"][0] for n in ("2", "4", "17b")]
+    assert [(p.get("in"), p.get("who"), p.get("also")) for p in parts] == [([KITCHEN, HALL], "000", "1--1--1"), ([], "", ""), (None, None, None)]
+
+
 def test_over_the_real_radar_it_is_the_same_home(tmp_path):
     """The Sonar, the waves, the word and the strip are those of the real part, the rooms those of the stand-in."""
     lab = attach(House(), tmp_path, "2", lived=40)
