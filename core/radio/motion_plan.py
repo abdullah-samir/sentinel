@@ -11,14 +11,21 @@ on how strong he is and nobody knows it yet, he gets one a second for a short ti
 A device that the board hears but no scan has ever seen has no address that could be asked. Then
 the box asks round its own network, two addresses a second, and reads in the kernel's own table who
 has which.
+
+That table loses devices: after a restart of the box, or when one slept while the kernel looked after
+it. The kernel then calls for it with a question to everybody, and that is what gets lost on Wi-Fi most
+easily; some routers pass nothing on that is for everybody until somebody restarts them. The device
+is on the air and nobody asks it. The box still knows which address was whose, so it tells the
+kernel, which then asks that device alone (:meth:`Turns.lost`, :func:`remind`).
 """
 from __future__ import annotations
 
 import ipaddress
 from pathlib import Path
 from types import MappingProxyType
-from typing import Callable, Dict, List, Mapping, Tuple
+from typing import Callable, Dict, List, Mapping, Sequence, Tuple
 
+from core import hostdisc
 from core.oui import mac_key
 from core.radio.motion_ask import BEAM_MAX, ONE_MAX, Wish
 from core.radio.motion_lines import ROUTER, Line
@@ -40,6 +47,8 @@ LOOK = 1.0                                 # pings to a device of which only the
 BESIDE = 20                                # degrees: two lines so close say nearly the same
 ARP = Path("/proc/net/arp")
 AGAIN_S = 600.0                            # seconds until the network is asked through again
+REMIND_S = 30.0                            # ... until the kernel is told of a lost device again
+_VALID = 0x2                               # a flag in the kernel's table: it can send there now
 
 
 class Turns:
@@ -49,6 +58,7 @@ class Turns:
         self._since: Dict[str, float] = {}         # since when it has had full pings
         self._rests: Dict[str, float] = {}         # ... and brought nothing: none until then
         self._looked: Dict[str, float] = {}        # since when somebody's strength is wanted
+        self._told: Dict[str, float] = {}          # when the kernel was told whose address it is
         self.waits = 0                             # so many wait for their turn
         self.asked: List[str] = []
 
@@ -105,6 +115,21 @@ class Turns:
         self.asked = sorted(wishes, key=lambda k: (angles.get(k, 0.0), k))
         return [(k, lines[k].ip, wishes[k]) for k in self.asked]
 
+    def lost(self, lines: Mapping[str, Line], reached: Mapping[str, str],
+             may_ask: Callable[[str], bool], at: float) -> List[Tuple[str, str]]:
+        """``[(address, hardware address)]`` of devices that are to be asked and are heard, but that the
+        kernel cannot reach. Each of them only now and then: it may be on its way out."""
+        taken = {x.ip for x in lines.values() if x.ip in reached}
+        out = []
+        for x in lines.values():
+            mac = mac_key(x.ident)
+            if x.ip and mac and x.ip not in taken and (x.watched or x.on and x.waits) \
+                    and at - self._told.get(x.key, -REMIND_S) >= REMIND_S and may_ask(x.ip):
+                taken.add(x.ip)
+                self._told[x.key] = at
+                out.append((x.ip, mac))
+        return out
+
     def _may_look(self, key: str, at: float) -> bool:
         since = self._looked.setdefault(key, at)
         if at - since > TRY_S + REST_S:
@@ -150,6 +175,31 @@ def neighbours(path: Path = ARP) -> Dict[str, str]:
     return out
 
 
+def reached(path: Path = ARP) -> Dict[str, str]:
+    """``{address: adapter}`` of everybody the kernel can send something to now."""
+    out: Dict[str, str] = {}
+    try:
+        rows = path.read_text(encoding="ascii", errors="replace").splitlines()[1:]
+    except OSError:
+        return out
+    for row in rows:
+        words = row.split()
+        try:
+            if len(words) == 6 and int(words[2], 16) & _VALID:
+                out[words[0]] = words[5]
+        except ValueError:
+            continue
+    return out
+
+
+def remind(adapter: str, pairs: Sequence[Tuple[str, str]]) -> str:
+    """Tell the kernel which hardware address each address belongs to. It asks each of them
+    directly, and only an answer makes that valid: a device that has got another address since stays
+    lost. "" or why that is not possible."""
+    done, why = hostdisc.default_backend().neigh_probe(adapter, pairs)
+    return "" if done else why or "not permitted"
+
+
 def addresses(router: str) -> List[str]:
     """Every address around the router: a home or a laboratory has 254 of them."""
     try:
@@ -164,4 +214,4 @@ def nameless_of(lines: Mapping[str, Line]) -> List[Line]:
     return [x for x in lines.values() if x.kind in ("fixed", "phone") and not x.point and not x.ip]
 
 
-__all__: Tuple[str, ...] = ("Turns", "addresses", "nameless_of", "neighbours")
+__all__: Tuple[str, ...] = ("Turns", "addresses", "nameless_of", "neighbours", "reached", "remind")

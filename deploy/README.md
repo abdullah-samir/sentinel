@@ -87,6 +87,12 @@ another Wi-Fi, or with a cable, the address is the same. The first part is the n
   example `http://192.0.2.10`. Android knows such names since version 12, and not while a VPN
   such as Tailscale is on. A guest Wi-Fi often keeps its devices apart; then neither works. Where
   the name is taken already, Avahi announces another one, such as `sentinel-2.local`.
+- **The name works only sometimes?** Whoever looks for it asks everybody in the network, and some
+  routers stop passing such questions on, often on one band only. The box notices when it hears
+  nothing of that kind for a minute and a half. Then it says its name by itself, over and over,
+  and reminds the devices it knows of its hardware address. That helps computers on a cable or on
+  the other band, but hardly a phone with Android. After ten minutes the Health page says it, too.
+  Restarting the router often cures it. In the Wi-Fi of a hotel it may be meant to be so.
 - It is the whole dashboard, with the same password, sessions and [lockout](#brute-force-lockout),
   here for each device by itself. One device gets at most 40 connections at once, all together 200.
 - **The connection is not encrypted.** Whoever can listen in that network can read what goes

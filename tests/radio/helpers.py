@@ -240,6 +240,7 @@ class Lab:
             engine.parts["motion"].make_worker = lambda mono: self.signals
             engine.parts["motion"].make_measurer = lambda mono, chip: self.five
             engine.parts["motion"].neighbours = lambda: dict(self.table)
+            engine.parts["motion"].reached = lambda: {ip: "wlan9" for ip in self.table}
             engine.parts["motion"].make_ears = self.make_ears
         engine._allowed = ["192.0.2.0/24"]
         return engine

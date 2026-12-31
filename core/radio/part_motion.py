@@ -167,6 +167,7 @@ class MotionPart(Part):
     make_measurer = staticmethod(Measurer)
     make_ears = staticmethod(Ears)
     neighbours = staticmethod(plan.neighbours)
+    reached = staticmethod(plan.reached)
 
     def start(self) -> None:
         self.run: Optional[_Run] = None
@@ -193,6 +194,7 @@ class MotionPart(Part):
         self.homes = Homes(self.box)
         self._router = ""                              # of the network that the box was on last
         self._seen_at: Dict[str, str] = {}             # address -> who had it, by the kernel
+        self._unable = ""                              # why the kernel cannot be told of the lost
         self.records = Records(self.box)               # what it notes on the card
         self.records.start()
 
@@ -1284,6 +1286,7 @@ class MotionPart(Part):
         seen = self.neighbours()
         self._seen_at.update(seen)
         self.asker.keep(self._may)                     # whoever is to be left alone since then
+        self._remind(run, mono)
         missing = [x for x in plan.nameless_of(run.lines.all) if not self._is_alone(x.ident)]
         if not missing:
             return
@@ -1296,6 +1299,21 @@ class MotionPart(Part):
             known = set(seen)
             self.asker.look([ip for ip in plan.addresses(self.box.home().router[0])
                              if ip not in known and self._may(ip)])
+
+    def _remind(self, run: _Run, mono: float) -> None:
+        """Devices that are heard but that the kernel has lost are asked directly."""
+        reached = self.reached()
+        adapter = reached.get(self.box.home().router[0], "")
+        pairs = run.turns.lost({k: x for k, x in run.lines.all.items() if not self._is_alone(x.ident)},
+                               reached, self._may, mono) if adapter else []
+        if pairs:
+            self.box.job("remind", lambda: plan.remind(adapter, pairs), self._reminded)
+
+    def _reminded(self, why: Optional[str], error: Optional[Exception]) -> None:
+        why = why if error is None else str(error) or type(error).__name__
+        if why and why != self._unable:
+            log.info("movement radar: lost devices cannot be asked directly: %s", why)
+        self._unable = why or ""
 
     # --- what it needs of the board, only while it is used -----------------------------
     def _measure(self, mono: float) -> None:
