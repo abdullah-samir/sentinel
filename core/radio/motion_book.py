@@ -14,6 +14,21 @@ it begins with the network and the devices of the run that goes on, because the 
 gone. The devices' addresses are in the days only: a saved stretch can be given to somebody, so
 :func:`collect` leaves them out, also where one is part of a name.
 
+**The rooms.** A line of seconds in which something moved says which rooms were lit in each of them::
+
+    {"k":"rows", ... "z":"...","in":["r0c4d1e","r5b2c3d"],"who":"000--0","also":"1-----1--","sum":{...}}
+
+``in``: the rooms of this line by their ids (``room_book.py``). ``who``: a sign for each second, the room
+that was named, by its place in ``in``; "-" for none. ``also``: three signs for each second, the others that
+were lit. Both without their empty end. ``"in":[]`` says that no room could be told; no ``in`` at all, that
+the line is from before rooms were noted. These three stand between ``z`` and ``sum``, because a line is
+known by its two ends (``_ROWS``, ``_SUM``): so an older program reads it, too, and knows no rooms.
+
+Every line of a device is in the days by itself. Which of them are one device (``core/device_bonds.py``) is
+asked when somebody looks, so nothing is lost when a device is taken apart again.
+
+Where a room lies is written nowhere here: that is the plan of the home, and it stays in its own file.
+
 A Pi has no clock of its own. When the time is set, :func:`shift` writes the lines of the run again
 under their right time. The new ones are on the card before the old ones go, and until that is done
 a small file says what is going on, so a power cut costs nothing and leaves nothing twice.
@@ -43,8 +58,9 @@ from pathlib import Path
 from typing import (Any, Callable, Dict, FrozenSet, Iterable, Iterator, List, Mapping, Optional,
                     Sequence, Set, Tuple)
 
-from core.radio import files, protocol
-from core.radio.motion_past import EVENTS, HOLE, KEPT, LINES, MUCH
+from core import device_bonds
+from core.radio import files, protocol, room_book
+from core.radio.motion_past import EVENTS, HOLE, KEPT, LINES, LIT, MUCH, as_now
 from core.radio.protocol import whole
 from core.state import make_folder, new_file, to_folder_owner
 
@@ -63,6 +79,9 @@ _ROWS_MAX, _ROWS_BYTES = 600, 2_000_000    # of one line, unpacked
 _AT_ONCE = 600                             # rows that are made text in one go
 _LATEST = 4_000_000_000                    # no time of day is later (the year 2096)
 _ONGOING = 90                              # an event that goes on is written once a minute
+_MOVES = ("m", MUCH)                       # the letters of a second in which something moved
+_SIGNS = "0123456789abcdefghijklmnopqrstuvwxyz"            # a room, by its place in the list of its line
+_OTHERS = LIT - 1                          # signs of one second in ``also``
 
 _ID = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}")
 _DAY_FILE = re.compile(r"day-([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl")
@@ -130,13 +149,47 @@ def days(config) -> List[Tuple[str, Path, int]]:
     return sorted(out)
 
 
+# --------------------------------------------------------------------------- which rooms were lit
+# In here the rooms of a second are a tuple of ids: the named one first, "" for none, then the others that were
+# lit; () when no room was. On the card they are signs.
+def _signs(rooms: Iterable[Sequence[str]]) -> Dict[str, Any]:
+    """``in``, ``who`` and ``also`` of some seconds on end. Of more than thirty-six rooms only the first are
+    noted: there are no more signs."""
+    rooms = list(rooms)
+    of = list(dict.fromkeys(r for second in rooms for r in second if r))[:len(_SIGNS)]
+    sign = dict(zip(of, _SIGNS))
+    who = "".join(sign.get(second[0], HOLE) if second else HOLE for second in rooms)
+    also = "".join("".join(sign.get(r, HOLE) for r in second[1:LIT]).ljust(_OTHERS, HOLE) for second in rooms)
+    return {"in": of, "who": who.rstrip(HOLE), "also": also.rstrip(HOLE)}
+
+
+def lit(got: Mapping[str, Any], seconds: int) -> Optional[List[Tuple[str, ...]]]:
+    """The rooms of each second of a line, or of a part of a stretch. None when it does not say anything of
+    them. A room that makes no sense is none."""
+    if not isinstance(got.get("in"), list):
+        return None
+    room = {sign: r for sign, r in zip(_SIGNS, got["in"]) if room_book.is_id(r)}
+    who, also = (got[k] if isinstance(got.get(k), str) else "" for k in ("who", "also"))
+    out: List[Tuple[str, ...]] = []
+    for i in range(seconds):
+        named = room.get(who[i:i + 1], "")
+        others = [room[c] for c in also[_OTHERS * i:_OTHERS * (i + 1)] if c in room]
+        out.append((named, *others) if named or others else ())
+    return out
+
+
+def _moved(rows: Iterable[Sequence[Any]]) -> bool:
+    return any(row[0] in _MOVES for row in rows)
+
+
 # --------------------------------------------------------------------------- writing the days
-def rows_line(at: int, run: str, keys: Sequence[str], rows: Sequence[list]) -> Dict[str, Any]:
-    """Some seconds on end as one line."""
+def rows_line(at: int, run: str, keys: Sequence[str], rows: Sequence[list],
+              rooms: Sequence[Sequence[str]] = ()) -> Dict[str, Any]:
+    """Some seconds on end as one line. ``rooms``: which ones were lit in each second."""
     n = Counter(r[0] for r in rows)
     packed = zlib.compress(files.dumps(rows), 9)
     return {"k": "rows", "at": at, "run": run, "n": len(rows), "keys": list(keys),
-            "z": base64.b64encode(packed).decode("ascii"),
+            "z": base64.b64encode(packed).decode("ascii"), **(_signs(rooms) if n["m"] + n[MUCH] else {}),
             "sum": {**{s: n[s] for s in "smMp"}, "o": n["b"] + n["u"] + n[HOLE]}}
 
 
@@ -353,6 +406,28 @@ class _Noted:
     events: List[dict] = field(default_factory=list)   # the oldest first
     # The lines of seconds in their order, still packed: first second, how many, the line.
     rows: List[Tuple[int, int, bytes]] = field(default_factory=list)
+    bonds: device_bonds.Bonds = field(default_factory=device_bonds.Bonds)      # what is one device today ...
+    book: room_book.Book = field(default_factory=room_book.Book)               # ... and the rooms of today
+
+    def net(self, run: str) -> str:
+        """Behind which router this run was."""
+        return next((on["net"] for on in self.ons if on["run"] == run), "")
+
+    def home(self, run: str) -> str:
+        """In which home it was, "" when nobody knows it."""
+        home = self.book.home_of(self.net(run))
+        return home.id if home else ""
+
+    def room(self, event: Mapping[str, Any]) -> str:
+        """The id of the room of an event. One of before rooms had ids has only a word: then the room that this word
+        means there, "" when nobody knows it."""
+        home = self.home(event["run"]) if event["room"] and not event["in"] else ""
+        meant = self.book.meant(event["room"], home) if home else None
+        return meant.id if meant else event["in"]
+
+    def device(self, point: Mapping[str, Any]) -> str:
+        """Which device this line is."""
+        return self.bonds.lead(point["id"]) if point.get("id") else point["key"]
 
     def points(self, run: str, at: float) -> List[dict]:
         """The devices as they stood then; before the first picture as on that one."""
@@ -361,18 +436,20 @@ class _Noted:
             return []
         return maps[max(0, bisect_right([m[0] for m in maps], at) - 1)][1]
 
-    def seconds(self) -> Iterator[Tuple[str, int, List[str], List[list]]]:
-        """``(run, first second, keys, rows)`` of one line after the other, checked."""
+    def seconds(self) -> Iterator[Tuple[str, int, List[str], List[list], Optional[List[Tuple[str, ...]]]]]:
+        """``(run, first second, keys, rows, rooms)`` of one line after the other, checked. ``rooms``: see
+        :func:`lit`."""
         for at, n, raw in self.rows:
             line = _parse(raw)
             if line:
                 keys = _keys(line.get("keys"))
-                yield line["run"], at, keys, _sound(_unpacked(line)[:n], keys)
+                rows = _sound(_unpacked(line)[:n], keys)
+                yield line["run"], at, keys, rows, lit(line, len(rows))
 
 
 def _noted(config, start: float, end: float, rows: bool = True) -> _Noted:
     """``rows`` False: without the seconds, which are nearly all of a file."""
-    out = _Noted()
+    out = _Noted(bonds=device_bonds.load(config), book=room_book.load(config))
     events: Dict[Tuple[str, float], dict] = {}
     first, last = day_of(max(0.0, start - DAY)), day_of(min(_LATEST, max(0.0, end)))
     for day, path, _ in days(config):
@@ -437,12 +514,20 @@ def _points(value: Any) -> List[dict]:
                          "x": x, "y": y, "known": p.get("known") is True,
                          "ring": whole(p.get("ring"), 1, 3) or 3,
                          "band": "5" if p.get("band") == "5" else "2.4",     # old days: 2.4 only
-                         "id": protocol.text(p.get("id"), 80)}
+                         "id": protocol.text(p.get("id"), 80),
+                         **({"one": p["one"]} if _keys([p.get("one")]) else {})}       # of a saved stretch
     return list(out.values())
 
 
-def _public(points: Sequence[dict]) -> List[dict]:
-    return [{k: v for k, v in p.items() if k != "id"} for p in points]
+def _public(points: Sequence[dict], device: Callable[[dict], str] = lambda p: p["key"]) -> List[dict]:
+    """Without the addresses. ``device``: which one a line is; lines that are one get ``one``, the key under which
+    the page has that device: ``router``, else the oldest of them."""
+    of: Dict[str, List[str]] = {}
+    for p in points:
+        of.setdefault(device(p), []).append(p["key"])
+    one = {k: min(keys, key=lambda x: (x != "router", len(x), x)) for keys in of.values() if len(keys) > 1 for k in keys}
+    return [{**{k: v for k, v in p.items() if k != "id"}, **({"one": one[p["key"]]} if p["key"] in one else {})}
+            for p in points]
 
 
 def _event(got: Mapping[str, Any]) -> Optional[dict]:
@@ -453,7 +538,9 @@ def _event(got: Mapping[str, Any]) -> Optional[dict]:
     return {"at": at, "lasts": lasts, "much": got.get("much") is True,
             "speed": got.get("speed") if got.get("speed") in SPEEDS else None,
             "lines": _keys(lines[:LINES] if isinstance(lines, list) else None),
-            "room": protocol.text(got.get("room"), ROOM_MAX), "on": got.get("on") is True}
+            "room": protocol.text(got.get("room"), ROOM_MAX),              # the word of then ...
+            "in": got["in"] if room_book.is_id(got.get("in")) else "",     # ... and the room itself
+            "on": got.get("on") is True}
 
 
 def _unpacked(line: Mapping[str, Any]) -> List[Any]:
@@ -586,12 +673,18 @@ def _slot(still: int, moving: int, much: int, other: int) -> str:
 
 
 def _named(noted_: _Noted, event: dict) -> Dict[str, Any]:
-    """An event with the names that its devices had when it ended."""
+    """An event with the names that its devices had when it ended, each device once, and with the room as it is
+    called today."""
     points = {p["key"]: p for p in noted_.points(event["run"], event["at"] + event["lasts"])}
-    lines = [k for k in event["lines"] if k in points]
+    lines: Dict[str, str] = {}
+    for k in event["lines"]:
+        if k in points:
+            lines.setdefault(noted_.device(points[k]), k)
+    room = noted_.room(event)
     return {"at": event["at"], "lasts": event["lasts"], "much": event["much"],
-            "speed": event["speed"], "lines": [points[k]["name"] for k in lines],
-            "room": event["room"], "on": event["on"], "keys": lines}
+            "speed": event["speed"], "lines": [points[k]["name"] for k in lines.values()],
+            "room": noted_.book.name(room, event["room"]), "in": noted_.book.now(room) or room, "on": event["on"],
+            "keys": list(lines.values())}
 
 
 def events(config, start: float, end: float, now: Optional[float] = None) -> List[Dict[str, Any]]:
@@ -612,7 +705,9 @@ def events(config, start: float, end: float, now: Optional[float] = None) -> Lis
 def recent(config, net: str, now: float) -> Dict[str, Any]:
     """The last ten minutes and what happened in the last day in the network of this router, for a
     radar that goes on after a restart. Every run gives its devices new keys: here all are those of
-    the newest run, and ``ids`` says whose they are. {} when there is nothing."""
+    the newest run, and ``ids`` says whose they are. A second in which something moved has a sixth value
+    where rooms were noted: the ids of those that were lit, the named one first, "" for none. {} when
+    there is nothing."""
     got = _noted(config, now - KEPT, now + 1)
     day = _noted(config, now - DAY, now + 1, rows=False)
     here = {on["run"] for on in day.ons if net and on["net"] == net}
@@ -623,16 +718,19 @@ def recent(config, net: str, now: float) -> Dict[str, Any]:
         for key in its:
             keys.of(run, key)
     rows: List[Tuple[int, list]] = []
-    for run, first, its, seconds in lines:
+    for run, first, its, seconds, rooms in lines:
         names = [keys.of(run, k) for k in its]
-        for at, row in enumerate(seconds, first):
+        for i, row in enumerate(seconds):
+            at = first + i
             if at < now - KEPT or rows and at <= rows[-1][0]:
                 continue
             told = dict(zip(names, row[1]))
             more = row[2:4] + [[keys.of(run, k) for k in row[4]]] if len(row) > 2 else []
+            if rooms is not None and row[0] in _MOVES:
+                more = [*(more or ([], None, [])), list(rooms[i] or ("",))]
             rows.append((at, [row[0], "".join(told.get(k, HOLE) for k in keys.all).rstrip(HOLE),
                               *more]))
-    out = [{**{k: e[k] for k in ("at", "lasts", "much", "speed", "room")},
+    out = [{**{k: e[k] for k in ("at", "lasts", "much", "speed", "room")}, "in": day.room(e),
             "lines": [keys.of(e["run"], k) for k in e["lines"]]} for e in events_]
     return {"rows": rows, "keys": keys.all, "events": out, "ids": keys.ids} if rows or out else {}
 
@@ -664,13 +762,15 @@ class _OneKeys:
 def collect(config, start: float, end: float) -> Dict[str, Any]:
     """Everything that was noted in this time, as it is saved: see ``checked`` for the parts. The
     seconds of a part follow one another without a hole; a new one begins when the devices on the
-    picture change or after some seconds without a word. No device's address is in it."""
+    picture change or after some seconds without a word. No device's address is in it, and nothing of
+    the plan of the home. ``rooms``: what the rooms are called now, for the day when nobody knows them
+    any more."""
     start, end = int(start), math.ceil(end)
     got = _noted(config, start, end)
-    parts: List[Dict[str, Any]] = []
+    pieces_: List[_Piece] = []
     holes: List[Tuple[int, int, bool]] = []            # from, to, did another run begin?
     done, run = start, ""
-    for its, first, keys, rows in got.seconds():
+    for its, first, keys, rows, rooms in got.seconds():
         cuts = [first, *(math.ceil(at) for at, _ in got.maps.get(its, ())
                          if first < at < first + len(rows)), first + len(rows)]
         for a, b in zip(cuts, cuts[1:]):
@@ -679,23 +779,97 @@ def collect(config, start: float, end: float) -> Dict[str, Any]:
                 continue
             if run and a - done > GAP:
                 holes.append((done, a, its != run))
-            _join(parts, a, keys, _public(got.points(its, a)), rows[a - first:b - first])
+            its_rows, its_rooms = (x and x[a - first:b - first] for x in (rows, rooms))
+            piece = _Piece(a, got.home(its), keys, _public(got.points(its, a), got.device), its_rows,
+                           its_rooms or [()] * len(its_rows), rooms is not None if _moved(its_rows) else None)
+            if not (pieces_ and pieces_[-1].takes(piece)):
+                pieces_.append(piece)
             done, run = b, its
+    parts = [x.part() for x in pieces_]
+    events_ = [_inside(_named(got, e), start, end) for e in got.events]
+    used = dict.fromkeys(filter(None, [*(r for part in parts for r in part.get("in", ())), *(e["in"] for e in events_)]))
     wifi = [on["wifi"] for on in got.ons if on["at"] < end and on["wifi"]]
     return {"v": VERSION, "id": "", "name": "", "from": start, "to": end, "made": 0,
             "zone": time.localtime(start).tm_gmtoff, "wifi": wifi[-1] if wifi else "",
-            "parts": parts, "events": [_inside(_named(got, e), start, end) for e in got.events],
+            "rooms": {r: name for r in used if (name := got.book.name(r))},
+            "parts": parts, "events": events_,
             "marks": _marks(got, holes, start, end, done), "sum": _total(parts)}
 
 
-def _join(parts: List[Dict[str, Any]], at: int, keys: List[str], points: List[dict],
-          rows: List[list]) -> None:
-    last = parts[-1] if parts else None
-    missing = at - last["at"] - len(last["rows"]) if last else 0
-    if last and last["keys"] == keys and last["points"] == points and missing <= GAP:
-        last["rows"] += [[HOLE, ""] for _ in range(missing)] + rows
-    else:
-        parts.append({"at": at, "keys": keys, "points": points, "rows": list(rows)})
+@dataclass
+class _Piece:
+    """Seconds that follow one another, with the same devices on the picture."""
+    at: int
+    home: str
+    keys: List[str]
+    points: List[dict]
+    rows: List[list]
+    rooms: List[Tuple[str, ...]]           # of each second
+    noted: Optional[bool]                  # False: something moved before rooms were noted. None: nothing moved, so
+    #                                        nothing is said about rooms
+    of: Set[str] = field(init=False)       # all rooms that are in it
+
+    def __post_init__(self) -> None:
+        self.of = {r for second in self.rooms for r in second if r}
+
+    def takes(self, x: "_Piece") -> bool:
+        """The seconds of ``x`` come behind these, if they belong to them."""
+        missing = x.at - self.at - len(self.rows)
+        if (self.home, self.keys, self.points) != (x.home, x.keys, x.points) or missing > GAP \
+                or None not in (self.noted, x.noted) and self.noted != x.noted or len(self.of | x.of) > len(_SIGNS):
+            return False
+        self.rows += [[HOLE, ""] for _ in range(missing)] + x.rows
+        self.rooms += [()] * missing + x.rooms
+        self.of |= x.of
+        self.noted = x.noted if self.noted is None else self.noted
+        return True
+
+    def part(self) -> Dict[str, Any]:
+        return {"at": self.at, "home": self.home, "keys": self.keys, "points": self.points,
+                **(_signs(self.rooms) if self.noted else {}), "rows": self.rows}
+
+
+def cut(part: Mapping[str, Any], a: int, b: int) -> Dict[str, Any]:
+    """Only these seconds of a part, counted from its first one."""
+    a, b = max(0, a), max(0, b)
+    signs = {"who": part["who"][a:b].rstrip(HOLE), "also": part["also"][_OTHERS * a:_OTHERS * b].rstrip(HOLE)} \
+        if "in" in part else {}
+    return {**part, "at": part["at"] + a, "rows": part["rows"][a:b], **signs}
+
+
+def as_today(part: Mapping[str, Any], book: room_book.Book) -> Mapping[str, Any]:
+    """A part with the ids that its rooms have today: one that was joined to another is that one."""
+    now = {r: book.now(r) or r for r in part.get("in", ())}
+    if all(r == to for r, to in now.items()):
+        return part
+    return {**part, **_signs(as_now(rooms, lambda r: now.get(r, r)) if rooms else ()
+                             for rooms in lit(part, len(part["rows"])) or ())}
+
+
+def by_room(config, start: int, step: int, n: int) -> Tuple[List[Optional[float]], Dict[str, List[Optional[float]]]]:
+    """``n`` pieces of ``step`` seconds in the home of now. First: in which part of each one something moved; None:
+    nothing was measured in it. Then for each room that was named: in which part it was."""
+    end, done = start + n * step, start
+    got = _noted(config, start, end)
+    here = {on["run"] for on in got.ons if on["net"] and (
+        on["net"] == got.book.net or got.home(on["run"]) == got.book.here != "")}
+    measured, moved, named = [0] * n, [0] * n, {}
+    for run, first, _, rows, rooms in got.seconds():
+        for i, row in enumerate(rows):
+            at = first + i
+            if run not in here or not done <= at < end:
+                continue
+            done, k = at + 1, (at - start) // step
+            measured[k] += row[0] in ("s", *_MOVES)
+            if row[0] in _MOVES:
+                moved[k] += 1
+                room = as_now(rooms[i], lambda r: got.book.now(r) or r)[0] if rooms else ""
+                if room:
+                    named.setdefault(room, [0] * n)[k] += 1
+
+    def shares(counts: List[int]) -> List[Optional[float]]:
+        return [round(c / step, 3) if m else None for c, m in zip(counts, measured)]
+    return shares(moved), {room: shares(counts) for room, counts in named.items()}
 
 
 def _inside(event: Dict[str, Any], start: int, end: int) -> Dict[str, Any]:
@@ -899,8 +1073,10 @@ def checked(got: Any, id_: str) -> Optional[Dict[str, Any]]:
         at, keys, rows = whole(part.get("at"), done, end), _keys(part.get("keys")), part.get("rows")
         if at is None or not isinstance(rows, list) or not rows or at + len(rows) > end:
             continue
-        parts.append({"at": at, "keys": keys, "points": _public(_points(part.get("points"))),
-                      "rows": _sound(rows, keys)})
+        rooms = lit(part, len(rows))
+        parts.append({"at": at, "home": part["home"] if room_book.is_home_id(part.get("home")) else "",
+                      "keys": keys, "points": _public(_points(part.get("points"))),
+                      **(_signs(rooms) if rooms is not None else {}), "rows": _sound(rows, keys)})
         done = at + len(rows)
     events_ = []
     for x in _dicts(got.get("events"), 100_000):
@@ -913,9 +1089,12 @@ def checked(got: Any, id_: str) -> Optional[Dict[str, Any]]:
              for x in _dicts(got.get("marks"), 100_000)
              if (at := whole(x.get("at"), start, end)) is not None
              and x.get("what") in ("on", "off", "hole")]
+    rooms = got.get("rooms") if isinstance(got.get("rooms"), dict) else {}
     return {"v": VERSION, "id": id_, "name": protocol.text(got.get("name"), NAME_MAX),
             "from": start, "to": end, "made": _time(got.get("made")) or 0,
             "zone": whole(got.get("zone"), -DAY, DAY) or 0, "wifi": protocol.text(got.get("wifi")),
+            "rooms": {r: name for r, word in list(rooms.items())[:1000]
+                      if room_book.is_id(r) and (name := protocol.text(word, ROOM_MAX))},
             "parts": parts, "events": sorted(events_, key=lambda e: e["at"]),
             "marks": sorted(marks, key=lambda m: m["at"]), "sum": _total(parts)}
 
@@ -924,7 +1103,7 @@ def _dicts(value: Any, most: int) -> List[dict]:
     return [x for x in value[:most] if isinstance(x, dict)] if isinstance(value, list) else []
 
 
-__all__ = ["DAY", "GAP", "LONGEST", "MOST", "NAME_MAX", "append", "collect", "day_of", "days",
-           "delete", "events", "forget", "kept", "load", "mend", "new_id", "noted", "overview",
-           "pieces", "recent", "rename", "rows_line", "save", "saved", "shift", "shown", "sync",
+__all__ = ["DAY", "GAP", "LONGEST", "MOST", "NAME_MAX", "append", "as_today", "by_room", "collect", "cut",
+           "day_of", "days", "delete", "events", "forget", "kept", "lit", "load", "mend", "new_id", "noted",
+           "overview", "pieces", "recent", "rename", "rows_line", "save", "saved", "shift", "shown", "sync",
            "tidy", "valid_id"]

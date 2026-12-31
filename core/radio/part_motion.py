@@ -38,7 +38,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.bands import BANDS
@@ -73,7 +72,7 @@ from core.radio.motion_rooms import Guess
 from core.radio.motion_round import SHOWN_S
 from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, FIND_S, FIVE_S, LEASE_S, LINES_S,
                                    MISSED, MISSED_OF, MISSED_TIMES, NAMES_S, PLACE_S, PLAN_S, RATE,
-                                   REPAIR_S, ROUTER_S, SCENE, SHORT_S, SKIPS, SLOWLY_S, SUBJECTS, SURELY,
+                                   REPAIR_S, ROUTER_S, SHORT_S, SKIPS, SLOWLY_S, SUBJECTS, SURELY,
                                    TAUGHT, TOP, TRIES, TURN_RATE, LATER, Question, Run, join)
 from core.radio.motion_signals import Signals
 from core.radio.motion_test import STEPS, Said, Trial
@@ -438,9 +437,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
     def _do_past(self, args: dict) -> Answer:
         """The last ten minutes, for a page that was opened just now; with ``events`` only the list
         of what happened."""
-        run = self.run
-        return Answer(True, "", {} if run is None else {"events": run.past.events()}
-                      if args.get("events") else run.past.shown(run.lines.order()))
+        return Answer(True, "", self._card_past(self.run, bool(args.get("events"))) if self.run else {})
 
     def _do_heading(self, args: dict) -> Answer:
         """A phone with the page open says which way it goes. ``ip`` is what the server saw, never
@@ -803,21 +800,9 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
     def _note(self, run: Run) -> None:
         """From now on it is noted on the card what happens here; and what the card still knows of
         the last ten minutes comes back, for who opens the page now."""
-        net, link, now = self.watch.net or "", self.box.home().link, self.box.now()
-        self.records.begin(net, link.ssid if link else "")
-
-        def bring(got: Optional[dict], error: Optional[Exception]) -> None:
-            if error or not got or self.run is not run:
-                return
-            key_of = {k: ROUTER if k == ROUTER else run.lines.keep(ident, k[:1], k)
-                      for k in got["keys"] if (ident := got["ids"].get(k)) or k == ROUTER}
-            keys = [key_of.get(k, "") for k in got["keys"]]
-            to = self.box.mono() - self.box.now()
-            run.past.restore(keys, [(math.floor(at + to), [*row[:4], *(
-                [[key_of[k] for k in row[4] if k in key_of]] if len(row) > 4 else [])])
-                for at, row in got["rows"]], [{**e, "at": math.floor(e["at"] + to), "lines": [
-                    key_of[k] for k in e["lines"] if k in key_of]} for e in got["events"]])
-        self.box.job("motion-past", lambda: self.records.recent(net, now), bring)
+        link = self.box.home().link
+        self.records.begin(self.watch.net or "", link.ssid if link else "")
+        self._card_recall(run)
 
     def _keep_place(self, slowly: bool = False) -> bool:
         """Onto the card, if it is not there yet. ``slowly``: only when somebody has come or was
@@ -1020,17 +1005,15 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         shares = {k: x.share for k, x in lines.items() if x.counts}
         clouds = [c.shown() for c in run.sky.now] if moves else []
         speed, kept = self.signals.speed if moves else None, [b.keys[0] for b in still]
-        guess = self._room(run)
-        room = guess.room if guess else ""
-        run.past.second(run.noted, run.now, run.judge.much, shares, clouds, speed, kept, room)
+        rooms = (self.lit.named, *self.lit.also)
+        run.past.second(run.noted, run.now, run.judge.much, shares, clouds, speed, kept, rooms)
         ours = {k for k, x in lines.items() if x.kind != "light"}
         self.records.second(self.box.now() - (self.box.mono() - run.noted),
                             MUCH if moves and run.judge.much else STATES[run.now],
                             {k: v for k, v in shares.items() if k in ours}, clouds, speed,
-                            [k for k in kept if k in ours], room)
+                            [k for k in kept if k in ours], rooms, self._card_bound(ours))
         if run.is_due("scene", self.box.mono(), LINES_S):
-            self.records.scene([{**{n: p[n] for n in SCENE}, "id": lines[p["key"]].ident}
-                                for p in self._points(run) if p["key"] in ours])
+            self.records.scene(self._card_scene(run))
 
     def _stands_so(self, run: Run) -> None:
         """How strong all arrive where the box stands now."""
@@ -1228,6 +1211,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def clock_moved(self, seconds: float) -> None:
         self.records.clock_moved(seconds)
+        self._card_waits = True                        # what came back from the card is of another time than it seemed
 
     # --- names ------------------------------------------------------------------------
     def _names(self) -> Dict[str, str]:
@@ -1581,13 +1565,19 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                 **(self.extra.pulse(signals.by_ear, signals.heard_by()) if self.extra.there else {})}
 
     def _heard_in(self, run: Run) -> dict:
-        """How loud every line is beside what is usual on it, in dB, and what follows for the rooms."""
-        rooms = self.walk.rooms
-        return {"in": rooms.room if self.walk.walking else None,
+        """How loud every line is beside what is usual on it, in dB, and what follows for the rooms: the chances
+        of the model as they are, for "How it calculates". Which rooms are lit is ``self.lit``."""
+        rooms, chances = self.walk.rooms, {}
+        self._plan_rooms()
+        for room, p in rooms.all_chances.items() if run.now == "moving" and self._lit_walked() \
+                and not self.walk.walking else ():
+            id_ = self._plan_room(room)
+            if id_:
+                chances[id_] = chances.get(id_, 0.0) + p
+        return {"in": self._plan_room(rooms.room) or None if self.walk.walking else None,
                 "lines": {k: [_tenth(x["now"]), _tenth(x["usual"])]
                           for k, x in self.signals.shifts().items()},
-                "chances": {room: round(p, 2) for room, p in rooms.chances.items()}
-                if run.now == "moving" and self.walk.here and not self.walk.walking else {}}
+                "chances": {room: round(p, 2) for room, p in sorted(chances.items(), key=lambda x: -x[1])}}
 
 
 def _tenth(value: Optional[float]) -> Optional[float]:
