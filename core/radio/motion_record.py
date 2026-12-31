@@ -684,6 +684,12 @@ class Records:
         return self.box.store(FILE, {"v": VERSION, "days": self._days, "plan": plan})
 
     # --- what others ask for ------------------------------------------------------------------
+    @property
+    def at_work(self) -> bool:
+        """Is something done with the files just now? Old days go, or lines get the time that is right: whoever wants
+        to read them waits for that."""
+        return self._working or bool(self._jobs)
+
     @_quietly
     def _recent(self, net: str, now: float) -> Dict[str, Any]:
         return book.recent(self.box.config, net, now)

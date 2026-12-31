@@ -52,7 +52,7 @@ class PlanOrders(Orders):
         #                                                and the card have them from here, so all say the same
         self._lit_at: Dict[str, float] = {}            # room -> the steady second in which it was named last ...
         self._lit_card: Dict[str, float] = {}          # ... and the same as the card knows it from before
-        self._card_waits = False                       # what stands on the card has no age yet
+        self._card_waits = False                       # has something on the card still to be read?
         # What was made of the files stays until one of them is another one (``_plan_look``). Their paths as text and
         # only once: a Path costs more than the look.
         self._plan_paths = [str(of(self.box.config)) for of in (room_book.path, room_book.last_path, floor_plan.path)]
@@ -80,7 +80,8 @@ class PlanOrders(Orders):
         if run is None:
             return                                     # a day in which nobody uses the radar costs nothing
         self._plan_look()
-        if self._card_waits and self.box.clock_ok():
+        # As long as nobody knows the time of day nothing on the card has an age.
+        if self._card_waits and self.box.clock_ok() and not self.records.at_work:
             self._card_recall(run)
         if run.is_due("few", self.box.mono(), FEW_S):
             self._lit_look_for_few(run)
@@ -453,10 +454,7 @@ class PlanOrders(Orders):
 
     def _card_recall(self, run: Run) -> None:
         """What the card still knows of the last ten minutes, for who opens the page now, and which rooms were named
-        in the last hour. As long as nobody knows the time of day nothing there has an age: then it waits."""
-        self._card_waits = not self.box.clock_ok()
-        if self._card_waits:
-            return
+        in the last hour."""
         net, now = self.watch.net or "", self.box.now()
 
         def bring(got: Optional[dict], error: Optional[Exception]) -> None:

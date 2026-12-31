@@ -805,10 +805,10 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def _note(self, run: Run) -> None:
         """From now on it is noted on the card what happens here; and what the card still knows of
-        the last ten minutes comes back, for who opens the page now."""
+        the last ten minutes comes back (``_card_recall``), for who opens the page now."""
         link = self.box.home().link
         self.records.begin(self.watch.net or "", link.ssid if link else "")
-        self._card_recall(run)
+        self._card_waits = True
 
     def _keep_place(self, slowly: bool = False) -> bool:
         """Onto the card, if it is not there yet. ``slowly``: only when somebody has come or was
