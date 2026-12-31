@@ -152,3 +152,9 @@ def test_a_question_that_cannot_be_put_away_says_so(lab, monkeypatch):
     answer = lab.ask("motion", "answer", id="plan", yes="later")
     assert not answer.ok and answer.words == "That could not be saved." and room_book.NO_NET
     monkeypatch.undo()
+
+
+def test_the_switch_stays_where_it_is_also_while_no_room_is_watched():
+    box = Box()
+    assert Kept(box).watch(HOME, [], True) and Kept(box).watched(HOME) == Watched((), True)
+    assert Kept(box).watch(HOME, [], False) and box.said["homes"] == {}

@@ -8,8 +8,9 @@ silence the walk. What decides are the rooms that are lit in this second (``moti
 the plan and this never say two things.
 
 * **here**: the radar names a watched room now, and it did so in two of the last three seconds, or has less
-  than ten seconds ago. A second in which it does not name the room is never "here": when the word stood for
-  ten seconds whatever came, somebody was there in only a third of them (invented flats).
+  than ten seconds ago. A second in which it does not name the room is never "here". Somebody is there then in
+  67 of 100 seconds with the box alone, in 88 with two extra ears; when the word stood for ten seconds whatever
+  came, in 42 and 37, and nobody was told once more for it (invented flats).
 * **likely**: not that, but a watched room was lit in two of the last three seconds, named or "or here".
 * **elsewhere**: other rooms are lit, and no watched one is.
 * **unsure**: something moves, and no room is lit; or a watched one is for the first second.

@@ -75,8 +75,10 @@ def told(state: str, room: str, maybe: Sequence[str], named: str, also: Sequence
 
 
 def on_the_walk(there: Tuple[int, int], elsewhere: Tuple[int, int]) -> str:
-    """How often a watched room was named on the walk of this home: (so often, of so many looks)."""
-    return f"On your walk: {there[0]} of {there[1]} looks there, {elsewhere[0]} of {elsewhere[1]} elsewhere."
+    """How often a watched room was named on the walk of this home: (so often, of so many looks). A walk is easier
+    than life: in 6 invented flats it was 86 of 100 looks there and later 59 of 100 seconds."""
+    return f"On your walk: {there[0]} of {there[1]} looks there, {elsewhere[0]} of {elsewhere[1]} elsewhere. " \
+           "Daily life is harder: in invented flats two thirds of that."
 
 
 WHOLE = "The whole home is told."

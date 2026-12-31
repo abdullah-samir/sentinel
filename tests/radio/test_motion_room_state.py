@@ -2,7 +2,7 @@
 """How the box stands to a room: one word, one sentence and what would help. Numbers go in; the rooms are invented."""
 import pytest
 
-from core.radio import motion_room_state as states
+from core.radio import motion_room_state as states, motion_room_words as words
 from core.radio.motion_room_state import Walked
 
 GOOD = Walked((38, 45), (17, 20), (17, 19))
@@ -103,6 +103,11 @@ def test_how_often_a_room_was_named_on_the_walk():
     assert states.on_walk(looks, .7, {}, walked, ["a", "b"]) == ((5, 6), (0, 0))
     assert states.on_walk(looks, None, {}, walked, ["a"]) is None and states.on_walk(looks, .7, {}, walked, []) is None
     assert states.on_walk(looks, .7, {}, {"b"}, ["a"]) == ((0, 3), (0, 3))       # it was not walked: never named
+
+
+def test_the_figures_are_those_of_this_home_and_say_that_life_is_harder():
+    assert words.on_the_walk((11, 20), (4, 20)) == "On your walk: 11 of 20 looks there, 4 of 20 elsewhere. " \
+        "Daily life is harder: in invented flats two thirds of that."
 
 
 def test_joined_and_deleted_rooms_count_as_what_they_are_now():

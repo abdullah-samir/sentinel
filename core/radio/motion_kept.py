@@ -112,8 +112,8 @@ def read(said: Any) -> Said:
     """Whatever the file held; what makes no sense is left out."""
     said = said if isinstance(said, dict) and files.number(said.get("v"), 0) <= VERSION else {}
     more = {net: frozenset(who) for net, x in _table(said, "nets") if (who := _texts(x, "more"))}
-    homes = {home: Watched(tuple(rooms), x.get("likely") is True) for home, x in _table(said, "homes")
-             if is_home_id(home) and (rooms := [r for r in _texts(x, "rooms") if is_id(r)])}
+    homes = {home: w for home, x in _table(said, "homes") if is_home_id(home) and (w := Watched(
+        tuple(r for r in _texts(x, "rooms") if is_id(r)), x.get("likely") is True)) != Watched()}
     later = said.get("later") if isinstance(said.get("later"), dict) else {}
     return Said(dict(list(more.items())[-NETS_MAX:]), dict(list(homes.items())[-HOMES_MAX:]),
                 {k: at for k, at in list(later.items())[-LATER_MAX:] if k and files.number(at) is not None})
