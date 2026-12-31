@@ -21,6 +21,7 @@ from tests.radio.test_motion_devices import CABLE, FIVE, GUESTS
 
 LAMP, CAMERA = sim.LAMP.lower(), sim.CAMERA.lower()
 FAR = "00:00:5E:00:53:91"                  # a radio on 5 GHz with a number of quite another place
+LOW, HIGH = "02:00:00:77:10:20", "02:00:00:77:10:21"               # an access point of another maker
 
 
 def made(root, *radios, on=True, since=0.0, scans=()) -> Lab:
@@ -77,6 +78,13 @@ def looks_again(lab) -> dict:
     """The signs are looked at once more, as every ten minutes. The view after that."""
     part(lab)._looked = None
     return lab.run(2).view("motion")
+
+
+def network(lab, points) -> None:
+    """These are the radios of the own network from now on; the engine reads it twice a minute."""
+    lab.home = replace(lab.home, points=points)
+    lab.engine._due["facts"] = 0.0
+    lab.run(1)
 
 
 def full(lab, monkeypatch, *names):
@@ -348,13 +356,14 @@ def test_the_box_only_asks_where_something_that_he_has_said_would_vanish(tmp_pat
     if says == "two names":
         device_names.save(config, CABLE, "Router")
         device_names.save(config, FIVE, "Router, quick")
-    elif says == "two rooms":
+    elif says == "two rooms":                              # of a second access point: numbers of another maker
         room_book.enter(config, CABLE)
-        places.set_place(config, CABLE, "Hall", START)
-        places.set_place(config, FIVE, "Study", START)
+        places.set_place(config, LOW, "Hall", START)
+        places.set_place(config, HIGH, "Study", START)
     elif says == "one of his own":
         device_bonds.change(config, Bonds.bind, [FIVE.lower(), LAMP])
-    lab = made(tmp_path, (FIVE, "Lab-WiFi-5G", 36), *([("02:00:00:00:00:70", "Lab-WiFi", None)] if "band" in says else ()))
+    lab = made(tmp_path, *([(LOW, "Upstairs", 6), (HIGH, "Upstairs-5G", 36)] if says == "two rooms" else [(FIVE, "Lab-WiFi-5G", 36)]),
+               *([("02:00:00:00:00:70", "Lab-WiFi", None)] if "band" in says else ()))
     v = lab.view("motion")
     assert not any(by == BOX for _, by in bonds(lab)) and len(v["alike"]) == 1
     assert v["alike"][0]["why"] == "Their addresses follow each other, and they are on different bands."
@@ -362,26 +371,27 @@ def test_the_box_only_asks_where_something_that_he_has_said_would_vanish(tmp_pat
         said = ask(lab, "answer", id=v["question"]["id"], yes=True)
         assert not said.ok and said.data["ask"] == "rooms" and len(said.data["rooms"]) == 2
         said = ask(lab, "one_yes", id=v["alike"][0]["id"], room=said.data["rooms"][1])
-        assert said.ok and next(p["room"] for p in rows(lab).values() if p["key"] == ROUTER) == "Study"
+        assert said.ok and rows(lab)["Upstairs"]["room"] == part(lab).things.word(LOW) in ("Hall", "Study")
 
 
 def test_a_bond_of_the_box_goes_when_a_rival_is_heard_and_one_of_his_own_never(tmp_path):
     lab = made(tmp_path, (FIVE, "Lab-WiFi-5G", 36))
     assert len(bonds(lab)) == 1
     ask(lab, "one", keys=[key(lab, LAMP), key(lab, CAMERA)])
-    third = "00:00:5E:00:53:05"                            # another box of a set: numbers side by side, the same name
-    lab.home = replace(lab.home, points={**lab.home.points, third: Point(third, "Lab-WiFi-5G", 44, "router", since=1.0)})
+    low, high = "00:00:5E:00:53:04", "00:00:5E:00:53:03"   # another box of a set: numbers side by side, the same names
+    network(lab, {**lab.home.points, low: Point(low, "Lab-WiFi", 11, "router"), high: Point(high, "Lab-WiFi-5G", 44, "router")})
     lab.run(2)
     assert bonds(lab) == [((LAMP, CAMERA), YOU)] and device_bonds.load(lab.config).may([CABLE, FIVE]), "without a no"
     v = lab.run(2).view("motion")
-    assert [set(x["keys"]) for x in v["alike"]] == [{ROUTER, key(lab, FIVE)}], "so now it asks"
+    assert [(set(x["keys"]), x["why"]) for x in v["alike"]] == [
+        ({ROUTER, key(lab, FIVE)}, "Their addresses are counted in the same way in every box here.")], "so now it asks"
 
 
 def test_a_radio_that_comes_later_joins_what_the_box_has_put_together(tmp_path):
     lab = made(tmp_path, (FIVE, "Lab-WiFi-5G", 36))
     row = next(p for p in rows(lab).values() if "one" in p)["key"]
-    lab.home = replace(lab.home, points={**lab.home.points, GUESTS: Point(GUESTS, "Lab-Guests", 6, "router")})
     lab.air.radios[GUESTS] = replace(lab.air.radios[CABLE], mac=GUESTS, ssid="Lab-Guests")
+    network(lab, {**lab.home.points, GUESTS: Point(GUESTS, "Lab-Guests", 6, "router")})
     lab.run(12)
     assert len(bonds(lab)) == 1 and len(bonds(lab)[0][0]) == 3
     p = next(p for p in rows(lab).values() if "one" in p)
@@ -410,10 +420,11 @@ def test_a_no_holds_for_ever_and_can_be_taken_back(tmp_path):
     assert said.ok and said.words == "Good. The box will not ask again."
     v = lab.run(2).view("motion")
     assert v["alike"] == [] and v["question"] is None and ask(lab, "one_no", id="a1").words == words.ANSWERED
-    lab.engine.close()
-    assert made(tmp_path, (FAR, "Lab-WiFi-5G", 36)).view("motion")["alike"] == []
     assert ask(lab, "one_undo", n=said.data["n"]).ok
     assert [x["id"] for x in lab.run(2).view("motion")["alike"]] == ["a2"]
+    assert ask(lab, "one_no", id="a2").ok
+    lab.engine.close()
+    assert made(tmp_path, (FAR, "Lab-WiFi-5G", 36)).view("motion")["alike"] == [], "also after a restart"
 
 
 def test_a_set_of_three_boxes_is_three_questions_and_one_at_a_time(tmp_path):
@@ -434,8 +445,7 @@ def test_two_that_he_has_put_together_and_that_look_like_two_boxes_are_asked_abo
     lab = made(tmp_path, (second, "Old name", 6), (FIVE, "Lab-WiFi-5G", 36))
     said = ask(lab, "one", keys=[ROUTER, key(lab, second)])
     assert said.ok, "nothing speaks against it today"
-    points = lab.home.points
-    lab.home = replace(lab.home, points={**points, second: replace(points[second], ssid=sim.OWN_NAME)})
+    network(lab, {**lab.home.points, second: replace(lab.home.points[second], ssid=sim.OWN_NAME)})
     v = lab.run(2).view("motion")
     q = v["question"]
     assert q["id"] == "two:a1" and q["say"] == f"router may be two boxes. Both call the name {sim.OWN_NAME} on channel 6. One box " \
@@ -476,7 +486,8 @@ def test_the_box_goes_to_the_other_radio_of_its_router_and_nothing_changes(tmp_p
     before = rows(lab)["Hall router"]
     lab.air.radios[sim.PI].bssid = GUESTS
     lab.home = replace(lab.home, link=replace(lab.home.link, bssid=GUESTS))
-    lab.run(8)
+    network(lab, lab.home.points)
+    lab.run(12)                                            # the board says every ten seconds who is there
     after = rows(lab)["Hall router"]
     assert after["one"]["lines"][0]["key"] == after["key"] and len(after["one"]["lines"]) == 2
     assert {k: after[k] for k in ("name", "room", "in", "on", "kind")} == {k: before[k] for k in ("name", "room", "in", "on", "kind")}
@@ -496,6 +507,7 @@ def test_a_line_that_falls_silent_leaves_the_device_where_it_is(tmp_path):
         p = rows(lab)["lamp"]
         seen.append((p["key"], next(x["key"] for x in p["one"]["lines"] if x["stands"]), v["now"]))
     assert {k for k, _, _ in seen} == {lamp} and seen[-1][1] == camera and "moving" not in {n for *_, n in seen}
+    del lab.board.numbers[sim.LAMP]                        # and the board has forgotten it
     part(lab).run.lines.all[lamp].heard -= LEAVE_S         # ten minutes later
     lab.run(12)
     p = rows(lab)["lamp"]
@@ -510,7 +522,7 @@ def test_two_questions_at_once_are_answered_each_for_itself(tmp_path):
     me.things.look()
     me._twos = [(me._ask_whether(bond.of, "Both call one name."), bond, CAMERA)]
     (_, first), (_, second) = me._question_one(me.run)
-    assert (first.id, second.id) == ("one:a1", "two:a2") and second.say == "camera may be two boxes. Both call one name."
+    assert (first.id, second.id) == ("one:a1", "two:a2") and second.say == "lamp may be two boxes. Both call one name."
     assert second.answer(True).ok and bonds(lab) == []
     assert first.answer(True).ok and bonds(lab) == [((CABLE.lower(), FAR.lower()), YOU)] and me._alike == []
 
@@ -551,3 +563,36 @@ def test_an_extra_ear_does_not_listen_to_a_device_that_is_left_out_and_does_when
     assert not lines.left_out(LAMP) and not lines.left_out(CAMERA)
     lines.off.add(CAMERA)
     assert lines.left_out(LAMP) and lines.left_out(CAMERA) and not lines.left_out(sim.LAPTOP.lower())
+
+
+def test_a_router_of_which_one_line_was_left_out_goes_on_listening(tmp_path):
+    """The box puts its radios together by itself: that must not silence the whole router, nor bring back one that he has
+    left out with all its lines."""
+    lab = made(tmp_path, (FIVE, "Lab-WiFi-5G", 36), since=START - 3600)
+    five = key(lab, FIVE)
+    ask(lab, "device", key=five, on=False)
+
+    def a_day_later():
+        network(lab, {m: replace(p, since=1.0) for m, p in lab.home.points.items()})
+        return looks_again(lab)
+    v = a_day_later()
+    row = next(p for p in v["map"]["points"] if p["key"] == ROUTER)
+    lines = part(lab).run.lines.all
+    assert bonds(lab)[0][1] == BOX and row["on"] and row["watched"] and v["watch"]["hand"] == 0
+    assert lines[ROUTER].watched and lines[five].watched and "router" in {k for k, *_ in part(lab).asker.wishes}
+    assert ask(lab, "device", key=five, on=False).ok       # the switch of the row is one for all
+    row = next(p for p in lab.run(2).view("motion")["map"]["points"] if p["key"] == ROUTER)
+    assert not row["on"] and part(lab).watch.now.off == {CABLE.lower(), FIVE.lower()}
+    assert "router" not in {k for k, *_ in part(lab).asker.wishes}
+    assert ask(lab, "device", key=ROUTER, on=True).ok      # and it can always be used again
+    assert next(p for p in lab.run(2).view("motion")["map"]["points"] if p["key"] == ROUTER)["on"]
+
+
+def test_a_router_that_was_left_out_whole_stays_out_when_the_box_puts_it_together(tmp_path):
+    lab = made(tmp_path, (FIVE, "Lab-WiFi-5G", 36), since=START - 3600)
+    for k in (ROUTER, key(lab, FIVE)):
+        ask(lab, "device", key=k, on=False)
+    network(lab, {m: replace(p, since=1.0) for m, p in lab.home.points.items()})
+    v = looks_again(lab)
+    assert bonds(lab)[0][1] == BOX and v["watch"]["hand"] == 1
+    assert not next(p for p in v["map"]["points"] if p["key"] == ROUTER)["on"]

@@ -1472,7 +1472,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         """One entry for each device. What is measured is that of the line that speaks for it."""
         out, how, all_ = [], self.asker.seen(), run.lines.all
         more, wished = [getattr(self, f"_point_{subject}") for subject in SUBJECTS], self._wished()
-        chosen, asked = self.watch.now.chosen, run.turns.asked
+        chosen, asked, rates, ears = self.watch.now.chosen, run.turns.asked, self.asker.rates(), self.extra.there
         for row in self.rows.rows(run.lines):
             x, s = all_[row.stands], run.spots.get(row.key)
             if s is None:                              # it came a moment ago
@@ -1484,12 +1484,11 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                         "known": s.known, "ring": device.ring or 3, "on": x.on, "watched": x.watched,
                         "picked": any(all_[k].ident in chosen for k in row.lines),
                         "used": x.watched and any(all_[k].share is not None or k in asked for k in row.lines),
-                        "more": self._asked_more(run, row, how, wished),
+                        "more": self._asked_more(run, row, how, rates, wished),
                         "carried": x.carried() if device.kind == "phone" else None, "near": device.room,
                         "room": self.things.word(x.ident) if stands else None,
                         "in": self.things.shown(x.ident) if stands else None})
-            letter = next(filter(None, (self.extra.letter_of(all_[k].ident) for k in row.lines)), "")
-            if letter:
+            if ears and (letter := "".join(self.extra.letter_of(all_[k].ident) for k in row.lines)[:1]):
                 out[-1]["ear"] = letter                # it has a sign of its own
             join(out[-1], filter(None, [fields(run, row) for fields in more]))
         return out

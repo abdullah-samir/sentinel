@@ -85,16 +85,15 @@ class MoreOrders(Orders):
 
     def _cannot_more(self, run: Run, row: Row, wished: FrozenSet[str]) -> str:
         """Why this device cannot be asked more often, "" when it can."""
-        lines = [run.lines.all[k] for k in row.lines]
-        if any(x.key == ROUTER for x in lines):
+        all_ = run.lines.all
+        if ROUTER in row.lines:
             return words.MORE_ROUTER
-        if not lines[0].on or not lines[0].watched:
+        if not all_[row.key].on or not all_[row.key].watched:
             return words.MORE_OUT.format(name=self._called(row.key))
-        if all(x.point for x in lines):                # a ping comes back through the access point of the box
-            return words.MORE_ELSEWHERE
-        with_ip = [x for x in lines if x.ip]
-        if not with_ip:
-            return words.MORE_NO_IP.format(name=self._called(row.key))
+        with_ip = [x for k in row.lines if (x := all_[k]).ip]
+        if not with_ip:                                # a ping comes back through the access point of the box
+            return words.MORE_ELSEWHERE if all(all_[k].point for k in row.lines) else \
+                words.MORE_NO_IP.format(name=self._called(row.key))
         if all(self._is_alone(x.ident) or not self._may(x.ip) for x in with_ip):
             return words.MORE_ALONE.format(name=self._called(row.key))
         if len(wished) < MORE_MOST:                    # the usual case, and this is asked for every device
@@ -114,6 +113,9 @@ class MoreOrders(Orders):
     def _line_asked(self, run: Run, row: Row) -> Optional[Line]:
         """The line at which this device is asked: the one that is heard best, and the same one as long as no other
         is clearly better. None: it has no address that could be asked."""
+        if len(row.lines) == 1:
+            x = run.lines.all[row.key]
+            return x if x.ip and not x.point and x.watched else None
         there = [x for k in row.lines if (x := run.lines.all[k]).watched and x.ip and not x.point]
         if len(there) < 2:
             return there[0] if there else None
@@ -141,9 +143,11 @@ class MoreOrders(Orders):
                                usual[len(usual) // 2] if usual else plan.FULL)
         return {k: extra.get(lead, 0.0) for k, lead in lead_of.items()}    # who rests does not have to wait either
 
-    def _asked_more(self, run: Run, row: Row, how: Mapping[str, Seen], wished: FrozenSet[str]) -> Optional[dict]:
+    def _asked_more(self, run: Run, row: Row, how: Mapping[str, Seen], rates: Mapping[str, float],
+                    wished: FrozenSet[str]) -> Optional[dict]:
         """How often it is asked and heard now, and what became of the owner's wish. ``warn``: what
-        the owner is told before it is switched on. None: a light, which nobody can ask."""
+        the owner is told before it is switched on. None: a light, which nobody can ask. ``how``, ``rates``:
+        from the asker, once for all devices."""
         x = run.lines.all[row.stands]
         if x.kind == "light":
             return None
@@ -154,7 +158,7 @@ class MoreOrders(Orders):
             s["is"] = "fewer"                          # the others need the rest
         got = round(x.measured)
         warn = "phone" if x.kind == "phone" else "sleeps" if (usual or 0) > ASLEEP_MS else ""
-        return {**s, "on": on, "heard": got, "asked": round(self.asker.rates().get(x.key, 0.0)),
+        return {**s, "on": on, "heard": got, "asked": round(rates.get(x.key, 0.0)),
                 "say": words.more_now(s["is"], s["why"], s["left"], got),
                 "warn": words.MORE_WARN.get(warn, ""), "cannot": self._cannot_more(run, row, wished)}
 

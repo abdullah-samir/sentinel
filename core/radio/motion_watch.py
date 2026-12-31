@@ -38,14 +38,15 @@ class Choice:
     chosen: Tuple[str, ...] = ()           # one by one; kept while the rings decide
     off: Set[str] = field(default_factory=set)             # left out by hand
 
-    def takes(self, x: Line) -> Optional[bool]:
-        """Does it count? None: that cannot be said before its strength is known. Leaving out by
-        hand is not asked here: that is ``Line.on``."""
+    def takes(self, *device: Line) -> Optional[bool]:
+        """Does the device count of which these are all lines? None: that cannot be said before its strength
+        is known. It was chosen when one of its lines was, and it is as near as the nearest of them. Leaving
+        out by hand is not asked here: that is ``Line.on``."""
         if self.only:
-            return x.ident in self.chosen
+            return any(x.ident in self.chosen for x in device)
         if self.rings in (EVERY, NONE):
             return self.rings == EVERY
-        ring = x.lies or x.ring
+        ring = min((r for x in device if (r := x.lies or x.ring) is not None), default=None)
         return None if ring is None else ring in self.rings
 
     @property
@@ -139,8 +140,8 @@ class Watch:
         changed = False
         for c in {id(c): c for c in (*self._nets.values(), self.now)}.values():
             if any(k in moves for k in (*c.chosen, *c.off)):
-                c.chosen = tuple(dict.fromkeys(moves.get(k, k) for k in c.chosen))
-                c.off = {moves.get(k, k) for k in c.off}
+                c.put_back(replace(c, chosen=tuple(dict.fromkeys(moves.get(k, k) for k in c.chosen)),
+                                   off={moves.get(k, k) for k in c.off}))
                 changed = True
         return changed
 

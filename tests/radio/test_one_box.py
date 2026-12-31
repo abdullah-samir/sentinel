@@ -1,5 +1,7 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Which entries are radios of one box: sure, perhaps, or nothing. Never two boxes by itself."""
+from dataclasses import replace
+
 from core.device_bonds import Bonds
 from core.radio.one_box import Entry, doubt, findings, still_sure, stranger
 
@@ -87,9 +89,22 @@ def test_which_of_two_with_one_name_does_not_belong_to_the_others():
 
 def test_what_the_box_has_bound_is_only_sure_as_long_as_no_rival_is_there():
     """The list of the own radios grows: a set of three has numbers side by side."""
-    a, b = radio(1), radio(2, "5")
-    may = Bonds().may
-    assert still_sure([a.key, b.key], [CABLE, a, b], may)
-    assert still_sure([a.key, b.key, "02:00:00:00:00:77"], [a, b], may), "one of them is not here now"
-    assert still_sure([a.key, b.key], [a], may) and still_sure([a.key, b.key], [], may), "in another network"
-    assert not still_sure([a.key, b.key], [a, b, radio(5), radio(6, "5")], may)
+    a, b, guests = radio(1), radio(2, "5"), radio(1, name="Guests", head="02:00:5e:00:53")
+    bond = [a.key, b.key, guests.key]
+    assert still_sure(bond, [CABLE, a, b, guests]) and still_sure([*bond, "02:00:00:00:00:77"], [a, b])
+    assert still_sure(bond, [a]) and still_sure(bond, []), "in another network"
+    assert still_sure(bond, [replace(a, channel=11), b, guests]), "the other name was not heard since it has moved"
+    assert not still_sure(bond, [a, b, radio(6, "5")]) and not still_sure(bond, [a, b, radio(5), radio(6, "5")])
+    third = radio(9, head="02:00:00:9a:44")
+    assert still_sure(bond, [a, b, third]) and not still_sure([*bond, third.key], [a, b, third]), "one name twice"
+    said_so = [replace(x, wps="w1") for x in (a, b)]
+    assert still_sure(bond, [*said_so, radio(5), radio(6, "5")]), "they say it themselves"
+
+
+def test_a_set_of_two_on_two_channels_is_two_questions_and_not_one_about_all_four():
+    a, b = (radio(1), radio(0, "5", 36)), (radio(4, channel=11), radio(3, "5", 44))
+    assert sorted(said(*a, *b), key=str) == sorted([({x.key for x in a}, False), ({x.key for x in b}, False)], key=str)
+    assert said(radio(1), radio(2, channel=11)) == [], "one box has one radio on 2.4 GHz"
+    found = findings([radio(1), radio(2, "5", 36), radio(3, "5", 149)])        # three bands, or two boxes: nobody knows
+    assert [(f.keys, f.sure, f.why) for f in found] == [
+        ((radio(2).key, radio(3).key), False, "Their addresses follow each other.")]

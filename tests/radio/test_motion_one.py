@@ -7,6 +7,7 @@ from core.radio import motion_math as maths
 from core.radio.motion_lines import ROUTER, Line, Lines
 from core.radio.motion_map import Directions, Moved, Together, places
 from core.radio.motion_one import Row, Rows, Whole, as_one, stands
+from core.radio.motion_watch import Choice
 from tests.radio.simsignals import line as said
 
 CABLE, LOW, HIGH, LAMP = "00:00:5e:00:53:01", "02:00:00:77:10:20", "02:00:00:77:10:21", "00:00:5e:00:53:34"
@@ -177,3 +178,40 @@ def test_a_device_stands_where_the_first_of_its_entries_does():
     assert spot({HIGH: (.1, .2)}, {LOW: 90.0})[:2] == (.1, .2), "what somebody has shown counts more"
     assert spot({HIGH: (.1, .2), CABLE: (.3, .4)}) == (.3, .4, True)
     assert spot((), {LOW: 90.0, HIGH: 180.0}, 1) == (.4, 0.0, True) and not spot().known
+
+
+# --------------------------------------------------------------------------- does it count?
+def test_a_device_is_as_near_as_the_nearest_of_its_lines_and_chosen_when_one_of_them_was():
+    here = lines(*HERE)
+    here.of = BOUND.of
+    near, far, lamp = here.all[ROUTER], here.all["d4"], here.all["d3"]
+    near.ring, far.ring, lamp.ring = 1, 3, 3
+
+    def counts(**choice):
+        choice = Choice(**choice)
+        here.choose(choice.takes, choice.off)
+        assert (near.on, near.chosen, near.waits) == (far.on, far.chosen, far.waits), "all lines of a device follow"
+        return near.watched, lamp.watched
+    assert counts() == (True, True) and counts(rings=frozenset({1})) == (True, False)
+    assert counts(rings=frozenset({3})) == (False, True), "it is shown as near, so it is not one of the far ones"
+    assert counts(only=True, chosen=(HIGH,)) == (True, False) and counts(only=True, chosen=(LAMP,)) == (False, True)
+    near.ring = near.lies = None
+    assert counts(rings=frozenset({3})) == (True, True) and not near.waits
+    far.ring = far.lies = None
+    assert counts(rings=frozenset({3})) == (False, True) and near.waits and far.waits
+
+
+def test_a_device_is_left_out_only_when_all_of_its_lines_are():
+    here = lines(*HERE)
+    here.of = BOUND.of
+    for off, out in (({LOW}, False), ({HIGH}, False), ({LOW, HIGH}, True), ({CABLE, LOW, HIGH}, True), (set(), False)):
+        here.choose(Choice().takes, off)
+        assert (here.all[ROUTER].on, here.all["d4"].on) == (not out, not out), off
+        assert here.left_out(LOW) is here.left_out(HIGH) is out
+    del here.all["d4"]                                     # that one is silent, but it was not left out
+    here.keys[HIGH] = "d4"
+    here.choose(Choice().takes, {LOW})
+    assert here.all[ROUTER].on
+    here.keys.clear()                                      # in another network, where nobody has ever heard it
+    here.follow()
+    assert not here.all[ROUTER].on

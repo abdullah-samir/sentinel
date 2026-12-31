@@ -8,7 +8,9 @@ then it asks once; nothing. Never silently wrong matters more than finding all o
   a set stand beside each other in the maker's list, too. So it is only sure when no RIVAL is there: another radio with
   an address as near, that calls the same name on the same band and could be the partner just as well.
 * One box calls a name once on a channel. The same name twice on one channel is two boxes, whatever else speaks for
-  one: a repeater and its router look like that. That is never asked and never done, only the owner can do it.
+  one: a repeater and its router look like that. That is never asked and never done, only the owner can do it. And one
+  box has one radio on 2.4 GHz: two channels there are two boxes, or one of them has changed and nobody has heard the
+  other name since. So that is not asked either.
 * What access points say about themselves counts when it is there: the same WPS number on two bands, or a list of the
   radios in the same box. It is there seldom, because the box only listens.
 
@@ -30,6 +32,7 @@ CABLE = ""                                 # the band of an address that no radi
 
 SAYS_SO = "They say themselves that they are in one box."
 NUMBERS = "Their addresses follow each other, and they are on different bands."
+BESIDE = "Their addresses follow each other."
 EXTRA_NAME = "Their addresses follow each other, and they are on one channel."
 ONE_WAY = "Their addresses are counted in the same way in every box here."
 ONLY_ONES = "There is one radio of yours on each band."
@@ -86,6 +89,15 @@ def twice(a: Entry, b: Entry) -> bool:
     return bool(a.name) and a.name == b.name and a.band == b.band and a.channel == b.channel is not None
 
 
+def _two(a: Entry, b: Entry) -> bool:
+    """Can these not be one box?"""
+    return twice(a, b) or a.band == b.band == "2.4" and None not in (a.channel, b.channel) and a.channel != b.channel
+
+
+def _say_so(a: Entry, b: Entry) -> bool:
+    return bool(a.wps) and a.wps == b.wps and a.band != b.band or b.key in a.beside or a.key in b.beside
+
+
 def _rival(a: Entry, b: Entry, all_: Sequence[Entry]) -> bool:
     return any(c.band == x.band and c.name == x.name and (near(c, a, AROUND) or near(c, b, AROUND))
                for c in all_ if c not in (a, b) for x in (a, b))
@@ -107,9 +119,9 @@ def _by(step: Union[int, str], low: Entry, high: Entry) -> bool:
 def _pair(a: Entry, b: Entry, all_: Sequence[Entry], way: Optional[Union[int, str]], boxes: int
           ) -> Tuple[Optional[bool], str]:
     """Sure (True), perhaps (False) or nothing (None), and why."""
-    if twice(a, b):
+    if _two(a, b):
         return None, ""
-    if a.wps and a.wps == b.wps and a.band != b.band or b.key in a.beside or a.key in b.beside:
+    if _say_so(a, b):
         return True, SAYS_SO
     if a.wps and b.wps and a.wps != b.wps:
         return None, ""
@@ -118,7 +130,7 @@ def _pair(a: Entry, b: Entry, all_: Sequence[Entry], way: Optional[Union[int, st
             return True, NUMBERS
         if a.channel == b.channel is not None:
             return True, EXTRA_NAME        # one radio that calls two names, one for guests
-        return False, NUMBERS              # two radios on one band: three bands, or two boxes of a set
+        return False, BESIDE               # two radios on one band: three bands, or two boxes of a set
     if {a.band, b.band} == {"2.4", "5"}:
         low, high = (a, b) if a.band == "2.4" else (b, a)
         if boxes > 1:
@@ -150,7 +162,7 @@ def findings(entries: Iterable[Entry], may: Callable[[Sequence[str]], bool] = la
         why_: Dict[int, str] = {}
         for sure, why, a, b in said:
             one, other = of[a.key], of[b.key]
-            if sure is not wanted or one is other or any(twice(x, y) for x in one for y in other) \
+            if sure is not wanted or one is other or any(_two(x, y) for x in one for y in other) \
                     or not may([x.key for x in (*one, *other)]):
                 continue
             one += other
@@ -179,12 +191,14 @@ def stranger(entries: Sequence[Entry]) -> str:
     return pair[0 if beside[0] < beside[1] else 1].key
 
 
-def still_sure(of: Iterable[str], entries: Sequence[Entry], may: Callable[[Sequence[str]], bool]) -> bool:
-    """Would these be put together today once more, if nobody had done it? For what the box has bound by itself: the
-    list of the own radios may have grown since then. ``of``: only those of them that are here now; of less than two
-    nothing can be said."""
-    here = set(of) & {x.key for x in entries}
-    return len(here) < 2 or any(x.sure and here <= set(x.keys) for x in findings(entries, may))
+def still_sure(of: Iterable[str], entries: Sequence[Entry]) -> bool:
+    """Is what the box has put together itself as sure as it was? The list of the own radios may have grown since:
+    then there may be a rival. That one of them is on another channel now says nothing: they are not all heard
+    at the same time. ``of``: those of them that are not here now are not asked about."""
+    keys = set(of)
+    here = [x for x in entries if x.key in keys]
+    return not any(twice(a, b) or near(a, b) and not _say_so(a, b) and _rival(a, b, entries)
+                   for a, b in combinations(here, 2))
 
 
 __all__ = ["CABLE", "Entry", "Finding", "doubt", "findings", "near", "still_sure", "stranger", "twice"]

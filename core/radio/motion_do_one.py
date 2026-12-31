@@ -246,7 +246,7 @@ class OneOrders(Orders):
             twos = [(b, one_box.stranger(here), one_box.doubt(here)) for b in bonds.one if b.by == YOU and not b.sure
                     and one_box.doubt(here := [radios[k] for k in b.of if k in radios])]
             return Found(one_box.findings(all_, bonds.may, bonds.lead),
-                         [b for b in bonds.one if b.by == BY_BOX and not one_box.still_sure(b.of, all_, bonds.may)], twos)
+                         [b for b in bonds.one if b.by == BY_BOX and not one_box.still_sure(b.of, all_)], twos)
 
         def looked(found: Optional[Found], error: Optional[Exception]) -> None:
             if error is not None:
@@ -295,7 +295,7 @@ class OneOrders(Orders):
         he put one of them together with others himself? Then it is his to say."""
         things, entries = self.things, list(entries)
         names = {name for k in entries for name in things.names(k).values()}
-        rooms = {room for k in entries for e in things.bonds.of(k) if (room := things.stands(e))}
+        rooms = {room for k in entries if (room := things.shown(k))}
         return len(names) > 1 or len(rooms) > 1 or any(
             (b := things.bonds.bond(k)) is not None and b.by == YOU for k in entries)
 

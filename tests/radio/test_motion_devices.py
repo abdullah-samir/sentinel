@@ -360,3 +360,23 @@ def test_the_simple_score_alone(tmp_path):
     part.run.lines.all[guests].share, part.run.lines.all[ROUTER].share = .9, .1
     part._picture(part.run)
     assert part.rows.of(ROUTER).stands == guests and part.run.lines.rows._shares[0][ROUTER] == .9
+
+
+def test_a_bond_changes_nothing_of_what_is_measured_and_learned(lab):
+    """The chain hears each line, the walk learns with each line, and the choice of lines that a walk was made with is the
+    same one: else binding two entries would cost the rooms."""
+    from core import device_bonds
+    lab.signals.says = lambda lab: {**(a := chain(lab)), "lines": {n: {**x, "shift": {
+        "now": -20.0, "floor": -30.0, "usual": -25.0, "spread": 1.0, "loud": -10.0}} for n, x in a["lines"].items()}}
+    part = lab.engine.parts["motion"]
+
+    def learned():
+        lab.run(3)
+        lines = part.run.lines.all
+        return (dict(lab.signals.told), set(lab.signals.out), part.signals.levels(lines), part._strengths(part.run),
+                part._by(), part._walk_by(part.run), part._learned(), {k: x.ident for k, x in lines.items()})
+    bound = learned()
+    device_bonds.path(lab.config).unlink()
+    part._sound = False                                    # or the box would do it again
+    alone = learned()
+    assert not list(part.rows.bound) and len(bound[2]) >= 5 and bound == alone

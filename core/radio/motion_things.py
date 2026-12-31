@@ -72,6 +72,8 @@ class Things:
         self._rooms: Dict[str, Tuple[str, str]] = {}           # entry -> (id as it was written, word of now)
         self._stands: Dict[str, Tuple[str, str]] = {}          # ... and for each ident that was asked for
         self._names: Dict[str, str] = {}   # entry -> what the owner calls it
+        self._called: Dict[Tuple[str, str], str] = {}          # what was asked for since the last change: names ...
+        self._placed: Dict[str, str] = {}                      # ... and places
         self._ears: Dict[str, str] = {}    # entry of an extra ear -> its room
 
     def look(self) -> None:
@@ -86,7 +88,8 @@ class Things:
             return
         self.stamp += 1
         self._around = around
-        self._stands.clear()
+        for known in (self._stands, self._called, self._placed):
+            known.clear()
         if now != self._files:
             self._files = now
             self._read(config)
@@ -132,6 +135,11 @@ class Things:
     def called(self, ident: str, own: str = "") -> str:
         """What the page calls it: what its owner says, else what the scans know of it, else what it is. ``own``:
         what the line itself is called; that is all there is of a device with one entry."""
+        if (ident, own) not in self._called:           # each device is asked for once a second, at least
+            self._called[ident, own] = self._name_of(ident, own)
+        return self._called[ident, own]
+
+    def _name_of(self, ident: str, own: str) -> str:
         entry, book = self.entry(ident), self._box.known()
         name, bond = self.name(entry), self.bonds.bond(entry)
         if name:
@@ -165,17 +173,15 @@ class Things:
         """The id of its room as it is now: "" for none, also when the room was deleted."""
         return self._list.now(self.written(ident))
 
-    def stands(self, entry: str) -> str:
-        """The room that is written down for this very entry, as it is now, whatever it is bound to."""
-        return self._list.now(self._rooms.get(self.entry(entry), ("", ""))[0])
-
     def word(self, ident: str) -> str:
         """What its room is called now, "" for none."""
         return self._room(ident)[1]
 
     def place(self, ident: str) -> str:
         """The whole text of its place, "Kitchen, On a shelf": of the first of its entries that has one."""
-        return (self.bonds.first(self._said, self.entry(ident)) or {}).get("place", "")
+        if ident not in self._placed:
+            self._placed[ident] = (self.bonds.first(self._said, self.entry(ident)) or {}).get("place", "")
+        return self._placed[ident]
 
     def put(self, ident: str, room: str) -> None:
         """Into the room of this name, "" into none. The spot ("on a shelf") stays while the room does. It is

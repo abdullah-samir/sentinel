@@ -25,7 +25,8 @@ known, so it lies far off.
 
 Several lines may be one device (``core/device_bonds.py``): a router with two radios. Each stays a line with
 everything that was learned of it. Only whether it counts is decided for all of them at once, because a
-person chooses devices: it is watched when one of them would be, and left out when all of them are.
+person chooses devices (``motion_watch.Choice``): it is watched with all of them, and left out only when all of
+them are.
 """
 from __future__ import annotations
 
@@ -276,7 +277,8 @@ class Line:
                 self.ring = ring
 
 
-Takes = Callable[[Line], Optional[bool]]   # does it count? None: not known before it has a ring
+Takes = Callable[..., Optional[bool]]      # given all lines of a device: does it count? None: not known
+#                                            before one of them has a ring
 
 
 def _alone(ident: str) -> Tuple[str, ...]:
@@ -333,7 +335,7 @@ class Lines:
         self.rows = Rows()
         self.many = False                  # does the board tell the lines of everybody?
         self.off: set = set()              # idents that somebody has left out by hand
-        self.takes: Takes = lambda x: True                         # the choice of lines
+        self.takes: Takes = lambda *device: True                   # the choice of lines
         self.of: Callable[[str], Collection[str]] = _alone         # all entries of the device to which an
         #                                    ident belongs (``Bonds.of``)
         self.own: Optional[int] = None     # the number of the box itself
@@ -363,14 +365,10 @@ class Lines:
             self._take(x)
 
     def _take(self, x: Line) -> None:
-        """Who is one device is chosen as one: when one of its lines is, all are."""
+        """Who is one device is chosen as one, with all its lines."""
         of = self.of(x.ident)
-        if len(of) < 2:
-            said = self.takes(x)
-            x.chosen, x.waits = said is True, said is None
-        else:
-            said = [self.takes(y) for y in self.all.values() if y.ident in of]
-            x.chosen, x.waits = True in said, None in said and True not in said
+        said = self.takes(x) if len(of) < 2 else self.takes(*(y for y in self.all.values() if y.ident in of))
+        x.chosen, x.waits = said is True, said is None
         if x.kind != "light":                                  # nobody can find it again
             x.on = not self.left_out(x.ident)
 
