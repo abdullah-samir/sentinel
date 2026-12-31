@@ -15,7 +15,7 @@ checked.
 All pictures show an invented home network.
 
 **New here?** [`docs/Sentinel-explained.pdf`](docs/Sentinel-explained.pdf) explains the whole
-project in plain English (26 pages).
+project in plain English (29 pages).
 
 **Contents:** [Highlights](#highlights) · [What it can do](#what-it-can-do) ·
 [Pictures](#pictures) · [How it works](#how-it-works) · [Quick start](#quick-start) ·
@@ -34,7 +34,7 @@ project in plain English (26 pages).
 <td width="50%" valign="top"><b>Tripwire: see who searches your network.</b> It keeps a few false doors open that nobody at home needs. Whoever touches one, or goes through the addresses, appears within a second on the dashboard and lights up the front panel, as a short story with what to do. Off until you switch it on. <a href="deploy/TRIPWIRE.md">How it works</a><br><br><img src="docs/images/tripwire.webp" alt="Tripwire page with an alarm: a laptop searched the network and then tried to sign in at the false camera page"></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><b>Movement radar: the Wi-Fi notices who walks by.</b> The sensor board measures how the waves of the devices around change when somebody walks between them. It calibrates itself, goes on by itself after a restart, and you can save any time span of the last seven days. An experiment. <a href="deploy/MOVEMENT-RADAR.md">How it works</a><br><br><img src="docs/images/radar.webp" alt="Radar page: the box in the middle, a line to every device, and a green cloud where lines are disturbed"></td>
+<td width="50%" valign="top"><b>Movement radar: the Wi-Fi notices who walks by.</b> The sensor board measures how the waves of the devices around change when somebody walks between them. It calibrates itself, goes on by itself after a restart, and you can save any time span of the last seven days. Walk through your rooms once or twice with your phone, and it can name the room, too. An experiment. <a href="deploy/MOVEMENT-RADAR.md">How it works</a><br><br><img src="docs/images/radar.webp" alt="Radar page: the box in the middle, a line to every device, and a green cloud where lines are disturbed"></td>
 <td width="50%" valign="top"><b>One report with a grade.</b> The main reason and the totals come first, then the worst risks, attack chains that join the evidence of several modules, and every device. It also says what was skipped or cut short.<br><br><img src="docs/images/report-summary.webp" alt="Top of a report with the grade F and the number of findings"></td>
 </tr>
 </table>
@@ -48,7 +48,9 @@ project in plain English (26 pages).
   settings; nmap scripts per service; nuclei templates for web servers
 - **Listen:** to network traffic with Zeek, Suricata and tshark; to Wi-Fi with a monitor-mode
   adapter and Kismet; and day and night with an ESP32-S3 sensor: whether its attack alarms came
-  from your own router, which device is new, and when one of your devices opened a hotspot
+  from your own router, which device is new, and when one of your devices opened a hotspot. The
+  sensor hears 2.4 GHz. With one USB stick for 5 GHz, scans and radio features listen there too:
+  plug it in, nothing has to be set. [`deploy/FIVE-GHZ.md`](deploy/FIVE-GHZ.md)
 - **Find and measure:** be led to a device by its radio signal, note where it stands, and see in
   which room your Wi-Fi is weak. [`deploy/RADIO.md`](deploy/RADIO.md) describes all ten radio
   features, and which of them need an addition to the sensor's program.
@@ -250,7 +252,7 @@ right now, and what it is missing.
 | `blue.roll_call` | Compares who answered with who was heard on your Wi-Fi, and asks the silent ones once more | something that hears Wi-Fi: Kismet, the monitor adapter or the ESP sensor |
 | `blue.ear_check` | How many of your router's calls each radio heard, and so what its silence is worth | the ESP sensor, Kismet or Wi-Fi |
 | `blue.side_doors` | Hotspots that your own devices opened | Kismet or the Wi-Fi scan |
-| `blue.jam_check` | Whether something disturbed the 2.4 GHz radio | the ESP sensor, the dashboard's service |
+| `blue.jam_check` | Whether something disturbed the 2.4 GHz radio, and whether your Wi-Fi fell silent on 5 GHz | the ESP sensor, the dashboard's service |
 | `blue.reach_test` | How strong your Wi-Fi is where the scan runs, and the last walk through the rooms | Wi-Fi |
 | `ml.air_recogniser` | What probably sends on 2.4 GHz: Wi-Fi, Bluetooth, a microwave oven or something unknown | the ESP sensor |
 
@@ -398,6 +400,7 @@ A module that sends something has more to do: it must stay inside the scope, and
 | Raspberry Pi 4 (8 GB), microSD card, power supply or battery | everything | yes |
 | USB Wi-Fi adapter TP-Link WN722N v2/v3 (RTL8188EUS) | `red.wifi_scan`, `blue.kismet_monitor`: the Pi's own Wi-Fi stays free | optional |
 | A second USB Wi-Fi adapter | the management hotspot | optional |
+| A USB stick for 5 GHz, first choice Mercusys MU6H (RTL8811CU) | the same listening on 5 GHz: [`deploy/FIVE-GHZ.md`](deploy/FIVE-GHZ.md) | optional |
 | ESP32-S3 board with two nRF24L01+ PA/LNA radios | `blue.esp_sensor` and the radio features | optional |
 | 1.8 inch ST7735R screen (128 x 160) and five push buttons | the front panel | optional |
 
@@ -428,13 +431,14 @@ are ignored by git. [`CLAUDE.md`](CLAUDE.md) is the original design brief.
 
 | Guide | What it is about |
 |---|---|
-| [`docs/Sentinel-explained.pdf`](docs/Sentinel-explained.pdf) | the whole project in plain English, 26 pages |
+| [`docs/Sentinel-explained.pdf`](docs/Sentinel-explained.pdf) | the whole project in plain English, 29 pages |
 | [`deploy/README.md`](deploy/README.md) | start with the Pi, reach it from elsewhere, front panel, hotspots, alerts, updates |
 | [`docs/command-line.md`](docs/command-line.md), [`docs/settings.md`](docs/settings.md) | every command and every setting |
 | [`display/README.md`](display/README.md) | the front panel, and how to add a page to it |
 | [`deploy/REPAIRS.md`](deploy/REPAIRS.md) | the list of repairs, the rules of proof, and how to show it in two minutes |
 | [`deploy/TRIPWIRE.md`](deploy/TRIPWIRE.md) | the false doors, the three levels, and what it cannot see |
 | [`deploy/RADIO.md`](deploy/RADIO.md), [`deploy/MOVEMENT-RADAR.md`](deploy/MOVEMENT-RADAR.md) | the ten radio features; the radar in detail, with everything that was measured |
+| [`deploy/FIVE-GHZ.md`](deploy/FIVE-GHZ.md) | 5 GHz: which stick, how to see that it is the right one, what works there and what cannot |
 | [`deploy/SCAN-ENGINE-V5.md`](deploy/SCAN-ENGINE-V5.md) | the scan engine and the measurements behind it |
 | [`deploy/RESTORE.md`](deploy/RESTORE.md) | the backup, and a new Pi from it |
 
@@ -445,7 +449,7 @@ pip install -e '.[dev]'
 python -m pytest tests/core      # or tests/red, blue, dashboard, reporting, display, radio
 ```
 
-There are about 19,500. They use synthetic data and stand-ins for every tool, network and pin, so
+There are about 20,900. They use synthetic data and stand-ins for every tool, network and pin, so
 they send nothing. Some compare this file with the code: modules, workflows, depths, commands.
 
 ## Limits and what has not been verified
@@ -457,8 +461,9 @@ they send nothing. Some compare this file with the code: modules, workflows, dep
 - A CVE match rests on the version a service names. It is a candidate until it has been tested,
   and the report keeps the two apart.
 - Active checks can disturb weak devices; see the side effects below.
-- The ESP sensor hears 2.4 GHz only, and Wi-Fi on one channel at a time. A device on 5 GHz, on a
-  cable or asleep is not heard, and that does not mean that it is off.
+- The ESP sensor hears 2.4 GHz only, and Wi-Fi on one channel at a time. Without a stick for 5 GHz
+  the box can only look which networks are there, with the Pi's own Wi-Fi chip, and not who uses
+  them. A device that is not heard, on a cable for example or asleep, is not said to be off.
 - Whether an alarm was a real attack, whether something jams, and what is sending has been tried
   only with made-up signals.
 - *Find it* says nearer or farther, never a direction or a distance.
@@ -466,7 +471,13 @@ they send nothing. Some compare this file with the code: modules, workflows, dep
   in simulations; in your rooms *Test it* measures it. A pet counts too, who sits still is found only
   now and then, and two who walk look like one. While it measures, the sensor board restarts now and
   then, often when a burst of traffic fills the channel; why its Wi-Fi falls is not known. The radar
-  goes on after 6 to 9 seconds.
+  goes on after 6 to 9 seconds. On 5 GHz it listens with the Pi's own Wi-Fi chip and other firmware:
+  there it said nothing wrong in two quiet recordings of ten minutes, and how often it finds somebody has
+  not been measured.
+- That the radar names the *room* was tried only in invented flats. After two walks with about 20
+  visits the box named one in 41 to 52 of 100 looks, and was then right in 63 to 67 of 100; always
+  naming the largest room is right in 35 to 39. It examines itself after every walk and names no room
+  when that is not good enough, as in 15 of the 44 flats.
 - The *Tripwire* hears only what reaches the box. A quiet attack on another device is not noticed, so
   silence proves nothing. It was tried with real nmap scans in a private test network, not in a home.
 - The *Scan receipt* shows that a device fell silent while it was asked, not why. In a closed test
@@ -475,8 +486,9 @@ they send nothing. Some compare this file with the code: modules, workflows, dep
 - *Repairs* compares what scans have seen. A new version number is no proof that the hole is closed, and
   a repair that leaves the number as it was stays on the list. The check was tried on services of the
   Pi itself, not on another device yet.
-- **Not tried on real hardware yet:** the two hotspots in their present form (their services run,
-  but nobody has cut the internet to see the set-up hotspot come up and used it with a phone); the
+- **Not tried on real hardware yet:** everything that needs the stick for 5 GHz (tested with
+  invented adapters and frames); the two hotspots in their present form (their services run, but
+  nobody has cut the internet to see the set-up hotspot come up and used it with a phone); the
   restart of the network from the panel, and updating a tool from the Health page, which have only
   run with stand-ins. The radio addition has been on the board since 26 December 2026, but no real
   attack and no real disturbance has met it yet.

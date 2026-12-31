@@ -27,6 +27,7 @@ class Radio:
     rate: float = 10.0
     dbm: int = -58
     point: bool = False
+    wide: int = 20
 
 
 def both(home: Home, channel: int = CHANNEL) -> Home:
@@ -80,7 +81,8 @@ class SimMeasurer:
                 device = self.place.devices[mac]
                 iqs, dbm, _, _ = self.place.chip.measure(self.place.wave(device, at), device.sent,
                                                          self._random)
-            out += [Measured(float(t), mac, int(d), OLD_WAY if r.point else NEW_WAY, r.point, iq)
+            out += [Measured(float(t), mac, int(d), OLD_WAY if r.point else NEW_WAY, r.point, iq,
+                             r.wide)
                     for t, d, iq in zip(at, dbm, iqs)]
         return sorted(out, key=lambda x: x.at)
 

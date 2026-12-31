@@ -376,6 +376,8 @@ def test_the_process_writes_it_down_before_it_ends(tmp_path, how):
             program.stdin.flush()
             said = json.loads(program.stdout.readline())
             assert said["kept"] == {"knew": 0, "here": True, "saved": None}
+        while sum(x["heard"] for x in said["lines"].values()) < len(rows):
+            said = json.loads(program.stdout.readline())   # a busy computer reads the last ones late
         if how == "its pipe is closed":
             program.stdin.close()
         else:

@@ -16,7 +16,7 @@ import pytest
 
 from core.config import Config
 from core.radio import measure
-from core.radio.measure import Ear, Measurer, middle_of, own_piece, wave
+from core.radio.measure import Ear, Measurer, fills, middle_of, own_piece, wave
 from core.radio.signals import front, rows
 from core.state import get_interface_registry
 from tests.radio import simmeasure as sim
@@ -92,6 +92,36 @@ def test_real_and_imaginary_part_are_not_mixed_up():
     assert np.allclose(rows.waves([wave(numbers, own_piece(36, 20))])[0], 127 - 64j, atol=.6)
     assert wave(bytes(256), own_piece(36, 20)) is None                      # nothing there
     assert wave(b"\0\x80" * 128, own_piece(36, 20)) is not None             # the largest number
+
+
+# --- how wide -------------------------------------------------------------------------------------
+def frame(channel, width, filled, weaker=6, empty=27):
+    """A frame that fills so many MHz around the own channel: what else it fills is by some dB weaker
+    than the own part. In what is empty there is only what leaks. As much as on the real chip."""
+    r, many = np.random.default_rng(channel + filled), round(width / .3125)
+    at, own = np.arange(many) - many // 2, (channel - middle_of(channel, width)) * 5 / .3125
+    power = np.full(many, 10 ** (-empty / 10))
+    for piece in range(width // 20):
+        middle = -many // 2 + 32 + 64 * piece
+        mine = int(own - (-many // 2 + 32)) // 64
+        if piece == mine or filled == 80 or filled == 40 and piece == mine ^ 1:
+            power[np.abs(at - middle) <= 26] = 1 if piece == mine else 10 ** (-weaker / 10)
+    way = np.sqrt(power / 2) * (r.normal(size=many) + 1j * r.normal(size=many)) * 900
+    way = np.fft.ifftshift(way)                                # the chip begins in the middle
+    return np.stack([way.real, way.imag], 1).round().astype("<i2").tobytes()
+
+
+@pytest.mark.parametrize("filled", [20, 40, 80])
+@pytest.mark.parametrize("channel, width", [
+    (36, 80), (40, 80), (44, 80), (48, 80), (149, 80), (161, 80), (36, 40), (40, 40), (36, 20)])
+def test_how_wide_a_frame_was_shows_in_the_frame(channel, width, filled):
+    if filled <= width:
+        assert fills(frame(channel, width, filled), channel) == filled
+
+
+def test_the_receipts_of_the_recording_were_40_mhz_wide():
+    m = sim.load()
+    assert {fills(m.measurement(p, 0xe02a, 256)[4], 36) for _, p in recorded()} == {40}
 
 
 # --- the conversation -------------------------------------------------------------------------------
@@ -180,18 +210,43 @@ def test_it_measures(helper, ear):
     assert until(lambda: ear._thread is None)
 
 
-def test_of_an_access_point_only_what_is_sent_the_old_way(helper, ear):
+def test_frames_that_come_while_it_is_switched_off_are_no_fault(helper, ear, caplog):
+    """The radar has said "off", and the thread still reads what was on its way."""
+    ear.want(36)
+    helper.answer()
+    helper.say(ready=True, width=80)
+    assert until(lambda: ear.ear.state == "on")
+    ear._ear = Ear("off")                                      # the first thing that want() does
+    for _ in range(8):
+        helper.measured()
+    assert until(lambda: ear._rows)
+    ear.want(None)
+    helper.measured()
+    helper.close()
+    assert until(lambda: ear._thread is None)
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_of_an_access_point_only_its_calls(helper, ear):
+    """Its receipts leave it in another way than its calls. Mixed with them they looked like somebody
+    who walks, in every third answer of ten minutes in which nobody did (31 December 2026)."""
     ear.want(36)
     helper.answer()
     helper.say(ready=True, width=80)
     for _ in range(8):
         helper.measured(sim.ROUTER, first=0x80, how=1)
         helper.measured(sim.ROUTER, first=0x88, how=3)
+        helper.measured(sim.ROUTER, first=0x94, how=1, numbers=frame(36, 80, 80))
         helper.measured(sim.PHONE, first=0x88, how=3)
-    helper.say(seen=24)
+        helper.measured(sim.PHONE, first=0x94, how=1, numbers=frame(36, 80, 80))
+        helper.measured(sim.PHONE, first=0x94, how=1, numbers=frame(36, 80, 20))
+    helper.say(seen=48)
     assert until(lambda: ear.ear.a_second)
     got = ear.take()
-    assert {(x.mac[-1], x.rate, x.point) for x in got} == {("1", 11, True), ("2", 16, False)}
+    assert {(x.mac[-1], x.rate, x.point) for x in got} == \
+        {("1", 11, True), ("2", 11, False), ("2", 16, False)}
+    assert len([x for x in got if x.point]) <= 8, "a call each time, and nothing else"
+    assert {x.wide for x in got if x.rate == 11 and not x.point} == {20, 80}
 
 
 def test_one_damaged_frame_does_not_make_a_phone_an_access_point():
