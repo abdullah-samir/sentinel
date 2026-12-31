@@ -25,6 +25,7 @@ from core.radio.motion_lit import USUAL, Lit, lit
 from core.radio.motion_map import Spot
 from core.radio.motion_one import Row
 from core.radio.motion_run import LATER, RANKS, SCENE, Orders, Question, Run
+from core.radio.motion_things import Thing
 from core.radio.parts import Answer
 from core.radio.room_book import NotDone
 
@@ -181,33 +182,31 @@ class PlanOrders(Orders):
         return out
 
     def _lit_look_for_few(self, run: Run) -> None:
-        """Through which rooms do few lines pass? Only on a plan that somebody has drawn: on a guess nobody knows
-        what a line passes through. And only as long as no walk has shown how each room is seen. In a job, and
-        only when the plan, the rooms or the lines are others than the last time."""
-        plan = self._plan_now
-        if plan is None or self._lit_walked():
+        """Through which rooms do few lines pass? Told as long as no walk has shown how each room is seen, and only
+        when it can be known: on a plan that somebody has drawn, with the box and most of the devices in their
+        rooms. In a job, and only when the plan, the rooms or the lines are others than the last time."""
+        plan, box = self._plan_now, self._plan_box()
+        lines = [(x, self._plan_in(x.ident)) for x in run.lines.all.values() if x.counts and x.kind in ("router", "fixed")]
+        placed = [(x, room) for x, room in lines if room]
+        if plan is None or not box or 2 * len(placed) < len(lines) or self._lit_walked():
             self._lit_few, self._lit_few_of = [], None
             return
         # letter -> under which key and in which room each ear stands; "" is the box
-        ears = {"": (BOX, self._plan_box())}
+        ears = {"": (BOX, box)}
         for letter, e in self.extra.book.items():
-            if e.mac:
-                room = self._plan_in(e.mac.lower())
+            room = self._plan_in(e.mac.lower()) if e.mac else ""
+            if room:
                 ears[letter] = self._plan_key(plan, e.mac.lower(), room), room
         heard = self.signals.heard_by() if len(ears) > 1 else {}
-        lines = []
-        for x in run.lines.all.values():
-            room = self._plan_in(x.ident) if x.counts and x.kind in ("router", "fixed") else ""
-            if room:
-                key = self._plan_key(plan, x.ident, room)
-                lines += [(key, room, *ears[letter]) for letter in heard.get(x.key, ("",)) if letter in ears]
-        of = plan.rooms, plan.things, sorted(lines)
+        ways = sorted((self._plan_key(plan, x.ident, room), room, *ears[letter]) for x, room in placed
+                      for letter in heard.get(x.key, ("",)) if letter in ears)
+        of = plan.rooms, plan.things, ways
         if of == self._lit_few_of:
             return
 
         def came(few: Optional[List[str]], error: Optional[Exception]) -> None:
             self._lit_few = few if error is None else []
-        if self.box.job("plan-few", lambda: [r for r, n in plan.passing(lines).items() if n < FEW], came):
+        if self.box.job("plan-few", lambda: [r for r, n in plan.passing(ways).items() if n < FEW], came):
             self._lit_few_of = of
 
     # --- the plan ---------------------------------------------------------------------------------
@@ -231,46 +230,59 @@ class PlanOrders(Orders):
             self._plan_laid = of, laid_out(sizes, ways)
         return self._plan_laid[1]
 
+    def _plan_entries(self, entry: str) -> Tuple[str, ...]:
+        """Under which entries something may stand about this device, the first one that counts: the same as for its
+        name and its room, so an access point and the router beside whose address its own is have one place."""
+        entries = getattr(self.things, "entries", None) or self.things._entries                # J: part O
+        return (BOX,) if entry == BOX else entries(entry)
+
     def _plan_key(self, plan: Plan, entry: str, room: str) -> str:
         """Under which of its entries this device has a place in this room: the first that has one."""
-        of = self.things.bonds.of(entry)
+        of = self._plan_entries(entry)
         return next((k for k in of if plan.spot(k, room)), of[0])
 
-    def _plan_things(self, plan: Plan) -> Dict[str, floor_plan.Spot]:
-        """What has a place of its own, by the first entry of each device. A place counts only in the room for
-        which it was given: a device that stands in another one now is somewhere in that one."""
+    def _plan_left(self) -> List[Thing]:
+        """What has no line now and may stand on the plan."""
+        return self.things.without_line(self._plan_who)
+
+    def _plan_things(self, plan: Plan, left: Iterable[Thing]) -> Dict[str, floor_plan.Spot]:
+        """What has a place of its own, by its key on the page: the box, the devices that have a line and those that
+        have none. A place counts only in the room for which it was given: a device that stands in another one now
+        is somewhere in that one."""
+        lines = self.run.lines.all.values() if self.run else ()
         out: Dict[str, floor_plan.Spot] = {}
-        for lead in dict.fromkeys(map(self.things.lead, plan.things)):
-            room = self._plan_in(lead)
-            spot = plan.spot(self._plan_key(plan, lead, room), room) if room else None
+        for key, entry in ((BOX, BOX), *((self._card_row(x.key), x.ident) for x in lines if x.kind in ("router", "fixed")),
+                           *((self.things.key(x.entry), x.entry) for x in left)):
+            room = self._plan_in(entry)
+            spot = plan.spot(self._plan_key(plan, entry, room), room) if room else None
             if spot:
-                out[lead] = spot
+                out[key] = spot
         return out
 
-    def _plan_told(self) -> Dict[str, Any]:
-        """The answer of the order ``plan``."""
-        self._plan_look()
-        plan = self._plan_now or self._plan_guess()
-        others, more = self._plan_others(plan)
-        return {**plan.shown(), "guess": self._plan_now is None and len(self._plan_here) > 1,
-                "things": {self.things.key(k): list(s) for k, s in self._plan_things(plan).items()},
-                "others": others, "more": more, "back": len(plan.before), "after": bool(plan.after)}
-
-    def _plan_others(self, plan: Plan) -> Tuple[List[Dict[str, Any]], int]:
-        """Things that have no line now: all that stand in a room or on the plan, and those of the newest scan
-        that somebody may want to put there. And how many there are beside these."""
-        things, placed, loose = self.things, [], []
-        for x in things.without_line(self._plan_who):
+    def _plan_others(self, plan: Plan, left: Iterable[Thing]) -> Tuple[List[Dict[str, Any]], int]:
+        """Of the things without a line all that stand in a room or on the plan, and those of the newest scan that
+        somebody may want to put there. And how many there are beside these."""
+        placed, loose = [], []
+        for x in left:
             room = self._plan_in(x.entry)
-            if room or any(k in plan.things for k in things.bonds.of(x.entry)):
+            if room or any(k in plan.things for k in self._plan_entries(x.entry)):
                 placed.append((x, room))
             elif x.last:
                 loose.append((x, ""))
         loose.sort(key=lambda t: not t[0].named)
         told = [*placed[:PLACED_MAX], *loose[:LOOSE_MAX]]
-        return [{"key": things.key(x.entry), "name": x.name or "A device", "kind": x.kind, "in": room,
+        return [{"key": self.things.key(x.entry), "name": x.name or "A device", "kind": x.kind, "in": room,
                  **({"ear": self.extra.letter_of(x.entry)} if x.kind == "ear" else {})} for x, room in told], \
             len(placed) + len(loose) - len(told)
+
+    def _plan_told(self) -> Dict[str, Any]:
+        """The answer of the order ``plan``."""
+        self._plan_look()
+        plan, left = self._plan_now or self._plan_guess(), self._plan_left()
+        others, more = self._plan_others(plan, left)
+        return {**plan.shown(), "guess": self._plan_now is None and len(self._plan_here) > 1,
+                "things": {k: list(spot) for k, spot in self._plan_things(plan, left).items()},
+                "others": others, "more": more, "back": len(plan.before), "after": bool(plan.after)}
 
     # --- the orders ---------------------------------------------------------------------------------
     def _do_plan(self, _args: dict) -> Answer:
@@ -290,7 +302,7 @@ class PlanOrders(Orders):
             if not self._plan_same(args.get("was")):
                 raise Another(CHANGED)
             new, why = plan.changed({**{k: args[k] for k in ("floors", "rooms") if k in args},
-                                     "things": self._plan_entries(args.get("things"))}, self._plan_here, now,
+                                     "things": self._plan_meant(args.get("things"))}, self._plan_here, now,
                                     anew=mono - self._plan_sat.get(home, -math.inf) > SITTING_S)
             if why:
                 raise NotDone(why)
@@ -361,7 +373,7 @@ class PlanOrders(Orders):
             self._plan_look()
         return self._plan_book.here
 
-    def _plan_entries(self, things: Any) -> Dict[str, Any]:
+    def _plan_meant(self, things: Any) -> Dict[str, Any]:
         """The devices of a change by their entries. A place is given to the first entry of a device, and taken
         from all of them: else an old one of another entry would come up."""
         out: Dict[str, Any] = {}
@@ -369,7 +381,7 @@ class PlanOrders(Orders):
             entry = self.things.of(key)
             if not entry:
                 raise NotDone(floor_plan.NOT_SO)
-            of = self.things.bonds.of(entry)
+            of = self._plan_entries(entry)
             out.update(dict.fromkeys(of) if spot is None else {of[0]: spot})
         return out
 
@@ -383,15 +395,9 @@ class PlanOrders(Orders):
     def _plan_same(self, was: Any) -> bool:
         """"Undo" says what the page had put there. Does it stand there still? Yes, when putting it there once more
         changes nothing."""
-        if not isinstance(was, dict):
-            return True
         plan = self._plan_now or self._plan_guess()
-        seen = Plan(plan.floors, plan.rooms, self._plan_things(plan))
-        try:
-            said = {**{k: was[k] for k in ("floors", "rooms") if k in was}, "things": self._plan_entries(was.get("things"))}
-        except NotDone:
-            return False
-        return seen.changed(said, self._plan_here, 0.0) == (seen, "")
+        seen = Plan(plan.floors, plan.rooms, self._plan_things(plan, self._plan_left()) if was else {})
+        return seen.changed(was, self._plan_here, 0.0) == (seen, "")
 
     # --- what the card is told of the devices, and what it still knows --------------------------------
     def _card_row(self, key: str) -> str:
