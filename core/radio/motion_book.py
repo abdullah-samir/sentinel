@@ -184,12 +184,13 @@ def _moved(rows: Iterable[Sequence[Any]]) -> bool:
 
 # --------------------------------------------------------------------------- writing the days
 def rows_line(at: int, run: str, keys: Sequence[str], rows: Sequence[list],
-              rooms: Sequence[Sequence[str]] = ()) -> Dict[str, Any]:
-    """Some seconds on end as one line. ``rooms``: which ones were lit in each second."""
+              rooms: Optional[Sequence[Sequence[str]]] = None) -> Dict[str, Any]:
+    """Some seconds on end as one line. ``rooms``: which ones were lit in each second; None: nobody has looked."""
     n = Counter(r[0] for r in rows)
     packed = zlib.compress(files.dumps(rows), 9)
     return {"k": "rows", "at": at, "run": run, "n": len(rows), "keys": list(keys),
-            "z": base64.b64encode(packed).decode("ascii"), **(_signs(rooms) if n["m"] + n[MUCH] else {}),
+            "z": base64.b64encode(packed).decode("ascii"),
+            **(_signs(rooms) if rooms is not None and n["m"] + n[MUCH] else {}),
             "sum": {**{s: n[s] for s in "smMp"}, "o": n["b"] + n["u"] + n[HOLE]}}
 
 
