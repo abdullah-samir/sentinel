@@ -278,6 +278,7 @@ def create_app(core_config: Optional[Config] = None,
     app.state.background_monitor = background_monitor
     app.state.esp_bridge = esp_bridge
     app.state.radio = radio
+    app.state.lan = None               # dashboard.lan.Lan, when the service offers it there
 
     # Offline static assets (vendored xterm.js for the terminal, etc.).
     _static = Path(__file__).parent / "static"
@@ -667,7 +668,8 @@ def create_app(core_config: Optional[Config] = None,
                           services=health_mod.services(
                               state["tunnel_active"], prov_disc.service_status(core_config),
                               prov_disc.unit_states(health_mod.UNITS),
-                              radio_shown.services(radio_now(), not core_config.radio_enabled)),
+                              radio_shown.services(radio_now(), not core_config.radio_enabled),
+                              app.state.lan.words() if app.state.lan else None),
                           modules=module_rows(),
                           updates=updates_view.page(core_config, state["feeds"]))
         try:

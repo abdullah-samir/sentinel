@@ -11,7 +11,8 @@ admin password is mandatory** (see Security below).
 > [`SCAN-ENGINE-V3.md`](SCAN-ENGINE-V3.md). They are optional: each module
 > skips-with-reason when its tool is absent. `sentinel modules` lists what is missing.
 
-Also here: [settings for the service and the command line](#settings-deploysentinelenv),
+Also here: [the dashboard in your network](#the-dashboard-in-your-network),
+[settings for the service and the command line](#settings-deploysentinelenv),
 [keeping the downloaded data fresh](#keeping-the-cve-ids-and-template-data-fresh),
 [backup and restore](#backup-and-restore), [the front panel](#front-panel-screen-and-buttons),
 [the set-up hotspot](#headless-wi-fi-provisioning--captive-portal-phase-p1--ships-disabled) and
@@ -19,9 +20,9 @@ Also here: [settings for the service and the command line](#settings-deploysenti
 
 ## What gets installed
 - `sentinel-dashboard.service` — the FastAPI dashboard, as user `sentinel`, from
-  the venv, bound to `127.0.0.1:8000`, `Restart=on-failure`. Reads ops flags from
-  `deploy/sentinel.env`. The [radio features](RADIO.md) run inside it: while it is stopped,
-  nobody listens.
+  the venv, bound to `127.0.0.1:8000` and, [for your own network](#the-dashboard-in-your-network),
+  to port 80, `Restart=on-failure`. Reads ops flags from `deploy/sentinel.env`.
+  The [radio features](RADIO.md) run inside it: while it is stopped, nobody listens.
 - `sentinel-tunnel.service` — `ngrok http --url=<your-domain>.ngrok-free.dev 127.0.0.1:8000`,
   `Requires=`/`After=` the dashboard, `Restart=on-failure`.
 - **IPv4 upstream (do not revert):** the tunnel targets `127.0.0.1:8000`, not a bare `8000`/`localhost` —
@@ -74,6 +75,40 @@ file and restarting.
 
 Stopping or restarting the dashboard also ends a scan that was started in it. The scan gets
 a few seconds to write its report, which is then marked as stopped.
+
+## The dashboard in your network
+**<http://sentinel.local>** opens the dashboard on every phone and computer in the same network
+as the Pi. Nothing has to be installed on them, it needs no internet, and it moves along: in
+another Wi-Fi, or with a cable, the address is the same. The first part is the name of the Pi
+(`hostname`), which Avahi, a part of Raspberry Pi OS, tells the network.
+
+- Type `http://` in front the first time, or some browsers search the web for the name.
+- **A device does not find the name?** Take the number instead: the Health page shows both, for
+  example `http://192.0.2.10`. Android knows such names since version 12, and not while a VPN
+  such as Tailscale is on. A guest Wi-Fi often keeps its devices apart; then neither works.
+- It is the whole dashboard, with the same password, sessions and [lockout](#brute-force-lockout),
+  here for each device by itself.
+- The connection is not encrypted, as at any address without `https`. So browsers keep some
+  things back there: the Movement radar cannot use the phone's compass or keep its screen on.
+  At the public address both work.
+
+**Switch it on** (`deploy/install.sh` has done this): port 80 for a program that is not root, and
+one line in `deploy/sentinel.env`.
+```
+sudo cp deploy/sysctl/60-sentinel-lan.conf /etc/sysctl.d/
+sudo sysctl -p /etc/sysctl.d/60-sentinel-lan.conf
+echo SENTINEL_DASH_LAN_PORT=80 >> deploy/sentinel.env
+sudo systemctl restart sentinel-dashboard.service
+```
+**Switch it off:** `SENTINEL_DASH_LAN_PORT=0` in that file, and the last command again.
+
+The dashboard listens on each address that the Pi has in a private network, and looks every
+three seconds whether they have changed. It never listens on all addresses at once: a VPN and a
+public address are left out, and so is the address of the
+[set-up hotspot](#headless-wi-fi-provisioning--captive-portal-phase-p1--ships-disabled), where
+port 80 belongs to the set-up page. A program that wants port 80 on every address, such as
+`lighttpd` or an airgeddon test with its own web page, does not get it meanwhile: switch this off
+for that time. If the port is taken already, the Health page says so and the rest works on.
 
 ## Settings: deploy/sentinel.env
 One `SENTINEL_*=value` per line. `deploy/sentinel.env.example` explains the most useful ones,
@@ -609,10 +644,10 @@ overlaps the portal's `ap_ip:80`. Free the port first (e.g.
 `sudo systemctl disable --now lighttpd`, as was done on this Pi, or give it another port if
 you need it). Until then the portal waits, but only up to the next restart of the Pi: with
 provisioning switched on, the portal then usually has port 80 first, and the other server
-does not start. Settings says so. The dashboard binds `127.0.0.1:8000` (localhost-only), so the portal's
+does not start. Settings says so. On this hotspot the dashboard does not listen itself, so the portal's
 "Open Dashboard" link is hidden unless you tick **Expose the dashboard on the hotspot**.
-The portal then passes requests on to the dashboard, which itself stays on 127.0.0.1; the
-web terminal is not passed on.
+The portal then passes requests on to the dashboard at 127.0.0.1; the web terminal is not
+passed on.
 
 **PRE-FLIGHT — verify the self-link guard sees the uplink (do this FIRST).** Before
 enabling provisioning or raising any AP, while `wlan0` is still the current uplink, run:

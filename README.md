@@ -166,8 +166,9 @@ sentinel dashboard-setpass       # choose the admin password
 sentinel dashboard               # then open http://127.0.0.1:8000
 ```
 
-It listens on the machine itself only. From another computer, open an SSH tunnel first:
-`ssh -L 8000:127.0.0.1:8000 <user>@<address of the Pi>`, then the same address in the browser there.
+Started like this it listens on the machine itself only. As a service it is also there for every
+device in the same network, at `http://<name of the Pi>.local`:
+[The dashboard in your network](deploy/README.md#the-dashboard-in-your-network).
 
 [`deploy/README.md`](deploy/README.md) explains how to run it at every start, how to reach it from
 elsewhere, and how to set up the front panel and the hotspots. The service files there expect the
