@@ -194,7 +194,8 @@ class PlanOrders(Orders):
         when it can be known: on a plan that somebody has drawn, with the box and most of the devices in their
         rooms. In a job, and only when the plan, the rooms or the lines are others than the last time."""
         plan, box = self._plan_now, self._plan_box()
-        lines = [(x, self._plan_in(x.ident)) for x in run.lines.all.values() if x.counts and x.kind in ("router", "fixed")]
+        lines = [(x, self._plan_in(x.ident)) for x in run.lines.all.values()
+                 if x.counts and x.kind in ("router", "fixed")]
         placed = [(x, room) for x, room in lines if room]
         if plan is None or not box or 2 * len(placed) < len(lines) or self._lit_walked():
             self._lit_few, self._lit_few_of = [], None
@@ -257,9 +258,9 @@ class PlanOrders(Orders):
         """What has a place of its own, by its key on the page: the box, the devices that have a line and those that
         have none. A place counts only in the room for which it was given: a device that stands in another one now
         is somewhere in that one."""
-        lines = self.run.lines.all.values() if self.run else ()
+        lines = [x for x in self.run.lines.all.values() if x.kind in ("router", "fixed")] if self.run else []
         out: Dict[str, floor_plan.Spot] = {}
-        for key, entry in ((BOX, BOX), *((self._card_row(x.key), x.ident) for x in lines if x.kind in ("router", "fixed")),
+        for key, entry in ((BOX, BOX), *((self._card_row(x.key), x.ident) for x in lines),
                            *((self.things.key(x.entry), x.entry) for x in left)):
             room = self._plan_in(entry)
             spot = plan.spot(self._plan_key(plan, entry, room), room) if room else None
@@ -336,7 +337,8 @@ class PlanOrders(Orders):
         if floor not in [f for f, _ in plan.floors]:
             return Answer(False, floor_plan.NOT_SO)
         on = [r for r in plan.rooms.values() if r.floor == floor and not all_]
-        put = self._plan_lay([k for k in self._plan_here if k not in plan.rooms or all_ and plan.rooms[k].floor == floor])
+        put = self._plan_lay([k for k in self._plan_here
+                              if k not in plan.rooms or all_ and plan.rooms[k].floor == floor])
         right, top = max((r.x + r.w for r in on), default=0), min((r.y for r in on), default=0)
         return Answer(True, "", {"rooms": {
             k: [floor, min(floor_plan.FAR, x + right), min(floor_plan.FAR, y + top), w, h]
