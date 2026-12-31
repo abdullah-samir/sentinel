@@ -697,6 +697,17 @@ def test_a_power_cut_between_two_files_loses_nothing(box, monkeypatch, stops_aft
     assert whole(box)
 
 
+@pytest.mark.parametrize("raw", [b"{", b"", b'{"v": 99, "list": []}'], ids=["damaged", "empty", "of a later program"])
+def test_a_list_that_cannot_be_read_is_kept_and_the_place_of_now_is_known_from_the_other_file(box, raw):
+    id_, path = box.stand.id, files.folder(box.lab.config) / f"{STANDS}.json"
+    box.lab.engine.close()
+    path.write_bytes(raw)
+    box.restart(power=True)
+    assert path.with_suffix(".damaged").read_bytes() == raw and box.card(STANDS)["list"][0]["id"] == id_
+    assert box.has() == {**box.learned, "walk": "", "tests": {}}       # part W finds the place of a walk that nobody names
+    assert box.view["unread"] == "The list of places of the box could not be read. It was kept."
+
+
 def test_nothing_is_written_while_nothing_happens(box, monkeypatch):
     wrote, real = [], box.part.box.store
     monkeypatch.setattr(box.part.box, "store", lambda name, value: wrote.append(name) or real(name, value))
