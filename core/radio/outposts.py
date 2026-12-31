@@ -69,7 +69,7 @@ AGAIN_S = 30.0                             # the port is taken: tried again so s
 TURN_S = .2
 UPDATE_S, GIVEN_UP_S = 5.0, 900.0          # a new program is offered so often, and so long
 
-TALKS_MOST = 10                            # so many talks begin in a minute only when two boards have
+TALKS_MOST = 10                          # so many talks begin in a minute only when two boards have
 #                                            the same key: they take the talk from each other
 TWO_BOARDS = "Two boards speak as this ear, so nothing of it counts. Unplug one of them, or " \
              "forget the ear and set it up again."
