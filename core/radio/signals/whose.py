@@ -599,10 +599,13 @@ class Point:
 
 
 class Whose:
-    """Rows in, rows with an owner out."""
+    """Rows in, rows with an owner out. ``moments``: this is an extra ear, and they are what all the
+    ears know of the same receipts (``ears.py``). It stands in another room than the Pi, and who has
+    no name there is no line."""
 
-    def __init__(self, ident: Callable[[str], str] = lambda key: "") -> None:
+    def __init__(self, ident: Callable[[str], str] = lambda key: "", moments: Any = None) -> None:
         self.shelf, self.ident = Shelf(), ident                    # as in front.py
+        self.moments = moments
         self.news = False                  # somebody has come, or the shelf: see recall()
         self._recalled: Set[Tuple[str, str]] = set()
         self.names = Names()
@@ -671,6 +674,8 @@ class Whose:
 
     def _owners(self, rows: List[Row], now: float, believed: bool) -> List[Row]:
         y, out = self._true(rows, believed), []
+        if self.moments is not None:
+            rows = [self._elsewhere(r) for r in rows]
         if self.news:
             self._recall(now)
         for i, r in enumerate(rows):
@@ -698,7 +703,19 @@ class Whose:
                     out.append(r._replace(line=look.key, how=look.how))
                 else:
                     look.waits.append(r)
+        if self.moments is not None:
+            for r in out:
+                if r.how == "d":
+                    self.moments.add(r.t, r.line)
         return out
+
+    def _elsewhere(self, r: Row) -> Row:
+        """A receipt whose sender another ear knows: this one learns his picture from it."""
+        who = self.moments.who(r.t) if r.how == NAMELESS else ""
+        if not who or who not in self.who or not self.may_be(who, r.line):
+            return r
+        self.moments.helped += 1
+        return r._replace(line=who, how="d")
 
     # --- what outlasts the run -----------------------------------------------------------------
     def load(self, shelf: Shelf) -> None:
@@ -802,8 +819,10 @@ class Whose:
         """Who is who among the pictures of this access point?"""
         names, taken = self.names, []
         strongest = max(p.looks, key=lambda x: x.power, default=None)
-        if strongest is not None and strongest.key != PI and names.always(strongest.key):
-            self._call(strongest, PI)                              # nobody is nearer than the Pi
+        # Nobody is nearer to the box's board than the Pi. An extra ear hears it as one of many.
+        for k in [strongest] * (strongest is not None) if self.moments is None else list(p.looks):
+            if k.key != PI and names.always(k.key):
+                self._call(k, PI)
         for k in list(p.looks):
             if k.key == PI:
                 continue
@@ -901,7 +920,8 @@ class Whose:
         for p in self.points.values():
             for k in p.looks:
                 if not (k.named or k.shown):
-                    k.shown = now - k.born > NAME_S and k.rate >= 1.0 and not k.mixed
+                    k.shown = now - k.born > NAME_S and k.rate >= 1.0 and not k.mixed \
+                        and self.moments is None
                     k.waits = [r for r in k.waits if now - r.t < 2 * NAME_S]
                 if (k.named or k.shown) and k.waits:
                     if self.is_line(k):

@@ -291,6 +291,27 @@ def test_phones_get_less_and_never_more_than_a_quarter_together():
     assert sum(r for k, r in rates.items() if k != "router") == pytest.approx(45 / 4)
 
 
+def test_with_extra_ears_more_devices_are_asked_and_each_one_less_often():
+    """Every ear hears the same receipt, so what counts is how many devices there are."""
+    lines, turns = crowd(12), plan.Turns()
+    alone = plan.Turns().share_out(lines, lambda ip: True, 45, {}, 0.0)
+    wish = turns.share_out(lines, lambda ip: True, 45, {}, 0.0, ears=True)
+    assert len(alone) < 13 and len(wish) == 13 and turns.waits == 0
+    assert min(r for _, _, r in wish) >= plan.FOR_EARS and sum(r for _, _, r in wish) <= 45
+    few = plan.Turns().share_out(crowd(5), lambda ip: True, 45, {}, 0.0, ears=True)
+    assert {k: r for k, _, r in few}["d1"] == 8.0, "where there is room, as many as before"
+
+
+def test_with_extra_ears_a_line_that_gives_three_a_second_is_worth_it():
+    turns, lines = plan.Turns(), crowd(40)
+    for x in lines.values():
+        x.got.clear()
+        x.got.extend([1, 0] * 6)                              # two a second
+    for at in range(0, 60):
+        turns.share_out(lines, lambda ip: True, 45, {}, float(at), ears=True)
+    assert not turns._rests
+
+
 def test_the_kernels_table_is_read_as_it_is(tmp_path):
     path = tmp_path / "arp"
     path.write_text("IP address  HW type  Flags  HW address  Mask  Device\n"

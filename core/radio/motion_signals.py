@@ -15,6 +15,10 @@ its own picture of a device, so in the process a line of 5 GHz has a name of its
 and tells how long its waves are. When one ear falls silent the other one goes on, and the clock of
 the process with it.
 
+And extra ears may stand in other rooms (``outposts.py``). What they hear of a device are lines of
+their own in the process, and here they are put together again (``motion_many.py``): the radar and
+its page know one line for each device, and which ear stands for it at this moment.
+
 Nobody has to teach it anything, and it does not learn a place twice: what it knows of the devices of
 the own network is kept on the card (``core/radio/signals/shelf.py``). What it says of a person's
 breath is only the last minute, in memory, and gone when the radar is switched off.
@@ -26,13 +30,13 @@ from dataclasses import dataclass
 from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from core import bands
-from core.radio import protocol
+from core.radio import motion_many as many, outposts, protocol
 from core.radio.measure import Measured
 from core.radio.motion_lines import EDGE, Heard, Line, Lines
 from core.radio.motion_ask import Answer
-from core.radio.motion_rooms import FIVE, Level
+from core.radio.motion_rooms import BOX, FIVE, Level, at_ear
 from core.radio.motion_sure import CURVE
-from core.radio.signals.pipe import DOUBT, LEARNS, SHIFT, Row
+from core.radio.signals.pipe import DOUBT, KEY_MAX, LEARNS, SHIFT, Row, parted
 from core.radio.signals.worker import Worker
 
 # Waves a second, and the share of its noise that is known: from there on the chain is surer of a
@@ -48,6 +52,8 @@ SILENT_S = 10.0                            # without raw waves for so long: they
 WHO_S = 1.0                                # between two looks at who is a line
 BEAM = 60                                  # a line that wants more than that gets a beam
 PI = "pi"                                  # the box itself, as whose.py calls it
+NAMELESS, NO_RATE = "n", 255               # of a wave from an extra ear: a receipt of nobody knows
+#                                            whom; and it does not know how the frame was sent
 INSIDE_S = 10.0                            # so long after the last question somebody looks inside
 KEYS = 3                                   # breaths that are shown
 LAG_S = 20.0                               # the quickest way from the board in so many seconds
@@ -64,6 +70,8 @@ class Breath:
     rate: float
     sure: float
     swing: List[float]
+    ears: bool = False                     # only extra ears hear it: nobody has counted how often
+    #                                        that is right
 
 
 class Signals:
@@ -72,12 +80,15 @@ class Signals:
         self._forget()
 
     def _forget(self) -> None:
-        self.said: Dict[str, Any] = {}     # the newest answer, {}: none
+        self.said: Dict[str, Any] = {}     # the newest answer, {}: none; one line for each device
+        self._each: Dict[str, Any] = {}    # ... and with a line for each ear that hears it
+        self._by: Dict[str, str] = {}      # which ear stands for each device
         self._who: Dict[str, dict] = {}    # the lines that the process was told of
         self._due = -1e9
         self._first: Optional[float] = None        # since when raw waves come without a pause
         self._last = -1e9
-        self._asked, self._until = "", 0.0
+        self._asked, self._until = "", 0.0         # a line as the page calls it, and since when
+        self._at = ""                              # ... and at which ear
         # One clock for the process: that of the board, and it goes on when the board begins again.
         self._ahead = 0.0                                          # so much it is before the board's
         self._up, self._starts = -1.0, 0                           # the board's last word, its starts
@@ -87,11 +98,18 @@ class Signals:
         #                                                            process, for the other ear
         self._wave: Optional[float] = None                         # of 5 GHz, in metres
         self._five: Set[str] = set()                               # keys of lines there
+        self._ears: Dict[str, str] = {}                            # letter -> what it is called in
+        #                                                            the book: the extra ears
+        self._told: Dict[str, str] = {}                            # ... of which the process knows
+        self._router = many.RouterClock()
+        self._far_nameless = -1e9                                  # one had a wave without a name
 
     def chosen(self, lines: Lines) -> None:
         """Somebody has chosen other lines: tell the process now, and do not wait for its answer."""
         self._due = -1e9
-        self.said = _without(self.said, {k for k, x in lines.all.items() if not x.watched})
+        out = {k for k, x in lines.all.items() if not x.watched}
+        self.said = _without(self.said, out)
+        self._each = _without(self._each, self._everywhere(out))
 
     # --- on and off ---------------------------------------------------------------------
     def begin(self, place: Optional[Mapping[str, str]], fresh: bool = False) -> None:
@@ -145,11 +163,38 @@ class Signals:
         if not rows or not mhz:
             return
         self._wave = LIGHT / mhz
+        off = self._one_clock()
+        self._came(at)
+        self.worker.feed([Row(x.at - off, _name(key, "5"), "t", x.dbm, None, None, x.iq,
+                              x.rate) for key, x in rows if _name(key, "5") in self._who])
+
+    def hear_ears(self, waves: Sequence[Tuple[str, outposts.Heard]], ears: Mapping[str, str],
+                  at: float) -> None:
+        """Waves of the extra ears, each with the key of the page's line; of a receipt without a
+        name (``how`` "n") it is the key of the access point. ``ears``: letter -> what the ear is
+        called in the book (``outpost_book.py``), all that are known now. Their times are the Pi's,
+        as those of :meth:`hear_five`. To be called with an empty list, too: so an ear that is gone
+        is noticed."""
+        if ears != self._ears:
+            self._ears, self._due = dict(ears), -1e9               # tell the process now
+        if not waves:
+            return
+        off, rows = self._one_clock(), []
+        for key, x in waves:
+            if x.how == NAMELESS:
+                self._far_nameless = at
+            line = many.name(x.ear, key)
+            if line in self._who:
+                rows.append(Row(self._router.of(x.at, x.router) - off, line, x.how, x.rssi, x.agc,
+                                x.fft, x.iq, None if x.rate == NO_RATE else x.rate))
+        self._came(at)
+        self.worker.feed(rows)
+
+    def _one_clock(self) -> float:
+        """By how much the Pi's clock is later than that of the process: for ears that use it."""
         if self._off is None or self._lags and abs(self._lags[0][1] - self._off) > CLOCKS_S:
             self._off = self._lags[0][1] if self._lags else 0.0
-        self._came(at)
-        self.worker.feed([Row(x.at - self._off, _name(key, "5"), "t", x.dbm, None, None, x.iq,
-                              x.rate) for key, x in rows if _name(key, "5") in self._who])
+        return self._off
 
     def _goes_on(self, up: float, mono: float, starts: int) -> float:
         """The moment ``up`` of the board on the clock that goes on. A board that has begun again
@@ -177,9 +222,11 @@ class Signals:
     def answered(self, pings: Sequence[Answer], mono: float) -> None:
         """All answers of devices since the last call, until ``mono``. They tell whose the receipts
         without a name are."""
-        if self._lags and self._unnamed:
+        board = self._lags[0][1] if self._lags and self._unnamed else None
+        ears = self._off if self._ears and self._last - self._far_nameless < SILENT_S else None
+        if board is not None or ears is not None:
             pings = [p for p in pings if p[0] not in self._five] if self._five else pings
-            self.worker.answered(pings, self._lags[0][1], mono)
+            self.worker.answered(pings, board, mono, *(() if ears is None else (ears,)))
 
     def _tell(self, lines: Lines) -> None:
         """Who is a line: everybody who stands somewhere. A phone that is carried changes its own
@@ -193,13 +240,33 @@ class Signals:
         for name in filter(str.isupper, who):
             more = {"at": "", "wave": self._wave}
             who[name].update(more, id=who[name]["id"] and f"5 {who[name]['id']}")
+        who = {k: v for k, v in who.items() if len(k) <= KEY_MAX}
+        who.update(self._at_ears(lines))
         news: Dict[str, Optional[Mapping[str, Any]]] = {
             k: v for k, v in who.items() if self._who.get(k) != v}
         news.update({k: None for k in self._who if k not in who})
         self._who = who
         if news:
             self.worker.who(news)
-        self.worker.aside(_name(k, x.band) for k, x in lines.all.items() if _out(x))
+        self.worker.aside([*(_name(k, x.band) for k, x in lines.all.items() if _out(x)),
+                           *(e + k for e in self._told for k, x in lines.all.items() if _out(x))])
+
+    def _at_ears(self, lines: Lines) -> Dict[str, dict]:
+        """The same devices once more for each extra ear. On the shelf an ear goes by its name in
+        the book, because its letter may be given to another one; and while that happens, the
+        process first hears that the old one is gone."""
+        new = {e: number for e, number in self._ears.items() if self._told.get(e, number) == number}
+        if new != self._ears:
+            self._due = -1e9
+        self._told = new
+        return {many.name(e, k): {
+            "kind": x.kind, "point": x.point, "at": x.at if x.band == "2.4" else "",
+            "id": x.ident and f"{x.ident}/{number}", "ear": number}
+            for e, number in new.items() for k, x in lines.all.items()
+            if x.stands and not x.by_look and x.kind != "light" and many.name(e, k)}
+
+    def _everywhere(self, keys: Set[str]) -> Set[str]:
+        return many.everywhere(keys, self._ears) if self._ears else keys
 
     # --- answers out ----------------------------------------------------------------------
     def turn(self, lines: Lines, at: float, listens: bool, learns: bool = True) -> None:
@@ -211,12 +278,16 @@ class Signals:
             self._due = at + WHO_S
             self._tell(lines)
         if self._asked and at > self._until:
-            self._asked = ""
+            self._asked = self._at = ""
             self.worker.inside("")
         self.worker.more([SHIFT, *[DOUBT] * DOUBTS, *[LEARNS] * (listens and learns)])
         self.worker.turn()
         said = _keys((self.worker.answer() or {}) if listens and self.raw else {})
-        self.said = _without(said, {k for k, x in lines.all.items() if _out(x)})
+        self._each = _without(said, self._everywhere({k for k, x in lines.all.items() if _out(x)}))
+        if self._ears or any(parted(k)[0] for k in self._each.get("lines") or ()):
+            self.said, self._by = many.together(self._each, self._by)
+        else:
+            self.said, self._by = self._each, {}
         lines.by_look((self.said.get("whose") or {}).get("others") or {}, at)
         all_ = self.said.get("lines") or {}
         for key, line in lines.all.items():
@@ -236,20 +307,49 @@ class Signals:
     @property
     def evidence(self) -> float:
         """How unlikely it is that noise alone looks like this: 7 is 1 in 10 million. Of the
-        lines on 2.4 GHz only: what it means in percent is known of no others."""
+        board's own lines only: what it means in percent is known of no others."""
         movers = self.said.get("movers") or {}
         return movers.get("board", movers.get("evidence")) or 0.0
 
     @property
     def shows(self) -> bool:
-        """Do the lines on 2.4 GHz show the movement by themselves?"""
+        """Do the board's own lines show the movement by themselves?"""
         return self.moving and (self.said["movers"].get("board") is None
                                 or self.evidence >= CURVE[0][0])
 
+    # --- the extra ears -----------------------------------------------------------------------
+    @property
+    def by_ear(self) -> Dict[str, str]:
+        """Which ear stands for each line now: its letter, "" for the box."""
+        return self._by or dict.fromkeys(self.said.get("lines") or (), "")
+
+    @property
+    def shown_at(self) -> List[str]:
+        """The ears that show a movement now, the surest first, "" for the box."""
+        return many.shown_at(self._each) if self.moving else []
+
+    def heard_by(self) -> Dict[str, Dict[str, float]]:
+        """How many waves a second each ear hears of each line, "" is the box."""
+        out: Dict[str, Dict[str, float]] = {}
+        for name, x in (self._each.get("lines") or {}).items():
+            ear, key = parted(name)
+            out.setdefault(key, {})[ear] = x["rate"]
+        return out
+
+    def ear_beams(self, lines: Lines) -> Dict[str, List[int]]:
+        """For ``Outposts.want``: the numbers of the lines that an ear should not thin out."""
+        out: Dict[str, List[int]] = {}
+        for w in self._each.get("ask") or ():
+            ear, key = parted(w["line"])
+            line = lines.all.get(key)
+            if ear and w["rate"] >= BEAM and line is not None and line.number is not None:
+                out.setdefault(ear, []).append(line.number)
+        return out
+
     def seen_by(self, lines: Mapping[str, Line]) -> List[Tuple[float, float, float]]:
         """Waves a second, share of its noise that is known, and how small a change it shows (0 to
-        1), of each line on 2.4 GHz that counts."""
-        all_ = self.said.get("lines") or {}
+        1), of each line of the board that counts."""
+        all_ = self._each.get("lines") or {}
         return [(x["rate"], x["learned"], x["good"]) for k, x in all_.items()
                 if k in lines and lines[k].counts and lines[k].share is not None
                 and lines[k].band == "2.4" and not x["machine"]]
@@ -276,7 +376,7 @@ class Signals:
         for b in self.said.get("still") or ():
             keys = [k for k in b["lines"] if k in lines]
             if keys:
-                out.append(Breath(keys, b["rate"], b["sure"], b["swing"]))
+                out.append(Breath(keys, b["rate"], b["sure"], b["swing"], b.get("ears", False)))
         return out[:KEYS]
 
     def turning(self, lines: Mapping[str, Line]) -> List[str]:
@@ -296,14 +396,18 @@ class Signals:
     def levels(self, lines: Mapping[str, Line]) -> Dict[str, Level]:
         """How loud each line is now and usually, for ``motion_rooms.py``: of the router and of all
         devices that stand somewhere and count, by ``Line.ident``. On 5 GHz a device has another
-        pattern, so there it goes by another name (``FIVE``)."""
+        pattern, so there it goes by another name (``FIVE``), and at every extra ear, too
+        (``at_ear``). ``motion_rooms.plain`` makes the ident of each of them."""
         out = {}
-        for key, x in (self.said.get("lines") or {}).items():
+        for name, x in (self._each.get("lines") or {}).items():
+            ear, key = parted(name)
             line, told = lines.get(key), x.get("shift")
             if told and line is not None and line.counts and line.kind in ("router", "fixed") \
-                    and line.ident and not x["machine"]:
-                out[FIVE * (line.band == "5") + line.ident] = Level(
-                    told["now"], told["floor"], told["usual"], told["spread"])
+                    and line.ident and not x["machine"] and (not ear or ear in self._told):
+                called = at_ear(self._told[ear], line.ident) if ear \
+                    else FIVE * (line.band == "5") + line.ident
+                out[called] = Level(told["now"], told["floor"], told["usual"], told["spread"],
+                                    ear or BOX)
         return out
 
     def shifts(self) -> Dict[str, Dict[str, Optional[float]]]:
@@ -326,7 +430,7 @@ class Signals:
 
     def beams(self, lines: Lines) -> List[int]:
         """The board's numbers of the lines that it should not thin out."""
-        keys = [k for k, rate in self.wants.items() if rate >= BEAM]
+        keys = [w["line"] for w in self._each.get("ask") or () if w["rate"] >= BEAM]
         numbers = [lines.all[k].number for k in keys
                    if k in lines.all and lines.all[k].band == "2.4"]
         return [n for n in numbers if n is not None][:protocol.BEAMS_MAX]
@@ -349,15 +453,19 @@ class Signals:
         return self.said.get("kept") or {"knew": 0, "here": False, "saved": None}
 
     # --- how it calculates, for a page that shows it ------------------------------------------------
-    def look_inside(self, key: str, at: float) -> None:
-        """Somebody looks at how it calculates on this line. To be said again every few seconds."""
-        self._asked, self._until = key, at + INSIDE_S
-        self.worker.inside(next((k for k in self._who if k.lower() == key), key))
+    def look_inside(self, key: str, at: float, ear: str = "") -> None:
+        """Somebody looks at how it calculates on this line, at this ear ("": the box). To be said
+        again every few seconds."""
+        self._asked, self._at, self._until = key, ear, at + INSIDE_S
+        self.worker.inside(ear + key if ear else
+                           next((k for k in self._who if k.lower() == key), key))
 
     @property
     def inside(self) -> Optional[dict]:
+        """With ``ear``, the letter of the ear, when there is any."""
         got = self.said.get("inside")
-        return got if got and got.get("line") == self._asked else None
+        return got if got and got.get("line") == self._asked and got.get("ear", "") == self._at \
+            else None
 
     def shown(self) -> Optional[Dict[str, list]]:
         """All lines in short: how much moves (0 to 99), how sure (0 to 100), speed, machine (0 or

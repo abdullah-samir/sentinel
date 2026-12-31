@@ -57,7 +57,7 @@ from typing import (Any, Callable, Deque, Dict, Iterable, List, Mapping, Optiona
 import numpy as np
 
 from core.radio.signals.front import CHANNELS, GONE, Stream, gone_ways
-from core.radio.signals.mind import Movement, Moving
+from core.radio.signals.mind import Movement, Moving, of_board
 from core.radio.signals.rows import NUMBER, WAVE
 from core.radio.signals.shelf import ODD, Shelf, Thing
 
@@ -704,14 +704,14 @@ class Movers:
                 out.lines[name] = said
                 known.add(name)
                 middle.append(z)
-                board += [z] if s.wave == WAVE else []
+                board += [z] if of_board(key, s.wave) else []
         self.whole = len(middle), sum(middle) / math.sqrt(len(middle)) if middle else 0.0
         by_chance = _by_chance(out.lines.values(), middle)
         self._decide(now, by_chance)
         out.chance = by_chance
         if len(board) < len(middle):
             out.board = _by_chance([out.lines[k] for k, s in seen.items() if k in out.lines
-                                    and s.wave == WAVE], board)
+                                    and of_board(k, s.wave)], board)
         if self._moving:
             self._sure = max(self._sure * .8, 1 - by_chance)
             out.least, out.sure = 1, self._sure
