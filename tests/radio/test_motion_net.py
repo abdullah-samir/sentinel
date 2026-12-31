@@ -177,6 +177,20 @@ def test_a_trip_with_the_radar_off_costs_nothing(make):
     assert points(lab)["lamp"]["key"] == lamp
 
 
+def test_who_asks_is_answered_by_what_stands_there_now(make):
+    """While it is off and nobody looks the files are only looked at now and then."""
+    lab = make().run(12)
+    things = part(lab).things
+    places.set_place(lab.config, LAMP, "Kitchen")
+    lab.run(2)
+    assert things.word(LAMP) == ""
+    lab.ask("motion", "answer", id="nothing", yes=True)
+    assert things.word(LAMP) == "Kitchen"
+    places.set_place(lab.config, LAMP, "Hall")
+    lab.watch("motion", 2)                                 # somebody has the page open
+    assert things.word(LAMP) == "Hall"
+
+
 # --------------------------------------------------------------------------- the first start, by the whole radar
 def before(**heard):
     return {"places": {LAMP: {"place": "Kitchen, On a shelf", "at": 1.0}, CAMERA: {"place": "Hall", "at": 2.0}},
