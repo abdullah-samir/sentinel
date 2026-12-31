@@ -1,36 +1,53 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """The plan of the home: core/radio/floor_plan.py. Invented rooms and devices."""
+import ast
 import json
 import subprocess
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from core.radio import floor_plan as mp
+from core.radio import files, floor_plan as mp, room_book
 from core.radio.floor_plan import Plan, Plans, Rect, laid_out, size_of, touch
 
-LIVING, KITCHEN, HALL, BATH = "r0c4d1e", "r77aa01", "r5b2c3d", "r000001"
-LAMP = "02:00:00:00:00:11"
+LIVING, KITCHEN, HALL, BATH, STORE = "r0c4d1e", "r77aa01", "r5b2c3d", "r000001", "r570e5e"
+ALIVE = (LIVING, KITCHEN, HALL, BATH)
+LAMP, FAN = "02:00:00:00:00:11", "02:00:00:00:00:12"
+FLAT, OFFICE = "h1a2b3c", "h2b3c4d"
+ROUTER, OTHER = "02:00:00:00:00:01", "02:00:00:00:00:02"
+
+
+def change(plan, said, alive=ALIVE, now=1000.0, anew=False):
+    return plan.changed(said, alive, now, anew)
 
 
 def made(**said):
-    plan, why = Plan().changed({"rooms": {LIVING: ["f1", 0, 0, 9, 7], KITCHEN: ["f1", 9, 0, 6, 5],
-                                          HALL: ["f1", 4, 7, 11, 2], BATH: ["f1", 0, 7, 4, 4]}, **said}, 1000.0)
+    plan, why = change(Plan(), {"rooms": {LIVING: ["f1", 0, 0, 9, 7], KITCHEN: ["f1", 9, 0, 6, 5],
+                                          HALL: ["f1", 4, 7, 11, 2], BATH: ["f1", 0, 7, 4, 4]}, **said})
     assert why == ""
     return plan
 
 
+@pytest.fixture
+def config(tmp_path):
+    return SimpleNamespace(root=tmp_path)
+
+
+# --------------------------------------------------------------------------- one change
 def test_a_change_is_only_what_is_new():
     plan = made(things={LAMP: [LIVING, .3, .85]})
-    new, why = plan.changed({"rooms": {KITCHEN: ["f1", 10, 0, 6, 5]}}, 1010.0)
+    new, why = change(plan, {"rooms": {KITCHEN: ["f1", 10, 0, 6, 5]}})
     assert (why, new.rev, new.rooms[KITCHEN]) == ("", 2, Rect("f1", 10, 0, 6, 5))
     assert new.rooms[LIVING] == plan.rooms[LIVING] and new.things == plan.things
     assert plan.rooms[KITCHEN].x == 9                                  # the old one is as it was
-    same, why = new.changed({"rooms": {KITCHEN: ["f1", 10, 0, 6, 5]}}, 1020.0)
+    same, why = change(new, {"rooms": {KITCHEN: ["f1", 10, 0, 6, 5]}})
     assert same is new and why == ""
 
 
 def test_a_room_goes_off_the_plan_and_a_thing_too():
-    plan, _ = made(things={LAMP: [LIVING, .3, .85]}).changed({"rooms": {BATH: None}, "things": {LAMP: None}}, 1001.0)
+    plan, _ = change(made(things={LAMP: [LIVING, .3, .85]}), {"rooms": {BATH: None}, "things": {LAMP: None}})
     assert BATH not in plan.rooms and not plan.things
 
 
@@ -42,22 +59,52 @@ def test_a_room_goes_off_the_plan_and_a_thing_too():
     {"floors": [[f"f{i}", "x"] for i in range(1, 8)]}])
 def test_all_of_a_change_or_nothing(said):
     plan = made()
-    new, why = plan.changed({**said, "rooms": {BATH: None, **said.get("rooms", {})}}, 1001.0)
+    new, why = change(plan, {**said, "rooms": {BATH: None, **said.get("rooms", {})}})
     assert new is plan and why
+
+
+def test_a_room_that_nobody_knows_or_that_was_deleted_is_refused():
+    """Another page may have deleted it a moment ago."""
+    plan = made()
+    for said in ({"rooms": {STORE: ["f1", 20, 0, 4, 4]}}, {"rooms": {STORE: None}}, {"things": {LAMP: [STORE, .5, .5]}}):
+        assert change(plan, said) == (plan, room_book.NOT_THERE)
+    assert change(plan, {"rooms": {STORE: ["f1", 20, 0, 4, 4]}}, alive=(*ALIVE, STORE))[1] == ""
 
 
 def test_nobody_puts_more_on_it_than_there_is_room_for():
     many = {f"r{i:06x}": ["f1", 0, 0, 4, 4] for i in range(mp.ROOMS_MAX + 1)}
-    assert Plan().changed({"rooms": many}, 1.0)[1]
-    many.popitem()
-    assert Plan().changed({"rooms": many}, 1.0)[1] == ""
-    assert Plan().changed({"things": {str(i): [LIVING, .5, .5] for i in range(mp.THINGS_MAX + 1)}}, 1.0)[1]
+    assert change(Plan(), {"rooms": many}, alive=many)[1]
+    first, rect = many.popitem()
+    full, why = change(Plan(), {"rooms": many}, alive=many)
+    assert why == "" and len(full.rooms) == mp.ROOMS_MAX
+    # a deleted room is no reason to refuse the one that was made in its place
+    alive = {*many, first} - {"r000000"}
+    new, why = change(full, {"rooms": {first: rect}}, alive=alive)
+    assert why == "" and "r000000" in new.rooms and first in new.rooms
+
+
+def test_what_stands_in_deleted_rooms_makes_way_for_others():
+    things = {f"02:00:00:00:{i // 256:02x}:{i % 256:02x}": [STORE if i < 3 else LIVING, .5, .5] for i in range(mp.THINGS_MAX)}
+    full, why = change(made(), {"things": things}, alive=(*ALIVE, STORE))
+    assert why == "" and len(full.things) == mp.THINGS_MAX
+    one_more = {"things": {"192.0.2.77": [LIVING, .1, .1]}}
+    assert change(full, one_more, alive=(*ALIVE, STORE))[1]             # full
+    new, why = change(full, one_more)                                  # the store is deleted
+    assert why == "" and "192.0.2.77" in new.things and len(new.things) == mp.THINGS_MAX
+    assert "02:00:00:00:00:00" not in new.things and "02:00:00:00:00:01" in new.things        # the oldest one goes
+
+
+def test_a_floor_goes_when_only_deleted_rooms_lie_on_it():
+    plan = made(floors=[["f1", "Ground floor"], ["f2", "Upstairs"]], rooms={LIVING: ["f1", 0, 0, 9, 7], BATH: ["f2", 0, 0, 4, 4]})
+    assert change(plan, {"floors": [["f1", "Ground floor"]]})[1] == mp.FLOOR_USED
+    new, why = change(plan, {"floors": [["f1", "Ground floor"]]}, alive=(LIVING, KITCHEN, HALL))
+    assert why == "" and [f[0] for f in new.floors] == ["f1"] and BATH not in new.rooms
 
 
 def test_stretching_a_room_leaves_its_things_where_they_are():
     plan = made(things={LAMP: [LIVING, .5, .5]})
     assert plan.point(LAMP, LIVING) == ("f1", 4.5, 3.5)
-    plan, _ = plan.changed({"rooms": {LIVING: ["f1", -3, 0, 12, 7]}}, 1001.0)
+    plan, _ = change(plan, {"rooms": {LIVING: ["f1", -3, 0, 12, 7]}})
     assert plan.point(LAMP, LIVING) == ("f1", 3.0, 3.5) and plan.things[LAMP].u == .5
 
 
@@ -75,11 +122,25 @@ def test_the_smaller_room_lies_on_top():
     assert plan.beside(BATH) == {LIVING}
 
 
+# --------------------------------------------------------------------------- rooms that change
 def test_a_deleted_room_is_not_shown_and_comes_back_where_it_lay():
     plan = made(things={LAMP: [BATH, .5, .5]})
     shown = plan.only({LIVING, KITCHEN, HALL})
     assert BATH not in shown.rooms and shown.point(LAMP, BATH) is None and BATH not in shown.passing([(LAMP, BATH, mp.BOX, LIVING)])
     assert plan.only({LIVING, KITCHEN, HALL, BATH}).point(LAMP, BATH) == plan.point(LAMP, BATH)
+
+
+def test_a_room_that_was_joined_to_one_off_the_plan_gives_it_its_place():
+    """Somebody has drawn his flat behind a new router and says then that it is the same home: its kitchen and
+    the known one become one, and what was drawn stays."""
+    plan = made(things={LAMP: [KITCHEN, .2, .8], FAN: [LIVING, .5, .5]})
+    now = {KITCHEN: STORE}
+    seen = plan.joined(lambda id_: now.get(id_, id_))
+    assert seen.rooms[STORE] == plan.rooms[KITCHEN] and seen.things[LAMP] == (STORE, .2, .8) and seen.things[FAN] == plan.things[FAN]
+    # to one that lies there already: that one stays as it is, and the lamp is somewhere in it
+    now = {KITCHEN: LIVING}
+    assert plan.joined(lambda id_: now.get(id_, id_)) is plan and plan.spot(LAMP, LIVING) is None
+    assert plan.joined(lambda id_: id_ if id_ != KITCHEN else "") is plan                        # deleted: nobody takes it
 
 
 def test_neighbours_share_a_wall_not_a_corner():
@@ -99,41 +160,171 @@ def test_lines_that_pass_through_a_room():
     assert plan.passing([("tv", "", mp.BOX, LIVING)]) == {LIVING: 1, KITCHEN: 0, HALL: 0, BATH: 0}
 
 
+# --------------------------------------------------------------------------- as it was before, and back
 def test_back_to_what_was_before_the_last_sittings():
     first = made()
-    second, _ = first.changed({"rooms": {BATH: None}}, 1000.0 + mp.SITTING_S + 1)
-    third, _ = second.changed({"rooms": {HALL: None}}, 1000.0 + mp.SITTING_S + 30)       # the same sitting
+    second, _ = change(first, {"rooms": {BATH: None}}, anew=True)
+    third, _ = change(second, {"rooms": {HALL: None}})                 # the same sitting
     assert len(third.before) == 1
     back = third.back(5000.0)
     assert back.rooms == first.rooms and back.rev == third.rev + 1 and not back.before
     assert back.back(5001.0) is back
     plan = first
     for i in range(9):
-        plan, _ = plan.changed({"rooms": {BATH: ["f1", i, 9, 4, 4]}}, 10_000.0 * (i + 1))
-    assert len(plan.before) == mp.BEFORE_MAX and not any(b.before for b in plan.before)
+        plan, _ = change(plan, {"rooms": {BATH: ["f1", i, 9, 4, 4]}}, anew=True)
+    assert len(plan.before) == mp.BEFORE_MAX and not any(b.before or b.after for b in plan.before)
+    assert not change(Plan(), {"floors": [["f1", "Flat"]]}, anew=True)[0].before          # there was nothing yet
 
 
+def test_take_that_back():
+    """Three sittings, twice "As it was before", and all the way forth again: nothing is lost on it."""
+    one = made()
+    two, _ = change(one, {"rooms": {BATH: ["f1", 1, 9, 4, 4]}}, anew=True)
+    three, _ = change(two, {"rooms": {BATH: ["f1", 2, 9, 4, 4]}}, anew=True)
+    back = three.back(1.0)
+    assert (back.rooms[BATH].x, len(back.before), len(back.after)) == (1, 1, 1)
+    first = back.back(2.0)
+    assert (first.rooms, len(first.before), len(first.after)) == (one.rooms, 0, 2)
+    again = first.forth(3.0).forth(4.0)
+    assert (again.rooms, again.things, again.rev) == (three.rooms, three.things, three.rev + 4) and not again.after
+    assert [b.rooms for b in again.before] == [b.rooms for b in three.before] and again.forth(5.0) is again
+
+
+def test_who_goes_on_from_an_older_plan_does_not_lose_the_newer_one():
+    evening, _ = change(made(), {"rooms": {BATH: ["f1", 7, 9, 4, 4]}}, anew=True)
+    old = evening.back(1.0)
+    new, _ = change(old, {"rooms": {HALL: ["f1", 0, 20, 9, 2]}})       # the same sitting, all the same
+    assert not new.after and new.rev == old.rev + 1
+    assert [b.rooms[BATH].x for b in new.before] == [0, 7]              # as it was a moment ago, then the evening's
+    assert new.back(2.0).back(3.0).rooms == evening.rooms
+
+
+# --------------------------------------------------------------------------- the key of a device changes
+def test_a_device_that_shows_its_hardware_address_keeps_its_place():
+    plan, _ = change(made(things={"192.0.2.17": [LIVING, .3, .85], FAN: [HALL, .5, .5]}), {"rooms": {BATH: None}}, anew=True)
+    new = plan.renamed("192.0.2.17", LAMP)
+    assert new.things == {LAMP: (LIVING, .3, .85), FAN: (HALL, .5, .5)} and new.before[0].things[LAMP] == (LIVING, .3, .85)
+    assert new.rev == plan.rev + 1 and plan.renamed("192.0.2.18", LAMP) is plan
+    both = made(things={"192.0.2.17": [LIVING, .3, .85], LAMP: [HALL, .1, .1]}).renamed("192.0.2.17", LAMP)
+    assert both.things == {LAMP: (HALL, .1, .1)}                       # it had one of its own
+
+
+# --------------------------------------------------------------------------- written and read
 def test_written_and_read_again():
-    plans = Plans()
-    plan, _ = made(things={LAMP: [LIVING, .3, .85]}, floors=[["f1", "Ground"], ["f2", "Up\nstairs" + "x" * 60]]).changed({"rooms": {BATH: None}}, 9000.0)
-    plans.put("h1a2b3c", plan)
-    again = Plans(json.loads(json.dumps(plans.written())))
-    assert again.of("h1a2b3c") == plan and again.of("hffffff") == Plan()
+    plan, _ = change(made(things={LAMP: [LIVING, .3, .85]}, floors=[["f1", "Ground"], ["f2", "Up\nstairs" + "x" * 60]]),
+                     {"rooms": {BATH: None}}, now=9000.0, anew=True)
+    plan = plan.back(9001.0)
+    again = Plans(json.loads(json.dumps(Plans().put(FLAT, plan).written())))
+    assert again.of(FLAT) == plan and again.of("hffffff") is None
     assert "\n" not in plan.floors[1][1] and len(plan.floors[1][1]) <= mp.NAME_MAX
-    for i in range(20):
-        again.put(f"h{i:06x}", plan)
-    assert len(again.written()["plans"]) == mp.PLANS_MAX
 
 
-@pytest.mark.parametrize("stored", [None, [], {"plans": 7}, {"plans": {"h1": 5}}, {"plans": {"h1": {"rooms": {LIVING: ["f1", 0, 0, 1e9, 2], KITCHEN: ["f1", 0, 0, 4, 4]}, "rev": "x",
-                                    "things": {LAMP: "here"}, "floors": 3, "at": "now", "before": [3, {"before": [{}]}]}}}])
+def test_no_home_loses_its_plan_to_another_one():
+    """As many plans as homes. When there are more, those go first whose home is gone."""
+    plan, homes = made(), [f"h{i:06x}" for i in range(mp.PLANS_MAX)]
+    plans = Plans()
+    for home in homes:
+        plans = plans.put(home, plan, homes)
+    assert plans.homes == homes
+    homes.remove("h000003")                                            # that home was forgotten
+    plans = plans.put(FLAT, plan, [*homes, FLAT])
+    assert plans.homes == [*homes, FLAT]
+    assert plans.put(homes[0], plan, homes).homes[-1] == homes[0]       # used last, so it is the last one
+
+
+def test_older_plans_give_way_before_the_file_grows_too_large():
+    things = {f"02:00:00:00:{i // 256:02x}:{i % 256:02x}": [LIVING, .123, .456] for i in range(mp.THINGS_MAX)}
+    plan = made(things=things)
+    for i in range(6):
+        plan, _ = change(plan, {"rooms": {BATH: ["f1", i + 1, 9, 4, 4]}}, anew=True)
+    plans = Plans()
+    for home in ("h000001", "h000002", "h000003", FLAT):
+        plans = plans.put(home, plan)
+    said = plans.written()
+    assert len(files.dumps(said)) <= mp.FILE_MAX < len(files.dumps(plan.written())) * 4
+    again = Plans(said)
+    assert all(again.of(h).rooms == plan.rooms and again.of(h).things == plan.things for h in plans.homes)      # none of the plans
+    assert len(again.of(FLAT).before) == mp.BEFORE_MAX and not again.of("h000001").before
+
+
+@pytest.mark.parametrize("stored", [None, [], {"plans": 7}, {"plans": {"h1": 5}}, {"v": 2, "plans": {"h1": {"rev": 3}}},
+                                    {"plans": {"h1": {"rooms": {LIVING: ["f1", 0, 0, 1e9, 2], KITCHEN: ["f1", 0, 0, 4, 4]}, "rev": "x",
+                                                      "things": {LAMP: "here"}, "floors": 3, "at": "now", "before": [3, {"before": [{}]}],
+                                                      "after": {}}}}])
 def test_a_damaged_file_costs_only_what_is_damaged(stored):
     plan = Plans(stored).of("h1")
-    assert plan.rev == 0 and LIVING not in plan.rooms
-    if isinstance(stored, dict) and stored["plans"] != 7 and isinstance(stored["plans"]["h1"], dict):
-        assert plan.rooms == {KITCHEN: Rect("f1", 0, 0, 4, 4)} and not any(b.before for b in plan.before)
+    if isinstance(stored, dict) and stored["plans"] != 7 and isinstance(stored["plans"]["h1"], dict) and stored.get("v") != 2:
+        assert plan.rev == 0 and plan.rooms == {KITCHEN: Rect("f1", 0, 0, 4, 4)} and not any(b.before for b in plan.before)
+    else:
+        assert plan is None
 
 
+# --------------------------------------------------------------------------- the file
+def test_it_is_on_the_card_and_read_once(config, monkeypatch):
+    plan = made()
+    mp.put(config, FLAT, plan)
+    assert mp.load(config).of(FLAT) == plan and mp.path(config).name == "floor-plan.json"
+    monkeypatch.setattr(files, "read_json", lambda *a, **k: pytest.fail("it is read again"))
+    assert mp.load(config) is mp.load(config)
+
+
+def test_what_cannot_be_saved_has_not_happened(config, monkeypatch):
+    mp.put(config, FLAT, made())
+    before = mp.path(config).read_bytes()
+    monkeypatch.setattr(files, "write_json", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "no room")))
+    with pytest.raises(OSError):
+        mp.put(config, FLAT, change(made(), {"rooms": {BATH: None}})[0])
+    assert BATH in mp.load(config).of(FLAT).rooms and mp.path(config).read_bytes() == before
+    mp.key_moved(config, LAMP, FAN)                                    # says it to the log and goes on
+
+
+def test_one_that_cannot_be_read_is_put_aside(config):
+    mp.path(config).parent.mkdir(parents=True)
+    mp.path(config).write_text('{"v": 1, "plans": {"h1a2b3c": {"rev"')
+    assert mp.load(config).homes == []
+    mp.put(config, FLAT, made())
+    assert mp.path(config).with_suffix(".damaged").read_text().endswith('"rev"') and mp.load(config).of(FLAT)
+
+
+def test_a_device_changes_its_key_in_every_home(config):
+    for home in (FLAT, OFFICE):
+        mp.put(config, home, made(things={"192.0.2.17": [LIVING, .3, .85]}))
+    mp.key_moved(config, "192.0.2.17", LAMP.upper())
+    assert all(list(mp.load(config).of(h).things) == [LAMP] for h in (FLAT, OFFICE))
+
+
+def two_homes(config):
+    room_book.enter(config, ROUTER)
+    room_book.add(config, "Kitchen")
+    flat = room_book.load(config).here
+    room_book.enter(config, OTHER)
+    room_book.add(config, "Kitchen")
+    return flat, room_book.load(config).here
+
+
+def test_the_plan_goes_along_when_a_home_turns_out_to_be_a_known_one(config):
+    known, new = two_homes(config)
+    assert mp.home_moved(config, new, known) == "" and mp.load(config).homes == []         # nobody has drawn anything
+    drawn = made()
+    mp.put(config, new, drawn)
+    assert mp.home_moved(config, new, known) == ""
+    assert mp.load(config).homes == [known] and mp.load(config).of(known) == drawn
+    assert mp.home_moved(config, known, known) == "" and mp.load(config).of(known) == drawn
+
+
+def test_with_two_plans_that_of_the_known_home_counts_and_the_other_is_kept(config):
+    known, new = two_homes(config)
+    mp.put(config, known, change(made(), {"rooms": {HALL: None}}, anew=True)[0])
+    drawn = made(rooms={KITCHEN: ["f1", 3, 3, 4, 4]})
+    mp.put(config, new, drawn)
+    assert mp.home_moved(config, new, known) == mp.OTHERS_COUNT and mp.load(config).homes == [known]
+    plan = mp.load(config).of(known)
+    assert HALL not in plan.rooms and LIVING in plan.rooms and plan.before[-1].rooms == drawn.rooms and len(plan.before) == 2
+    mp.home_gone(config, known)
+    assert mp.load(config).homes == []
+
+
+# --------------------------------------------------------------------------- laid out by itself
 def test_laid_out_by_itself():
     rooms = {k: size_of(n) for k, n in ((LIVING, "Living room"), (KITCHEN, "Kitchen"), (HALL, "Hallway"), (BATH, "Bathroom"))}
     put = laid_out(rooms, [(HALL, LIVING), (HALL, KITCHEN), (HALL, BATH)])
@@ -147,6 +338,49 @@ def test_laid_out_by_itself():
     assert sum(touch(at[HALL], at[k]) for k in (LIVING, KITCHEN, BATH)) >= 2
     assert laid_out({}) == {} and laid_out({LIVING: (4, 4)}) == {LIVING: (0, 0, 4, 4)}
     assert laid_out(rooms, [(HALL, "rffffff")])                        # a way to a room that is not there
+    assert laid_out(rooms, [(HALL, LIVING)]) == laid_out(rooms, [(HALL, LIVING)])
+
+
+NAMES = ("Living room", "Kitchen", "Bedroom", "Bathroom", "Hallway", "Study", "Garage", "Balcony", "Guest room", "Stairs", "Attic", "Lab")
+
+
+@pytest.mark.parametrize("many", range(1, 13))
+def test_the_first_plan_is_nearly_as_high_as_wide(many):
+    """Five rooms are never wider than 14 steps, so their names can be read on a phone."""
+    for names in (NAMES[:many], NAMES[::-1][:many], ["Living room"] * many, ["Hallway"] * many):
+        put = laid_out({f"r{i:06x}": size_of(n) for i, n in enumerate(names)}).values()
+        wide, high = max(x + w for x, _, w, _ in put), max(y + h for _, y, _, h in put)
+        assert many > 5 or wide <= 14
+        assert many < 4 or min(wide, high) * 2.2 >= max(wide, high) or wide <= 14 and many <= 5
+    without = laid_out({k: (6, 5) for k in (KITCHEN, LIVING, HALL, BATH)})
+    assert list(without) == [KITCHEN, LIVING, HALL, BATH] and without[KITCHEN][:2] == (0, 0)       # the owner's order
+
+
+# --------------------------------------------------------------------------- what it must not do
+def _imports(module):
+    text = Path(sys.modules[module].__file__ if module in sys.modules else __import__(module, fromlist=["x"]).__file__).read_text(encoding="utf-8")
+    for x in ast.walk(ast.parse(text)):
+        if isinstance(x, ast.Import):
+            yield from (a.name for a in x.names)
+        elif isinstance(x, ast.ImportFrom) and x.module:
+            yield x.module
+            yield from (f"{x.module}.{a.name}" for a in x.names)
+
+
+def test_the_plan_takes_no_part_in_the_judgement():
+    """What says whether something moves, and in which room, never imports it, not by a detour either."""
+    root = Path(mp.__file__).parent
+    todo = {"core.radio.motion_rooms", "core.radio.motion_walk", "core.radio.motion_signals", "core.radio.motion_lit",
+            *(f"core.radio.signals.{p.stem}" for p in (root / "signals").glob("*.py"))}
+    seen = set()
+    while todo:
+        module = todo.pop()
+        seen.add(module)
+        for name in _imports(module):
+            if name.startswith("core.radio") and name not in seen and (root.parent.parent / (name.replace(".", "/") + ".py")).is_file():
+                todo.add(name)
+    assert "core.radio.floor_plan" not in seen and "core.radio.motion_do_plan" not in seen
+    assert {"core.radio.files", "core.radio.motion_map"} <= seen      # it did look
 
 
 def test_the_dashboard_loads_it_without_numpy():
