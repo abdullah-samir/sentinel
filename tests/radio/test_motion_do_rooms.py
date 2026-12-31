@@ -22,6 +22,10 @@ class Box(Lab):
     def do(self, verb, **args):
         return self.ask("motion", verb, **args)
 
+    def run(self, seconds, step=.25):
+        self.engine.watch("motion")                            # somebody has the page open
+        return super().run(seconds, step)
+
     @property
     def part(self):
         return self.engine.parts["motion"]
