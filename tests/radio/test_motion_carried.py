@@ -287,6 +287,20 @@ def test_an_order_that_makes_no_sense_changes_nothing(box, args):
     assert json.dumps(box.part.stands.written()) == before
 
 
+def test_a_room_of_another_home_is_no_room_here(box):
+    study = box.stand.in_
+    box.behind(OFFICE)
+    assert not box.ask("box_room", id=study).ok and not box.ask("box_room", id=study, carried=True).ok
+    assert box.ask("box_room", id=box.room("Desk")).ok and box.ask("box_room", id="").words == "The box has no room now."
+
+
+def test_a_home_that_is_forgotten_takes_the_places_there_along(box):
+    box.behind(OFFICE)
+    box.part.places.forget_rooms([HOME, OFFICE])
+    assert box.rooms() == [] and box.part.stands.list == [box.stand] and box.part._keep_stand()
+    assert [s["net"] for s in box.card(STANDS)["list"]] == [OFFICE]
+
+
 # --------------------------------------------------------------------------- another network
 def test_another_network_and_back_with_the_radar_on(box):
     study = box.stand

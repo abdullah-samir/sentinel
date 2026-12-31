@@ -204,6 +204,8 @@ HOOKS: Dict[str, Tuple[str, ...]] = {      # what each one gets
     "fell": ("run",), "lines": ("run",), "view": ("run",), "pulse": ("run",), "point": ("run", "row"),
     "question": ("run",), "end": ("run",)}
 
+CALLED = {hook: tuple(f"_{hook}_{subject}" for subject in SUBJECTS) for hook in HOOKS}
+
 twice: Set[str] = set()                    # fields that two of them gave. Always a mistake of ours: after each
 #                                            test of the radar conftest.py looks whether this is empty
 
@@ -249,7 +251,7 @@ RANKS = {name: rank for rank, name in enumerate((
     "unsaved", "home", "moved", "same", "draft", "box-room", "faces", "walk", "plan", "one", "two", "look"), 1)}
 
 
-__all__ = ["AGAIN_S", "BEAM_S", "BEGINS_S", "BOARD", "BROKEN_S", "FIND_S", "FIVE_S", "HOOKS", "LATER",
+__all__ = ["AGAIN_S", "BEAM_S", "BEGINS_S", "BOARD", "BROKEN_S", "CALLED", "FIND_S", "FIVE_S", "HOOKS", "LATER",
            "LEASE_S", "LINES_S", "MISSED", "MISSED_OF", "MISSED_TIMES", "MORE_MOST", "NAMES_S", "Orders",
            "PLACE_S", "PLAN_S", "Question", "RANKS", "RATE", "REPAIR_S", "ROOM_FOR", "ROUTER_S", "Run", "SCENE",
            "SHORT_S", "SKIPS", "SLOWLY_S", "SUBJECTS", "SURELY", "TAUGHT", "TOP", "TRIES", "TURN_RATE", "join",

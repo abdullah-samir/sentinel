@@ -38,10 +38,11 @@ class StandOrders(Orders):
     # --- hooks: when each is called stands in ``motion_run.py`` ---------------------------
     def _start_stands(self) -> None:
         self._since = self.box.mono()                  # so long it has been at this place, as far as anybody knows
-        self._look_due = 0.0                           # when it looks again whether it knows the place
+        self._place_due = 0.0                           # when it looks again whether it knows the place
         self._new = ""                                 # the place that has begun since the program started
         self._perhaps = ""                             # the place of which the owner is asked: does it stand there?
         self._carried_from: Optional[Tuple[float, Stand]] = None       # "I carried it", and when that was
+        self._rooms_of: Tuple[int, room_book.Book] = (-1, room_book.Book())        # see _book
         # What could not be written although nobody has asked for it: a name, and what tries it again. True: it is on
         # the card now. Every part may put something here, and the owner is told that something is not saved.
         self.unsaved: Dict[str, Callable[[], bool]] = {}
@@ -56,8 +57,8 @@ class StandOrders(Orders):
         if self.unsaved and mono >= self._unsaved_due:
             self._unsaved_due = mono + AGAIN_S
             self._write_again()
-        if run and mono >= self._look_due and self.places.net and not self._pause() and not self._turning(run):
-            self._look_due = mono + (SOON_EACH if mono - self._since < LATE_S else LATE_EACH)
+        if run and mono >= self._place_due and self.places.net and not self._pause() and not self._turning(run):
+            self._place_due = mono + (SOON_EACH if mono - self._since < LATE_S else LATE_EACH)
             self._knows_strengths(run)
             self._look_here(run)
 
@@ -97,7 +98,7 @@ class StandOrders(Orders):
             ask("moved", say.moved(room), no=say.still_there(room), answer=self._was_carried)
         if perhaps:
             ask("same", say.same(self._room_of(perhaps)), answer=self._is_same)
-        looks, book = self._soon(run) and bool(self._known_here(here)), room_book.load(self.box.config)
+        looks, book = self._soon(run) and bool(self._known_here(here)), self._book()
         if book.shown() and not book.now(here.in_) and not looks:
             ask("box-room", say.BOX_ROOM, "Choose", LATER, opens="box-room")
         if here.faces:
@@ -151,9 +152,16 @@ class StandOrders(Orders):
         """Are there devices enough beside the router that it would help to know where they stand?"""
         return sum(x.watched and x.kind == "fixed" for x in run.lines.all.values()) > 1
 
+    def _book(self) -> room_book.Book:
+        """The list of rooms. This is asked every second, so its file is only looked at when ``things`` has noticed that
+        some file is another one."""
+        if self._rooms_of[0] != self.things.stamp:
+            self._rooms_of = self.things.stamp, room_book.load(self.box.config)
+        return self._rooms_of[1]
+
     def _home(self, net: str) -> str:
         """The home to which this network belongs, "" when it has none."""
-        home = room_book.load(self.box.config).home_of(net)
+        home = self._book().home_of(net)
         return home.id if home else ""
 
     def _meant_behind(self, net: str, word: str) -> str:
@@ -165,7 +173,7 @@ class StandOrders(Orders):
 
     def _room_of(self, stand: Stand) -> str:
         """What the room of this place is called now."""
-        return room_book.load(self.box.config).name(stand.in_, stand.room)
+        return self._book().name(stand.in_, stand.room)
 
     def _go_to(self, run: Optional[Run], stand: Stand, instead: Optional[Stand] = None, must: bool = False) -> bool:
         """The box stands at this place now. What it knows of the one before rests with that one. ``instead``: a place
@@ -231,7 +239,7 @@ class StandOrders(Orders):
     def _known_here(self, here: Stand) -> List[Stand]:
         """The places of this home at which the box may stand instead: when the owner has said in which room it is,
         only those in that room, and never one of which he has said that it is not there."""
-        book = room_book.load(self.box.config)
+        book = self._book()
         home, room = book.home_of(here.net), book.now(here.in_) or here.room
         return [s for s in self.stands.list if s is not here and s.id not in here.no
                 and (s.net == here.net or home is not None and book.home_of(s.net) is home)
@@ -331,7 +339,7 @@ class StandOrders(Orders):
 
     def _measure_anew(self, run: Run) -> None:
         """The way of every line through the rooms is another one."""
-        self._since, self._look_due = self.box.mono(), 0.0
+        self._since, self._place_due = self.box.mono(), 0.0
         for x in run.lines.all.values():
             x.fit, x.hour = maths.Fit(), maths.Hour()
             x.strengths.clear()
@@ -376,7 +384,7 @@ class StandOrders(Orders):
         if not self._keep_place():
             here.no = here.no[:-1]
             return Answer(False, words.NOT_SAVED)
-        self._perhaps, self._look_due = "", 0.0        # perhaps it is another one
+        self._perhaps, self._place_due = "", 0.0        # perhaps it is another one
         return Answer(True, say.NEW_PLACE)
 
     def _faces(self, yes: bool) -> Answer:
@@ -405,21 +413,21 @@ class StandOrders(Orders):
 
     def _do_box_room(self, args: dict) -> Answer:
         """The box stands in the room ``id``: it was ``carried`` there, or else the room was wrong or nobody had said it
-        yet. ``undo``: it was not carried after all."""
+        yet ("" for no room). ``undo``: it was not carried after all."""
         if not self.places.net:
             return Answer(False, room_book.NO_NET)
         if args.get("undo") is True:
             return self._not_carried()
-        id_, book = args.get("id"), room_book.load(self.box.config)
+        id_, book, carried_ = args.get("id"), self._book(), args.get("carried") is True
         room = book.room(id_) if isinstance(id_, str) else None
-        if room is None or room.home != book.here:
+        if room is None and (id_ != "" or carried_) or room and room.home != book.here:
             return Answer(False, room_book.NOT_THERE)
-        return self._carry_to(room) if args.get("carried") is True else self._box_in(room.id)
+        return self._carry_to(room) if carried_ else self._box_in(room.id if room else "")
 
     def _box_in(self, id_: str) -> Answer:
         """In this room of the list the box stands, "" for none, and nobody has carried it there: all that it has
         learned here stays."""
-        here, room = self.stand, room_book.load(self.box.config).room(id_)
+        here, room = self.stand, self._book().room(id_)
         if not self.places.net or id_ and room is None:
             return Answer(False, room_book.NOT_THERE if self.places.net else room_book.NO_NET)
         left, before = self._left(), (here.room, here.in_, here.moved)
@@ -428,7 +436,7 @@ class StandOrders(Orders):
         if not self._keep_place():
             here.room, here.in_, here.moved = before
             return Answer(False, words.NOT_SAVED)
-        self._perhaps, self._look_due = "", 0.0
+        self._perhaps, self._place_due = "", 0.0
         return Answer(True, say.stands(room.name) if room else say.NO_ROOM)
 
     def _carry_to(self, room: room_book.Room) -> Answer:

@@ -250,11 +250,13 @@ class Stands:
         homes = {s.id: home(s.net) or s.net for s in self.list}
 
         def too_many(of: Sequence[Stand], most: int) -> None:
-            go = [s for s in sorted(of, key=lambda s: bool(s.walk)) if s.id not in stay][:max(0, len(of) - most)]
-            self.list = [s for s in self.list if s not in go]
+            self.forget([s for s in sorted(of, key=lambda s: bool(s.walk)) if s.id not in stay][:max(0, len(of) - most)])
         for name in dict.fromkeys(homes.values()):
             too_many([s for s in self.list if homes[s.id] == name], MOST)
         too_many(self.list, ALL_MOST)
+
+    def forget(self, places: Sequence[Stand]) -> None:
+        self.list = [s for s in self.list if s not in places]
         left = {s.id for s in self.list}
         self.now = {net: id_ for net, id_ in self.now.items() if id_ in left}
 
