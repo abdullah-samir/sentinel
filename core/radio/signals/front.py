@@ -341,6 +341,11 @@ class Noise:
         self._blocks.extend([(at, self.each)] * KNOWN)
 
     @property
+    def used(self) -> float:
+        """So many waves are in the matrix that is in use."""
+        return self._used[0]
+
+    @property
     def news(self) -> bool:
         """Does it know so much more than when the streams were made white that they should be
         made anew?"""
@@ -394,6 +399,10 @@ class Stream:
     most: float = math.inf                 # rougher than that a wave is spoilt
     anew: Optional[float] = None           # when its picture was learned from nothing; None: it
     #                                        went on with the one from the shelf
+    asked: bool = True                     # False, on 5 GHz: too few waves until now to see whether
+    #                                        the sender has two pictures. It would look like somebody
+    known: float = 0.0                     # waves from which it is known in which directions its
+    #                                        noise lies
 
     def slow(self, seconds: float = SLOW_S) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(t, x, n)``: eight a second, evenly. ``n`` waves are in each, 0 marks a gap (x is 0
@@ -481,6 +490,7 @@ class _Line:
         self.anew: Optional[float] = None                          # see Stream
         self.twin: Optional[_Line] = None                          # the second picture ...
         self.second = False                                        # ... is this one
+        self.asked = False                                         # were there waves enough for it?
 
     # --- waves in -----------------------------------------------------------------------
     def begin(self, t: float, y: np.ndarray) -> None:
@@ -522,6 +532,7 @@ class _Line:
         self.noise.go_on(was, t)
         self.rough, self.above = was["rough"].tolist(), was["above"]
         self._rough(np.zeros(0))
+        self.asked = True
         self.begun, self.next, self.looked = t - LEARN_AT[-1], t + LEARN_S, t
         self._renew(was["still"].astype(np.complex64))
 
@@ -649,6 +660,7 @@ class _Line:
             i = i[(self.slow.n[i] == 1) & (age < NEWER_S)][-3 * HEAPS_N:]
             if len(i) > len(a):
                 a = fit(self.slow.a[i], self.still)
+        self.asked |= len(a) >= HEAPS_N
         other = heaps(a, self.still, self.least)
         if other is None:
             return False
@@ -660,7 +672,7 @@ class _Line:
         """Two pictures from now on. What was learned of the mixture is worth nothing, unless the
         second one is ``seldom``: then the calmest stretches were without it."""
         twin = self.twin = _Line(self.line, self.how)
-        twin.second = True
+        twin.second = twin.asked = True
         t, y, agc = self.t, self.a, self.agc
         i, age = self.slow.filled()
         i, age = i[self.slow.n[i] == 1], age[self.slow.n[i] == 1]  # a mixture of both is nobody's
@@ -742,7 +754,8 @@ class _Line:
                       self.spoilt / max(1.0, self.good + self.spoilt), round(learned, 3),
                       round(seen, 1), min(1.0, max(0.0, (-seen - 20) / 40)) if rate else 0.0,
                       tuple(self.breaks), self.still, self.back, self.slow, wave=wave,
-                      a=self.a[begin:], most=self.most, anew=self.anew)
+                      a=self.a[begin:], most=self.most, anew=self.anew,
+                      asked=self.asked or self.least == OTHER, known=self.noise.used)
 
 
 def kind(row: Row) -> str:

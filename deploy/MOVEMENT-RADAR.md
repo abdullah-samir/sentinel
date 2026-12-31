@@ -165,8 +165,8 @@ long is left.
 **What it cannot see.** Most people who keep still: on one line of a stranger's recordings a breath was
 found in 2 to 5 of 31, and with few waves hardly ever. Two who walk: they look like one. Who walks from the
 moment on at which it is switched on, on lines with few waves: it takes them for noise until they pause. So
-keep still for the first half minute. A fan that has just begun can count as movement for two minutes, and
-a pump for a breath. One who keeps still while somebody walks in the same
+keep still for the first half minute. A fan that has just begun can count as movement for two minutes, with
+extra ears for up to seven, and a pump for a breath. One who keeps still while somebody walks in the same
 room: the walk hides them; from the next room both were found in 10 of 12 invented places, for a part of
 the time. A cat at rest breathes, too. It says nothing about anybody's health.
 
@@ -212,11 +212,73 @@ and the page says so in one sentence.
   quarter of an hour at most.
 - A device on 5 GHz gets pings as the others do, and from the same amount.
 - One device can have two lines, when it changes between the bands. Each has its own picture and noise.
-- The waves are half as long (5.6 cm). So a small movement changes them more. But the noise of this chip is
-  not known well: until a line knows its own noise, only a very clear change counts. In the first half minute
-  a line on 5 GHz sees less than one on 2.4 GHz.
+- The waves are half as long (5.6 cm). So a small movement changes them more. But senders there do two
+  things that look like somebody who walks: they send from two antennas, and a device answers sometimes
+  20 MHz wide and sometimes 80. So frames are compared only with frames of the same width, and of an access
+  point only its calls count. Until a line knows its sender well, for a minute or two, only a very clear
+  change counts: in this time it sees less than a line on 2.4 GHz.
 - A percentage beside the word comes from lines on 2.4 GHz only. When only lines on 5 GHz show something, the
   page says that instead.
+
+## Extra ears
+
+One box hears the home from one place only. A second small board in another room, an *ear*, hears the same
+devices from there and tells the box how their waves arrive. Up to eight are possible, and none is needed:
+who has none sees one line about it on the page.
+
+**Not tried on a real board yet.** All that is said here was tried with the board's own program and with
+invented boards, in invented flats. There, after one walk with taps of about 30 visits, the likeliest room
+was the right one in so many of 100 looks:
+
+| | the box alone | with one ear | with two ears | always the largest room |
+|---|---|---|---|---|
+| 12 invented flats | 49 | 68 | 71 | 37 |
+| the same, made harder: thick walls, few answers | 46 | 58 | 60 | 37 |
+| 12 other harder ones, with which no rule was chosen | 28 | 50 | 57 | 32 |
+
+So the first ear helps much, a second one little more. A room that is named is right less often than the
+walk promised: in the harder flats, with two ears, in 71 of 100 looks instead of 84. That somebody walked was
+told in 92 of 100 seconds with two ears and in 76 with the box alone (24 harder invented flats). In empty
+flats, 65 minutes each, no movement was told with no ear, with one or with three.
+
+**A fan is worse with ears.** After a fan had started in an empty invented flat, movement was told in 5 of
+100 seconds of the next 7 minutes with the box alone, in 22 with one ear and in 42 with three (6 flats). Each
+ear stands near other things, so more of them are near some line. A fan that goes on running is quiet after
+that. Do not put an ear beside a fan, an air conditioner or a washing machine.
+
+**What you need.** An ESP32-S3 board with the module WROOM-1, best the one called N16R8, with 4 MB of flash
+or more. Not one with the module WROOM-2: the program does not start there. A USB cable that carries data, a
+phone charger for the room, and your Wi-Fi on 2.4 GHz there. Root's helper has to be installed once on the box:
+[An extra ear](README.md#an-extra-ear-of-the-radar).
+
+**How it goes**, once for each board, on the page *Radar*, card *Ears*:
+1. Press *Add an ear*. The sensor board stays plugged in where it is: the box makes sure that it never
+   writes on that one.
+2. Plug the new board into a free USB socket of the box. When it does not answer, the page says what to try.
+3. Choose its room. It gets the name and the password of the box's own Wi-Fi. When that one does not suit,
+   because it is on 5 GHz only for example, the page says why and offers the others that the box knows.
+4. Wait while the board is written. Then pull it out, and plug it into the charger in its room.
+5. The page says when the box hears it from there, and after a minute whether the place is good: it is when
+   the ear hears at least half of the devices that keep their place, three times a second. Else move it higher,
+   away from televisions and cupboards, nearer to the middle of the home. Never beside a fan, an air
+   conditioner or a washing machine.
+6. Walk through the rooms once more. The result says how often it was right with the ears, and beside it how
+   often the box alone would have been. If the ears do not help, it says that, too.
+
+**What it does.** An ear listens to the devices of your own network that keep their place, to your access points
+and to the other ears. Never to phones, never to other networks, and it keeps nothing of what is said. It rests
+when the radar is off or paused, also during a scan. Its packets are signed, so nobody else can speak for it.
+In the picture it is a device with a sign of its own. A device has one line, whoever hears it: the ear that is
+surest stands for it, and *How it calculates* lets you choose another one. When the sensor board restarts, the
+ears go on. When only an ear shows a movement, the page says which one and gives no percentage: how often that
+is right was never measured.
+
+**Another room, or none.** *Room* tells the box where an ear stands now, *Forget* ends it. In both cases what it
+heard on your walk counts no more, and a new walk is worth it. One that comes after the walk counts for the
+rooms from the next walk on. When you forget an ear it is told to delete the password of the Wi-Fi. If the box
+cannot reach it, the page says so until it is plugged in once more. When an ear was stolen or is lost, give your
+Wi-Fi a new password. A new program for the ears comes with an update of Sentinel: the box gives it to one after
+the other, and an ear on which it does not work goes back to the old one.
 
 ## Privacy
 
@@ -269,7 +331,7 @@ much as all recordings. Where, how quickly, at least 2 and *something turns stea
 percentage, because they were only tried with invented people. Nor has movement that only the simple
 measure of the board shows, or only lines on 5 GHz.
 
-All figures here are for 2.4 GHz; only your own test counts every line. For 5 GHz there are none yet: there it was only tried in invented rooms, and with one recording of 5 seconds that others made with the same Wi-Fi chip.
+All figures here are for 2.4 GHz; only your own test counts every line. On 5 GHz it said no movement in two quiet recordings of this box, 10 minutes each, by night; its rules were mended with the first one. How often it finds somebody there has not been measured yet.
 
 The same table stands on the page, under *How exact is it?*:
 
@@ -320,7 +382,8 @@ your side in more than half of the seconds, and stay away for an hour when nobod
 ## For developers
 
 `core/radio/part_motion.py` holds it together, `motion_five.py` has the ear for 5 GHz and `measure.py`
-reads what root's helper sends; the files `motion_*.py` beside it each do one thing and say
+reads what root's helper sends; `motion_ears.py` has the extra ears, `outposts.py` talks to them,
+`outpost_kit.py` sets one up, and `ear/README.md` describes the board's side; the files `motion_*.py` beside it each do one thing and say
 it in their first lines. `tests/radio/simworlds.py` has whole invented places to try it in,
 `tests/radio/simrooms.py` somebody who goes from room to room, `tests/radio/simwaves.py` rooms by physics, `simfive.py` the second ear, and `tests/radio/simsignals.py` puts the two together. The
 board's lines are `guard_motion` (the router, every addition), `guard_who`, `guard_lines` and

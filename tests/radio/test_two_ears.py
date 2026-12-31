@@ -15,7 +15,7 @@ from core.radio.motion_signals import _keys, _name
 from core.radio.signals import movers as V
 from core.radio.signals.front import Front
 from core.radio.signals.mind import Chain
-from core.radio.signals.rows import WAVE, length
+from core.radio.signals.rows import NUMBER, WAVE, Row, length, raw
 from tests.radio import simwaves as sim
 from tests.radio.simsignals import line
 from tests.radio.test_signals_movers import seen, walk
@@ -161,6 +161,85 @@ def test_a_router_that_calls_from_two_antennas_in_turns_is_known_on_five(long, a
     if apart:
         assert last.learned > .9
         assert .6 < len(last.t) / len(last.other.t) < 1.7
+
+
+def test_who_calls_from_two_antennas_is_no_movement_while_nobody_knows_it_yet():
+    """The same router, from its first call on. On the real chip the radar said "Movement" for the
+    first seven seconds, each time that it began."""
+    calls = replace(sim.spread(1, seed=5, rate=9.8)["router"], second=.06, turned=.5)
+    calm = sim.Chip(told=False, each=.006, shake=.006, halves=0.0, delay=3.5, level=80.0,
+                    ripple=0.0, seed=5, wave=FIVE)
+    rows = sim.Place({"router": calls}, seed=5, long=FIVE, chip=calm).rows(30)
+    chain = Chain()
+    chain.who({"router": {"kind": "router", "wave": FIVE}})
+    assert not any(moving(chain, rows, 30))
+    front = Front(wave=lambda key: FIVE)
+    front.add([r for r in rows if r.t < 2])
+    assert not front.streams(2.0)["router"].asked
+    front.add([r for r in rows if r.t > 2])
+    assert front.streams(30.0)["router"].asked
+
+
+def two_widths(seconds, seed, mixed=False, rate=3.5):
+    """The receipts of a device as the real chip measured them: 20 or 80 MHz wide, by turns, each
+    sent in its own way, and both from two antennas, the second one 200 ns later. How strong that
+    one is goes one small step up or down from frame to frame."""
+    r = np.random.default_rng(seed)
+    n = r.poisson(rate * seconds)
+
+    def way():
+        late = (0, 60e-9 * r.random() + 20e-9, 150e-9)
+        return sum(a * np.exp(-2j * np.pi * (NUMBER * 312_500 * d + p))
+                   for a, d, p in zip((1, .5, .3), late, r.random(3)))
+    first, second = way(), way() * np.exp(-2j * np.pi * NUMBER * 312_500 * 200e-9)
+    t, wide = np.sort(r.uniform(0, seconds, n)), r.random(n) < .6
+    step = r.choice([-1, 0, 1], n, p=[.22, .5, .28])[:, None]
+    shape = np.where(wide[:, None], 1 + .25 * np.exp(1j * (.4 + NUMBER / 9)), 1)
+    h = first * shape + second * (.8 + .12 * step) * np.where(wide[:, None], .9, 1)
+    h = h / np.sqrt(np.mean(np.abs(h) ** 2, axis=1))[:, None]
+    h = h + .0067 * (r.normal(size=h.shape) + 1j * r.normal(size=h.shape))
+    h = h * np.exp(1j * (r.uniform(0, 6.28, n)[:, None] + r.normal(0, .12, n)[:, None] * NUMBER))
+    waves = raw(h * 96 / np.abs(h).max(axis=1)[:, None])
+    return [Row(float(a), "D1", "w" if w and not mixed else "t", -60, None, None, b, 11)
+            for a, w, b in zip(t, wide, waves)]
+
+
+def moving(chain, rows, seconds):
+    out, i = [], 0
+    for now in np.arange(.5, seconds, .5):
+        j = i
+        while j < len(rows) and rows[j].t < now:
+            j += 1
+        out.append(bool(chain.look(rows[i:j], float(now))["movers"]["least"]))
+        i = j
+    return out
+
+
+@pytest.mark.parametrize("seed", [1, 4, 6])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_a_device_that_answers_in_two_widths_is_no_movement(seed, mixed):
+    """In ten quiet minutes in the night of 31 December 2026 such a device, together with the
+    receipts of the router, looked like somebody who walks in 404 of 1,200 answers. Each width is a
+    kind of frame of its own now. Even if they were mixed, what is not known yet is no movement."""
+    chain = Chain()
+    chain.who({"D1": {"kind": "fixed", "wave": FIVE}})
+    assert not any(moving(chain, two_widths(120, seed, mixed), 120))
+
+
+def test_of_the_pis_chip_only_the_directions_of_its_noise_make_a_line_known():
+    """How large it is on average is known after seconds, and says nothing about how much louder the
+    smooth directions are. Whoever moves from the beginning is found on the board's lines at once, on
+    the chip's only when its noise is known."""
+    def level(known, learned=.6):
+        return usual.level(False, learned, V.CHIP_LEVEL, known=known)
+    usual = V.Usual()
+    assert [level(n) for n in (0, 208, 5000)] == [150, 1, 1]
+    limits = [level(n) for n in range(0, 208, 8)]
+    assert limits == sorted(limits, reverse=True) and level(8) < 50 and 3 < level(200) < 5
+    assert usual.level(False, .5, V.FIRST_LEVEL) == pytest.approx(12 ** .5 ** .5)
+    usual._low, usual._moves = .8, True                        # somebody was there all the time
+    assert usual.level(False, 0.0, V.FIRST_LEVEL) == .8
+    assert level(0) == 150 and level(208, 1.0) == 1
 
 
 def test_a_picture_of_one_band_is_never_taken_for_the_other(tmp_path):

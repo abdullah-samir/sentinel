@@ -9,7 +9,7 @@
   if (!R || !D) return;
   var ASK = 6000, ROWS = 46, SLICES = 52, KEPT = 120, HALF = 500;       /* the box answers for 10 s; rows of the waterfalls; half minutes of the curve */
   var LOW = [10, 19, 33], OVER = [251, 146, 60], VIOLET = [167, 139, 250];
-  var el, f = {}, words, steps = [], v = {}, quick = {}, drawn = "", now = null, line = "", chosen = false, seen = true, asked = -1e9, wait = [], due = 0, curve = [], falls = {}, ticking = false, all = [], told = -1e9;
+  var el, f = {}, words, steps = [], v = {}, quick = {}, drawn = "", now = null, line = "", ear = "", chosen = false, seen = true, asked = -1e9, wait = [], due = 0, curve = [], falls = {}, ticking = false, all = [], told = -1e9;
 
   function list(x) { return Array.isArray(x) ? x : []; }
   function num(x) { return typeof x === "number" && isFinite(x) ? x : null; }
@@ -177,13 +177,34 @@
   }
   function take(key) {
     if (key === line) return;
-    line = key; now = null; curve = []; wait = []; falls = {}; asked = -1e9; ask();
+    line = key; ear = surest(); anew();
+  }
+  function anew() {
+    now = null; curve = []; wait = []; falls = {}; asked = -1e9; ask();
     ["calc-1", "calc-2", "calc-3", "calc-4", "calc-5"].forEach(function (n) { var p = paper(n); if (p) empty(p, words.asks); });
+  }
+  /* Extra ears in other rooms may hear the same line. The one that is surest when somebody takes the line stays until
+     he takes another one, or until it hears the line no more. "" is the box. */
+  function surest() { return (quick.by_ear || {})[line] || ""; }
+  function listen(who) { if (who !== ear) { ear = who; anew(); } }
+  function ears() {
+    var by = (quick.heard_by || {})[line], who = by && typeof by === "object" ? Object.keys(by).sort() : [], most = surest(), is = JSON.stringify([who, most]), to = f["calc-ear"];
+    f["calc-by"].hidden = !who.some(Boolean);
+    if (who.length && who.indexOf(ear) < 0) listen(who.indexOf(most) < 0 ? who[0] : most);
+    if (to.dataset.is !== is && document.activeElement !== to) {
+      to.dataset.is = is; R.clear(to);
+      who.forEach(function (k) { var o = R.make("option", "", nameOf(k) + (k === most && who.length > 1 ? words.surest : "")); o.value = k; to.appendChild(o); });
+    }
+    to.value = ear;
+  }
+  function nameOf(k) {
+    var one = list(v.ears && v.ears.all).filter(function (x) { return x && x.letter === k; })[0];
+    return !k ? words.this_box : one ? words.ear.replace("{room}", one.room) : k;
   }
   function ask() {
     if (!line || !wanted() || performance.now() - asked < ASK) return;
     asked = performance.now();
-    R.ask("motion", "inside", { key: line }, true);
+    R.ask("motion", "inside", ear ? { key: line, ear: ear } : { key: line }, true);
   }
   function tick(t) {
     ticking = false;
@@ -199,6 +220,7 @@
       words = JSON.parse(f.top.dataset.words).calc; steps = list(JSON.parse(f.top.dataset.curve || "[]"));
       f["exact-go"].addEventListener("click", function () { f.exact.open = true; });
       f.calc.addEventListener("toggle", function () { lines(); if (!chosen) take(best()); ask(); });
+      f["calc-ear"].addEventListener("change", function () { listen(f["calc-ear"].value); });
       f["calc-line"].addEventListener("change", function () { chosen = true; take(f["calc-line"].value); });
       el.addEventListener("calc", function (e) {                        /* from the card of a device */
         chosen = true; f.calc.open = true; lines(); take(e.detail); f["calc-line"].value = line; f.calc.scrollIntoView({ block: "start", behavior: D.still() ? "auto" : "smooth" });
@@ -210,8 +232,8 @@
     pulse: function (p) {
       var x = p && p.inside, i, a, b;
       if (!el || !wanted()) return;
-      if (p && steps.length) { quick = p; percent(); if (performance.now() - told > 450) { told = performance.now(); rooms(); } }
-      if (!x || x === now || x.line !== line) return;
+      if (p && steps.length) { quick = p; percent(); if (performance.now() - told > 450) { told = performance.now(); rooms(); ears(); } }
+      if (!x || x === now || x.line !== line || typeof x.ear === "string" && x.ear !== ear) return;
       now = x; a = list(x.measured); b = list(x.clean);
       for (i = Math.max(a.length, b.length) - 1; i >= 0; i--) wait.push([a[i], b[i]]);
       wait = wait.slice(-12); wait.n = Math.max(1, wait.length); due = Math.max(due, performance.now());

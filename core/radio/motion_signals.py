@@ -46,6 +46,7 @@ from core.radio.signals.worker import Worker
 # (98 instead of 81 of 100), but there a quiet room moved up to twice as often, too.
 ENOUGH, LEARNED = 1.4, .9
 SCALE = .084                               # a wave that changes by so much of itself: three limits
+WIDE = {20: "t", 40: "u", 80: "w"}         # MHz: the kind of frame, see pipe.Row
 DB_FROM, DB_EACH = -60.0, 50 / 99          # what its 0 to 99 for "how much" mean (movers.py)
 BREATH_S = 64                              # seconds of calm that a breath is looked for in
 SILENT_S = 10.0                            # without raw waves for so long: they do not come
@@ -165,8 +166,8 @@ class Signals:
         self._wave = LIGHT / mhz
         off = self._one_clock()
         self._came(at)
-        self.worker.feed([Row(x.at - off, _name(key, "5"), "t", x.dbm, None, None, x.iq,
-                              x.rate) for key, x in rows if _name(key, "5") in self._who])
+        self.worker.feed([Row(x.at - off, _name(key, "5"), WIDE[x.wide], x.dbm, None, None,
+                              x.iq, x.rate) for key, x in rows if _name(key, "5") in self._who])
 
     def hear_ears(self, waves: Sequence[Tuple[str, outposts.Heard]], ears: Mapping[str, str],
                   at: float) -> None:
@@ -337,14 +338,13 @@ class Signals:
             out.setdefault(key, {})[ear] = x["rate"]
         return out
 
-    def ear_beams(self, lines: Lines) -> Dict[str, List[int]]:
-        """For ``Outposts.want``: the numbers of the lines that an ear should not thin out."""
-        out: Dict[str, List[int]] = {}
+    def ear_beams(self, lines: Lines) -> Dict[str, List[str]]:
+        """letter -> the lines that this ear should not thin out."""
+        out: Dict[str, List[str]] = {}
         for w in self._each.get("ask") or ():
             ear, key = parted(w["line"])
-            line = lines.all.get(key)
-            if ear and w["rate"] >= BEAM and line is not None and line.number is not None:
-                out.setdefault(ear, []).append(line.number)
+            if ear and w["rate"] >= BEAM and key in lines.all:
+                out.setdefault(ear, []).append(key)
         return out
 
     def seen_by(self, lines: Mapping[str, Line]) -> List[Tuple[float, float, float]]:

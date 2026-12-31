@@ -211,6 +211,9 @@ STATES = {
              pulse("still", 40, 200)),
     "bands": (running("still", bands={"of": "both", "five": {"there": True},
                                       "lines": {"2.4": 5, "5": 3}}), pulse("still", 40, moved=95)),
+    "ears": (running("still", ears={"all": [{"room": "Kitchen", "state": "on"},
+                                            {"room": "Office", "state": "silent"}]}),
+             pulse("still", 40, moved=95)),
     "chosen": (running("still", watch=watch([1, 2, 3], 3, chosen=3, only=True,
                                             quiet="Quiet on 2 of the 3 lines you watch"),
                        map=only(3), found=8, using=2),
@@ -274,6 +277,7 @@ def add(show, over) -> None:
     one("still-last-row", "still", down=2)
     one("still-more", "still", down=9)
     one("paused-rows", "paused", down=1)
+    one("ears-rows", "ears", down=2)
     one("moving-read-only", "moving", readonly=True, down=1)
     one("minute", "still", show="minute")
     one("minute-moving", "moving", show="minute")
