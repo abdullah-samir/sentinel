@@ -9,8 +9,9 @@ import pytest
 
 from core.radio import places
 from core.radio.motion_rooms import Guess, Level, Proof, Rooms
-from core.radio.motion_walk import (FORGOTTEN_S, LATE_S, QUIET_S, RoomWalk, offered, seconds_ago)
-from core.radio import motion_words as words
+from core.radio.motion_walk import (FORGOTTEN_S, LATE_S, QUIET_S, About, Going, RoomWalk, finished, offered, read,
+                                    seconds_ago)
+from core.radio import motion_walk_words as walk_words, motion_words as words
 from core.radio.part_motion import MotionPart
 from tests.radio.helpers import Lab
 from tests.radio.simrooms import ROOMS, Home
@@ -20,7 +21,8 @@ HOMES = {"a": "Kitchen", "b": "Lab", "c": "Hall"}
 
 
 class Alone:
-    """A walk without a radar: one line in each of three rooms, one second after the other."""
+    """A walk without a radar: one line in each of three rooms, one second after the other. Rooms are meant by their
+    words here."""
 
     def __init__(self, walk=None, clear=12.0):
         self.walk, self.at, self.clear, self.rng = walk or RoomWalk(), 100.0, clear, random.Random(5)
@@ -44,8 +46,17 @@ class Alone:
                 self.goes(room)
         return self
 
-    def done(self, net="02:00:00:00:00:01"):
-        return self.walk.finish(self.at, 5000.0, net, STRENGTHS)
+    def done(self):
+        return self.walk.finish(self.at, 5000.0, STRENGTHS)
+
+
+def file_of(walk):
+    """What the card would have of it."""
+    return json.loads(json.dumps(walk.about.written(walk.rooms.written(), walk.rooms.spent, str))) if walk.taught else {}
+
+
+def names(proof):
+    return {x["name"]: (x["right"], x["of"]) for x in proof["rooms"]}
 
 
 @pytest.fixture
@@ -69,12 +80,12 @@ def test_a_walk_teaches_and_afterwards_the_room_is_named(walked):
 def test_it_never_names_a_room_when_the_rooms_cannot_be_told_apart():
     alone = Alone(clear=0.0).whole()
     assert alone.done() == ""
-    said = alone.walk.view("", HOMES, [], "", True, False, True)
+    said = alone.walk.shown()
     assert said["proof"]["ok"] is False and "tell your rooms apart, so it names none" in said["proof"]["then"]
     for room in ROOMS:
         alone.run(12, room)
         assert alone.walk.guess("") is None
-    assert not alone.walk.view("", HOMES, [], "", True, False, True)["unsure"]     # as without a walk
+    assert not alone.walk.speaks("")                           # as without a walk
 
 
 def test_a_tap_counts_from_the_touch_also_when_it_came_late():
@@ -116,10 +127,10 @@ def test_a_visit_in_which_too_little_moved_is_told():
     alone.walk.begin(ROOMS, alone.at, "")
     alone.walk.enter("Kitchen", alone.at)
     alone.run(12).goes("Lab")                                  # he stood still in the Kitchen
-    said = alone.walk.view("", HOMES, [], "", False, False, True)["walk"]
+    said = alone.walk.shown()["walk"]
     assert "Too little was noticed in Kitchen" in said["say"]
     alone.goes("Hall")
-    assert "Too little" not in alone.walk.view("", HOMES, [], "", False, False, True)["walk"]["say"]
+    assert "Too little" not in alone.walk.shown()["walk"]["say"]
 
 
 def test_whoever_leaves_after_a_moment_hears_nothing_of_it():
@@ -142,23 +153,31 @@ def test_a_phone_that_was_put_away_does_not_go_on_teaching():
 
 
 def test_giving_up_leaves_everything_as_it_was(walked):
-    before = json.dumps(walked.walk.written(), sort_keys=True)
+    before = json.dumps(file_of(walked.walk), sort_keys=True)
     walked.walk.begin(ROOMS, walked.at, "")
     walked.goes("Kitchen")
-    walked.walk.stop()
-    assert json.dumps(walked.walk.written(), sort_keys=True) == before
+    walked.walk.drop()
+    assert json.dumps(file_of(walked.walk), sort_keys=True) == before
     walked.run(12, "Lab")
-    assert walked.walk.guess("").room == "Lab"
+    assert walked.walk.guess("").room == "Lab" and walked.walk.draft is None
 
 
 def test_a_second_walk_adds_to_the_first_one_and_one_with_other_lines_replaces_it(walked):
-    first = len(walked.walk.rooms.written()["looks"])
+    walked.walk.about = replace(walked.walk.about, id="w000001")
+    first = len(file_of(walked.walk)["rooms"]["looks"])
     walked.whole(2)
-    assert walked.done() == "" and len(walked.walk.rooms.written()["looks"]) > first
-    walked.walk.begin(ROOMS, walked.at, "1 2")
-    assert not walked.walk.taught
+    assert walked.walk.going.adds == "w000001"
+    assert walked.done() == "" and len(file_of(walked.walk)["rooms"]["looks"]) > first and walked.walk.id == "w000001"
+    looks = len(file_of(walked.walk)["rooms"]["looks"])
+    walked.walk.begin(ROOMS, walked.at, "1 2", About("w000002"))
+    assert walked.walk.going.adds == "" and walked.walk.by == "1 2"
     walked.walk.stop()
-    assert walked.walk.taught and walked.walk.by == ""
+    assert walked.walk.taught and walked.walk.by == "" and len(file_of(walked.walk)["rooms"]["looks"]) == looks
+    walked.walk.begin(ROOMS, walked.at, "1 2", About("w000002"))
+    for room in ROOMS * 2:
+        walked.goes(room)
+    assert walked.done() == "" and (walked.walk.id, walked.walk.by) == ("w000002", "1 2")
+    assert len(file_of(walked.walk)["rooms"]["looks"]) < first
 
 
 def test_a_walk_that_is_too_short_says_what_is_missing_and_goes_on():
@@ -167,56 +186,171 @@ def test_a_walk_that_is_too_short_says_what_is_missing_and_goes_on():
     assert not alone.walk.enough
 
 
+# --------------------------------------------------------------------------- a walk that is interrupted
+def test_a_walk_that_is_interrupted_waits_and_goes_on_as_if_nothing_had_been():
+    """Only the visit that was going on is missing (SPEC 5.2; before, all of it was lost)."""
+    alone = Alone()
+    alone.walk.begin(ROOMS, alone.at, "", About("w000001", "02:00:00:00:00:01", 5000.0, stand="s000001"))
+    for room in ("Kitchen", "Lab", "Hall", "Kitchen"):
+        alone.goes(room)
+    alone.walk.stop()
+    assert not alone.walk.walking and alone.walk.rooms.proof is None
+    draft = alone.walk.draft
+    assert draft.rooms.visits == {"Kitchen": 1, "Lab": 1, "Hall": 1} and draft.twice == 0
+    said = json.loads(json.dumps(draft.written(str)))
+    assert said["asked"] == list(ROOMS) and said["stand"] == "s000001" and said["adds"] == ""
+    assert {x[2] for x in said["rooms"]["looks"]} == set(ROOMS) and [x[1] for x in said["spent"]] == ["Kitchen", "Lab", "Hall"]
+    for again in (draft, Going.read(said)):                    # in the same minute, or from the card
+        walk = RoomWalk()
+        walk.draft = again
+        assert walk.go_on(1000.0) and walk.draft is None and walk.walking
+        after = Alone(walk)
+        after.at = 1000.0
+        assert not walk.enough and walk.shown()["walk"]["rooms"] == [
+            {"id": r, "name": r, "n": 1} for r in ROOMS]
+        for room in ("Kitchen", "Lab", "Hall"):
+            after.goes(room)
+        assert after.done() == ""
+        looks = file_of(walk)["rooms"]["looks"]
+        assert {x[0] for x in looks} == {1, 2} and {x[1] for x in looks} == set(range(1, 7))
+        assert walk.rooms.proof is not None and walk.id == "w000001"
+        assert [x.visit for x in walk.rooms.spent] == list(range(1, 7))
+
+
+def test_a_draft_can_be_finished_with_what_there_is():
+    alone = Alone()
+    alone.walk.begin((*ROOMS, "Attic"), alone.at, "", About("w000001"))
+    for room in ("Kitchen", "Lab", "Kitchen", "Lab", "Hall", "Kitchen"):
+        alone.goes(room)
+    alone.walk.stop()
+    said = finished(alone.walk.draft, None)
+    assert {x[2] for x in said["rooms"]["looks"]} == {"Kitchen", "Lab"}, "in the Hall he was only once"
+    assert [x[1] for x in said["spent"] if not x[0]] == ["Hall"], "but his seconds there are known"
+    about, rooms = read(said, "w000001")
+    assert about.id == "w000001" and set(rooms.proof.by_room) == {"Kitchen", "Lab"}
+    too_little = Alone()
+    too_little.walk.begin(ROOMS, too_little.at, "")
+    too_little.goes("Kitchen").goes("Lab").walk.stop()
+    assert finished(too_little.walk.draft, None) is None
+
+
+def test_a_walk_without_one_finished_visit_leaves_nothing_behind():
+    alone = Alone()
+    alone.walk.begin(ROOMS, alone.at, "")
+    alone.goes("Kitchen").walk.stop()
+    assert alone.walk.draft is None and not alone.walk.walking
+
+
+@pytest.mark.parametrize("said", [
+    None, [], {}, {"id": "w000001"}, {"id": "w000001", "asked": ["Kitchen", "Lab"]}, {"id": "w000001", "asked": 5},
+    {"id": "nobody", "asked": ["Kitchen"], "rooms": {"looks": [[1, 1, "Kitchen", {"a": -20.0, "b": -30.0}]]}},
+    {"id": "w000001", "asked": ["Lab"], "rooms": {"looks": "x"}, "spent": 5, "carried": 7, "stood": [], "ears": 3}])
+def test_a_damaged_draft_is_none(said):
+    assert Going.read(said) is None
+
+
+def test_the_odd_parts_of_a_draft_are_left_out():
+    look = [1, 1, "Kitchen", {"a": -20.0, "b": -30.0}]
+    said = {"id": "w000001", "asked": ["Kitchen", 5, "", "Lab"], "adds": "x", "carried": ["a", 5], "stand": 7,
+            "spent": [[1, "Kitchen", 9, 8], [1, "Kitchen", 8, 9], ["x"], [1, 5, 9, 8], [True, "Kitchen", 9, 8]],
+            "rooms": {"looks": [look, ["x"], look], "homes": 5, "ears": {"box": 7}}, "ears": {"b": ["1"], "c": ["2", "Lab"]}}
+    going = Going.read(said)
+    assert going.rooms.visits == {"Kitchen": 1, "Lab": 0} and going.adds == "" and going.about.stand == ""
+    assert going.rooms._walk.spent == [(1, "Kitchen", 9, 8)] and going.about.ears == {"c": ("2", "Lab")}
+
+
+# --------------------------------------------------------------------------- how a room is noticed
+def test_the_seconds_in_every_room_are_known_and_in_how_many_of_them_movement_was_told():
+    alone = Alone()
+    alone.walk.begin(ROOMS, alone.at, "")
+    for _ in range(2):
+        alone.goes("Kitchen", 20)
+        alone.walk.enter("Lab", alone.at)
+        alone.run(8).run(12, "Lab")                            # for eight seconds nothing was noticed
+        alone.walk.enter("Hall", alone.at)
+        alone.run(20)                                          # in the hall never
+    assert alone.done() == ""
+    facts = alone.walk.facts()
+    assert facts["Kitchen"].seen == (34, 34), "without the two seconds beside each tap"
+    assert facts["Lab"].seen == (22, 34) and facts["Hall"].seen == (0, 34)
+    assert facts["Hall"].apart is None and facts["Hall"].told is None, "nothing was learned there"
+    right, of = facts["Kitchen"].apart
+    assert 0 < right <= of and facts["Kitchen"].elsewhere == facts["Lab"].apart[1]
+    assert facts["Kitchen"].told[0] == right <= facts["Kitchen"].told[1]
+    again = RoomWalk(file_of(alone.walk))
+    assert again.facts() == facts
+    assert RoomWalk().facts() == {}
+
+
+def test_a_visit_with_a_pause_in_it_is_one_and_a_tap_put_right_at_once_none():
+    alone = Alone()
+    alone.walk.begin(ROOMS, alone.at, "")
+    alone.goes("Kitchen", 10).walk.pause(alone.at)
+    alone.run(30)
+    alone.goes("Kitchen", 10)
+    alone.goes("Lab", 3).goes("Kitchen", 12).goes("Lab", 12)
+    looks, spent = alone.walk.rooms.copy(alone.at)._walk.taught(1, 1, ROOMS)
+    assert [(x.visit, x.room, x.seconds) for x in spent] == [(1, "Kitchen", 6 + 6 + 8), (2, "Lab", 8)]
+    assert {(x.visit, x.room) for x in looks} == {(1, "Kitchen"), (2, "Lab")}
+
+
 # --------------------------------------------------------------------------- does it still count?
-def test_after_a_new_start_it_waits_until_the_strengths_say_that_it_is_the_same_place(walked):
-    net, stored = walked.walk.net, json.loads(json.dumps(walked.walk.written()))
+def test_after_a_new_start_it_counts_from_the_first_second_until_the_strengths_say_something_else(walked):
+    """SPEC 5.3: in the same network the last place counts at once (before, nothing was named until enough devices had been
+    compared). And what does not fit rests; before, it was deleted."""
+    stored = file_of(walked.walk)
     again = Alone(RoomWalk(stored))
-    assert again.walk.check(net, {"a": -50}) == ""             # one is not enough
     again.run(12, "Kitchen")
-    assert again.walk.guess("") is None
-    assert again.walk.check(net, {"a": -52, "b": -58, "z": -40}) == "same"
-    again.run(12, "Kitchen")
-    assert again.walk.guess("").room == "Kitchen" and again.walk.box_room == "Hall"
-    moved = RoomWalk(stored)
-    assert moved.check(net, {"a": -65, "b": -45, "c": -70}) == "moved"
-    assert not moved.taught and moved.written() == {}
-    assert "was moved" in moved.view("", HOMES, [], "", False, False, True)["say"]
+    assert again.walk.here and again.walk.guess("").room == "Kitchen"
+    again.walk.check({"a": -50})                               # one is not enough
+    assert again.walk.here and not again.walk.certain
+    again.walk.check({"a": -52, "b": -58, "z": -40})
+    assert again.walk.here and again.walk.certain
+    again.walk.check({"a": -80, "b": -90})                     # later nobody compares any more
+    assert again.walk.here
+    moved = Alone(RoomWalk(stored))
+    moved.walk.check({"a": -65, "b": -45, "c": -70})
+    assert not moved.walk.here and moved.walk.taught and file_of(moved.walk) == stored
+    moved.run(12, "Kitchen")
+    assert moved.walk.guess("") is None and moved.walk.facts() == {}
+    assert moved.walk.shown()["say"] == walk_words.CHANGED and moved.walk.shown()["proof"]["ok"]
+    moved.walk.check({"a": -52, "b": -58, "c": -70})           # somebody has put it back
+    moved.run(12, "Kitchen")
+    assert moved.walk.here and moved.walk.guess("").room == "Kitchen"
 
 
-def test_in_another_network_nobody_uses_it_and_it_is_not_lost(walked):
-    walk = RoomWalk(walked.walk.written())
-    assert walk.check("02:00:00:00:00:99", STRENGTHS) == "" and walk.here is None and walk.taught
-    other = walk.view("", HOMES, [], "", False, False, True, "02:00:00:00:00:99")
-    assert other["proof"] is None and other["say"] == words.WALK_INVITE
-    assert walk.view("", HOMES, [], "", False, False, True, walk.net)["proof"]["ok"]
-    assert walk.check(walk.net, STRENGTHS) == "same"
+def test_a_walk_with_one_device_is_compared_by_that_one():
+    walk = RoomWalk()
+    walk.about = About(stood={"a": -50})
+    for now, fits in (({}, True), ({"b": -90}, True), ({"a": -61}, False), ({"a": -55}, True)):
+        walk.check(now)
+        assert walk.fits is fits
+
+
+def test_another_place_has_another_walk_or_none(walked):
+    """Which one belongs to a place says the place (``motion_do_walk``); here one is simply put for another."""
+    about, rooms = walked.walk.about, walked.walk.rooms
+    walked.walk.take(About())
+    walked.run(12, "Kitchen")
+    assert not walked.walk.taught and walked.walk.guess("") is None and walked.walk.shown()["proof"] is None
+    walked.walk.take(about, rooms)
+    walked.run(12, "Kitchen")
+    assert walked.walk.guess("").room == "Kitchen"
 
 
 def test_with_other_lines_it_says_why_it_names_no_room(walked):
     walked.run(12, "Kitchen")
     assert walked.walk.guess("1") is None
-    said = walked.walk.view("", HOMES, [], "1", True, False, True, walked.walk.net)
-    assert said["say"] == words.WALK_OTHER_LINES and not said["unsure"]
+    assert walked.walk.shown("1")["say"] == words.WALK_OTHER_LINES and not walked.walk.speaks("1")
+    assert walked.walk.shown(None)["say"] == "", "while the radar is off nobody watches lines"
 
 
 @pytest.mark.parametrize("stored", [
-    None, [], "x", 7, {"rooms": 5}, {"rooms": {"looks": [[1, 2]]}, "strengths": [1]},
-    {"net": 5, "by": None, "strengths": {"a": "x", "b": True, "c": 40}, "rooms": {"ears": "x"}}])
+    None, [], "x", 7, {"rooms": 5}, {"rooms": {"looks": [[1, 2]]}, "stood": [1]},
+    {"net": 5, "by": None, "stood": {"a": "x", "b": True, "c": 40}, "rooms": {"ears": "x"}}])
 def test_a_damaged_file_teaches_nothing(stored):
     walk = RoomWalk(stored)
-    assert not walk.taught and walk.strengths == {} and walk.written() == {}
-    assert walk.check("x", STRENGTHS) == "" and walk.guess("") is None
-
-
-def test_a_box_that_is_moved_in_another_network_does_not_lose_the_walk_at_home(walked):
-    home, other = walked.walk.net, "02:00:00:00:00:99"
-    walk = RoomWalk(walked.walk.written())
-    walk.check(other, STRENGTHS)
-    assert walk.box_moved() is False and walk.taught           # nothing to write either
-    assert walk.view("", HOMES, [], "", False, False, True, other)["say"] == words.WALK_INVITE
-    walk.begin(ROOMS, 0.0, "")
-    assert walk.box_moved() is False and walk.taught and not walk.walking      # that walk is over
-    assert walk.check(home, STRENGTHS) == "same" and walk.box_moved() and not walk.taught
+    assert not walk.taught and walk.about == About() and walk.guess("") is None and not walk.here
 
 
 def test_a_phone_that_begins_to_be_carried_during_the_walk_does_not_count():
@@ -228,6 +362,51 @@ def test_a_phone_that_begins_to_be_carried_during_the_walk_does_not_count():
         alone.walk.second(alone.at, False, {}, {}, "", ["a"] if i == 1 else [])
     assert alone.done() == ""
     assert {k for *_, much in alone.walk.rooms.written()["looks"] for k in much} == {"b", "c"}
+
+
+# --------------------------------------------------------------------------- the list of rooms
+class Book:
+    """As ``room_book.Book``: what has become of the rooms since."""
+
+    def __init__(self, names, into=()):
+        self.names, self.into = names, dict(into)
+
+    def now(self, id_):
+        return self.into.get(id_, id_ if id_ in self.names else "")
+
+    def name(self, id_, then=""):
+        return self.names.get(self.now(id_), then)
+
+    def shown(self):
+        return [type("Room", (), {"id": k}) for k in self.names if k not in self.into]
+
+
+def test_another_name_a_deletion_and_a_join_change_what_is_said_and_nothing_is_examined(walked, monkeypatch):
+    from core.radio import motion_rooms
+    monkeypatch.setattr(motion_rooms, "examine", lambda *a: pytest.fail("examined anew"))
+    walk, whole = walked.walk, names(walked.walk.shown()["proof"])
+    called = {"Kitchen": "Galley", "Lab": "Study", "Hall": "Hallway"}
+    walk.heed(Book(called))
+    assert names(walk.shown()["proof"]) == {called[k]: v for k, v in whole.items()}
+    assert "Always saying" in walk.shown()["proof"]["say"] and walk.shown()["proof"]["always"]["name"] in called.values()
+    walked.run(12, "Lab")
+    assert walk.guess("").room == "Lab" and set(walk.facts()) == set(ROOMS)
+    walk.heed(Book(called, {"Lab": ""}))                       # deleted
+    walked.run(12, "Lab")
+    assert walk.guess("") is None and "Lab" not in walk.rooms.chances and set(walk.facts()) == {"Kitchen", "Hall"}
+    assert set(names(walk.shown()["proof"])) == {"Galley", "Hallway"}
+    walk.heed(Book(called, {"Lab": "Hall"}))                   # joined
+    walked.run(12, "Lab")
+    assert walk.guess("").room == "Hall"
+    one = walk.facts()["Hall"]
+    assert one.seen == tuple(map(sum, zip(*(x[3:1:-1] for x in walk.rooms.spent if x.room != "Kitchen"))))
+    assert names(walk.shown()["proof"])["Hallway"][1] == whole["Lab"][1] + whole["Hall"][1]
+    walk.heed(Book(called, {"Lab": "", "Hall": ""}))           # one room alone says nothing
+    walked.run(12, "Kitchen")
+    assert walk.shown()["proof"] is None and walk.guess("") is None and not walk.speaks("")
+    walk.heed(Book(called))                                    # all of it back
+    walked.run(12, "Lab")
+    assert walk.guess("").room == "Lab" and names(walk.shown()["proof"]).keys() == set(called.values())
 
 
 # --------------------------------------------------------------------------- words

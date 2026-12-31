@@ -8,8 +8,8 @@ from core.radio.motion_room_state import Walked
 GOOD = Walked((38, 45), (17, 20), (17, 19))
 
 
-def state(room="Study", box=False, things=1, ear=False, near=2, walked=None, walk=False, **more):
-    return states.state(room, box, things, ear, near, walked, walk, **more)
+def state(room="Study", box=False, things=1, ear=False, near=2, walked=None, walk=False, none=words.NOT_KNOWN, **more):
+    return states.state(room, box, things, ear, near, walked, "" if walk else none, **more)
 
 
 # --------------------------------------------------------------------------- before a walk
@@ -24,8 +24,14 @@ def test_before_a_walk_it_says_that_it_only_guesses(near, word, say):
 
 
 def test_the_walk_of_another_place_says_nothing_here():
-    assert state(near=2, other=True).say == "Not known here. The walk was made from another place."
-    assert state(near=1, other=True).word == "well"
+    assert state(near=2, none=words.OTHER_PLACE).say == "Not known here. The walk was made from another place."
+    assert state(near=1, none=words.OTHER_PLACE).word == "well"
+
+
+def test_while_the_walk_is_read_nothing_is_guessed():
+    for near in (1, 2, 3, None):
+        assert state(near=near, none=words.ONE_MOMENT) == ("unknown", "One moment.", "", "")
+    assert state(box=True, none=words.ONE_MOMENT).say == "The box stands here."
 
 
 def test_the_room_of_the_box():

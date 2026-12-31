@@ -112,6 +112,18 @@ class Places:
             self._call(stand, self._keys.get(stand.net, {}))
         self.now.stand = self.stands.use(stand, self.net, instead)
 
+    def forget_rooms(self, nets: Iterable[str]) -> None:
+        """The home behind these routers was forgotten with all that is in it, so with every place where the box stood
+        there. Never the place of now."""
+        self.stands.forget([s for s in self.stands.list if s.net in set(nets) and s is not self.now.stand])
+
+    def _call(self, stand: Stand, before: Keys) -> None:
+        """Who stands beside whom is written down by the keys of the page, and behind another router each device
+        has another one."""
+        known, new = stand.beside.written()["alone"], Lines(keys=self.now.keys)
+        stand.beside = other_keys(stand.beside, {ROUTER: ROUTER, **{
+            key: new.keep(ident, key[:1], key) for ident, key in before.items() if key in known}})
+
     def written(self) -> Dict[str, Any]:
         return {"nets": {net: _written(keys, self.stands.last(net)) for net, keys in self._keys.items()}}
 

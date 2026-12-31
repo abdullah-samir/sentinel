@@ -55,13 +55,14 @@ def told_apart(walked: Walked) -> str:
 
 
 def state(room: str, box: bool, things: int, ear: bool, near: Optional[int], walked: Optional[Walked],
-          walk: bool, other: bool = False, visits: int = MANY_VISITS) -> State:
+          none: str = "", visits: int = MANY_VISITS) -> State:
     """``room``: its name; ``box``: does the box stand in it; ``things``, ``ear``: what else does; ``near``: the
-    ring of its nearest device, None: none is heard; ``walked``: None, it was not on the walk; ``walk``: is there
-    one that counts here now; ``other``: there is one, of another place of the box; ``visits``: of that walk."""
-    if not walk:
-        word, say = {1: "well", 3: "hardly"}.get(near, "unknown"), words.PROBABLY.get(
-            near, words.OTHER_PLACE if other else words.NOT_KNOWN)
+    ring of its nearest device, None: none is heard; ``none``: why no walk counts here now, "" when one does;
+    ``walked``: None, the room was not on it; ``visits``: so many stays in a room it had."""
+    if none:
+        guess = none != words.ONE_MOMENT               # in a moment it is known
+        word, say = {1: "well", 3: "hardly"}.get(near, "unknown") if guess else "unknown", \
+            words.PROBABLY.get(near, none) if guess else none
         return State("here", words.STANDS_HERE) if box else State(word, say)
     if walked is None:
         return State("here", f"{words.STANDS_HERE} {words.NOT_WALKED}") if box else \

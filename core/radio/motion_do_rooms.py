@@ -267,7 +267,7 @@ class RoomOrders(HomeOrders):
 
     def _tells_apart(self, run: Run) -> bool:
         """May the radar name rooms here, now, with the lines that count?"""
-        return self.walk.speaks(self._walk_by(run)) and not getattr(self.walk, "busy", False)          # J: walk.busy
+        return self.walk.speaks(self._walk_by(run))
 
     def _tells_say(self, lit: Lit) -> Dict[str, str]:
         told, name = self.told, self._rooms_book.name
@@ -280,13 +280,12 @@ class RoomOrders(HomeOrders):
     def _note_of_walk(self) -> str:
         """How often the watched rooms were named on the walk of this home. Counted once for each change."""
         proof, into = self.walk.rooms.proof, self.walk.rooms.into
-        if proof is None or not self._walked_rooms():
+        if proof is None or not self.walk.facts():
             return ""
-        of = self.told.rooms, self._rooms_seen, tuple(into.items())
+        of = self.told.rooms, dict(into)
         if proof is not self._rooms_noted[0] or of != self._rooms_noted[1]:
-            rooms = {*proof.by_room, *(proof.looks[0][1] if proof.looks else ())}
-            into = {r: into.get(r, self._room_now(r)) for r in rooms}
-            found = states.on_walk(proof.looks, proof.limit, into, {into[r] for r in proof.by_room}, self.told.rooms)
+            found = states.on_walk(proof.looks, proof.limit, into, {into.get(r, r) for r in proof.by_room},
+                                   self.told.rooms)
             self._rooms_noted = proof, of, words.on_the_walk(*found) if found else ""
         return self._rooms_noted[2]
 
@@ -382,11 +381,6 @@ class RoomOrders(HomeOrders):
         """The box stood in this room all the time: the room was wrong, and nothing was carried."""
         return self._do_box_room({"id": room.id if room else "", "carried": False})
 
-    def _room_now(self, room: str) -> str:
-        """The id under which this room is shown now, "" for a deleted one. Also for a word: a walk of before knew
-        its rooms by their names."""
-        return self._rooms_book.now(room) if room_book.is_id(room) else self._room_meant(room) if room else ""
-
     def _room_of_box(self) -> str:
         """The id of the room of the box, "" when nobody has said one, or it was deleted."""
         room = self._rooms_book.room(self.stand.in_)
@@ -433,24 +427,29 @@ class RoomOrders(HomeOrders):
 
     def _walked_rooms(self) -> Dict[str, Walked]:
         """What the walk that counts here has shown of each of its rooms, {} without one."""
-        facts = self.walk.facts() if hasattr(self.walk, "facts") else {}       # J: part W has it
-        return {now: Walked(f.seen, f.apart, getattr(f, "told", None)) for r, f in facts.items()
-                if (now := self._room_now(r))}
+        return {r: Walked(f.seen, f.apart, f.told) for r, f in self.walk.facts().items()}
+
+    def _walked_elsewhere(self) -> bool:
+        """Has somebody walked through this home while the box stood at another place of it?"""
+        here = self._rooms_book.home_of(self.places.net)
+        return here is not None and any(x.walk and x is not self.stand and x.net in here.nets for x in self.stands.list)
 
     def _list_of_rooms(self, run: Optional[Run]) -> List[dict]:
         """``rooms.list``, in the owner's order. Made anew only when something in it is another one."""
         there, walked, box, book = self._what_stands(run), self._walked_rooms(), self._room_of_box(), self._rooms_book
         ears = {book.now(e.room_id): k for k, e in reversed(self.extra.book.items())}
-        proof, other = self.walk.rooms.proof, self.walk.moved
+        proof = self.walk.rooms.proof
+        why = "" if walked else words.ONE_MOMENT if self.walk.busy else words.OTHER_PLACE if self._walked_elsewhere() \
+            else words.NOT_KNOWN
         visits = proof.visits if proof else 0
-        of = self._rooms_stood[0], walked, box, tuple(ears.items()), other, visits, self._rooms_seen
+        of = self._rooms_stood[0], walked, box, tuple(ears.items()), why, visits, self._rooms_seen
         if of != self._rooms_listed[0]:
             shown, out = book.shown(), []
             for r in shown:
                 stand = there.get(r.id, [])
                 near = min((x.ring for x in stand if x.ring), default=None)
                 state = states.single(r.id == box) if len(shown) < 2 else states.state(
-                    r.name, r.id == box, len(stand), r.id in ears, near, walked.get(r.id), bool(walked), other, visits)
+                    r.name, r.id == box, len(stand), r.id in ears, near, walked.get(r.id), why, visits)
                 out.append({"id": r.id, "name": r.name, "things": len(stand), "lines": sum(x.line for x in stand),
                             "box": r.id == box, "ear": ears.get(r.id, ""), "near": near,
                             **states.shown(state, walked.get(r.id) if len(shown) > 1 else None)})

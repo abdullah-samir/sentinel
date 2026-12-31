@@ -120,15 +120,55 @@ def test_without_an_ear_nothing_is_said_of_two_examinations():
 
 
 # --- ears come and go ---------------------------------------------------------------------------
+def beside(rooms, waits):
+    """Somebody who does the work later: what is asked for lies in ``waits`` until it is called."""
+    rooms.run = lambda what, work, done: waits.append((what, work, done))
+
+
+def test_the_examination_without_one_ear_is_made_before_an_ear_falls_silent(taught):
+    home, waits = Home(taught), []
+    beside(home.rooms, waits)
+    made = []
+    for _ in range(5):
+        home.rooms.look()
+        if waits:
+            what, work, done = waits.pop()
+            made.append(what)
+            done(work())
+    assert made == ["prove"] * 3 and not waits
+    assert set(home.rooms._learned.proofs) == {frozenset(x) for x in (
+        ("box", "b", "c"), ("box",), ("b", "c"), ("box", "b"), ("box", "c"))}
+    home.there = "b"
+    assert right(home, "Kitchen") > .5 and not waits, "it was there at once"
+
+
+def test_two_ears_that_fall_silent_at_once_leave_the_answer_to_what_was_examined(taught):
+    """Until the examination by the rest is made, those of them count that were examined together."""
+    home, waits = Home(taught, hears_box=False), []
+    home.rooms.look()
+    beside(home.rooms, waits)
+    home.there = "b"
+    assert not any(home.stay("Kitchen", 10)) and home.rooms._by == frozenset()
+    home.how = {}                                              # the box is there again
+    home.stay("Kitchen", 1)
+    assert home.rooms._by == {BOX}, "the ear b alone with the box was never examined"
+    home.rooms.look()
+    (what, work, done), = waits
+    done(work())
+    home.stay("Kitchen", 1)
+    assert what == "prove" and home.rooms._by == {BOX, "b"} and home.rooms.temper
+
+
 def test_when_an_ear_falls_silent_only_what_the_others_have_shown_is_believed(taught):
     home = Home(taught)
     assert right(home, "Kitchen") > .8
     home.there = ""                                            # both chargers are pulled out
     assert not any(home.stay("Kitchen", 40, box=20.0)), "the box alone has failed"
     home.there = "b"
-    one = home.rooms._proof_of({BOX, "b"})
+    named = right(home, "Kitchen")
+    one = home.rooms._learned.proofs[frozenset({BOX, "b"})]
     assert one.right > home.rooms.proof.alone.right
-    assert (right(home, "Kitchen") > .6) is one.passed
+    assert (named > .6) is one.passed
     home.there = "bc"
     assert right(home, "Bedroom") > .8, "both are back"
     assert home.rooms.proof.passed, "what the walk has shown is not changed by that"
@@ -137,7 +177,7 @@ def test_when_an_ear_falls_silent_only_what_the_others_have_shown_is_believed(ta
 def test_when_the_board_is_missing_the_ears_name_the_room_by_themselves(taught):
     home = Home(taught, hears_box=False)
     assert right(home, "Kitchen") > .7
-    assert home.rooms._proofs[frozenset("bc")].passed
+    assert home.rooms._learned.proofs[frozenset("bc")].passed
 
 
 def test_an_ear_that_came_after_the_walk_says_nothing_until_the_next_one():
@@ -146,26 +186,41 @@ def test_an_ear_that_came_after_the_walk_says_nothing_until_the_next_one():
     before = home.rooms.proof
     home.there, home.rooms.ears = "bc", dict(EARS)
     said = home.stay("Kitchen", 20)
-    lines = home.rooms._model._of["Kitchen"]
+    lines = home.rooms._learned.model._of["Kitchen"]
     assert not any(k.startswith("e4712") for k in lines) and said[-1].room == "Kitchen"
     assert home.rooms.proof == before
     assert home.walk() == ""
-    assert any(k.startswith("e4712") for k in home.rooms._model._of["Kitchen"])
+    assert any(k.startswith("e4712") for k in home.rooms._learned.model._of["Kitchen"])
 
 
-def test_an_ear_in_another_room_or_forgotten_loses_its_examples_and_nobody_else_does(taught):
+def test_what_an_ear_has_taught_rests_while_it_stands_elsewhere_and_nothing_of_the_others(taught):
+    """Before, its examples were deleted, and one drag with the mouse could cost them (SPEC 5.2)."""
     home = Home(taught)
-    alone = home.rooms.proof.alone
-    home.rooms.ear_moved("c")
-    assert not any(k.startswith("e4712") for x in home.rooms._looks for k in x.much)
-    assert any(k.startswith("e4711") for x in home.rooms._looks for k in x.much)
-    assert home.rooms.proof.of == alone.of and home.rooms.proof.alone == alone
-    home.rooms.ear_moved("b")
+    whole, alone = home.rooms.proof, home.rooms.proof.alone
+    assert right(home, "Kitchen") > .8
+    home.rooms.rest = frozenset("c")
+    home.rooms.look()
+    named = right(home, "Kitchen")
+    p = home.rooms.proof
+    assert p.of == alone.of and p.alone == alone and p.right > alone.right and named > .6
+    assert home.rooms._by == {BOX, "b"}, "its lines are heard, but say nothing"
+    home.rooms.rest = frozenset("bc")
+    home.stay("Kitchen", 1)
     p = home.rooms.proof
     assert p.alone is None and (p.right, p.of) == (alone.right, alone.of)
-    home.rooms.ear_moved("b")
-    home.rooms.ear_moved(BOX)
-    assert home.rooms.proof == p and len(home.rooms.written()["looks"]) == alone.of
+    home.rooms.rest = frozenset()
+    assert home.rooms.proof is whole and right(home, "Bedroom") > .8, "it is back, and nothing was made anew"
+    assert home.rooms.written()["looks"] == taught["looks"]
+
+
+def test_a_new_walk_replaces_what_an_ear_said_from_another_room(taught):
+    home = Home(taught)
+    home.rooms.rest = frozenset("c")
+    assert home.walk() == ""
+    old, new = [x for x in home.rooms._looks if x.round <= 3], [x for x in home.rooms._looks if x.round > 3]
+    assert old and new and not any(k.startswith("e4712") for x in old for k in x.much)
+    assert all(any(k.startswith("e4712") for k in x.much) for x in new) and not home.rooms.rest
+    assert all(any(k.startswith("e4711") for k in x.much) for x in old)
 
 
 def test_an_ear_that_is_moved_during_the_walk_loses_what_it_has_said_so_far():

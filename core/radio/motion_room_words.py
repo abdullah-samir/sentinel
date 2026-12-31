@@ -32,6 +32,7 @@ STANDS_HERE = "The box stands here."
 PROBABLY = {1: "Not tested yet. Movement here is probably noticed.",
             3: "Not tested yet. Movement here is probably often missed."}     # by the nearest ring
 NOT_KNOWN = "Not known. Walk through the rooms once."
+ONE_MOMENT = "One moment."                 # the walk is being read, or examined
 OTHER_PLACE = "Not known here. The walk was made from another place."
 NOT_WALKED = "Not on your walk, so it is never named."
 NOT_COUNTED = "It was on your walk. How often movement was noticed was not counted then."
