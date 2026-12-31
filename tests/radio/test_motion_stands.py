@@ -306,10 +306,11 @@ def test_a_place_with_everything_in_it_stays_small():
     for n in range(MOST):
         filled(stands, stood=dict.fromkeys(ids, -60), beside=beside, walk="w1a2b3c",
                directions=Directions(dict.fromkeys(ids, 123.4), dict.fromkeys(ids, (.123, -.456)), True))
-    assert len(json.dumps(stands.written()["list"][0]["beside"]["both"])) < 20 * PAIRS_MOST
-    assert len(json.dumps(stands.written())) < 180_000                 # ten of the biggest places there can be
-    order = again(stands).last(HOME).beside.order
-    assert order == beside.order
+    kept = stands.written()["list"][0]["beside"]
+    assert len(kept["both"]) == PAIRS_MOST and len(json.dumps(stands.written())) < 150_000     # ten of the biggest
+    for name in (-1, 0):
+        there_ = again(stands).list[name].beside
+        assert there_.order == beside.order and there_.near(*kept["both"][0][:2]) == beside.near(*kept["both"][0][:2])
     stands.list[0].stood = {f"id{n}": -50 for n in range(EACH_MOST + 50)}
     assert len(again(stands).list[0].stood) == EACH_MOST
 

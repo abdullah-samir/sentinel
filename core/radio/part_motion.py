@@ -851,14 +851,15 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if not self.places.net:
             return False
         for name, said in ((STANDS, self.stands.written()), (PLACE, self.places.written())):
+            rows = said["list"] if name == STANDS else said["nets"].values()
+            lasts = json.dumps([*said.get("now", said.get("nets", ())),
+                                *({k: v for k, v in row.items() if k not in ("stood", "beside")} for row in rows)])
+            if slowly and lasts == self._written[name][1]:
+                continue
             all_ = json.dumps(said)
-            rows = said["list"] if name == STANDS else [{**p, "net": net} for net, p in said["nets"].items()]
-            lasts = json.dumps([{k: v for k, v in row.items() if k not in ("stood", "beside")} for row in rows])
-            had = self._written[name]
-            if all_ != had[0] and not (slowly and lasts == had[1]):
-                if not self.box.store(name, said):
-                    return False
-                self._written[name] = all_, lasts
+            if all_ != self._written[name][0] and not self.box.store(name, said):
+                return False
+            self._written[name] = all_, lasts
         return True
 
     def _other_place(self, run: Run) -> None:

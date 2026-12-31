@@ -229,6 +229,8 @@ class Stands:
         """The box stands here now. All others rest, as far as something would be lost with them. ``instead``: that
         one was only taken for another place, and nothing stays of it."""
         others = [s for s in self.list if s not in (stand, instead) and s.worth]
+        for s in others:
+            s.beside = _closest(s.beside)              # as they are on the card, or each writing would sort them anew
         rest = {s.id for s in others}
         self.now = {n: id_ for n, id_ in self.now.items() if n != net and id_ in rest}
         stand.net, self.now[net], self.list = net, stand.id, [*others, stand]
@@ -316,18 +318,21 @@ def _written(s: Stand) -> Dict[str, Any]:
     beside it (``since``)."""
     first, since = (s.waits, Faced(s.directions, s.north)) if s.waits else (Faced(s.directions, s.north), None)
     out = {"id": s.id, "net": s.net, "room": s.room, "in": s.in_, "stood": s.stood, **faced(*first),
-           "beside": _closest(s.beside), "walk": s.walk, "tests": {k: list(v) for k, v in s.tests.items()},
+           "beside": _closest(s.beside).written(), "walk": s.walk, "tests": {k: list(v) for k, v in s.tests.items()},
            "taught": s.taught, "faces": s.faces, "at": round(s.at, 1)}
     more = {"router": s.router, "since": faced(*since) if since and _ours(since.directions) else None,
             "before": s.before, "moved": s.moved, "no": list(s.no)}
     return {**out, **{k: v for k, v in more.items() if v}}
 
 
-def _closest(beside: Together) -> Dict[str, Any]:
+def _closest(beside: Together) -> Together:
+    """Of many neighbours those that are the closest. Sixty lines have 1770 pairs, and most of them say nothing."""
     said = beside.written()
-    if len(said["both"]) > PAIRS_MOST:
-        said["both"] = sorted(said["both"], key=lambda x: (-beside.near(x[0], x[1]), -x[2]))[:PAIRS_MOST]
-    return said
+    if len(said["both"]) <= PAIRS_MOST:
+        return beside
+    alone = said["alone"]
+    said["both"] = sorted(said["both"], key=lambda x: (-x[2] / min(alone[x[0]], alone[x[1]]), -x[2]))[:PAIRS_MOST]
+    return Together.read(said)
 
 
 def _read(said: Any) -> Optional[Stand]:
