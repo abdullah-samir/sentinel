@@ -145,7 +145,7 @@ def another_network(box):
 def carried_away(box):
     box.run(MINUTE).to("Kitchen").run(MOVED + SOON)
     assert box.walk["proof"] is None and box.walk["say"] == walk_words.WAITS and box.files == [f"{box.id}.json"]
-    box.to("Study").run(MOVED + 10)
+    box.to("Study").run(MOVED + KNOWN)
 
 
 def new_router(box):
@@ -331,7 +331,7 @@ def test_a_draft_belongs_to_the_place_where_it_was_made(make):
     box.run(3)
     assert study.walk and box.files == [f"{study.walk}.json"] and box.stand.walk == ""
     assert box.walk["proof"] is None and box.walk["say"] == walk_words.WAITS
-    box.to("Study").run(MOVED + 10)
+    box.to("Study").run(MOVED + KNOWN)
     assert box.stand is study and box.walk["proof"]["ok"] and box.names("Lab")
 
 
