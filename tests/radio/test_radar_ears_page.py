@@ -84,7 +84,8 @@ def test_the_guide_says_what_to_buy_and_what_nobody_knows(section):
     part, _, page = section(running("still", ears=ears()))
     said = " ".join(t for pair in words.GUIDE for t in pair)
     for needed in ("WROOM-1", "N16R8", "WROOM-2", "4 MB", "Not one with", "not tried on a real board",
-                   "invented flats", "36", "55 of 100", "71", "73"):
+                   "invented flats", "49 of 100 looks with the box alone", "68 with one ear",
+                   "71 with two", "28, 50 and 57", "37 and in 32"):
         assert needed in said, needed
     assert "N16R8" in page
 

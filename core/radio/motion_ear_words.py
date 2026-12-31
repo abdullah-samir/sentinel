@@ -27,10 +27,12 @@ GUIDE = (
      "box's helper for it is missing: deploy/README.md says how to install it."),
     ("Where it stands well", "Rather high, not behind a television or a cupboard, and where it hears "
      "at least half of the devices that keep their place."),
-    ("What is known of it", "It was not tried on a real board yet. In invented flats and after one "
-     "walk through the rooms, a box with one ear named the right room in 55 of 100 looks, with two "
-     "ears in 71, with three in 73. Always saying the largest room was right in 36. On days after "
-     "the walk it is right less often."),
+    ("What is known of it", "It was not tried on a real board yet. In 12 invented flats and after "
+     "one walk through the rooms, the likeliest room was the right one in 49 of 100 looks with the "
+     "box alone, in 68 with one ear and in 71 with two. In 12 other invented flats, with thick "
+     "walls and few answers, it was 28, 50 and 57. Always saying the largest room was right in 37 "
+     "and in 32. So the first ear helps much, a second one little more. On days after the walk it "
+     "is right less often."),
 )
 
 # Of the walk through the rooms, beside its result.

@@ -227,9 +227,17 @@ devices from there and tells the box how their waves arrive. Up to eight are pos
 who has none sees one line about it on the page.
 
 **Not tried on a real board yet.** All that is said here was tried with the board's own program and with
-invented boards, in invented flats: after one walk with taps, the box with one ear named the right room in
-55 of 100 looks, with two ears in 71, with three in 73. Always saying the largest room was right in 36. On
-another day it is right less often than in your walk.
+invented boards, in invented flats. There, after one walk with taps of about 30 visits, the likeliest room
+was the right one in so many of 100 looks:
+
+| | the box alone | with one ear | with two ears | always the largest room |
+|---|---|---|---|---|
+| 12 invented flats | 49 | 68 | 71 | 37 |
+| the same, made harder: thick walls, few answers | 46 | 58 | 60 | 37 |
+| 12 other harder ones, with which no rule was chosen | 28 | 50 | 57 | 32 |
+
+So the first ear helps much, a second one little more. On another day it is right less often than in
+your walk.
 
 **What you need.** An ESP32-S3 board with the module WROOM-1, best the one called N16R8, with 4 MB of flash
 or more. Not one with the module WROOM-2: the program does not start there. A USB cable that carries data, a
