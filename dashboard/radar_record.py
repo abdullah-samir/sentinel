@@ -114,11 +114,11 @@ def hour(config, id_: str, since: Any) -> Optional[Dict[str, Any]]:
         since = 0
     a = rec["from"] + since
     parts = [book.cut(part, a - part["at"], a + HOUR - part["at"]) for part in rec["parts"]
-             if a - HOUR < part["at"] + len(part["rows"]) and part["at"] < a + HOUR]
+             if a < part["at"] + len(part["rows"]) and part["at"] < a + HOUR]
     return {"about": about, "zone": rec["zone"], "seconds": total, "from": since,
             "home": room_book.load(config).here,       # the plan of today is only drawn for this one
             "next": since + HOUR if since + HOUR < total else None, "marks": rec["marks"],
-            **_today(config, rec, [part for part in parts if part["rows"]])}
+            **_today(config, rec, parts)}
 
 
 # --------------------------------------------------------------------------- downloads

@@ -107,9 +107,13 @@ class PlanOrders(Orders):
         here, plan = self._plan_here, self._plan_now
         guess = plan is None and len(here) > 1
         now = self.lit if run and run.now == "moving" else Lit()
+        # Whatever changes the answer of ``plan`` and not ``rev``. Older plans, too: who has just changed something
+        # knows his ``rev``, but not whether there is something to go back to now.
+        stamp = (self._plan_born, self.things.stamp, self._plan_came, self._plan_box(),
+                 *((len(plan.before), len(plan.after)) if plan else ()))
         return {"plan": {"rev": plan.rev if plan else 0, "guess": guess,
                          "rooms": len(plan.rooms) if plan else len(here) if guess else 0,
-                         "stamp": f"{self._plan_born}.{self.things.stamp}.{self._plan_came}.{self._plan_box()}"},
+                         "stamp": ".".join(map(str, stamp))},
                 "lit": {"named": now.named, "also": list(now.also)},
                 "ago": self._lit_ago(run, now.named) if run else {},
                 "few": [r for r in self._lit_few if r in here] if run and not self._lit_walked() else []}
