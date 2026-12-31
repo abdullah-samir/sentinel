@@ -226,11 +226,11 @@ class Things:
         row = self.rows.of_lead(of[0]) or self.rows.of(table.get(entry, ""))
         if row is not None and row.lead == of[0]:
             return row.key
-        if len(of) > 1 and self._kept().get(of[0], ROUTER) != ROUTER:
+        keys = [table[k] for k in of if k in table]
+        if len(of) > 1 and self._kept().get(of[0]) in keys:
             return self._kept()[of[0]]
         if self._router() in of:
             return ROUTER
-        keys = [table[k] for k in of if k in table]
         if not keys:
             entry = of[0]
             d, points = self._box.known().by_key(entry), self._box.home().points
@@ -271,7 +271,7 @@ class Things:
             first = self._entries(x.entry)[0]
             if first not in has and first not in out:
                 name = self.name(first) or self.name(x.entry)
-                out[first] = x._replace(entry=first, name=name or x.name, named=bool(name) or x.named)
+                out[first] = x._replace(entry=first, name=name or self.called(first, x.name), named=bool(name) or x.named)
         return list(out.values())
 
 

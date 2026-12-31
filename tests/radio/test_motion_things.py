@@ -2,6 +2,7 @@
 """Who is who, in which room each device stands, and what the page calls it: with lines, without them, and when several
 entries are one device. An invented flat."""
 import types
+from dataclasses import replace
 
 import pytest
 
@@ -62,6 +63,10 @@ def things(box, table):
     things = Things(box, lambda: table)
     things.look()
     return things
+
+
+def device_named(d, name):
+    return replace(d, name=name, named=True)
 
 
 def low(*macs):
@@ -154,6 +159,42 @@ def test_a_device_keeps_its_key_when_it_gets_a_line(box, things, table):
     lines = Lines(NEAR, keys=table)
     heard = lines.ears({PLUG: False, LAPTOP: False, FAR: True}, box.known(), {}, 5.0)
     assert heard == given
+
+
+def test_several_entries_that_are_one_device_have_one_key_also_without_a_line(box, table):
+    kept = {}
+    things = Things(box, lambda: table, lambda: kept)
+    things.look()
+    tv = things.key(TV)
+    assert (things.key(LAMP), tv) == ("d1", "d2")
+    bind(box, things, TV, LAMP)
+    assert things.key(LAMP) == things.key(TV) == "d1" and things.key(PLUG) == "d3", "the oldest of them"
+    kept[TV.lower()] = "d2"                                # the one under which the page knew it last
+    assert things.key(LAMP) == things.key(TV) == "d2" and things.of("d2") == TV.lower() and things.of("d1") == LAMP.lower()
+    kept[TV.lower()] = "d3"                                # left over from another bond: that is the plug now
+    assert things.key(LAMP) == "d1"
+    bind(box, things, NEAR, FAR)
+    assert things.key(FAR) == things.key(NEAR) == ROUTER, "the box is connected to one of them"
+
+
+def test_what_the_page_calls_a_device(box, things):
+    """What its owner says; else what the scans know of it; else what it is; an access point goes by its network."""
+    assert things.called(PLUG, "plug") == "plug" and things.called(FAR, "Lab-WiFi-5G") == "Lab-WiFi-5G"
+    bind(box, things, NEAR, FAR)
+    assert things.called(NEAR, "Lab-WiFi") == things.called(FAR, "Lab-WiFi-5G") == "Router"
+    bind(box, things, NEAR, NET)
+    assert [t.name for t in things.without_line() if t.kind == "router"] == ["Hall router"]
+    assert things.called(FAR, "Lab-WiFi-5G") == "Hall router" and things.is_router(FAR) and not things.is_router(LAMP)
+    device_names.save(box.config, FAR.lower(), "Big one")
+    things.look()
+    assert things.called(NET) == things.called(NEAR) == "Big one" and things.names(NET) == {FAR.lower(): "Big one"}
+    device_names.save(box.config, LAMP.lower(), "Desk")
+    box.book = Known(tuple(d if d.name != "lamp" else device_named(d, "Desk") for d in box.book.devices), ready=True)
+    things.look()
+    assert things.called(LAMP, "Desk") == "Desk"
+    device_names.save(box.config, LAMP.lower(), "")        # the address book hears of it only half a minute later
+    things.look()
+    assert things.called(LAMP, "Desk") == "Smart-home device"
 
 
 # --------------------------------------------------------------------------- what has no line now
