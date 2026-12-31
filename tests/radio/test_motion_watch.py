@@ -83,10 +83,10 @@ def nothing_of(lab, out: set) -> None:
 def test_a_ring_that_is_switched_off_is_out_at_once_and_comes_back_as_it_was(lab):
     near, others = ring(lab, 1), ring(lab, 2, 3)
     assert near and others and watched(lab) == near | others == asked(lab)
-    assert view(lab)["watch"]["say"] == f"Watching all {len(lines(lab))} lines"
+    assert view(lab)["watch"]["say"] == f"Watching all {len(lines(lab))} devices"
     known = {k: lines(lab)[k].fit for k in others}
     said = choose(lab, rings=[1])
-    assert said.words == f"Watching {len(near)} of {len(near | others)} lines."
+    assert said.words == f"Watching {len(near)} of {len(near | others)} devices."
     assert watched(lab) == near == asked(lab), "and the router, when it lies in another ring"
     nothing_of(lab, others)
     assert lab.signals.out == others and others <= set(lab.signals.told), "their waves stay known"
