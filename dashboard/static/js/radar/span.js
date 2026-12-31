@@ -81,7 +81,7 @@
     var h = held, found;
     held = null;
     if (!h) return;
-    if (h.far) { count(); return; }
+    if (h.far) { count(); tell(); return; }
     if (h.grip || !strip().longer()) return;
     strip().read(time(e)); found = strip().near(time(e));
     if (found) choose(found.at - AROUND, found.at + found.lasts + AROUND);
@@ -138,11 +138,13 @@
 
   /* --- opening, saving ------------------------------------------------------------------------------------------- */
   function start() {
-    if (open()) return;
+    if (open()) { if (!held) tell(); return; }
     show(f.save, true); show(f["save-open"], false); show(f["save-done"], false); f["save-go"].disabled = false; f.strip.classList.toggle("is-choosing", true);
     if (window.RadarTime) window.RadarTime.now();
     place();
+    if (!held) tell();
   }
+  function tell() { el.dispatchEvent(new CustomEvent("saving")); }          /* drawer.js brings the form in sight, but not under a finger that still drags */
   function close() {
     var inside = f.save.contains(document.activeElement);
     show(f.save, false); show(f["save-open"], true); span = follows = null; counts += 1; full = false; f.strip.classList.toggle("is-choosing", false); place();

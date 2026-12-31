@@ -9,7 +9,7 @@
   if (!R) return;
   var LATE = 14000, AGAIN = 1500, LEAST = 2, MOST = 12;                 /* the box takes a tap that is 15 s old */
   var el, f = {}, words, v = {}, quick = null, open = false, wants = "", busy = false, closed = false;
-  var chosen = null, added = [], doors = {}, asked = "", tap = null, flying = false, mine = null, lost = false, awake = null, whose = null;
+  var chosen = null, added = [], doors = {}, asked = "", tap = null, flying = false, mine = null, lost = false, awake = null, whose = null, large = false;
 
   function show(e, yes) { if (e) e.hidden = !yes; }
   function list(x) { return Array.isArray(x) ? x : []; }
@@ -26,8 +26,11 @@
   }
   function stage() { return walk() ? "run" : wants !== "choose" && proof() ? "result" : "choose"; }
 
-  /* On a phone "Where" lies below the picture, so the room stands beside the word, too. */
-  function named() { return rooms().now && quick && quick.now === "moving" ? word(v.where) : ""; }
+  /* The room where somebody moves, if the box may name it: then "where" is written large */
+  function named() {
+    var at = word(v.where);
+    return quick && quick.now === "moving" && (rooms().now || offer().some(function (name) { return at.indexOf(name) === 0; })) ? at : "";
+  }
 
   /* --- chips with names of rooms: to choose some of them, or one ------------------------------------------ */
   function chips(into, names, pressed, press) {
@@ -164,7 +167,7 @@
     if (!el) return;
     var s = stage(), r = rooms(), w = walk();
     show(f.walk, open && runs()); drawRoomer();
-    show(f.named, proof() && proof().ok === true); R.text(f.named, named() || "\u00a0");      /* its line stays, so nothing jumps */
+    if (!!named() !== large) { large = !large; f.named.classList.toggle("is-room", large); }      /* the room, in large letters */
     show(f["walk-invite"], runs() && word(r.say) && !open); R.text(f["walk-ask"], word(r.say));
     R.text(f["box-room"], word(r.box) || words.no_room); show(f["box-line"], runs() && v.rooms);
     if (f["exact-rooms"]) R.text(f["exact-rooms"], proof() ? [proof().say, proof().sure || proof().then].filter(word).join(" ") : words.untested);
@@ -225,7 +228,7 @@
       if (!f.walk) { el = null; return; }
       words = JSON.parse(f.top.dataset.words).rooms;
       function on(name, fn) { f[name].disabled = false; f[name].addEventListener("click", fn); }
-      on("walk-open", function () { set(true); }); on("walk-go", begin); on("walk-stop", stop);
+      on("walk-open", function () { set(true); }); on("walk-start", function () { set(true); }); on("walk-go", begin); on("walk-stop", stop);
       on("walk-close", function () { set(false); });
       on("walk-people", function () { set(false); el.dispatchEvent(new CustomEvent("teach")); });
       on("walk-back", function () { mine = null; lost = false; ask("walk_back"); });
@@ -241,7 +244,7 @@
         draw();
       });
       typed(f["roomer-own"], f["roomer-name"], stands);
-      f.roomer.addEventListener("keydown", function (e) { if (e.key === "Escape") leave(); });
+      f.roomer.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.preventDefault(); leave(); } });
       el.addEventListener("walk-open", function () { set(true); });
       el.addEventListener("room", function (e) { where(String(e.detail.key), e.detail.name, e.detail.ear); });
       el.addEventListener("guide", function () { if (el.dataset.guide && el.dataset.guide !== "walk" && open) { open = false; draw(); } });
@@ -259,7 +262,7 @@
       if (!el) return;
       quick = p;
       if (mine && !tap && (p && p.rooms && p.rooms.in === mine.room || Date.now() > mine.until)) mine = null;
-      if (open && walk() || (f.named.textContent.trim() !== "") !== !!named()) draw();
+      if (open && walk() || !!named() !== large) draw();
     }
   });
 })();

@@ -55,7 +55,7 @@
       e.preventDefault(); ok.disabled = true;
       R.ask("motion", "record_rename", { id: r.id, name: field.value.trim() }).then(function (a) { ok.disabled = false; if (a.ok) end(); });
     });
-    form.addEventListener("keydown", function (e) { if (e.key === "Escape") end(); });
+    form.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.preventDefault(); end(); } });
     [field, ok, no].forEach(function (e) { form.appendChild(e); });
     setTimeout(function () { field.focus(); }, 0);
     return form;

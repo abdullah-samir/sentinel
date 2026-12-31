@@ -1,7 +1,7 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    "How it calculates" on the page Radar: one line, step by step, from the waves that the board measures to
-   the word above, with the numbers of this moment. The signal chain sends them (core/radio/signals/
-   inside.py, about 3 KB a second), and only while this is open and on the screen: the page asks for them again every
+   the large word, with the numbers of this moment. The signal chain sends them (core/radio/signals/
+   inside.py, about 3 KB a second), and only while this view of the drawer is open and on the screen: the page asks for them again every
    few seconds, else they end. Nothing is smoothed or invented here. */
 (function () {
   "use strict";
@@ -13,27 +13,29 @@
 
   function list(x) { return Array.isArray(x) ? x : []; }
   function num(x) { return typeof x === "number" && isFinite(x) ? x : null; }
-  function wanted() { return !!el && f.calc.open && !f.calc.hidden && seen && !document.hidden && v.now && v.now !== "off" && v.now !== "paused"; }
+  function open() { return el.dataset.view === "calc"; }                    /* drawer.js */
+  function wanted() { return !!el && open() && !f.calc.hidden && seen && !document.hidden && v.now && v.now !== "off" && v.now !== "paused"; }
   function mix(a, b, x) { return "rgb(" + a.map(function (c, i) { return Math.round(c + (b[i] - c) * x); }).join(",") + ")"; }
   function round(x, n) { x = num(x); return x === null ? "\u2013" : x.toFixed(n === undefined ? 1 : n); }
 
-  /* --- a canvas, as sharp as the screen --------------------------------------------------------------- */
+  /* --- a canvas, as sharp as the screen. A small one, below the large step, has no words and hardly a margin --- */
   function paper(name) {
     var c = f[name], scale = Math.min(2, window.devicePixelRatio || 1), W = c.clientWidth, H = c.clientHeight, g;
     if (!W) return null;
     if (c.width !== Math.round(W * scale) || c.height !== Math.round(H * scale)) { c.width = Math.round(W * scale); c.height = Math.round(H * scale); }
     g = c.getContext("2d"); g.setTransform(scale, 0, 0, scale, 0, 0); g.clearRect(0, 0, W, H); g.font = "11px " + D.FONT; g.fillStyle = D.MUTED;
-    return { g: g, W: W, H: H };
+    return { g: g, W: W, H: H, small: H < 90, foot: H < 90 ? 4 : 16 };
   }
+  function write(p, said, x, y) { if (!p.small) p.g.fillText(said, x, y); }
   function dashed(p, y, said) {
     p.g.strokeStyle = D.DIM; p.g.lineWidth = 1.2; p.g.setLineDash([5, 4]); p.g.beginPath(); p.g.moveTo(0, y); p.g.lineTo(p.W, y); p.g.stroke(); p.g.setLineDash([]);
-    p.g.fillStyle = D.DIM; p.g.textAlign = "left"; p.g.fillText(said, 4, y - 5);
+    p.g.fillStyle = D.DIM; p.g.textAlign = "left"; write(p, said, 4, y - 5);
   }
-  function foot(p, left, right) { p.g.fillStyle = D.MUTED; p.g.textAlign = "left"; p.g.fillText(left, 4, p.H - 4); p.g.textAlign = "right"; p.g.fillText(right, p.W - 4, p.H - 4); }
-  function empty(p, said) { p.g.fillStyle = D.MUTED; p.g.textAlign = "center"; p.g.font = "12px " + D.FONT; said.split("|").forEach(function (row, i) { p.g.fillText(row, p.W / 2, p.H / 2 + 4 + 17 * i); }); }
+  function foot(p, left, right) { p.g.fillStyle = D.MUTED; p.g.textAlign = "left"; write(p, left, 4, p.H - 4); p.g.textAlign = "right"; write(p, right, p.W - 4, p.H - 4); }
+  function empty(p, said) { p.g.fillStyle = D.MUTED; p.g.textAlign = "center"; p.g.font = "12px " + D.FONT; said.split("|").forEach(function (row, i) { write(p, row, p.W / 2, p.H / 2 + 4 + 17 * i); }); }
   /* a curve with a soft light below it; green where it is above the limit */
-  function curveOf(p, values, top, foot_, limit) {
-    var n = values.length, high = p.H - foot_ - 8, tone = values.some(function (x) { return x !== null && x > limit; }) ? D.MOVES : D.BOX, began = false;
+  function curveOf(p, values, top, limit) {
+    var n = values.length, high = p.H - p.foot - 8, tone = values.some(function (x) { return x !== null && x > limit; }) ? D.MOVES : D.BOX, began = false;
     function y(x) { return 8 + high * (1 - Math.max(0, Math.min(1, x / top))); }
     [true, false].forEach(function (wash) {
       p.g.beginPath(); began = false;
@@ -68,8 +70,8 @@
   function falling(name) {
     var p = paper(name);
     if (!p) return;
-    p.g.imageSmoothingEnabled = false; p.g.drawImage(fall(name), 0, 0, p.W, p.H - 16);
-    p.g.textAlign = "center"; p.g.fillText(words.strength, p.W * .25, p.H - 4); p.g.fillText(words.phase, p.W * .75, p.H - 4);
+    p.g.imageSmoothingEnabled = false; p.g.drawImage(fall(name), 0, 0, p.W, p.small ? p.H : p.H - 16);
+    p.g.textAlign = "center"; write(p, words.strength, p.W * .25, p.H - 4); write(p, words.phase, p.W * .75, p.H - 4);
   }
   function rows(t) {
     var n = 0;
@@ -83,14 +85,14 @@
     if (!p) return;
     if (!curve.some(function (x) { return x !== null; })) { empty(p, words.learns); return; }
     top = Math.max(1.8 * limit, 1.1 * curve.reduce(function (m, x) { return Math.max(m, x || 0); }, 0));
-    dashed(p, curveOf(p, curve, top, 16, limit)(limit), words.limit + " " + round(limit)); foot(p, words.minute, words.now);
+    dashed(p, curveOf(p, curve, top, limit)(limit), words.limit + " " + round(limit)); foot(p, words.minute, words.now);
   }
   function alike() {
     var p = paper("calc-4"), a = now.alike, values;
     if (!p) return;
     values = a ? list(a.values).map(num) : [];
     if (values.length < 2) { empty(p, words.few); return; }
-    curveOf(p, values, 1, 16, 9); foot(p, "0", Math.round(values.length * (num(a.ms) || 5)) + " ms " + words.later);
+    curveOf(p, values, 1, 9); foot(p, "0", Math.round(values.length * (num(a.ms) || 5)) + " ms " + words.later);
   }
   function rhythm() {
     var p = paper("calc-5"), r = now.rhythm, values, limit, top, y;
@@ -98,13 +100,13 @@
     values = r ? list(r.all).map(num) : [];
     if (values.length < 2) { empty(p, words.slow); return; }
     limit = num(r.limit) || 1; values = values.map(function (x) { return x === null ? null : Math.max(0, x); }); top = Math.max(1.35 * limit, 1.1 * Math.max.apply(null, values));
-    y = curveOf(p, values, top, 16, limit); dashed(p, y(limit), words.limit + " " + round(limit, 0));
+    y = curveOf(p, values, top, limit); dashed(p, y(limit), words.limit + " " + round(limit, 0));
     foot(p, Math.round(r.from) + " " + words.breaths, String(Math.round(r.from + r.step * values.length)));
   }
   function together() {
     var p = paper("calc-6"), scene = window.RadarNow && window.RadarNow.scene, lines, wide, y;
     if (!p || !scene) return;
-    lines = scene.points.filter(function (q) { return q.used && q.share !== null; }); wide = p.W / Math.max(1, lines.length); y = p.H - 16;
+    lines = scene.points.filter(function (q) { return q.used && q.share !== null; }); wide = p.W / Math.max(1, lines.length); y = p.H - p.foot;
     lines.forEach(function (q, i) {
       var high = Math.max(2, (y - 10) * Math.min(1, q.share)); p.g.fillStyle = q.share > D.LIMIT ? D.tone(q.share) : "#2c6076";
       p.g.beginPath(); p.g.rect(i * wide + 1, y - high, Math.max(1, Math.min(26, wide - 2)), high); p.g.fill();
@@ -114,37 +116,37 @@
   /* The last step: how often somebody really walked when the evidence was as strong as this. The dot is now.
      Along the bottom the evidence, as the figures of "one in so many", closer together where it is strong */
   function percent() {
-    var e = num(quick.evidence), n = quick.now === "moving" && quick.sure ? num(quick.sure.word) : null, is = [e, n, f["calc-7"].clientWidth].join(), p, high, began, g, top = 80;
+    var e = num(quick.evidence), n = quick.now === "moving" && quick.sure ? num(quick.sure.word) : null, is = [e, n, f["calc-7"].clientWidth, f["calc-7"].clientHeight].join(), p, high, began, g, top = 80, left, top_;
     if (is === drawn) return;                    /* a pulse comes ten times a second */
     p = paper("calc-7"); if (!p) return;
-    drawn = is;
-    g = p.g; high = p.H - 30;
-    function x(v) { return 50 + (p.W - 62) * Math.sqrt(Math.max(0, Math.min(top, v)) / top); }
-    function y(v) { return 14 + (high - 14) * (100 - v) / 50; }
+    drawn = is; left = p.small ? 6 : 50; top_ = p.small ? 5 : 14;
+    g = p.g; high = p.H - (p.small ? 5 : 30);
+    function x(v) { return left + (p.W - left - 12) * Math.sqrt(Math.max(0, Math.min(top, v)) / top); }
+    function y(v) { return top_ + (high - top_) * (100 - v) / 50; }
     began = x(steps[0][0]);
-    [50, 75, 100].forEach(function (v) { g.strokeStyle = "rgba(126,172,208,.16)"; g.lineWidth = 1; g.beginPath(); g.moveTo(42, y(v)); g.lineTo(p.W - 12, y(v)); g.stroke(); g.fillStyle = D.MUTED; g.textAlign = "right"; g.fillText(v + " %", 36, y(v) + 4); });
-    g.strokeStyle = D.DIM; g.lineWidth = 1.2; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(began, 14); g.lineTo(began, high); g.stroke(); g.setLineDash([]);
-    g.fillStyle = D.DIM; g.textAlign = began > p.W * .5 ? "right" : "left"; g.fillText(words.says, began + (began > p.W * .5 ? -6 : 6), high - 6);
+    [50, 75, 100].forEach(function (v) { g.strokeStyle = "rgba(126,172,208,.16)"; g.lineWidth = 1; g.beginPath(); g.moveTo(left - 8, y(v)); g.lineTo(p.W - 12, y(v)); g.stroke(); g.fillStyle = D.MUTED; g.textAlign = "right"; write(p, v + " %", 36, y(v) + 4); });
+    g.strokeStyle = D.DIM; g.lineWidth = 1.2; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(began, top_); g.lineTo(began, high); g.stroke(); g.setLineDash([]);
+    g.fillStyle = D.DIM; g.textAlign = began > p.W * .5 ? "right" : "left"; write(p, words.says, began + (began > p.W * .5 ? -6 : 6), high - 6);
     g.beginPath(); steps.forEach(function (s, i) { var to = i + 1 < steps.length ? x(steps[i + 1][0]) : p.W - 12; g.lineTo(x(s[0]), y(s[1])); g.lineTo(to, y(s[1])); });
     g.strokeStyle = D.css(D.MOVES); g.lineWidth = 2.4; g.lineJoin = "round"; g.stroke();
-    if (e !== null) { g.beginPath(); g.arc(x(e), n === null ? high : y(n), 6, 0, 7); g.fillStyle = n === null ? D.MUTED : "#fff"; g.fill(); g.lineWidth = 2; g.strokeStyle = D.css(n === null ? D.BOX : D.MOVES); g.stroke(); }
+    if (e !== null) { g.beginPath(); g.arc(x(e), n === null ? high : y(n), p.small ? 4 : 6, 0, 7); g.fillStyle = n === null ? D.MUTED : "#fff"; g.fill(); g.lineWidth = 2; g.strokeStyle = D.css(n === null ? D.BOX : D.MOVES); g.stroke(); }
     foot(p, words.noise, words.clear);
     R.text(f["calc-n7"], n === null ? quick.now === "moving" ? words.simple : words.quiet : words.percent.replace("{n}", Math.round(n)));
   }
   /* How loud the line is beside what is usual on it, and what that says of the rooms, all lines together */
   function rooms() {
-    var p = paper("calc-8"), r = quick.rooms || {}, line_ = list((r.lines || {})[line]), now_ = num(line_[0]), usual = num(line_[1]), d = quick.doubt, names, high;
+    var p = paper("calc-8"), r = quick.rooms || {}, line_ = list((r.lines || {})[line]), now_ = num(line_[0]), usual = num(line_[1]), d = quick.doubt, names, high, left, wide;
     R.text(f["calc-n8"], (now_ === null ? words.no_shift : (usual === null ? words.shift : words.shift_usual).replace("{n}", round(now_)).replace("{u}", round(usual)).replace("{d}", round(Math.abs(now_ - usual))).replace("{side}", words[now_ < usual ? "below" : "above"])) +
       (d && d.now === true ? " " + words[d.on === true ? "doubted" : "doubtful"] : ""));
     if (!p) return;
-    names = Object.keys(r.chances || {}).sort(function (a, b) { return r.chances[b] - r.chances[a]; }).slice(0, 12);
+    names = Object.keys(r.chances || {}).sort(function (a, b) { return r.chances[b] - r.chances[a]; }).slice(0, p.small ? 4 : 12);
     if (!names.length) { empty(p, words.no_rooms); return; }
-    high = Math.min(24, p.H / names.length);
+    high = Math.min(24, p.H / names.length); left = p.small ? 5 : 112; wide = p.small ? p.W - 10 : p.W - 158;
     names.forEach(function (name, i) {
       var x = Math.max(0, Math.min(1, num(r.chances[name]) || 0)), y = i * high;
-      p.g.fillStyle = D.DIM; p.g.textAlign = "left"; p.g.fillText(name.length > 16 ? name.slice(0, 15) + "\u2026" : name, 4, y + high / 2 + 4);
-      p.g.fillStyle = i ? "#2c6076" : D.css(D.MOVES); p.g.fillRect(112, y + 4, Math.max(1, (p.W - 158) * x), high - 8);
-      p.g.fillStyle = D.DIM; p.g.fillText(Math.round(100 * x) + " %", 120 + (p.W - 158) * x, y + high / 2 + 4);
+      p.g.fillStyle = D.DIM; p.g.textAlign = "left"; write(p, name.length > 16 ? name.slice(0, 15) + "\u2026" : name, 4, y + high / 2 + 4);
+      p.g.fillStyle = i ? "#2c6076" : D.css(D.MOVES); p.g.fillRect(left, y + (p.small ? 2 : 4), Math.max(1, wide * x), high - (p.small ? 4 : 8));
+      p.g.fillStyle = D.DIM; write(p, Math.round(100 * x) + " %", 120 + wide * x, y + high / 2 + 4);
     });
   }
   function above(x) { x = num(x); return round(x === null ? x : Math.max(0, x)); }              /* calmer than usual is calm */
@@ -180,8 +182,13 @@
     line = key; ear = surest(); anew();
   }
   function anew() {
-    now = null; curve = []; wait = []; falls = {}; asked = -1e9; ask();
-    ["calc-1", "calc-2", "calc-3", "calc-4", "calc-5"].forEach(function (n) { var p = paper(n); if (p) empty(p, words.asks); });
+    now = null; curve = []; wait = []; falls = {}; asked = -1e9; ask(); blank();
+  }
+  function blank() { ["calc-1", "calc-2", "calc-3", "calc-4", "calc-5"].forEach(function (n) { var p = paper(n); if (p) empty(p, words.asks); }); }
+  function again() {                             /* the pictures have another size */
+    if (steps.length) { drawn = ""; percent(); rooms(); }
+    if (!now) { blank(); return; }
+    falling("calc-1"); falling("calc-2"); energy(); alike(); rhythm(); together();
   }
   /* Extra ears in other rooms may hear the same line. The one that is surest when somebody takes the line stays until
      he takes another one, or until it hears the line no more. "" is the box. */
@@ -218,17 +225,17 @@
       R.each(el.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       if (!f.calc || !f["calc-1"].getContext) { el = null; return; }
       words = JSON.parse(f.top.dataset.words).calc; steps = list(JSON.parse(f.top.dataset.curve || "[]"));
-      f["exact-go"].addEventListener("click", function () { f.exact.open = true; });
-      f.calc.addEventListener("toggle", function () { lines(); if (!chosen) take(best()); ask(); });
+      el.addEventListener("view", function () { if (!open()) return; lines(); if (!chosen) take(best()); ask(); });
+      el.addEventListener("step", again);                               /* another step is the large one */
       f["calc-ear"].addEventListener("change", function () { listen(f["calc-ear"].value); });
       f["calc-line"].addEventListener("change", function () { chosen = true; take(f["calc-line"].value); });
       el.addEventListener("calc", function (e) {                        /* from the card of a device */
-        chosen = true; f.calc.open = true; lines(); take(e.detail); f["calc-line"].value = line; f.calc.scrollIntoView({ block: "start", behavior: D.still() ? "auto" : "smooth" });
+        chosen = true; lines(); take(e.detail); f["calc-line"].value = line;
       });
       if (window.IntersectionObserver) new window.IntersectionObserver(function (x) { seen = x[x.length - 1].isIntersecting; ask(); }).observe(f.calc);
       setInterval(ask, 1000);
     },
-    view: function (view) { if (!el) return; v = view; if (f.calc.open) lines(); },
+    view: function (view) { if (!el) return; v = view; if (open()) lines(); },
     pulse: function (p) {
       var x = p && p.inside, i, a, b;
       if (!el || !wanted()) return;

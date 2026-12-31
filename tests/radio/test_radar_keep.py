@@ -394,7 +394,7 @@ def test_no_two_things_on_a_page_have_the_same_name():
 def test_odd_and_hostile_values_do_not_stop_the_page(page):
     out = page("""
       const out = []; for (const now of ["still", "off"]) for (const records of D.odd) {
-        const el = open({ ...D.view, now, records, kept: records, falls: 7 }); await box(); timers(); pass(3); out.push([el.textContent, el.querySelectorAll("img").length]); }
+        const el = open({ ...D.view, now, records, kept: records, falls: 7 }); await box(); timers(); pass(3); out.push([el.children.filter(n => n.tag !== "script").map(n => n.textContent).join(" "), el.querySelectorAll("img").length]); }
       const el = open(D.view); await box(); answers.events = [null, 7, { at: D.NOW - 90, lasts: 5, lines: [D.evil + "$&", 7], speed: "toString" }]; press(el, '[data-range="3600"]'); await box();
       press(el, '[data-mo="events-earlier"]'); await box(); out.push([mo(el, "events").textContent, el.querySelectorAll("img").length]); return out;""", odd=ODD, evil=EVIL)
     assert not [w for w, n in out if n or re.search(r"undefined|NaN|\[object|function", w)]

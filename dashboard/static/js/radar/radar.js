@@ -2,7 +2,7 @@
    The page Radar (templates/radar.html): its words, the facts beside the picture and the buttons. The
    picture is in show.js and what it names, looking back ten minutes in time.js and longer in strip.js, saving a time
    span in span.js, "What happened" in happened.js, the saved records in records.js, "How it calculates" in inside.js, the
-   lists in list.js, which lines count in choose.js, "Look round", "Teach" and "Test it" in guide.js, a phone's compass in phone.js.
+   lists in list.js, which lines count in choose.js, the drawer with all of that in drawer.js, "Look round", "Teach" and "Test it" in guide.js, a phone's compass in phone.js.
    Each of them works without the others.
 
    Whether it is off or runs comes from the view; what it says about movement only
@@ -129,7 +129,7 @@
     if (p && !wordsOf(v.disturbed) && has(["begins", "still", "unsure"], p.now) && wordsOf(watch().none)) now = "nothing";
     var held = document.activeElement;
     var to = v.to === "your access point" ? v.to : "your router";
-    show(f.lead, !runs); show(f.misses, runs); show(f.steps, can && !waits); show(f.on, can); show(f.stay, waits); show(f.tell, can); show(f.acts, runs);
+    show(f.lead, !runs); show(f.misses, runs); show(f.steps, can && !waits); show(f.on, can); show(f.stay, waits); show(f.tell, can);
     show(f.calc, runs && !!v.signals && has(["learns", "on"], v.signals.state)); show(f.rest, !runs); el.classList.toggle("is-off", !runs); R.text(f["off-word"], (!can || waits) && wordsOf(v.headline) ? v.headline : words.rest);
     var place = !runs && typeof v.place === "string" ? v.place : "";
     show(f.without, place); R.text(f.place, place);
@@ -138,7 +138,9 @@
     show(f["hint-off"], hint); R.text(f["hint-off"], hint);
 
     show(f.top, runs); show(f.off, runs);
-    R.each([f.anew, f.look, f.teach, f.test, f.beside, f.fitted, f.hour, f.hourlane, f.list, f["exact-test"]], function (e) { show(e, runs); });
+    R.each([f.side, f.acts, f.over, f.anew, f.look, f["walk-start"], f.teach, f.test, f.beside, f.fitted, f.hour, f.hourlane, f.list, f["exact-test"]], function (e) { show(e, runs); });
+    show(f["devices-off"], !runs); show(f["setup-off"], !runs);
+    show(f["part-calc"], !f.calc.hidden); show(f["part-details"], runs || v.kept && wordsOf(v.kept.say) || v.falls && wordsOf(v.falls.say));
     var own = v.test && typeof v.test === "object" && Array.isArray(v.test.total) && v.test.step === "choose" ? wordsOf(v.test.say) : "";
     if (own || !runs) R.text(f["exact-own"], own || words.exact);
     if (runs) {
@@ -202,9 +204,4 @@
   document.addEventListener("visibilitychange", function () {
     if (document.hidden && f.top) { quick = null; draw(); }
   });
-  /* A link from the page Modules leads to the description: open it. */
-  function open() { var d = document.getElementById("about-motion"); if (d && location.hash === "#about-motion") { d.open = true; d.scrollIntoView(); } }
-  open(); window.addEventListener("hashchange", open);
-  function exact() { var d = document.getElementById("exact"); if (d && location.hash === "#exact") { d.open = true; d.scrollIntoView(); } }
-  exact(); window.addEventListener("hashchange", exact);
 })();

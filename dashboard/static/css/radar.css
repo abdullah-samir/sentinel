@@ -1,24 +1,22 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
-   The page Radar. It takes the whole width of the window: the picture, beside it the word and what is
-   known, below it the time before now, and further down the saved records and what can be opened. Movement is the one
-   bright green of the page, and always another word, too, so it can be told from calm without colours.
-   What is not here comes from radio.css. */
+   The page Radar and the page of a saved record: first the pieces of both, at the end how each of them is
+   arranged. Movement is the one bright green of the page, and always another word, too, so it can be told from
+   calm without colours. What is not here comes from radio.css. */
 .main:has(.radar){max-width:none;padding-top:18px;padding-bottom:40px}
 .radar{overflow-wrap:break-word;--moves:#4ADE80;--deep:#080d17;--high:clamp(430px,calc(100vh - 262px),1180px)} .radar:focus{outline:none} .radar [hidden]{display:none!important}
-.rd-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;min-height:34px;margin-bottom:12px} .rd-head h1{margin:0} .rd-head .r-acts{margin:0 0 0 auto}
+.rd-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;min-height:34px;margin-bottom:12px} .rd-head h1{margin:0}
 .mo-lead{margin:0;font-size:13.5px;color:var(--muted)}
 .mo-steps{margin:0;padding-left:20px;font-size:14px} .mo-steps li{padding:3px 0}
 .mo-say{margin:0;font-size:13.5px;color:var(--ink-dim)}
-.rd-only{display:grid;place-items:center;min-height:44vh;border:1px solid var(--border);border-radius:var(--r-lg);background:radial-gradient(circle at 50% 40%,#0f1f33,var(--deep) 70%)} .rd-only .mo-say{font-size:20px;text-align:center;padding:20px}
+.rd-only{margin-bottom:16px;display:grid;place-items:center;min-height:44vh;border:1px solid var(--border);border-radius:var(--r-lg);background:radial-gradient(circle at 50% 40%,#0f1f33,var(--deep) 70%)} .rd-only .mo-say{font-size:20px;text-align:center;padding:20px}
 
-/* --- the picture, the word beside it, the time before now below ------------------------------------ */
-.rd-view{position:relative;display:grid;grid-template-columns:minmax(0,1fr) clamp(290px,25vw,390px);grid-template-rows:auto auto minmax(0,1fr) auto;gap:12px 26px;align-items:stretch}
-.rd-view>*{min-width:0} .rd-choice{grid-area:1/1/2/3} .rd-picture{grid-area:2/1/4/2} .rd-side{grid-area:2/2;display:flex;flex-direction:column;gap:16px} .rd-what{grid-area:3/2/5/3} .rd-time{grid-area:4/1}
+/* --- a saved record: the picture, the word beside it, the time below ------------------------------------ */
+.rd-replay .rd-view{position:relative;display:grid;grid-template-columns:minmax(0,1fr) clamp(290px,25vw,390px);grid-template-rows:auto auto minmax(0,1fr) auto;gap:12px 26px;align-items:stretch}
+.rd-view>*{min-width:0} .rd-side{display:flex;flex-direction:column;gap:16px}
 /* which lines count */
 .rd-choice{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-height:42px} .rd-choice .btn{flex:none} .rd-choice [data-mo=choose][aria-pressed=true]{border-color:var(--cyan);color:var(--cyan-2)}
 .rd-rings{display:inline-flex;gap:4px;padding:4px;border-radius:var(--r-pill);background:var(--surface-1);border:1px solid var(--border)} .rd-rings:not(.rd-bands) .rd-tab[aria-pressed=false]{color:var(--muted);text-decoration:line-through} .is-only .rd-rings .rd-tab{text-decoration:none!important}
 .rd-watching{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px;margin:0 auto 0 4px;font-size:12.5px;color:var(--muted)} .rd-watching b{font-size:14px;font-weight:600;color:var(--ink-dim);font-variant-numeric:tabular-nums} .is-part .rd-watching b{color:var(--cyan-2)}
-@media (min-width:701px){.rd-choice:has(.rd-hand:not([hidden])) .rd-watching span{display:none}}
 .rd-hand{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-dim)}
 .rd-pick{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:55;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;width:max-content;max-width:calc(100vw - 24px);padding:12px 16px;font-size:14px;background:rgba(17,24,38,.97);border:1px solid var(--cyan-600);border-radius:var(--r);box-shadow:var(--shadow-2)}
 .rd-stage{position:relative;height:var(--high);border-radius:var(--r-lg);overflow:hidden;background:radial-gradient(ellipse at 50% 46%,#0d1829,var(--deep) 74%);box-shadow:inset 0 0 0 1px rgba(126,172,208,.12)}
@@ -36,9 +34,8 @@
 @keyframes rd-in{from{opacity:0;transform:translateY(8px)}}
 
 /* --- off: the empty disc behind the words -------------------------------------------------------- */
-.is-off .rd-view{grid-template-columns:minmax(0,1fr);grid-template-rows:none} .is-off .rd-picture{grid-area:1/1} .is-off .rd-time{grid-area:2/1} .is-off .rd-what{grid-area:3/1} .is-off .rd-tabs,.is-off .rd-tools{display:none} .is-off .rd-stage>canvas{opacity:.5}
-.is-off .rd-stage{height:max(520px,calc(var(--high) - 40px))}
-.rd-off{grid-area:1/1;z-index:1;align-self:center;justify-self:center;width:min(470px,calc(100% - 32px));display:grid;gap:14px;justify-items:start;padding:28px 30px;border:1px solid var(--border-strong);border-radius:var(--r-lg);background:rgba(13,18,29,.9);box-shadow:var(--shadow-2)}
+.is-off :is(.rd-tabs,.rd-tools){display:none} .is-off .rd-stage>canvas{opacity:.5}
+.rd-off{z-index:1;width:min(470px,calc(100% - 32px));display:grid;gap:14px;justify-items:start;padding:28px 30px;border:1px solid var(--border-strong);border-radius:var(--r-lg);background:rgba(13,18,29,.9);box-shadow:var(--shadow-2)}
 .rd-off .r-big{font-size:clamp(26px,3vw,36px);line-height:1.1} .rd-off .r-why{margin:0;font-size:15px} .rd-off .btn.primary{min-height:44px;padding:0 26px;font-size:15px}
 
 /* --- the word and the facts ------------------------------------------------------------------------ */
@@ -48,8 +45,7 @@
 .mo-tile:focus{outline:none} .mo-tile:focus-visible{box-shadow:0 0 0 3px var(--glow-soft);border-radius:var(--r-sm)}
 .mo-small{min-height:1.5em;font-size:16.5px;color:var(--ink-dim);font-variant-numeric:tabular-nums}
 .mo-tile.is-moving{border-color:var(--moves)} .mo-tile.is-moving .r-big{color:var(--moves);text-shadow:0 0 34px rgba(74,222,128,.35)}
-.rd-then{border-color:var(--violet)} .is-back .mo-side{display:none} .mo-odd{color:var(--warn);font-size:14px}
-.mo-side{display:flex;flex-direction:column;gap:14px;flex:1 1 auto;min-height:0}
+.rd-then{border-color:var(--violet)} .mo-odd{color:var(--warn);font-size:14px}
 .mo-facts{display:grid;grid-template-columns:76px minmax(0,1fr);gap:9px 12px;margin:0;font-size:14.5px;line-height:1.45} .mo-facts dt{color:var(--muted);font-size:13px;line-height:21px} .mo-facts dd{margin:0;min-height:21px;font-variant-numeric:tabular-nums}
 .rd-people{display:inline-flex;gap:3px;margin-right:8px;vertical-align:-4px} .rd-people:empty{margin:0} .rd-people i{width:15px;height:22px;background:var(--ink);-webkit-mask:var(--figure) center/contain no-repeat;mask:var(--figure) center/contain no-repeat}
 .radar{--figure:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 22'%3E%3Ccircle cx='7.5' cy='4' r='3.6'/%3E%3Cpath d='M1.5 21v-6.4a6 6 0 0 1 12 0V21z'/%3E%3C/svg%3E")}
@@ -67,14 +63,11 @@
 /* --- how sure, and how exact ------------------------------------------------------------------------------ */
 .rd-sure{display:grid;grid-template-columns:auto minmax(40px,120px) minmax(0,1fr);align-items:center;gap:0 10px;margin-top:4px} .rd-sure b{font-size:19px;color:var(--cyan-2);font-variant-numeric:tabular-nums} .rd-sure small{font-size:12.5px;line-height:1.25;color:var(--muted)}
 .rd-sure-bar{height:5px;border-radius:3px;background:var(--surface-4);overflow:hidden} .rd-sure-bar i{display:block;height:100%;width:0;border-radius:3px;background:var(--cyan);transition:width .8s ease-out,background .4s} .is-moving .rd-sure b{color:var(--moves)} .is-moving .rd-sure-bar i{background:var(--moves)}
-.rd-steps .rd-last{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:0 26px;align-items:center} .rd-last h3{grid-column:1/-1} .rd-steps .rd-last canvas{height:190px} .rd-last .rd-n{margin-top:0;font-size:19px}
-.rd-marks{line-height:2} .rd-cannot{margin-top:14px} .rd-proof{display:inline-block;padding:1px 9px;border:1px solid var(--border-strong);border-radius:var(--r-pill);font-size:12px;line-height:1.5;white-space:nowrap;color:var(--ink-dim)}
+.rd-marks{line-height:2} .rd-proof{display:inline-block;padding:1px 9px;border:1px solid var(--border-strong);border-radius:var(--r-pill);font-size:12px;line-height:1.5;white-space:nowrap;color:var(--ink-dim)}
 .rd-proof.is-here,.rd-proof.is-board{border-color:#2f7d5b;color:var(--moves)} .rd-proof.is-others{border-color:var(--cyan-600);color:var(--cyan-2)} .rd-proof.is-simulated{border-style:dashed;color:var(--violet)}
-.rd-exact{width:100%;margin-top:10px;border-collapse:collapse;font-size:13.5px;line-height:1.5} .rd-exact th,.rd-exact td{padding:11px 18px 11px 0;border-top:1px solid var(--hairline);text-align:left;vertical-align:top;color:var(--ink-dim)} .rd-exact thead th{border-top:0;font-size:12px;font-weight:600;color:var(--muted)}
-.rd-exact tbody th{width:18%;font:600 14px/1.5 var(--font-sans);letter-spacing:0;text-transform:none;color:var(--ink)} .rd-exact td{width:28%} .rd-exact td .rd-proof{margin-right:4px} .rd-exact .btn{display:flex;width:max-content;margin-top:8px} .rd-exact .is-own td,.rd-exact .is-own th{background:var(--surface-2)} .rd-exact .is-own th{padding-left:12px}
 
 /* --- the time before now: how far, the strip, a part of it ------------------------------------------------- */
-.rd-ranges{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin-bottom:8px} .rd-far{display:inline-flex;gap:4px;padding:4px;border-radius:var(--r-pill);background:var(--surface-1);border:1px solid var(--border)} .rd-far .rd-tab:disabled{opacity:.4;cursor:default}
+.rd-far{display:inline-flex;gap:4px;padding:4px;border-radius:var(--r-pill);background:var(--surface-1);border:1px solid var(--border)} .rd-far .rd-tab:disabled{opacity:.4;cursor:default}
 .rd-strip{position:relative;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--deep);overflow:hidden} .rd-strip canvas{display:block;width:100%;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .rd-strip [data-mo=time]{height:76px;cursor:ew-resize} .rd-strip [data-mo=log]{height:76px} .rd-strip>p{position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:0 14px 15px;font-size:13.5px;text-align:center;color:var(--ink);text-shadow:0 0 6px var(--deep),0 0 2px var(--deep);pointer-events:none}
 .rd-mark{position:absolute;inset:0;touch-action:pan-y;cursor:crosshair;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
@@ -97,14 +90,13 @@
 .rd-done{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 8px;font-size:14px;color:var(--ink)}
 
 /* --- the saved records, and how long everything is kept ------------------------------------------------ */
-.rd-records{margin:0 0 20px} .rd-records h2{margin-bottom:8px} .rd-records .r-why{margin:0 0 10px} .rd-records>.mo-say{margin-bottom:8px}
+.rd-records .r-why{margin:0 0 10px} .rd-records>.mo-say{margin-bottom:8px}
 .rd-saved{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr));gap:12px} .rd-saved:empty{display:none}
 .rd-rec{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface-1)} .rd-rec.is-new{border-color:var(--cyan-600);animation:rd-in var(--dur-slow) var(--ease-out)}
 .rd-rec-head{display:grid;gap:2px;font-size:13px;color:var(--ink-dim);font-variant-numeric:tabular-nums} .rd-rec-head b{font-size:16px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
 .rd-rec-acts,.rd-files{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0} .rd-rec-acts .btn{min-height:36px;font-size:13px} .rd-rec-acts{margin-top:auto} .rd-files{gap:0 14px;font-size:12.5px;color:var(--muted)} .rd-rec .rd-files span{flex:1 1 100%} .rd-files a{padding:5px 0}
 .rd-rename{display:flex;flex-wrap:wrap;gap:8px} .rd-rename input{flex:1 1 100%} .rd-rename .btn{min-height:36px}
 .rd-room,.rd-sure-less{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:14px 0 0;font-size:13.5px;color:var(--ink-dim)} .rd-sure-less{padding:10px 14px;border-left:3px solid var(--warn);border-radius:var(--r-sm);background:var(--surface-3);color:var(--ink)} [data-mo=kept-lane] .rd-chips{margin-top:12px}
-.rd-state{margin:0 0 14px;max-width:1100px} .rd-state p{margin:0 0 5px;padding-left:16px;font-size:13.5px;color:var(--ink-dim);border-left:3px solid var(--border-strong)} .rd-state p[data-mo=kept]{border-color:var(--cyan-600)}
 
 /* --- below a strip ----------------------------------------------------------------------------------------- */
 .mo-ends{display:flex;white-space:nowrap;justify-content:space-between;gap:8px;margin:4px 0 0;font-size:12px;color:var(--muted)} .rd-time .mo-ends{align-items:center;min-height:30px} .rd-time .mo-ends>*{flex:1 1 0} .rd-back{text-align:right} .rd-back i{font-style:normal} .is-back .rd-back i{display:none}
@@ -118,19 +110,16 @@
 
 /* --- large, for a projector: the picture and the word ------------------------------------------------------ */
 /* the picture takes what the other rows leave of the screen, so nothing of it lies below the edge; the side column may scroll and reaches to the edges, so the glow of the word is not cut off */
-.rd-view:fullscreen{--high:100%;padding:24px 34px;background:var(--bg);grid-template-columns:minmax(0,1fr) minmax(300px,27vw)} .rd-view:fullscreen .rd-choice{grid-column:1} .rd-view:fullscreen .rd-side{grid-row:1/-1;justify-content:safe center;overflow:auto;margin:-24px -34px -24px -26px;padding:24px 34px 24px 26px}
-.rd-view:fullscreen .rd-choice .btn,.rd-view:fullscreen .rd-rings,.rd-view:fullscreen .rd-hand,.rd-view:fullscreen .rd-pick,.rd-view:fullscreen .rd-time,.rd-view:fullscreen .rd-what,.rd-view:fullscreen .mo-turn,.rd-view:fullscreen .mo-hint{display:none!important}
-.rd-less,.rd-view:fullscreen [data-mo=large]>span:first-child{display:none} .rd-view:fullscreen .rd-less{display:inline} .rd-view:fullscreen .mo-side{flex:0 0 auto} .rd-view:fullscreen .mo-tile .r-big{font-size:clamp(40px,3.6vw,88px)} .rd-view:fullscreen .mo-small,.rd-view:fullscreen .mo-facts{font-size:clamp(17px,1.4vw,26px)}
+.rd-view:fullscreen{--high:100%;padding:24px 34px;background:var(--bg);grid-template-columns:minmax(0,1fr) minmax(300px,27vw)} .rd-view:fullscreen .rd-side{grid-row:1/-1;justify-content:safe center;overflow:auto;margin:-24px -34px -24px -26px;padding:24px 34px 24px 26px}
+.rd-view:fullscreen :is(.rd-time,.rd-what,.rd-pick,.mo-turn,.mo-hint){display:none!important}
+.rd-less,.rd-view:fullscreen [data-mo=large]>span:first-child{display:none} .rd-view:fullscreen .rd-less{display:inline} .rd-view:fullscreen .mo-tile .r-big{font-size:clamp(40px,3.6vw,88px)} .rd-view:fullscreen .mo-small,.rd-view:fullscreen .mo-facts{font-size:clamp(17px,1.4vw,26px)}
 
 /* --- what can be opened ---------------------------------------------------------------------------------------- */
 .rd-lane{margin:0 0 10px;padding:0 20px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface-1)} .rd-lane[open]{padding-bottom:18px}
 .rd-lane>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;min-height:46px;padding:12px 0;font-size:15px;font-weight:600;color:var(--ink);cursor:pointer;list-style:none} .rd-lane>summary::-webkit-details-marker{display:none} .rd-lane>summary::before{content:"";width:7px;height:7px;border:solid var(--cyan);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform var(--dur)} .rd-lane[open]>summary::before{transform:rotate(45deg)}
 .rd-lane>summary span{font-weight:400;font-size:13px;color:var(--muted)}
 .rd-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 14px;font-size:14px} .rd-line select{min-height:34px;max-width:240px} .rd-line span{color:var(--muted);font-size:13px}
-.rd-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 26px} .rd-steps li{min-width:0}
-.rd-steps h3{display:flex;align-items:center;gap:9px;margin:0 0 8px;font-size:15px} .rd-steps h3 i{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--glow-soft);color:var(--cyan-2);font:600 12px var(--font-sans)}
-.rd-steps canvas{display:block;width:100%;height:150px;border-radius:var(--r-sm);background:var(--deep)} .rd-n{display:block;margin-top:8px;font-size:14px;font-variant-numeric:tabular-nums} .rd-steps p{margin:3px 0 0;font-size:13px;line-height:1.5;color:var(--ink-dim)}
-.rd-so{margin:18px 0 0;font-size:15px;color:var(--ink-dim)} .rd-so b{color:var(--ink);font-size:17px}
+.rd-so{margin:0;font-size:14px;color:var(--ink-dim)} .rd-so b{color:var(--ink);font-size:16px}
 .radar .r-about dl{max-width:900px} .radar .r-note{max-width:1000px}
 .mo-cap{margin:0 0 6px;font-weight:600;font-size:12.5px;color:var(--ink-dim)}
 .mo-plot{position:relative;display:block;height:92px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--bg);overflow:hidden}
@@ -151,18 +140,14 @@
 .mo-dev .btn{grid-column:4;grid-row:1/3;justify-content:center}
 .is-choosing .mo-dev{cursor:pointer} .is-choosing .mo-dev:hover{background:var(--surface-3)} .mo-dev.is-picked{background:var(--glow-soft)} .mo-dev.is-picked .btn{border-color:var(--cyan);color:var(--cyan-2)}
 
-@media (max-width:1100px){.rd-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:900px){.rd-view{grid-template-columns:minmax(0,1fr);grid-template-rows:none;gap:10px} .rd-view>*{grid-area:auto!important} .rd-side{display:contents} .rd-side>.mo-tile,.rd-side>.mo-guide{order:-1} .rd-picture{order:0} .rd-choice{order:0} .rd-time{order:1} .mo-side{order:2;margin-top:8px} .rd-what{order:3;min-height:0}
+@media (max-width:900px){.rd-replay .rd-view{grid-template-columns:minmax(0,1fr);grid-template-rows:none;gap:10px} .rd-replay .rd-view>*{grid-area:auto!important} .rd-side{display:contents} .rd-side>.mo-tile{order:-1} .rd-replay .rd-time{order:1} .rd-replay .rd-what{order:3;min-height:0}
   .rd-view:fullscreen{grid-template-columns:minmax(0,1fr);align-content:start;overflow:auto;padding:20px} .rd-view:fullscreen .rd-stage{height:min(100vw,58vh)}
-  .rd-stage{height:min(104vw,74vh)} .is-off .rd-picture,.is-off .rd-off{grid-area:1/1!important} .mo-tile{min-height:104px;padding:8px 0 8px 14px} .rd-events{flex:none;min-height:0;max-height:340px} .rd-event{min-height:42px;align-items:center} .rd-keep{min-height:40px} .rd-save{grid-template-columns:minmax(0,1fr)} .rd-save-b{padding:16px 0 0;border-left:0;border-top:1px solid var(--hairline)} .rd-head .r-acts{margin:0 -16px;padding:0 16px;width:calc(100% + 32px);flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none} .rd-head .r-acts .btn{flex:none} .rd-head [data-mo=off]{order:-1}}
-@media (max-width:700px){.rd-choice{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-auto-rows:minmax(34px,auto);gap:6px 10px;justify-items:start} .rd-choice .btn{min-height:34px;padding-top:4px;padding-bottom:4px} .rd-choice>.btn{justify-self:stretch;justify-content:center;grid-column:2} .rd-rings{grid-area:1/1} .rd-bands{grid-area:4/1/5/3} .rd-choice>[data-mo=choose]{grid-row:1} .rd-watching{display:contents} .rd-watching b{grid-area:2/1} .rd-watching span{grid-area:3/1} .rd-choice>[data-mo=all]{grid-row:2} .rd-choice>[data-mo=others]{grid-row:3} .rd-hand{grid-area:4/1/5/3} .rd-choice:has(.rd-bands:not([hidden])) .rd-hand{grid-area:5/1/6/3}
-  .rd-pick{width:calc(100vw - 24px)}
-  .rd-ranges .rd-far{display:grid;grid-template-columns:repeat(5,auto);width:100%} .rd-ranges .rd-tab{min-height:38px;padding:4px 6px;font-size:13px} .rd-time{display:flex;flex-direction:column} .rd-replay .rd-time{display:block} .rd-ranges{display:contents} .rd-ranges .rd-far{margin-bottom:8px} .rd-ranges>.btn{order:1;justify-content:center;min-height:44px;margin-top:8px} .rd-save{order:2} .rd-save{padding:16px 14px} .rd-chip{min-height:42px;padding:6px 14px} .rd-log-ends .btn{min-height:40px} .rd-plan .btn,.rd-done .btn{min-height:40px} .rd-save .r-acts .primary{flex:1} .rd-rec-acts .btn,.rd-rename .btn{min-height:42px} .rd-files a{padding:9px 0}
+  .rd-stage{height:min(104vw,74vh)} .mo-tile{min-height:104px;padding:8px 0 8px 14px} .rd-events{flex:none;min-height:0;max-height:340px} .rd-event{min-height:42px;align-items:center} .rd-keep{min-height:40px} .rd-save{grid-template-columns:minmax(0,1fr)} .rd-save-b{padding:16px 0 0;border-left:0;border-top:1px solid var(--hairline)}}
+@media (max-width:700px){.rd-pick{width:calc(100vw - 24px)}
+  .rd-save{padding:16px 14px} .rd-chip{min-height:42px;padding:6px 14px} .rd-log-ends .btn{min-height:40px} .rd-plan .btn,.rd-done .btn{min-height:40px} .rd-save .r-acts .primary{flex:1} .rd-rec-acts .btn,.rd-rename .btn{min-height:42px} .rd-files a{padding:9px 0}
   .main:has(.radar){padding-top:calc(62px + env(safe-area-inset-top))} .rd-stage{margin:0 -16px;border-radius:0} .rd-tabs{left:10px;top:10px} .rd-tools{right:10px;top:10px} .rd-tab{padding:4px 11px;font-size:12.5px} .rd-tools [data-mo=large],.rd-replay .rd-tools{display:none}
   .rd-stage{height:auto;min-height:0;display:flex;flex-direction:column} .rd-stage>canvas{position:relative;height:calc(100vw + 46px)} .mo-card,.rd-tips{position:static;width:auto;max-width:none;margin:0 12px 12px;box-shadow:none} .rd-tips{display:grid;justify-items:start;gap:12px} .rd-tips ol{grid-template-columns:minmax(0,1fr)}
-  .rd-off{padding:22px 20px} .is-off .rd-stage{height:auto} .is-off .rd-stage>canvas{height:620px} .rd-steps{grid-template-columns:minmax(0,1fr)} .rd-lane{padding:0 14px} .rd-steps .rd-last{grid-template-columns:minmax(0,1fr)} .rd-last .rd-n{margin-top:8px}
-  .rd-exact,.rd-exact tbody,.rd-exact tr,.rd-exact th,.rd-exact td{display:block;width:auto} .rd-exact thead{display:none} .rd-exact tr{padding:12px 0;border-top:1px solid var(--hairline)} .rd-exact tbody th,.rd-exact td{padding:0 0 5px;border:0} .rd-exact tbody th{font-size:15px;width:auto}
-  .rd-exact td:nth-child(n+3){font-size:12.5px;color:var(--muted)} .rd-exact .is-own{padding:12px;background:var(--surface-2);border-radius:var(--r-sm)} .rd-exact .is-own td,.rd-exact .is-own th{padding-left:0;background:none}
+  .rd-off{padding:22px 20px} .rd-lane{padding:0 14px}
   .mo-strips li{grid-template-columns:88px minmax(0,1fr);gap:8px} .mo-hours .mo-ends{padding-left:96px} .mo-hours{padding:12px 10px} .mo-dev{grid-template-columns:12px minmax(0,1fr) 54px 88px}}
 @media (prefers-reduced-motion:reduce){.radar *{transition:none!important;animation:none!important}}
 /* --- step by step ----------------------------------------------------------------------------------- */
@@ -170,7 +155,6 @@
 .mo-guide h3{margin:0 0 8px;font:700 24px/1.15 var(--font-display)} .mo-guide-say{margin:10px 0 0;font-size:16px;line-height:1.45} .mo-guide-say:empty{display:none}
 .mo-guide .r-acts{margin-top:16px} .mo-clock{margin-top:14px;color:var(--ink-dim);font-size:15px} .mo-clock b{font:700 64px/1 var(--font-display);color:var(--cyan-2);font-variant-numeric:tabular-nums}
 .mo-clock>i{display:block;height:8px;margin-top:10px;border-radius:4px;overflow:hidden;background:var(--surface-4)} .mo-clock i i{display:block;height:100%;width:0;background:var(--cyan);transition:width .4s linear}
-[data-guide=round] .mo-side,[data-guide=teach] .mo-side,[data-guide=walk] .mo-side,[data-guide=round] .mo-tile{display:none}
 .mo-teach{display:grid;gap:12px;margin-top:14px} .mo-teach .btn{justify-self:start} .mo-teach .air-chips{display:flex;gap:8px}
 .mo-nums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .mo-num{display:grid;justify-items:center;gap:5px;min-height:86px;padding:9px 4px;font:inherit;color:var(--ink);background:var(--surface-3);border:1px solid var(--border-strong);border-radius:var(--r);cursor:pointer}
@@ -179,13 +163,15 @@
 .mo-rooms{display:flex;flex-wrap:wrap;gap:8px;align-items:center} .mo-rooms input{flex:1 1 130px;min-width:0} .mo-rooms .mo-say{flex:1 1 100%}
 .mo-exam{margin:0;font-size:13.5px;color:var(--ink-dim)} .mo-exam.good{color:var(--ink);font-weight:600} .mo-exam.odd{color:var(--warn)}
 
-.radar .mo-guide{scroll-margin-top:20px} [data-guide=round] .rd-choice,[data-guide=round] .rd-tabs,[data-guide=round] .rd-tools,[data-guide=round] .rd-time{display:none!important}
+.radar .mo-guide{scroll-margin-top:20px}
+/* while somebody turns there is only the picture with the mark; while they teach or walk, no other questions */
+[data-guide=round] :is(.rd-now,.rd-tabs,.rd-tools,.rd-time,.rd-last),:is([data-guide=teach],[data-guide=walk]) .rd-notes{display:none!important}
 /* "Test it": words instead of numbers */
 .mo-tries .mo-num{min-height:62px;align-content:center} .mo-tries .mo-num b{font-size:15px;line-height:1.2}
 @media (max-width:560px){.mo-tries{grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* --- which room: the walk with the taps; on a phone it takes the whole screen, and nothing scrolls while somebody walks --- */
 .rd-at{min-height:30px;padding:2px 12px;border:1px solid var(--border-strong);border-radius:var(--r-pill);background:var(--surface-3);color:var(--ink);font:600 12.5px var(--font-sans);cursor:pointer} .rd-at:hover,.rd-at:focus-visible{border-color:var(--cyan);outline:none} .rd-at.is-none{border-style:dashed;background:none;color:var(--ink-dim);font-weight:400}
-.rd-at{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis} .mo-dev-about .rd-at{margin-left:8px} .rd-box{margin:12px 0 4px} .rd-named{display:none}
+.rd-at{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis} .mo-dev-about .rd-at{margin-left:8px} .rd-box{margin:12px 0 4px}
 .rd-walk .rd-chips,.rd-roomer .rd-chips{max-height:none} .rd-walk-right{margin:0;font-size:16px;line-height:1.45} .rd-walk-then{margin:0;font-size:16px;font-weight:600;line-height:1.45}
 .rd-walk-lost{margin:10px 0 0;padding:8px 12px;border-left:3px solid var(--warn);background:var(--surface-3);font-size:14px}
 .rd-each{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0 20px;font-size:13.5px} .rd-each li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--hairline)} .rd-each b{font-variant-numeric:tabular-nums}
@@ -196,14 +182,13 @@
 .rd-door:focus-visible{outline:2px solid var(--cyan);outline-offset:2px} .rd-door.is-in{border-color:var(--moves);background:rgba(74,222,128,.16);box-shadow:inset 0 0 0 1px var(--moves)} .rd-door.is-in small{color:var(--moves)} .mo-dots i.now{border-color:var(--moves);animation:rd-now 1.4s ease-in-out infinite} @keyframes rd-now{50%{background:var(--moves)}}
 .rd-roomer{position:fixed;left:50%;bottom:0;transform:translateX(-50%);z-index:78;width:min(560px,100vw);max-height:86dvh;overflow:auto;overscroll-behavior:contain;padding:18px 20px max(18px,env(safe-area-inset-bottom));border:1px solid var(--cyan-600);border-bottom:0;border-radius:var(--r-lg) var(--r-lg) 0 0;background:var(--surface-2);box-shadow:0 0 0 100vmax rgba(5,8,13,.62),var(--shadow-2)} .rd-roomer:focus{outline:none}
 .rd-roomer h3{margin:0 0 14px;font:700 20px/1.2 var(--font-display);overflow-wrap:anywhere} .rd-roomer .mo-rooms{margin-top:14px} .rd-roomer .r-acts{margin:16px 0 0} .mo-key .k-room{border:2px solid var(--moves);border-radius:50%;background:none}
-@media (max-width:900px){.rd-named:not([hidden]){display:block;font:600 20px/1.25 var(--font-display)}}
 @media (max-width:700px),(max-height:500px){.rd-walk{position:fixed;inset:0;z-index:76;overflow:auto;overscroll-behavior:contain;padding:max(16px,env(safe-area-inset-top)) 16px max(14px,env(safe-area-inset-bottom));border:0;border-radius:0}
   .rd-walk.is-run{display:flex;flex-direction:column;height:100dvh;overflow:hidden} .rd-walk.is-run h3{margin:0;font-size:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .rd-walk.is-run .mo-guide-say{margin-top:4px;min-height:44px;font-size:15px} .rd-walk.is-run .rd-doors{flex:1 1 0;min-height:0;margin-top:8px;grid-auto-rows:minmax(0,1fr)}
   .rd-walk.is-run .r-acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px} .rd-walk .r-acts .btn{min-height:46px;justify-content:center} .rd-roomer .btn,.rd-walk .mo-rooms .btn{min-height:42px} .rd-at{min-height:36px}
   .mo-dev-about .rd-at:not([hidden]){display:block;margin:5px 0 2px}
   html:has(.rd-walk:not([hidden])),html:has(.rd-roomer:not([hidden])){overflow:hidden}}
 @media (max-height:500px) and (min-width:560px){.rd-walk.is-run .rd-doors,.rd-walk.is-run .r-acts{grid-template-columns:repeat(4,minmax(0,1fr))} .rd-walk.is-run .mo-guide-say{min-height:0}}
-.rd-simple{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:14px 0 18px} .rd-simple p{flex:1 1 320px;margin:0;font-size:14px;color:var(--ink-dim)} .rd-simple .btn[aria-pressed="true"]{border-color:currentColor;font-weight:600}
+.rd-simple .btn[aria-pressed="true"]{border-color:currentColor;font-weight:600}
 /* --- a saved record, played again (radar_record.html) ------------------------------------------------------ */
 .rd-way{flex:1 1 100%;margin:0;font-size:13.5px} .rd-way a{display:inline-block;padding:4px 0} .rd-replay .rd-head{gap:0 18px} .rd-replay .rd-head h1{overflow-wrap:anywhere} .rd-replay{--high:clamp(400px,calc(100vh - 330px),1100px)}
 .rd-replay .rd-view{grid-template-rows:auto minmax(0,1fr) auto} .rd-replay .rd-picture{grid-area:1/1/3/2} .rd-replay .rd-side{grid-area:1/2} .rd-replay .rd-what{grid-area:2/2/4/3} .rd-replay .rd-time{grid-area:3/1} .rd-replay .rd-event{padding:8px}
@@ -222,3 +207,163 @@
 #ears-guide{scroll-margin-top:84px} #ears-guide:focus{outline:none} #ears-guide+dd>p:first-child{margin-top:0}
 @media (max-width:700px),(max-height:500px){.rd-ears>.rd-ear-set{margin:0}}
 @media (max-width:700px){.rd-ear{grid-template-columns:22px minmax(0,1fr) auto} .rd-ear-say{grid-column:2/-1;grid-row:2} .rd-ear-acts .btn{min-height:40px} .rd-ear-add .btn{min-height:44px} .rd-ear-set .rd-chip{min-height:44px}}
+
+/* === the page Radar: a first view that fills the window, and a drawer with all the rest (js/radar/drawer.js) ===
+   First stands the ordinary page: without scripts, on paper, in a window that is low or very narrow. After it come the
+   two arrangements that fill the window, a wide one and one for a phone. data-view is the view that is open, data-size how much
+   room its drawer takes: narrow, wide or none. */
+.main:has(.rd-live){animation:none}
+.rd-live{--rail:92px;--left:292px;--gap:20px;--open:0px;--soft:rgba(126,172,208,.16);position:relative;background:radial-gradient(ellipse 62% 74% at 53% 44%,#10203a,#0a1220 58%,transparent 100%)}
+.rd-live .rd-tab{white-space:nowrap} .rd-live .rd-view{display:flex;flex-direction:column;gap:12px} .rd-live .rd-stage{height:clamp(320px,calc(100vh - 210px),640px);background:none;box-shadow:none}
+.rd-live h1{margin:0 0 12px;font:600 13px/1 var(--font-sans);letter-spacing:.02em;color:var(--muted)}
+/* the word, where, how many, how sure */
+.rd-live .mo-tile{min-height:0;gap:3px;padding:2px 0 4px 16px} .rd-live .mo-tile .r-big{font-size:38px;line-height:1.04} .rd-live .mo-tile.is-part .r-big{font-size:30px} .rd-live .mo-small{min-height:0;font-size:15.5px}
+.rd-first{display:block;margin:10px 0 6px} .rd-first dt{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)} .rd-first dd{margin:0 0 5px;font-size:15px;color:var(--ink-dim)}
+.is-moving .rd-first [data-mo=named]{font-size:17px;color:var(--ink)} .is-moving .rd-first [data-mo=named].is-room{font:600 21px/1.25 var(--font-display)} .rd-first .rd-breath{max-width:260px}
+.rd-now,.rd-notes{display:grid;gap:12px} .rd-notes:not(:has(>:not([hidden]))){display:none} .rd-notes .mo-say{padding-left:16px} .is-back .rd-notes{display:none}
+.rd-notes .mo-turn span:empty{display:none}
+/* what happened last: the newest two; all of it in History */
+.rd-live .rd-what{min-height:0;padding:0;border:0} .rd-live .rd-what-head{flex-wrap:nowrap;margin:0 0 4px} .rd-live .rd-what h2{font:600 13px/1.3 var(--font-sans);letter-spacing:0;text-transform:none;color:var(--ink-dim)}
+.rd-last :is([data-mo=events-earlier],[data-mo=events-more],.rd-keep,.rd-day,li:nth-child(n+4)),.rd-last li:not(.rd-day)~li:not(.rd-day)~li,.rd-all .rd-more{display:none} .rd-last .rd-events{flex:none;min-height:0;overflow:visible}
+.rd-live .rd-event{grid-template-columns:minmax(64px,max-content) minmax(0,1fr)} .rd-live .rd-last .rd-event{grid-template-columns:minmax(58px,max-content) minmax(0,1fr)} .rd-live .rd-sure{grid-template-columns:auto minmax(30px,120px) minmax(min-content,1fr)} .rd-sure small{overflow-wrap:normal}
+.rd-last .rd-event{gap:8px;padding:5px 0;font-size:13px} .rd-last li:not(.rd-day)~li .rd-event{color:var(--muted)} .rd-last .rd-event[aria-current]{background:none}
+.rd-more{min-height:32px;padding:2px 13px;border:1px solid var(--border-strong);border-radius:var(--r-pill);background:none;color:var(--ink-dim);font:600 12.5px var(--font-sans);cursor:pointer} .rd-more:hover{border-color:var(--cyan);color:var(--ink)}
+/* the time before now */
+.rd-live .rd-time{padding:10px 14px 4px 10px;border:1px solid var(--soft);border-radius:var(--r-lg);background:rgba(12,18,30,.74)} :where(.rd-live) .rd-time>.rd-far{margin-bottom:8px} :where(.rd-live) .rd-time .rd-far .rd-tab{padding:4px 12px}
+.rd-live .rd-strip{background:rgba(5,9,16,.55);border-color:var(--soft)} .rd-live .rd-strip canvas{height:52px} .rd-live .rd-time .mo-ends{margin:0}
+.rd-live .mo-card{overflow:auto;scrollbar-width:thin;padding-bottom:0;background:var(--surface-1)} .rd-live .mo-card>p{position:sticky;bottom:0;margin:0 -16px;padding:10px 16px 14px;background:var(--surface-1)} .rd-live .rd-pick{position:static;transform:none;width:auto;max-width:none;box-shadow:none} .rd-live .rd-view:has(.rd-pick:not([hidden])) .rd-time{display:none}
+/* the buttons */
+.rd-rail{position:sticky;bottom:0;z-index:50;display:flex;gap:4px;margin-top:16px;padding:5px 6px max(5px,env(safe-area-inset-bottom));border-top:1px solid var(--border);background:#0d1420}
+.rd-go{flex:1 1 0;min-width:0;min-height:52px;display:grid;justify-items:center;align-content:center;gap:3px;padding:4px 1px;border:1px solid transparent;border-radius:var(--r);background:none;color:var(--ink-dim);font:600 11.5px/1.2 var(--font-sans);cursor:pointer;transition:background var(--dur),color var(--dur)}
+.rd-go .ic{width:22px;height:22px;vertical-align:0} .rd-go:hover{color:var(--ink);background:rgba(34,211,238,.07)} .rd-go[aria-expanded=true]{color:var(--cyan-2);background:rgba(34,211,238,.14);border-color:rgba(34,211,238,.28)}
+.rd-out{color:var(--muted)} .rd-out:hover{color:#ffb0b8;background:rgba(255,77,94,.09)} :is(.rd-go,.rd-more,.rd-close,.rd-say,.rd-step):focus-visible{outline:2px solid var(--cyan);outline-offset:-2px}
+/* a dialogue goes on while the drawer is closed or shows something else: its button says so */
+.rd-live:is([data-guide=round],[data-guide=teach],[data-guide=test],[data-guide=walk]):not([data-view=setup]) .rd-go[data-open=setup] .ic{color:var(--cyan-2);animation:rd-beat 2s var(--ease) infinite}
+/* the drawer: one view at a time */
+.rd-drawer{position:relative;margin-top:16px;padding:0 20px 20px;border:1px solid var(--border);border-radius:var(--r-lg);background:#0f1623}
+.rd-title{margin:0;padding:15px 48px 10px 0;font:700 22px/1.2 var(--font-display);letter-spacing:0;text-transform:none;color:var(--ink)} .rd-title:focus{outline:none} .rd-titles{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;padding-right:48px} .rd-titles .rd-title{padding-right:0} .rd-titles .rd-far{margin:5px 0 0} .rd-titles{padding-bottom:14px}
+.rd-close{position:absolute;z-index:3;top:9px;right:9px;display:grid;place-items:center;width:40px;height:40px;border:0;border-radius:50%;background:none;color:var(--ink-dim);cursor:pointer} .rd-close .ic{width:20px;height:20px} .rd-close:hover{background:var(--surface-3);color:var(--ink)}
+.rd-live[data-view] :is(.rd-page,.rd-part),.rd-live[data-view=""] .rd-drawer{display:none}
+.rd-live[data-view=history] [data-name=history],.rd-live[data-view=devices] [data-name=devices],.rd-live[data-view=setup] [data-name=setup],.rd-live[data-view=help] [data-name=help],.rd-live:is([data-view=details],[data-view=calc],[data-view=exact]) .rd-page[data-name=details],.rd-live[data-view=details] .rd-part[data-name=details],.rd-live[data-view=calc] [data-name=calc],.rd-live[data-view=exact] [data-name=exact]{display:block}
+.rd-live:not([data-view]) :is(.rd-rail,.rd-close,.rd-more,.rd-titles .rd-far,.rd-steps canvas,.mo-hours,.rd-line,.rd-so,[data-mo=list-title]){display:none}
+.rd-group{padding:16px 0} .rd-title+.rd-group,.rd-title+[hidden]+.rd-group,.rd-title+[hidden]+[hidden]+.rd-group,.rd-title+[hidden]+[hidden]+[hidden]+.rd-group{padding-top:4px} .rd-group+.rd-group{border-top:1px solid var(--hairline)} .rd-page>.mo-say{margin:4px 0 12px}
+.rd-h,.rd-live .rd-all h2{margin:0 0 10px;font:600 15px/1.3 var(--font-sans);letter-spacing:0;text-transform:none;color:var(--ink)} .rd-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin-bottom:8px} .rd-row .rd-h{margin:0}
+/* History */
+.rd-all .rd-events{flex:none;min-height:0;max-height:300px} .rd-all .rd-event{padding-left:0} .rd-all:not(:has(>.rd-what:not([hidden]))){display:none} .rd-all:not(:has(>.rd-what:not([hidden])))+.rd-group{border-top:0}
+.rd-drawer .rd-save{grid-template-columns:minmax(0,1fr);margin:4px 0 14px;padding:16px} .rd-drawer .rd-save h2{margin:0 0 10px;font:600 15px/1.3 var(--font-sans);letter-spacing:0;text-transform:none;color:var(--ink)} .rd-save h2:focus{outline:none} .rd-drawer .rd-save-b{padding:16px 0 0;border-left:0;border-top:1px solid var(--hairline)} .rd-drawer .rd-from-to label{flex-basis:190px}
+.rd-drawer .rd-lane{padding:0 16px} .rd-drawer .mo-hours{padding:12px 0 0;background:none} .rd-drawer .mo-strips li{grid-template-columns:104px minmax(0,1fr)} .rd-drawer .mo-hours .mo-ends{padding-left:116px} .rd-drawer .mo-cross{top:0}
+/* Devices */
+.rd-drawer .rd-choice{gap:10px;min-height:0;padding:4px 0 16px;border-bottom:1px solid var(--hairline)} .rd-drawer .rd-watching{order:-1;flex:1 1 100%;margin:0;justify-content:space-between} .rd-drawer .rd-box{margin:0 0 8px}
+.rd-drawer .mo-devices{grid-template-columns:minmax(0,1fr)} .rd-drawer .mo-dev{grid-template-columns:12px minmax(0,1fr) auto 84px;gap:0 10px;padding:9px 0} .rd-drawer .mo-dev::before{grid-row:1/4} .rd-drawer .mo-dev-about{display:contents} .mo-dev-about>span{grid-area:2/2} 
+.rd-drawer .mo-dev-about .rd-at:not([hidden]){grid-area:1/3/4/4;display:block;max-width:max(116px,9.6em);margin:0;padding:2px 10px;font-size:12px} .rd-drawer .mo-meter{grid-area:3/2;width:100%;max-width:150px;height:4px;margin-top:6px} .rd-drawer .mo-dev .btn{grid-row:1/4}
+/* Set up */
+.rd-learn{list-style:none;margin:0;padding:0;display:grid;gap:8px} .rd-learn li{position:relative;display:grid;grid-template-columns:42px minmax(0,1fr) 12px;gap:1px 14px;align-items:center;padding:11px 16px 12px 12px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface-2);transition:border-color var(--dur)} .rd-learn li:hover{border-color:var(--cyan)}
+.rd-learn li::after{content:"";grid-area:1/3/3/4;width:8px;height:8px;border:solid var(--muted);border-width:2px 2px 0 0;transform:rotate(45deg)} .rd-learn i{grid-row:1/3;display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:rgba(34,211,238,.1);color:var(--cyan-2)} .rd-learn .ic{width:22px;height:22px;vertical-align:0}
+.rd-learn button{padding:0;border:0;background:none;color:var(--ink);font:600 15px/1.4 var(--font-sans);text-align:left;cursor:pointer} .rd-learn button::before{content:"";position:absolute;inset:0;border-radius:var(--r)} .rd-learn button:focus-visible{outline:none} .rd-learn button:focus-visible::before{outline:2px solid var(--cyan)} .rd-learn p{grid-column:2;margin:0;font-size:13px;line-height:1.4;color:var(--muted)}
+.rd-page:has(>.mo-guide:not([hidden]))>.rd-group,.rd-ears:has(>.rd-ear-set:not([hidden]))>:not(.rd-ear-set),.rd-page:has(.rd-ear-set:not([hidden]))>.rd-group:not(.rd-ears){display:none}
+.rd-drawer .mo-guide:not(.rd-walk){padding:4px 0 0;border:0;background:none} .rd-drawer .mo-guide h3{font-size:19px} @media (min-width:701px) and (min-height:501px){.rd-drawer .rd-walk{padding:4px 0 0;border:0;background:none}} .rd-drawer .rd-ears{margin:0} .rd-drawer .rd-ear{grid-template-columns:22px minmax(0,1fr) auto} .rd-drawer .rd-ear-say{grid-column:2/-1;grid-row:2;font-size:13px} .rd-drawer .rd-ear-acts{grid-area:1/3}
+.rd-simple p{margin:10px 0 0;font-size:13px;color:var(--muted)} .rd-over .btn{margin-top:12px;min-height:38px}
+/* Details: now */
+.rd-live[data-view] .rd-page[data-name=details]{container-type:inline-size} .rd-part .mo-facts{gap:14px 12px} .rd-state{display:grid;gap:8px} .rd-state p:empty{display:none} .mo-side:not([hidden])+.rd-state{margin-top:18px;padding-top:16px;border-top:1px solid var(--hairline)} .rd-state p{color:var(--ink-dim)}
+/* how it calculates: a list of which one is open; with room one large and all eight small below it */
+.rd-line{margin:0 0 12px;font-size:13.5px} .rd-steps,.rd-exact{list-style:none;margin:0 0 14px;padding:0}
+:is(.rd-steps,.rd-exact) h3{margin:0;font:inherit} .rd-step,.rd-say{display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:8px 22px 8px 0;position:relative;border:0;background:none;color:var(--ink);font:600 15px/1.3 var(--font-sans);text-align:left;cursor:pointer} :is(.rd-steps,.rd-exact) li{border-top:1px solid var(--hairline)}
+:is(.rd-step,.rd-say)::after{content:"";position:absolute;right:4px;top:50%;width:7px;height:7px;margin-top:-6px;border:solid var(--cyan);border-width:0 2px 2px 0;transform:rotate(45deg)} .is-open :is(.rd-step,.rd-say){color:var(--cyan-2)} .is-open :is(.rd-step,.rd-say)::after{transform:rotate(-135deg);margin-top:-2px}
+.rd-step i{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--glow-soft);color:var(--cyan-2);font:600 12px var(--font-sans)}
+.rd-steps canvas{display:block;width:100%;height:170px;border-radius:var(--r-sm);background:var(--deep)} .rd-n{display:block;margin-top:8px;font-size:15px;font-variant-numeric:tabular-nums} .rd-steps p{margin:3px 0 0;font-size:13.5px;line-height:1.5;color:var(--ink-dim)} .rd-steps li>:last-child{margin-bottom:14px}
+.rd-live[data-view] :is(.rd-steps,.rd-exact)>li:not(.is-open)>:not(h3){display:none}
+.rd-known{padding:2px 0 16px;font-size:14.5px;line-height:1.55;color:var(--ink-dim)} .rd-known p{margin:0} .rd-known p+p{margin-top:12px} .rd-right{color:var(--ink)} .rd-right .rd-proof{margin-right:4px} .rd-known dl{margin:12px 0 0} .rd-known dt{font-size:13px;color:var(--muted)} .rd-known dd{margin:0 0 10px} .rd-known .btn{display:flex;width:max-content;margin-top:8px}
+@container (min-width:560px){
+  .rd-live[data-view] .rd-steps{flex:1 1 0;min-height:430px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:auto minmax(120px,1fr) auto auto 84px 84px;gap:9px 12px}
+  .rd-live[data-view] .rd-steps>li{position:relative;display:flex;flex-direction:column;gap:6px;min-width:0;min-height:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface-1)} .rd-steps>li:hover{border-color:var(--cyan-600)}
+  .rd-steps .rd-step{position:static;gap:7px;min-height:0;padding:0;font-size:12.5px;line-height:1.25} .rd-step::after{display:none} .rd-steps li:not(.is-open) .rd-step::before{content:"";position:absolute;inset:0} .rd-step i{width:18px;height:18px;font-size:11px} .rd-step span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rd-live[data-view] .rd-steps>li:not(.is-open)>canvas{display:block;flex:1 1 0;height:0;min-height:0} .rd-steps li>:last-child{margin-bottom:0}
+  .rd-live[data-view] .rd-steps>li.is-open{display:contents} .rd-steps li.is-open::before{content:attr(data-title);grid-area:1/1/2/-1;font:700 19px/1.2 var(--font-display);color:var(--cyan-2)} .rd-steps li.is-open canvas{grid-area:2/1/3/-1;height:100%;min-height:0}
+  .rd-steps li.is-open h3{display:flex;padding:8px 10px;border:1px solid var(--cyan);border-radius:var(--r-sm);background:var(--glow-soft)} .rd-steps li.is-open>.rd-n{grid-area:3/1/4/-1;margin:0;font-size:18px} .rd-steps li.is-open>p{grid-area:4/1/5/-1;margin:-5px 0 3px;font-size:14px;max-width:92ch} .rd-steps li.is-open>div{grid-area:3/1/5/-1;margin-bottom:3px} .rd-steps li.is-open .rd-n{margin:0;font-size:18px} .rd-steps li.is-open>div p{font-size:14px;max-width:100ch}
+  /* how exact: all that it says on the left, what is known of the chosen one on the right */
+  .rd-live[data-view] .rd-exact{--names:clamp(212px,34%,290px);position:relative;min-height:330px} .rd-live[data-view] .rd-exact>li{width:var(--names);border:0} .rd-exact .rd-say{min-height:35px;padding:5px 12px 5px 28px;border-radius:var(--r-sm);font:500 14px/1.3 var(--font-sans);color:var(--ink-dim)} .rd-exact .rd-say:hover{color:var(--ink)} .rd-exact .is-open .rd-say{background:var(--glow-soft);color:var(--cyan-2)} .rd-say::after{display:none}
+  .rd-say::before{content:"";position:absolute;left:11px;top:50%;width:7px;height:7px;margin-top:-4px;border-radius:50%;border:1.5px solid var(--muted)} .rd-say:is(.is-here,.is-board)::before{border-color:var(--moves);background:var(--moves)} .rd-say.is-others::before{border-color:var(--cyan);background:var(--cyan)} .rd-say.is-simulated::before{border-style:dashed;border-color:var(--violet)}
+  .rd-live[data-view] .rd-exact .rd-known{position:absolute;left:calc(var(--names) + 22px);right:0;top:0;bottom:0;overflow:auto;padding:22px 24px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface-1);font-size:15px} .rd-known .rd-right{font-size:17px;line-height:1.5} .rd-right .rd-proof{display:block;width:max-content;margin:0 0 10px} .rd-known dl{margin-top:20px} .rd-known dd{margin-bottom:16px}
+}
+@container (min-width:560px) and (max-width:760px){.rd-live[data-view] .rd-steps{grid-template-rows:auto minmax(120px,1fr) auto auto 98px 98px} .rd-step span{white-space:normal}}
+/* Help */
+.rd-live .r-about{margin:0;padding:16px 0} .rd-live .rd-group+.r-about{border-top:1px solid var(--hairline)} .rd-live .r-about dl{max-width:none;margin:12px 0 0;padding:0;background:none;gap:14px 24px} .rd-live .r-about+.rd-group{border-top:1px solid var(--hairline)} @media (max-width:560px){.rd-live .r-about dl{gap:2px} .rd-live .r-about dd{margin-bottom:14px}} .rd-live .mo-key{margin-bottom:12px;gap:8px 18px;font-size:13.5px} .rd-live .r-note{max-width:none} .rd-live footer{margin:16px 0 0;padding:14px 0 0;text-align:left}
+
+/* --- a low window, wide enough: the word beside the picture; the page scrolls --- */
+@media (min-width:901px){.rd-live .rd-view{display:grid;grid-template-columns:var(--left) minmax(0,1fr);grid-template-rows:1fr auto;gap:12px var(--gap)} .rd-live .rd-picture{grid-area:1/2/3/3} .rd-left{grid-area:1/1} .rd-last{grid-area:2/1} .rd-live :is(.rd-time,.rd-pick){grid-column:1/3} .rd-live .rd-off{grid-area:1/2/3/3;place-self:center}
+  :where(.rd-live) .rd-time:not([hidden]){display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 14px;align-items:center} :where(.rd-live) .rd-time>*{grid-column:2} :where(.rd-live) .rd-time>.rd-far{grid-column:1;margin:0} :where(.rd-live) .rd-time>.rd-plan{grid-column:1/3;order:-1;margin-bottom:8px}}
+
+/* --- wide: nothing scrolls but the drawer --- */
+@media screen and (min-width:901px) and (min-height:600px){
+  body .main:has(.rd-live[data-view]){display:flex;flex-direction:column;height:100vh;height:100dvh;padding:0} .main:has(.rd-live[data-view])>.banner{flex:none;margin:12px 20px} .main:has(.rd-live[data-view])>footer{display:none}
+  .rd-live[data-view]{flex:1 1 0;min-height:0;overflow:clip}
+  .rd-live[data-size=narrow]{--open:clamp(310px,calc(100% - var(--rail) - var(--left) - 2*var(--gap)),450px)} .rd-live[data-size=wide]{--open:calc(100% - var(--rail) - var(--left) - 2*var(--gap))}
+  .rd-live[data-view] .rd-view{position:absolute;inset:0 calc(var(--rail) + var(--open)) 0 0;grid-template:minmax(0,1fr) auto/minmax(0,1fr);gap:0} .rd-live[data-view] :is(.rd-picture,.rd-left,.rd-last,.rd-off){grid-area:1/1} .rd-live[data-view] :is(.rd-time,.rd-pick){grid-area:2/1;margin:0 14px 14px var(--gap)}
+  .rd-live[data-view] .rd-stage{height:100%;border-radius:0} .rd-live[data-view] .rd-stage>canvas{left:calc(var(--left) + var(--gap));width:calc(100% - var(--left) - var(--gap))} .rd-live[data-view] .rd-stage:has([data-tab=waves][aria-pressed=true])>canvas{top:var(--gap);height:calc(100% - var(--gap))} .rd-live[data-view][data-guide=round] .rd-stage>canvas{left:0;width:100%}
+  .rd-live[data-view] .rd-tabs{left:auto;right:14px;top:var(--gap)} .rd-live[data-view] .rd-tools{top:auto;bottom:12px} .rd-live .rd-tab{min-height:36px}
+  .rd-live[data-view] .rd-left{z-index:1;align-self:start;width:calc(var(--left) + 2*var(--gap));max-height:calc(100% - 152px);padding:var(--gap) var(--gap) 8px;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent;pointer-events:none} .rd-left>*{pointer-events:auto} .rd-live[data-view] .rd-last{z-index:1;align-self:end;width:var(--left);margin:0 0 12px var(--gap)}
+  /* what lies on the picture now and then; the card of a tapped device takes the place of what happened last */
+  .rd-live .mo-chip{left:calc(50% + (var(--left) + var(--gap))/2)} .rd-live .mo-card{left:var(--gap);bottom:12px;width:340px;grid-template-columns:84px minmax(0,1fr);z-index:2} .rd-live .mo-card canvas{width:84px;height:84px} .rd-view:has(.mo-card:not([hidden])) .rd-last{display:none} .rd-live .rd-tips{left:calc(var(--left) + 2*var(--gap));bottom:66px;z-index:1}
+  /* the buttons at the right edge, the drawer beside them */
+  .rd-live[data-view] .rd-rail{position:absolute;z-index:4;inset:0 0 0 auto;width:var(--rail);flex-direction:column;gap:6px;margin:0;padding:14px 8px;border:0;border-left:1px solid var(--soft);background:rgba(10,15,25,.6)} .rd-live[data-view] .rd-go{flex:none;min-height:68px;gap:6px;font-size:12.5px} .rd-out{margin-top:auto}
+  .rd-live[data-view] .rd-drawer{position:absolute;z-index:3;inset:0 var(--rail) 0 auto;width:var(--open);margin:0;padding:0;border-width:0 0 0 1px;border-radius:0;box-shadow:-24px 0 50px -20px rgba(0,0,0,.6);animation:rd-slide var(--dur-slow) var(--ease-out)} @keyframes rd-slide{from{opacity:0;transform:translateX(26px)}}
+  :where([data-view]) .rd-page{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent;padding:0 22px 22px} .rd-page>.rd-title{position:sticky;top:0;z-index:2;margin:0 -22px;padding-left:22px;background:linear-gradient(#0f1623 82%,transparent)}
+  .rd-live:is([data-view=calc],[data-view=exact]) .rd-page[data-name=details]{display:flex;flex-direction:column} .rd-live[data-view=calc] [data-name=calc]{flex:1 0 auto;display:flex;flex-direction:column} .rd-part .rd-line,.rd-so{flex:none}
+  /* with a drawer the ranges stand above the strip; beside a wide one there is a small picture between the word and what happened */
+  .rd-live:where([data-view]):not([data-view=""]) .rd-time:not([hidden]){grid-template-columns:minmax(0,1fr)} .rd-live:where([data-view]):not([data-view=""]) .rd-time>*{grid-column:1} .rd-live:where([data-view]):not([data-view=""]) .rd-time>.rd-far{justify-self:start;margin-bottom:8px}
+  .rd-live[data-size=wide] .rd-view{display:flex} .rd-live[data-size=wide] .rd-left{flex:0 1 auto;max-height:none;min-height:0} .rd-live[data-size=wide] .rd-picture{flex:1 1 0;min-height:150px} .rd-live[data-size=wide] .rd-stage>canvas{left:0;width:100%}
+  .rd-live[data-size=wide] :is(.rd-time,.rd-pick,.rd-tabs,.rd-tools,.rd-tips,.mo-card){display:none} .rd-live[data-size=wide] .rd-last{align-self:start;margin-bottom:22px} .rd-live[data-size=wide] .mo-chip{left:50%;width:calc(100% - 28px);max-width:max-content}
+  body.has-live .main:has(.rd-live[data-view]){padding-bottom:64px}
+}
+/* a drawer in a window that is not so wide: the picture stands below the word */
+@media screen and (min-width:901px) and (max-width:1420px) and (min-height:600px){
+  .rd-live[data-size=narrow]{--open:clamp(310px,calc(100% - var(--rail) - var(--left) - 2*var(--gap)),420px)}
+  .rd-live[data-size=narrow] .rd-view{display:flex;flex-direction:column} .rd-live[data-size=narrow] .rd-left{flex:0 1 auto;width:auto;max-height:50%} .rd-live[data-size=narrow] .rd-picture{flex:1 1 0;min-height:150px}
+  .rd-live[data-size=narrow] .rd-stage>canvas{left:0;top:44px;width:100%;height:calc(100% - 44px)} .rd-live[data-size=narrow] .rd-last{display:none} .rd-live[data-size=narrow] .mo-card{max-height:calc(100% - 60px)} .rd-live[data-size=narrow] .rd-tabs{left:var(--gap);right:auto;top:0} .rd-live[data-size=narrow] .rd-tools{top:0;bottom:auto} .rd-live[data-size=narrow] :is(.rd-tabs,.rd-tools) .rd-tab{padding:4px 9px;font-size:12.5px}
+}
+@media screen and (min-width:901px) and (max-width:1100px){.rd-live{--rail:80px;--left:250px;--gap:16px} .rd-live .mo-tile .r-big{font-size:33px} .rd-live[data-view] .rd-go{font-size:12px} .rd-live .rd-sure{grid-template-columns:auto 64px minmax(min-content,1fr)} .rd-live[data-size=narrow] :is(.rd-tools,.mo-ends .mo-above){display:none} .rd-live[data-size=narrow] .rd-time .rd-tab{padding:4px 7px;font-size:12.5px} .rd-titles .rd-tab{padding:4px 10px}}
+/* --- a phone: the word, the picture, the time and what happened last fill one screen; the buttons are at the lower edge, and the
+   drawer takes the place of the picture --- */
+@media (max-width:900px){.rd-live .rd-time>.rd-far{display:grid;grid-template-columns:repeat(5,1fr)} .rd-live .rd-time .rd-tab{padding:4px 2px} .rd-live .rd-tab,.rd-more{min-height:44px} .rd-more{min-width:52px} .rd-live .rd-last .rd-event{min-height:44px}
+  .rd-close{width:44px;height:44px;top:5px;right:5px} .rd-live :is(.btn,.rd-keep,.rd-at,.rd-chip,.air-chip-b,.mo-num,select,summary,input){min-height:44px} .rd-drawer .rd-event{min-height:44px}
+  .rd-beside-it{display:none} .rd-rail{padding:4px 4px max(4px,env(safe-area-inset-bottom))} .rd-rail>*{flex:1 1 auto} .rd-out{margin-left:3px;border-left:1px solid var(--border);border-radius:0}}
+@media (max-width:319px){.rd-live :is(.rd-tabs,.rd-tools) .rd-tab{padding:4px 9px}}
+@media screen and (max-width:900px) and (min-width:320px) and (min-height:600px){
+  body .main:has(.rd-live[data-view]){display:flex;flex-direction:column;height:100vh;height:100dvh;padding:0} .main:has(.rd-live[data-view])>.banner{flex:none;margin:8px 12px} .main:has(.rd-live[data-view])>footer{display:none}
+  .rd-live[data-view]{flex:1 1 0;min-height:0;display:flex;flex-direction:column;overflow:clip} .rd-live[data-view] .rd-view{flex:1 1 0;min-height:0;gap:0;overflow:auto} .rd-live[data-view] .rd-rail{position:relative;flex:none;margin:0}
+  .rd-left{flex:none;padding:12px 16px 6px} .rd-live h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%)}
+  .rd-live .mo-tile{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;align-items:baseline;padding:0 0 0 14px} .rd-live .mo-tile .r-big{grid-column:1/3;font-size:clamp(26px,8.4vw,34px)} .rd-live .mo-tile.is-part .r-big{font-size:26px} .rd-live .mo-small{grid-area:3/1;font-size:14px;color:var(--muted)} .rd-live .rd-then>*{grid-column:1/3;grid-row:auto}
+  .rd-first{grid-area:2/1/3/3;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px;margin:2px 0 0} .rd-first dd{margin:0;font-size:14px} .is-moving .rd-first [data-mo=named].is-room{font-size:18px} .rd-live .rd-sure{grid-area:3/2;grid-template-columns:auto 54px auto;gap:0 8px;margin:0} .mo-tile .rd-sure b{font-size:16px} .mo-odd{grid-column:1/3}
+  .rd-notes{max-height:92px;overflow:auto} .rd-now{gap:8px}
+  .rd-live .rd-picture{flex:1 1 0;min-height:170px} .rd-live[data-view] .rd-stage{display:block;height:100%;margin:0;overflow:visible} .rd-live[data-view] .rd-stage>canvas{position:absolute;height:100%} .rd-live .rd-tabs{left:10px;top:4px} .rd-live .rd-tools{right:10px;top:4px} .rd-live :is(.rd-tabs,.rd-tools,.rd-far){padding:0;gap:0} .rd-live :is(.mo-card,.rd-tips){position:absolute;left:8px;right:8px;bottom:8px;width:auto;max-height:calc(100% - 16px);margin:0;overflow:auto}
+  /* the card of a device stands where the time is, so the device stays in sight and can be dragged */
+  .rd-live .mo-card{bottom:-182px;max-height:236px;z-index:2} .rd-live .rd-view:has(.mo-card:not([hidden])) :is(.rd-time,.rd-last){visibility:hidden}
+  /* looking back: its buttons stand where the last thing that happened stood, so nothing moves under the finger */
+  .is-back .rd-last{visibility:hidden} .rd-live .rd-time{position:relative} :where(.rd-live).is-back .rd-back{position:absolute;z-index:1;top:calc(100% + 4px);right:6px;display:flex;gap:8px}
+  .rd-live .rd-time{flex:none;margin:0 10px 2px;padding:6px 8px 0} .rd-live .rd-strip canvas{height:46px} .rd-live .rd-time .mo-ends{min-height:26px} .rd-live .rd-pick{flex:none;margin:0 10px 8px} .rd-view:has(.rd-pick:not([hidden])) .rd-last{display:none}
+  .rd-last{flex:none;position:relative;min-height:44px;padding:0 16px 3px} .rd-last .rd-what-head{position:absolute;right:16px;top:0;margin:0} .rd-last h2,.rd-last li:not(.rd-day)~li{display:none!important} .rd-last .rd-what>.mo-say:not([hidden]){display:grid;align-items:center;min-height:44px;margin-right:66px} .rd-last .rd-events{margin-right:66px} .rd-last .rd-event{padding:0} .rd-last .rd-event span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rd-live[data-view] .rd-drawer{flex:1 1 0;min-height:0;margin:0;padding:0;border-width:1px 0 0;border-radius:var(--r-lg) var(--r-lg) 0 0;overflow:hidden} :where([data-view]) .rd-page{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;padding:0 16px 20px} .rd-page>.rd-title{position:sticky;top:0;z-index:2;margin:0 -16px;padding:13px 60px 8px 16px;background:linear-gradient(#0f1623 82%,transparent)}
+  /* with an open drawer the word takes a line or two */
+  .rd-live[data-view]:not([data-view=""]) .rd-view{flex:none;max-height:45%} .rd-live:where([data-view]):not([data-view=""]) :is(.rd-picture,.rd-last,.rd-notes,.rd-off,.mo-small,.mo-tile .rd-sure,.rd-time>*){display:none} .rd-live:where([data-view]):not([data-view=""]) .rd-time{border:0;background:none;padding:0;margin:0}
+  .rd-live:where([data-view]):not([data-view=""]) .rd-left{padding:9px 16px 8px} .rd-live[data-view]:not([data-view=""]) .mo-tile{display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-start;gap:0 12px} .rd-live:where([data-view]):not([data-view=""]) .mo-tile .r-big,.rd-live:where([data-view]):not([data-view=""]) .mo-tile.is-part .r-big{font-size:21px} .rd-live:where([data-view]):not([data-view=""]) .rd-first{margin:0} .rd-live:where([data-view]):not([data-view=""]) .rd-first dd:not([data-mo=named]){display:none} .is-moving .rd-first [data-mo=named].is-room{font-size:17px}
+  /* ... but the strip is there while a time span is chosen on it, and what is being saved can be stopped */
+  .rd-live[data-view=history]:has(.rd-save:not([hidden])) .rd-time:not([hidden]){margin:0 10px 8px;padding:6px 8px 0;border:1px solid var(--soft);background:rgba(12,18,30,.74)} .rd-live[data-view=history]:has(.rd-save:not([hidden])) .rd-time>.rd-far{display:grid} .rd-live[data-view=history]:has(.rd-save:not([hidden])) .rd-time>.rd-strip{display:block} .rd-live[data-view=history]:has(.rd-save:not([hidden])) .rd-time>.mo-ends:not([hidden]){display:flex}
+  .rd-live[data-view=history] .rd-time>.rd-plan:not([hidden]){display:flex;margin:0 10px 8px}
+  /* somebody turns with the box: the picture with the mark above, what to do below it */
+  .rd-live[data-guide=round][data-view=setup] .rd-view{flex:1 1 0;max-height:none} .rd-live[data-guide=round][data-view=setup] .rd-picture{display:block} .rd-live[data-guide=round][data-view=setup] .rd-left{display:none} .rd-live[data-guide=round][data-view=setup] .rd-drawer{flex:0 1 auto;max-height:58%;overflow:auto} .rd-live[data-guide=round][data-view=setup] .rd-page{position:static} .rd-live[data-guide=round] .rd-page>.rd-title{display:none}
+  body.has-live .main:has(.rd-live[data-view]){padding-bottom:64px}
+}
+@media screen and (max-width:820px) and (min-width:320px) and (min-height:600px){body .main:has(.rd-live[data-view]){padding-top:calc(54px + env(safe-area-inset-top))}}
+/* off: only the card in the middle, and the strip where there is one; all that happened stands in History */
+.is-off .rd-last,.rd-live.is-off:is([data-size=narrow],[data-size=wide]) .mo-lead{display:none} .rd-live.is-off .rd-off{align-self:center;justify-self:center;margin:auto;max-width:min(480px,100% - 28px);max-height:calc(100% - 24px);overflow:auto} .rd-live.is-off .rd-stage>canvas{left:0;width:100%}
+@media screen and (min-width:901px) and (min-height:600px){.rd-live.is-off[data-view] .rd-view{display:grid} .rd-live.is-off[data-view] .rd-picture{height:100%}}
+@media screen and (max-width:900px) and (min-width:320px) and (min-height:600px){.rd-live.is-off[data-view=""] .rd-view{display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,1fr)} .rd-live.is-off .rd-left{grid-area:1/1} .rd-live.is-off :is(.rd-picture,.rd-off){grid-area:2/1} .rd-live.is-off .rd-time{grid-area:3/1}}
+/* large: the picture and the word */
+.rd-live .rd-view:fullscreen{display:grid;grid-template:minmax(0,1fr)/minmax(300px,27vw) minmax(0,1fr);gap:0 26px;overflow:hidden} .rd-live .rd-view:fullscreen .rd-left{grid-area:1/1;align-self:center;width:auto;max-height:100%} .rd-live .rd-view:fullscreen .rd-picture{grid-area:1/2;height:100%} .rd-live .rd-view:fullscreen .rd-stage{height:100%} .rd-live .rd-view:fullscreen .rd-stage>canvas{left:0;width:100%;height:100%}
+.rd-live .rd-view:fullscreen :is(h1,.rd-last,.mo-lead){display:none} .rd-live .rd-view:fullscreen .rd-first dd{font-size:clamp(17px,1.4vw,26px)} .rd-live .rd-view:fullscreen .rd-first [data-mo=named].is-room{font-size:clamp(24px,2.1vw,46px)} .rd-live .rd-view:fullscreen .mo-tile .r-big{font-size:clamp(40px,3.6vw,88px)} .rd-live .rd-view:fullscreen .mo-small{font-size:clamp(17px,1.4vw,26px)}
+@media (max-width:900px) and (orientation:portrait){.rd-live .rd-view:fullscreen{grid-template:auto minmax(0,1fr)/minmax(0,1fr)} .rd-live .rd-view:fullscreen .rd-picture{grid-area:2/1}}
+/* the message of a running scan, and an answer of the box: beside the buttons, not over them */
+@media screen and (min-width:901px) and (min-height:600px){body.has-live:has(.rd-live) #live-indicator{left:250px;right:20px;bottom:9px;max-width:none;display:flex;align-items:center;gap:14px;padding:7px 12px} body:has(.rd-live) #live-indicator :is(#li-what,.li-note){margin:0}  body:has(.rd-live) #li-what{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} body:has(.rd-live) .r-said{bottom:216px}}
+@media (max-width:900px){body:has(.rd-live) .r-said{width:max-content;max-width:calc(100vw - 24px);bottom:calc(76px + env(safe-area-inset-bottom))} body.has-live:has(.rd-live) #live-indicator{display:flex;align-items:center;justify-content:space-between;padding:7px 12px;bottom:calc(6px + env(safe-area-inset-bottom))} body.has-live:has(.rd-live) :is(#li-what,.li-note){display:none}}
+@media (forced-colors:active){.rd-go[aria-expanded=true],.is-open :is(.rd-step,.rd-say),.rd-tab[aria-pressed=true]{border:2px solid Highlight} .rd-learn i{border:1px solid}}
+@media print{.rd-rail,.rd-close,.rd-more,.rd-live :is(.rd-tabs,.rd-tools,.rd-tips){display:none!important} .rd-live,.rd-drawer{background:none}}

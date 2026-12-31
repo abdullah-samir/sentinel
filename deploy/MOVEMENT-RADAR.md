@@ -8,6 +8,11 @@ how it works, what it does to your network, and what is proven. The short versio
 
 ## What you do
 
+The page **Radar** is one picture with the answer beside it. The bar at its edge (on a phone the lower one) has
+five buttons: *History*, *Devices*, *Set up*, *Details* and *Help*. Each opens its view beside the picture; the
+same button, the cross or Escape closes it again. *Switch off* stands apart from them. What is named below as
+something to press, to teach or to choose is under *Set up* or *Devices*.
+
 1. Put the box where it is to stay and press **Switch on**. No scan, no list and no certain network is
    needed. The first answer comes within seconds, and after a minute it knows how restless each line
    usually is.
@@ -15,19 +20,19 @@ how it works, what it does to your network, and what is proven. The short versio
    to the right, 40 seconds back.
 3. Walk about, and look at the cloud.
 4. Keep still beside a line for one to two minutes, and look whether it finds your breath.
-5. Press **Test it** to see how often it is right in this place. The box says what to do: an empty room,
+5. Press **Test it** under *Set up* to see how often it is right in this place. The box says what to do: an empty room,
    keep still, walk, and with a second person both at once. It compares and says "Right in 9 of 10".
    Nothing is learned from it, and nothing needs it.
 6. If you want numbers of people, press **Teach**: one minute for each number, and then all of it again.
 7. If it is to name rooms, walk through them once with your phone: see *Which room* below.
 
-**Which lines count** you choose above the picture: switch *Near*, *Middle* or *Far* off (strength, not
+**Which lines count** you choose under *Devices*: switch *Near*, *Middle* or *Far* off (strength, not
 metres), or press *Choose lines*, tap devices and *Watch only these*. Every other device is out at once: not
 asked, in no answer, only a faint sign in the picture. But it stays known, so nothing begins anew when it is
 back. Single lines beat the rings, and what was left out by hand stays out. The box keeps the choice for each
 network. On the panel the row *Lines* goes from all to near, near and middle, and the chosen ones.
 
-**Begin anew** forgets the directions and the curve: press it when you have put the box somewhere else.
+**Begin anew**, at the end of *Set up*, forgets the directions and the curve: press it when you have put the box somewhere else.
 
 It stays on until you switch it off. After a restart of the program or of the whole box, also after a
 power cut, it goes on by itself, with the same names, places and directions, with the last ten minutes, and
@@ -75,8 +80,8 @@ devices arrive as they did when it was taught.
 
 **What the page shows** is measured, all of it. A light that runs along a line is a wave that has arrived (a
 slow computer shows one for several). A line that trembles is disturbed. The wreath around a device is its
-pattern in the waves. *Sonar* and *Room* are one place, seen from above and from the side. The strip below
-goes back ten minutes, *Last hour* warms the lines that were busy, and *How it calculates* shows one line
+pattern in the waves. *Sonar* and *Room* are one place, seen from above and from the side. The strip under it
+goes back ten minutes, *Last hour* warms the lines that were busy, and *Details*, *How it calculates* shows one line
 step by step, from the raw waves to the word; its numbers are sent only while it is open.
 
 **What gives more** stands in one sentence on the page: another channel, a Wi-Fi on 2.4 GHz instead of a
@@ -91,11 +96,11 @@ jamming alarm, the ear check, the address book, and the places that you gave to 
 
 Nobody draws a plan, and nobody types metres. Without any of this the radar says what it always said.
 
-**The rooms of the devices.** In the list of all devices, and on a device that you tap in the picture, stands
+**The rooms of the devices.** In the list under *Devices*, and on a device that you tap in the picture, stands
 the room it is in. It is the same place as on *Assets* and in *Find it*. The room of the box stands above the
 list; it belongs to the place, and is forgotten when the box is moved. Both help, neither is needed.
 
-**The walk.** Leave the box where it is and take a phone with this page along. Choose your rooms (2 to 12),
+**The walk** (*Set up*). Leave the box where it is and take a phone with this page along. Choose your rooms (2 to 12),
 press *Begin*, and tap each room when you go in. Walk about there as usual for half a minute. Three visits of
 each room are wanted, two are the least. *Take back* undoes a tap by mistake. A scan, a restart of the board or
 *Pause* only ends the visit: tap the room that you are in, and it goes on. The screen may lock and the page may
@@ -121,7 +126,7 @@ the box is moved they are thrown away, and the page says so. After a new start t
 arrive as strong as they did on the walk. A second walk adds to the first. Only the walks of one network are
 kept: one in another network takes their place. A walk that is going on is lost when the dashboard starts anew.
 Phones and laptops never count: whoever carries one would teach where the phone is. When a device lies still at
-first and is carried about later in the walk, all that it had taught on this walk goes. In *What happened* and in
+first and is carried about later in the walk, all that it had taught on this walk goes. In *What happened* (*History*) and in
 the table for a spreadsheet a movement has its room when one was named for more than half of it.
 
 **A doubt that is only told.** Whoever walks through the home makes some line nearly as loud as walking usually
@@ -199,7 +204,7 @@ is connected over a USB adapter. With another firmware it measures the waves on 
 and install that firmware stands in [`measure/README.md`](measure/README.md). Without it nothing changes,
 and the page says so in one sentence.
 
-- **Both ears at once** is the rule. Above the picture stands a switch: *Both*, *2.4 GHz*, *5 GHz*; on the
+- **Both ears at once** is the rule. Under *Devices* stands a switch: *Both*, *2.4 GHz*, *5 GHz*; on the
   panel it is the row *Bands*. Every line says its band. In the picture a line on 5 GHz is dashed.
 - **One never stops the other.** When the sensor board restarts, or hangs, or is pulled out, the lines on
   5 GHz go on, and the radar says no "Paused". When the other ear falls, or is missing, the board goes on as
@@ -253,7 +258,7 @@ or more. Not one with the module WROOM-2: the program does not start there. A US
 phone charger for the room, and your Wi-Fi on 2.4 GHz there. Root's helper has to be installed once on the box:
 [An extra ear](README.md#an-extra-ear-of-the-radar).
 
-**How it goes**, once for each board, on the page *Radar*, card *Ears*:
+**How it goes**, once for each board, on the page *Radar*, *Set up*, card *Ears*:
 1. Press *Add an ear*. The sensor board stays plugged in where it is: the box makes sure that it never
    writes on that one.
 2. Plug the new board into a free USB socket of the box. When it does not answer, the page says what to try.
@@ -287,7 +292,7 @@ the other, and an ear on which it does not work goes back to the old one.
 The box notes on its card what the radar noticed, so that a restart loses nothing and you can look back:
 for every second whether something moved, how much each line was disturbed and that somebody kept still
 near one; for every movement when it began, how long it lasted, which lines trembled and, after a walk
-through your rooms, in which room it probably was. After 7 days that is deleted. On the page, under *What the box keeps by itself*, you choose 1, 7 or 30 days or nothing, and
+through your rooms, in which room it probably was. After 7 days that is deleted. Under *History*, *What the box keeps by itself*, you choose 1, 7 or 30 days or nothing, and
 delete all of it at once. What you save yourself (up to 24 hours in one record) stays until you delete
 it; the devices' addresses are not in a saved record, so you can give it to somebody.
 
@@ -305,7 +310,7 @@ Tell the people there that it is on.
 The board also reckons a simple score by itself. Since 27 December 2026 it decides nothing any more. A
 line counts as soon as the signal processing knows its noise; until then the page says "Still learning"
 with how far it is. If the processing stops, the page says that, never "Quiet now". The switch "Use the
-old simple measure as a backup" below *How it calculates* (`radar_simple` in the radio settings) brings the
+old simple measure as a backup" under *Set up* (`radar_simple` in the radio settings) brings the
 score back for lines that are not known yet or get too few waves. The cloud in the picture is then drawn
 by the score, too: in invented rooms it showed one person as two clouds less often (24 instead of 54 of
 100 seconds).
@@ -335,7 +340,7 @@ measure of the board shows, or only lines on 5 GHz.
 
 All figures here are for 2.4 GHz; only your own test counts every line. On 5 GHz it said no movement in two quiet recordings of this box, 10 minutes each, by night; its rules were mended with the first one. How often it finds somebody there has not been measured yet.
 
-The same table stands on the page, under *How exact is it?*:
+The same stands on the page, under *Details*, *How exact is it?*:
 
 | It says | How often it is right | How that was tried | What makes it wrong |
 |---|---|---|---|

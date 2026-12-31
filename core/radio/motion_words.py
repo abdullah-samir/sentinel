@@ -332,7 +332,7 @@ NO_CHAIN = {
     "waits": ("The signal processing is not running", "It has stopped and starts again by itself. "
               "Until then nothing is said about movement."),
     "cannot": ("The signal processing is not running", "It does not run on this box. The old "
-               "simple measure can be switched on instead, below How it calculates.")}
+               "simple measure can be switched on instead, under Set up.")}
 NO_CHOICE = "That is no choice of lines."
 NOTHING_LEFT = "No line is left"
 CHOOSE_ONE = "Choose at least one."

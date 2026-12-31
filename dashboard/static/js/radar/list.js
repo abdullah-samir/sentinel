@@ -29,7 +29,7 @@
     return me;
   }
   function hours() {                             /* only while it is looked at */
-    if (!f.hourlane.open) return;
+    if (!f.hourlane.open || el.dataset.view !== "history") return;
     var known = {}, before = null;
     points().forEach(function (p) { known[p.key] = p; });
     var lines = list(v.lines).filter(function (l) { return l && Array.isArray(l.hour); }), keep = {};
@@ -80,10 +80,11 @@
     [name, line, meter, b].forEach(function (e) { li.appendChild(e); });
     return { li: li, name: name, about: about, room: room, fill: fill, button: b, on: true };
   }
+  function open() { return el.dataset.view === "devices"; }                /* drawer.js */
   function devices() {
     var all = points(), keep = {}, before = null;
     R.text(f["list-title"], words.devices.replace("{n}", all.length));
-    if (!f.list.open) return;
+    if (!open()) return;
     all.forEach(function (p, i) {
       var key = String(p.key), r = rows[key] = rows[key] || row(p.key), ring = { near: 1, middle: 2, far: 3 }[p.ring] || p.ring;
       keep[key] = true; r.on = p.on !== false; r.at = i;
@@ -118,15 +119,14 @@
       words = JSON.parse(f.top.dataset.words).list;
       el.addEventListener("choosing", function (e) {
         picks = e.detail.picks; f.list.classList.toggle("is-choosing", !!picks);
-        if (picks) f.list.open = true;
         devices();
       });
-      f.list.addEventListener("toggle", devices); el.addEventListener("hours", hours);
+      el.addEventListener("view", function () { hours(); devices(); }); el.addEventListener("hours", hours);
       f.hours.addEventListener("pointermove", pointed); f.hours.addEventListener("pointerdown", pointed); f.hours.addEventListener("pointerleave", left);
     },
     view: function (view) { if (!el) return; v = view; hours(); devices(); },
     pulse: function (p) {
-      if (!el || !f.list.open || Date.now() - last < 240 && p) return;
+      if (!el || !open() || Date.now() - last < 240 && p) return;
       last = Date.now(); meters(p);
     }
   });
