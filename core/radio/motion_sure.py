@@ -259,10 +259,10 @@ KNOWN: Tuple[Known, ...] = (
           "board", "sessions/README.md and done/whose.md, 27 Dec 2026"),
 )
 # What it cannot do at all, below the table.
-MEASURED_ON = ("All figures here are for 2.4 GHz; only your own test counts every line. For 5 GHz "
-               "there are two recordings of this box: in 10 quiet minutes at night it said no "
-               "movement, but its rules were mended with that same recording. How often it finds "
-               "somebody there has not been measured yet.")
+MEASURED_ON = ("All figures here are for 2.4 GHz; only your own test counts every line. On 5 GHz it "
+               "said no movement in two quiet recordings of this box, 10 minutes each, by night; "
+               "its rules were mended with the first one. How often it finds somebody there has not "
+               "been measured yet.")
 CANNOT = ("It is blind while a scan runs, and for some seconds when the sensor board restarts by "
           "itself, which happens now and then while it measures. With one line only it sees who walks "
           "near that one way. It never knows who it is.")

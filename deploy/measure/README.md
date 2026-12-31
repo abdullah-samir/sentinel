@@ -81,6 +81,6 @@ sudo systemctl daemon-reload
 - One channel at a time, that of the own network, up to 80 MHz wide. When the router goes to another
   channel the radar follows.
 - The addresses that it reports are not checked by the chip. A sender counts after five frames.
-- The quick frames of an access point are left out: it aims them at one device, so their shape says whom
-  it speaks to. Its calls, ten a second, and its receipts are enough.
+- Of an access point only its calls count, ten a second. The quick frames it aims at one device, so their
+  shape says whom it speaks to, and its receipts leave it in another way than its calls.
 - Bluetooth shares the antenna with this chip. How much that disturbs has not been measured.

@@ -271,7 +271,7 @@ much as all recordings. Where, how quickly, at least 2 and *something turns stea
 percentage, because they were only tried with invented people. Nor has movement that only the simple
 measure of the board shows, or only lines on 5 GHz.
 
-All figures here are for 2.4 GHz; only your own test counts every line. For 5 GHz there are two recordings of this box: in 10 quiet minutes at night it said no movement, but its rules were mended with that same recording. How often it finds somebody there has not been measured yet.
+All figures here are for 2.4 GHz; only your own test counts every line. On 5 GHz it said no movement in two quiet recordings of this box, 10 minutes each, by night; its rules were mended with the first one. How often it finds somebody there has not been measured yet.
 
 The same table stands on the page, under *How exact is it?*:
 
