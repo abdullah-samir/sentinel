@@ -13,8 +13,8 @@ The model is as plain as it can be: seconds become pieces of five, a piece becom
 and the class whose middle is nearest wins, measured in the usual spread. With a minute of examples
 nothing cleverer would hold.
 
-The examples are the only thing of the radar that is stored: numbers without a time. They count for
-the place where they were made, and are thrown away when the box is moved.
+The examples are numbers without a time. They count for the place where they were made: when the box is carried
+away they rest with that place (``motion_stands.py``) and come back with it.
 """
 from __future__ import annotations
 
@@ -235,6 +235,8 @@ class Teacher:
         label = clean(what, label) if what in self.schools else None
         if label is None:
             return None
+        if self.here is False:
+            self.forget()                  # those were made somewhere else, and the two cannot be mixed
         self.last, self.short = what, False
         self.lesson = Lesson(what, label, self.schools[what].next_turn(label), at)
         return self.lesson
@@ -270,21 +272,15 @@ class Teacher:
         self.strengths, self.here = dict(strengths), True
         return "learned"
 
-    def check(self, strengths: Mapping[str, int]) -> bool:
-        """After a new start: do the devices arrive as they did when it was taught? True when the
-        examples have just been thrown away."""
+    def check(self, strengths: Mapping[str, int]) -> None:
+        """After a new start: do the devices arrive as they did when it was taught? When they do not, the examples say
+        nothing here, and wait."""
         if self.here is not None or not self.taught:
-            return False
+            return
         both = [abs(v - self.strengths[k]) for k, v in strengths.items() if k in self.strengths]
-        if len(both) < 2 and len(self.strengths) > 1:
-            return False                   # not enough of them are heard yet
-        if not both:
-            return False
-        if 2 * sum(d >= MOVED_DB for d in both) >= len(both):
-            self.forget()
-            return True
-        self.here = True
-        return False
+        if not both or len(both) < 2 and len(self.strengths) > 1:
+            return                         # not enough of them are heard yet
+        self.here = 2 * sum(d >= MOVED_DB for d in both) < len(both)
 
     def elsewhere(self) -> None:
         """The box may stand somewhere else: nothing is said until ``check`` knows better."""
