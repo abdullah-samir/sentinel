@@ -86,7 +86,7 @@ NOTHING = ("Nothing new was plugged in so far. Some USB cables only charge: try 
 TWO = "Two boards were plugged in. Leave only the new one."
 SENSOR_SILENT = ("The box's own sensor board does not speak just now, so a new board could not be "
                  "told from it for certain. Wait until it does, and begin again.")
-NO_NAME = "The port of the box's own sensor board has no name that can be one. Look at the settings."
+NO_NAME = "The port of the box's own sensor board has no name that can be one. See the settings."
 SENSOR_GONE = ("The box's own sensor board was pulled out, or has started anew. Nothing was "
                "changed. Leave it where it was, wait a minute, and begin again.")
 SENSORS_PLACE = "This is the socket of the box's own sensor board. Take another one."
