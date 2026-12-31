@@ -157,7 +157,9 @@
 
   /* For the list of what happened: is a moment (seconds, by the box's clock) still on this strip, and: show it */
   function holds(when) { return runs() && tape.length > 0 && when - born / 1000 >= first; }
-  function watch(when) { go(Math.max(first, when - born / 1000 - 1)); if (back !== null && !plays && !D.still()) play(); }
+  function watch(when) {                         /* it plays from a second before; who wants less motion gets the movement itself, standing still */
+    go(Math.max(first, when - born / 1000 + (D.still() ? 2 : -1))); if (back !== null && !plays && !D.still()) play();
+  }
 
   R.part("motion", {
     init: function (section) {

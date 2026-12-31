@@ -24,13 +24,22 @@
   function show(e, yes) { if (e.hidden === !!yes) e.hidden = !yes; }
 
   /* --- the record, hour by hour ---------------------------------------------------------------------------- */
+  /* Several lines of one device (`one`: the key under which the page shows it) are one point; it moves as the one of them that moves most */
+  function together(p) {
+    var has = {};
+    p.of = {}; p.points = p.points.filter(Boolean);
+    p.points.forEach(function (q) { var k = p.of[q.key] = String(q.one || q.key); if (!has[k] || q.key === k) has[k] = q; });
+    p.points = p.points.filter(function (q) { return has[p.of[q.key]] === q; }).map(function (q) { return Object.assign({}, q, { key: p.of[q.key] }); });
+    p.shown = Object.keys(has);
+    return p;
+  }
   function take(k, a) {
     var h = [], n;
     for (n = 0; n < HOUR; n++) h.push(null);
     list(a.parts).forEach(function (p) {
       if (!p || typeof p.at !== "number") return;
       var from = Math.round(p.at - start) - k * HOUR;
-      p = { keys: list(p.keys).map(String), points: list(p.points), rows: list(p.rows), home: String(p.home || ""), ids: Array.isArray(p["in"]) ? p["in"] : null, who: String(p.who || ""), also: String(p.also || "") };
+      p = together({ keys: list(p.keys).map(String), points: list(p.points), rows: list(p.rows), home: String(p.home || ""), ids: Array.isArray(p["in"]) ? p["in"] : null, who: String(p.who || ""), also: String(p.also || "") });
       p.rows.forEach(function (_, i) { if (from + i >= 0 && from + i < HOUR) h[from + i] = [p, i]; });
     });
     hours[k] = h; read = {};
@@ -80,10 +89,12 @@
   function found(n) { var h = hours[Math.floor(n / HOUR)]; return h ? h[n % HOUR] : undefined; }             /* undefined: not here yet, null: a hole */
   function row(n) {
     if (n in read) return read[n];
-    var is = found(n);
+    var is = found(n), r, all = {}, k;
     if (!is) return is;
     if (Object.keys(read).length > 60) read = {};
-    return read[n] = L.row(is[0].rows[is[1]], is[0].keys);
+    r = L.row(is[0].rows[is[1]], is[0].keys);
+    if (r) { for (k in r.v) all[is[0].of[k] || k] = Math.max(all[is[0].of[k] || k] || 0, r.v[k]); r.v = all; }
+    return read[n] = r;
   }
   function share(key, at) {                      /* between two seconds, as on the live page */
     var n = Math.floor(at), a = n >= 0 && row(n), b = row(n + 1) || a, x, y;
@@ -112,7 +123,7 @@
     var out = { floors: home.plan.floors, rooms: {}, things: {} };
     home.rooms.forEach(function (r) { var at = home.plan.rooms[r.id]; out.rooms[r.id] = { name: r.name, floor: at ? at[0] : home.plan.floors[0][0], at: at ? at.slice(1) : null }; });
     [{ key: "box", name: "This box", kind: "box", "in": home.box }].concat(home.things).forEach(function (t) {
-      var at = home.plan.things[t.key], has = t.key === "box" || part.keys.indexOf(t.key) >= 0;
+      var at = home.plan.things[t.key], has = t.key === "box" || part.shown.indexOf(t.key) >= 0;
       out.things[t.key] = { name: t.name || "Device", kind: t.ear ? "ear" : t.kind === "fixed" ? "device" : t.kind, room: out.rooms[t["in"]] ? t["in"] : "", uv: at && at[0] === t["in"] ? at.slice(1) : null, to: t.key === "box" || !has ? "" : "box", none: !has };
     });
     return out;

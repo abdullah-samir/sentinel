@@ -118,7 +118,7 @@
   function wreath(t, q) {                        /* how its waves look when nothing moves: by it the box knows it */
     var c = f["card-print"], kind = t.key === "box" ? "router" : t.kind, is = [t.line, kind, q && q.print].join(), g = c.getContext && D ? c.getContext("2d") : null, rgb;
     if (!g || c.dataset.is === is) return;
-    c.dataset.is = is; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 104, 104); rgb = D.rgbOf(q ? q.kind : kind);
+    c.dataset.is = is; c.classList.toggle("is-bare", !(q && q.print)); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 104, 104); rgb = D.rgbOf(q ? q.kind : kind);
     if (q && q.print) g.drawImage(D.wreath(q.print, rgb, 25, 2), 0, 0, 104, 104);
     g.fillStyle = g.strokeStyle = D.css(rgb);
     if (t.line) { D.sign(g, q ? q.sign : kind, 52, 52, 11); g.fill(); } else { g.lineWidth = 3; g.setLineDash([5, 6]); D.sign(g, kind, 52, 52, 14); g.stroke(); g.setLineDash([]); }

@@ -382,6 +382,7 @@ def test_looking_back_the_plan_shows_the_rooms_and_the_lines_of_that_moment(rada
 EDIT = """
       const plan_ = () => window.RadarEdit.plan(), saved = async () => { for (let i = 0; i < 6; i++) { after(); await box(); } }, puts = () => sent.filter(s => /^(plan_put|room|box_room) /.test(s)).map(s => { const i = s.indexOf(" "); return [s.slice(0, i), JSON.parse(s.slice(i + 1))]; });
       const press_key = (k, n, more = {}) => svg().send("keydown", { key: k, target: n, preventDefault() {}, ...more }), ctrl = (k, shift) => seen.keydown.forEach(fn => fn({ key: k, ctrlKey: true, shiftKey: !!shift, target: body, preventDefault() {} }));
+      const esc = () => { const e = { key: "Escape", target: active, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }; seen.keydown.forEach(fn => fn(e)); };
       const drag = (from, to, how = "mouse") => { const p = { pointerId: 7, pointerType: how, button: 0 }, s = svg(); s.send("pointerdown", { ...p, clientX: from[0], clientY: from[1] }); for (let i = 1; i <= 4; i++) s.send("pointermove", { ...p, clientX: from[0] + (to[0] - from[0]) * i / 4, clientY: from[1] + (to[1] - from[1]) * i / 4 }); frame(); s.send("pointerup", { ...p, clientX: to[0], clientY: to[1] }); };
       const P = () => window.RadarHome.house.picture, mid = (id, u = .5, v = .7) => { const r = P().rect(id); return [r[0] + u * r[2], r[1] + v * r[3]]; }, chips = () => at("edit-tray").querySelectorAll("button").map(b => b.textContent);
       press("house-edit"); run(); const start = sent.length;
@@ -411,7 +412,7 @@ def test_a_change_is_made_at_once_and_only_what_changed_is_sent_a_moment_later(e
 def test_undo_says_what_has_to_stand_there_and_a_room_goes_the_other_way_round(edited):
     out = edited(House().scene("1"), f"""
       const out = []; drag(P().at("d4"), mid("{KITCHEN}", .3, .6)); out.push(plan_().things.d4.room === "{KITCHEN}"); await saved(); out.push(puts().map(p => p[0]), puts()[0][1]);
-      ctrl("z"); out.push(plan_().things.d4); await saved(); out.push(puts().slice(2)); ctrl("y"); out.push(plan_().things.d4.room === "{KITCHEN}"); ctrl("z", true); return out;""")
+      ctrl("z"); out.push({{ ...plan_().things.d4 }}); await saved(); out.push(puts().slice(2)); ctrl("y"); out.push(plan_().things.d4.room === "{KITCHEN}"); ctrl("z", true); return out;""")
     assert out[0] is True and out[1] == ["room", "plan_put"] and out[2] == {"key": "d4", "id": KITCHEN, "was": LIVING}
     assert out[3]["room"] == LIVING and out[3]["uv"] == [.62, .15]
     assert out[4][0] == ["room", {"key": "d4", "id": LIVING, "was": KITCHEN}] and out[4][1][1]["things"] == {"d4": [LIVING, .62, .15]} and out[4][1][1]["was"] == {"things": {"d4": None}}
@@ -422,7 +423,7 @@ def test_undo_says_what_has_to_stand_there_and_a_room_goes_the_other_way_round(e
 def test_a_room_is_dragged_stretched_at_its_corner_and_a_tap_moves_nothing(edited):
     out = edited(House().scene("1"), f"""
       const k = P().k, m = mid("{BED}"), out = []; drag(m, [m[0] + 4, m[1] + 3]); out.push(plan_().rooms["{BED}"].at); drag(m, [m[0] + 2 * k, m[1] + 1.1 * k]); out.push(plan_().rooms["{BED}"].at, at("sel-name").textContent);
-      const r = P().rect("{BED}"), c = [r[0] + r[2] + 8, r[1] + r[3] + 8]; drag(c, [c[0] - 3 * P().k, c[1] + P().k], "touch"); out.push(plan_().rooms["{BED}"].at); key("Escape"); out.push(shown("edit-sel"), el.dataset.mode); return out;""")
+      const r = P().rect("{BED}"), c = [r[0] + r[2] + 8, r[1] + r[3] + 8]; drag(c, [c[0] - 3 * P().k, c[1] + P().k], "touch"); out.push(plan_().rooms["{BED}"].at); esc(); out.push(shown("edit-sel"), el.dataset.mode); return out;""")
     assert out[0] == [7, 6, 9, 4] and out[1:3] == [[9, 6, 9, 4], "Bedroom"], "one step below the hall it is pulled to it"
     assert out[3] == [9, 6, 6, 5] and out[4:] == [False, "edit"], "Escape lets go, it never leaves the plan"
 
@@ -430,7 +431,7 @@ def test_a_room_is_dragged_stretched_at_its_corner_and_a_tap_moves_nothing(edite
 @needs_node
 def test_the_box_in_another_room_asks_and_nothing_is_sent_before_the_answer(edited):
     move = f"""drag(P().at("box"), mid("{BED}", .5, .7)); await saved();"""
-    out = edited(House().scene("1"), f"""const out = []; {move} out.push(at("edit-q-say").textContent, puts().length); key("Escape"); out.push(plan_().things.box.room);
+    out = edited(House().scene("1"), f"""const out = []; {move} out.push(at("edit-q-say").textContent, puts().length); esc(); out.push(plan_().things.box.room);
       {move} press("edit-q-yes"); await saved(); out.push(puts()); return out;""")
     assert out[0] == "Did you carry the box, or was the room wrong?" and out[1] == 0 and out[2] == STUDY
     assert out[3][0] == ["box_room", {"id": BED, "carried": True}] and out[3][1][0] == "plan_put" and out[3][1][1]["things"]["box"][0] == BED
@@ -550,7 +551,7 @@ def test_a_file_has_no_address_and_nothing_in_it_is_believed(edited):
 def test_leaving_closes_only_and_the_back_gesture_leaves_it_too(edited):
     out = edited(House().scene("1"), f"""
       const out = []; press_key("ArrowRight", room("{KITCHEN}")); press("edit-done"); await saved(); run(); out.push(el.dataset.mode, shown("edit-bar"), is()[1], puts().length, held(), window.RadarHome.plan.rooms["{KITCHEN}"][1]);
-      press("house-edit"); run(); go("rooms").click(); run(); out.push(el.dataset.mode, is()[1]); key("Escape"); run(); out.push(is()[1], el.dataset.mode); gesture(-1); out.push(el.dataset.mode, is()[1]); return out;""")
+      press("house-edit"); run(); go("rooms").click(); run(); out.push(el.dataset.mode, is()[1]); esc(); run(); out.push(is()[1], el.dataset.mode); gesture(-1); out.push(el.dataset.mode, is()[1]); return out;""")
     assert out[:6] == ["", False, "", 1, "house-edit", 11]
     assert out[6:8] == ["edit", " #rooms #edit"] and out[9] == "edit" and out[10] == ""
 
@@ -586,7 +587,7 @@ def replayed(tmp_path):
     from tests.radio.test_radar_page import _Tree
     from tests.radio.test_radar_replay import ID, PAGE, PLAYER
 
-    def run(scenario, house=None, home="", rooms_=None, **data):
+    def run(scenario, house=None, home="", rooms_=None, one=None, **data):
         house = house or House().scene("1")
         web = make_web(tmp_path, {"motion": house.view()})
         web.engine.ask = lambda key, verb, args, by: house.ask(verb, **args)
@@ -596,7 +597,7 @@ def replayed(tmp_path):
         page, hour = web.get(PAGE), web.get(f"/api/radar/record/{ID}?from=0").json()
         assert page.status_code == 200
         for part in hour["parts"]:
-            part.update(home=home or house.here, keys=keys, points=[{**p, "key": k, "name": n} for p, k, n in zip(part["points"], keys, ("Router", "Lamp by the door", "Speaker", "Camera"))], **(rooms_ or {}))
+            part.update(home=home or house.here, keys=keys, points=[{**p, "key": k, "name": n, **({"one": one[k]} if one and k in one else {})} for p, k, n in zip(part["points"], keys, ("Router", "Lamp by the door", "Speaker", "Camera"))], **(rooms_ or {}))
         hour.update(home=house.here, names={KITCHEN: "Cooking", HALL: "Hall", "r000001": "Old room"}, events=[{**e, "in": KITCHEN} for e in hour["events"]])
         files = [re.sub(r"^/static/js/|\?.*", "", x) for x in re.findall(r'<script src="([^"]+)"', page.text) if "/radar/" in x or "air_draw" in x]
         size = SCREEN.replace("wide || 1536", "wide || 1536").replace("[0, 0, 0, 10]", "[0, 0, 600, 80]")
@@ -630,6 +631,15 @@ def test_a_record_of_another_place_has_only_the_sonar_and_says_so(replayed):
 def test_a_record_of_before_rooms_were_noted_shows_the_lines_and_says_so(replayed):
     out = replayed(f"""await to(40); return [el.dataset.tab, cls(room("{KITCHEN}")), mo(el, "lines").textContent];""")
     assert out[0] == "plan" and out[1] == [] and out[2].startswith("Near the line to ") and out[2].endswith("In which room was not noted then.")
+
+
+@needs_node
+def test_two_lines_of_one_device_are_one_dot_in_a_record(replayed):
+    out = replayed("""
+      await to(40); const n = k => window.RadarNow.scene.tape.share(k, 40), out = [window.RadarNow.scene.points.map(p => p.key), n("router") > .5, n("d3")];
+      out.push(svg().querySelector('[data-thing="router"]').attrs.class.includes("is-hot"), svg().querySelector('[data-thing="d3"]').attrs.class.includes("k-none"), mo(el, "lines").textContent); return out;""", one={"d3": "router"})
+    assert out[0] == ["router", "d5", "d9"] and out[1] is True and out[2] is None
+    assert out[3:5] == [True, True] and out[5].startswith("Near the line to Router")
 
 
 def test_the_page_of_a_record_gets_the_home_of_now_without_any_address(tmp_path):

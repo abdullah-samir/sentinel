@@ -208,8 +208,8 @@ window.RadarHouse = (function () {
       }, 0);
     }
     /* A block of text in a room: may it stand there? Nothing of this room stands in it, no handle, and no other room lies over it */
-    function open(id, x, y, w, h) {
-      var hit = scale() + 10, a = me.steps(x, y), b = me.steps(x + w, y + h), i, q = V.edit && id !== V.sel && S.rooms[V.sel] && S.rooms[V.sel].at && S.rooms[V.sel].floor === V.floor ? rect(V.sel) : null;
+    function open(id, x, y, w, h, far) {
+      var hit = scale() + far, a = me.steps(x, y), b = me.steps(x + w, y + h), i, q = V.edit && id !== V.sel && S.rooms[V.sel] && S.rooms[V.sel].at && S.rooms[V.sel].floor === V.floor ? rect(V.sel) : null;
       if (keys(at).some(function (k) { var p = at[k]; return S.things[k].room === id && p[3] > x - hit && p[3] < x + w + hit && p[4] > y - hit && p[4] < y + h + hit; })) return false;
       if (q && [[q[0] - 5, q[1] - 5], [q[0] + q[2] + 5, q[1] - 5], [q[0] - 5, q[1] + q[3] + 5], [q[0] + q[2] + 5, q[1] + q[3] + 5]].some(function (c) { return c[0] > x - 9 && c[0] < x + w + 9 && c[1] > y - 9 && c[1] < y + h + 9; })) return false;
       for (i = 0; i < 9; i++) if (top(S, all, a[0] + (b[0] - a[0]) * (i % 3) / 2, a[1] + (b[1] - a[1]) * Math.floor(i / 3) / 2) !== id) return false;
@@ -228,21 +228,24 @@ window.RadarHouse = (function () {
         c.forEach(function (q) { q[3] += more + crossed(q[0], q[1], q[0] + W_, q[1] + H_); q.push(more > 0, W_, H_); });
         return c;
       }
-      if (!upright) (two ? place(W, H, 0).concat(place(long + 4, size + 2, .9)) : place(W, H, 0)).sort(function (a, b) { return a[3] - b[3]; })
-        .some(function (q) { if (q[0] < x + 2 || q[0] + q[5] > x + w - 2 || !open(id, q[0], q[1], q[5], q[6])) return false; spot = q; one = q[4]; return true; });
+      if (!upright) [10, 3].some(function (far) {                      /* so far from every sign: its ring fits between, too; or only the sign */
+        return (two ? place(W, H, 0).concat(place(long + 4, size + 2, .9)) : place(W, H, 0)).sort(function (a, b) { return a[3] - b[3]; })
+          .some(function (q) { if (q[0] < x + 2 || q[0] + q[5] > x + w - 2 || !open(id, q[0], q[1], q[5], q[6], far)) return false; spot = q; one = q[4]; return true; });
+      });
       spot = spot || [x + side, y + pad, false];
       var right = !upright && spot[2], X = upright ? x + pad + size - 2 : right ? x + w - side : spot[0], Y = upright ? y + h - side : spot[1] + size - 2, end = right ? "end" : "start", few = wide(words.few[0], small) + 4;
       n.name = make("text", { "class": "pl-name", "font-size": size, "text-anchor": upright ? "start" : end, x: fixed(X), y: fixed(Y), transform: upright ? "rotate(-90 " + fixed(X) + " " + fixed(Y) + ")" : null }, said);
       n.more = two && !one || upright && w > size + small + 14 ? make("text", { "class": "pl-sub", "font-size": small, "text-anchor": upright ? "start" : end, x: fixed(upright ? X + small + 5 : X), y: fixed(upright ? Y : Y + small + 6),
         transform: upright ? "rotate(-90 " + fixed(X + small + 5) + " " + fixed(Y) + ")" : null }) : null;
-      n.eye = make("g", { "class": "pl-eye", transform: upright ? "translate(" + fixed(X - size + 1) + " " + fixed(Y - long - 25) + ")" : "translate(" + fixed(right ? X - long - 25 : X + long + 7) + " " + fixed(Y - size + 1) + ") scale(" + fixed(size / 16) + ")" });
+      n.see = function (L) { return upright ? "translate(" + fixed(X - size + 1) + " " + fixed(Y - L - 25) + ")" : "translate(" + fixed(right ? X - L - 25 : X + L + 7) + " " + fixed(Y - size + 1) + ") scale(" + fixed(size / 16) + ")"; };
+      n.eye = make("g", { "class": "pl-eye", transform: n.see(long) });
       n.eye.appendChild(make("path", { d: "M1 8.5S4 3.5 9 3.5s8 5 8 5-3 5-8 5-8-5-8-5z" })); n.eye.appendChild(make("circle", { cx: 9, cy: 8.5, r: 2.3 }));
       n.bars = null;
       if (n.more && !upright) { n.bars = make("g", { "class": "pl-bars" }); [0, 1, 2].forEach(function (i) { n.bars.appendChild(make("rect", { x: 6 * i, y: 8 - 4 * i, width: 4, height: 4 * (i + 1), rx: 1 })); }); }
       /* how long the one line of a low room may become before it meets something */
       n.room = w - 2 * side;
       if (!n.more && !upright) keys(at).forEach(function (t) { var p = at[t]; if (S.things[t].room === id && Math.abs(p[4] - (Y - size / 3)) < size + 6) n.room = Math.min(n.room, right ? X - p[3] - 16 : p[3] - X - 16); });
-      n.few = open(id, right ? X - few : X, Y - size, few, size + small + 6);
+      n.few = open(id, right ? X - few : X, Y - size, few, size + small + 6, 10);
       n.g = g; n.said = said; n.size = size; n.small = small; n.right = right; n.X = X; n.Y = Y; n.upright = upright; n.w = (upright ? h : w) - 2 * side; n.whole = r.name;
       n.box = upright ? [x + pad, Y - Math.max(long, 64), X + (n.more ? small + 8 : 3), Y] : [right ? X - W : X, Y - size, right ? X : X + (n.more ? W : long + 4), Y + (n.more ? small + 9 : 4)];
       n.here = keys(S.things).filter(function (t) { return S.things[t].room === id; }).map(function (t) { return S.things[t].name; });
@@ -295,7 +298,7 @@ window.RadarHouse = (function () {
     /* A name stands beside its sign, best where no line runs through it, best inside its own room */
     function label(k, taken) {
       var n = nodes.things[k], p = at[k], s = nodes.s, size = nodes.size, r = rect(n.t.room), said = cut(n.t.name, size, false, V.finger || V.few ? 120 : 190), w = wide(said, size) + 2;
-      return !!said && [[s + 10, 4, "start", 0], [-s - 10, 4, "end", .1], [0, s + 20, "middle", .3], [0, -s - 12, "middle", .4]].map(function (t) {
+      return !!said && [[s + 10, 4, "start", 0], [-s - 10, 4, "end", .1], [0, s + 20, "middle", .3], [0, -s - 12, "middle", .4], [s + 5, s + 14, "start", .5], [-s - 5, s + 14, "end", .55], [s + 5, -s - 6, "start", .6], [-s - 5, -s - 6, "end", .65]].map(function (t) {
         var l = p[3] + t[0] - (t[2] === "start" ? 0 : t[2] === "end" ? w : w / 2), q = [l - 3, p[4] + t[1] - size + 1, l + w + 3, p[4] + t[1] + 4];
         return { q: q, t: t, bad: t[3] + Math.min(3, crossed(q[0], q[1], q[2], q[3])) + (q[0] < r[0] + 3 || q[2] > r[0] + r[2] - 3 || q[1] < r[1] + 3 || q[3] > r[1] + r[3] - 2 ? 1.5 : 0) };
       }).sort(function (a, b) { return a.bad - b.bad; }).some(function (o) {
@@ -407,7 +410,11 @@ window.RadarHouse = (function () {
             plain = !grades || grade === "here"; set(n.bars, "class", "pl-bars" + (plain ? "" : " is-on is-" + kind)); set(n.more, "x", fixed(plain || n.right ? n.X : n.X + 23));
             if (!plain) set(n.bars, "transform", "translate(" + fixed(n.right ? n.X - wide(word, n.small) - 24 : n.X) + " " + fixed(n.Y + n.small + 6 - 11) + ")");
           }
-        } else say(n.name, word && n.said && wide(n.said + " \u00b7 " + word, n.size, true) < (grades ? n.w : n.room) ? n.said + " \u00b7 " + word : n.said);         /* in one line; after a tap on the box the devices step back, so it may lie over one */
+        } else {                                 /* in one line; after a tap on the box the devices step back, so it may lie over one */
+          plain = word && n.said ? n.said + " \u00b7 " + word : n.said;
+          if (wide(plain, n.size, true) + (watched ? 26 : 0) > (grades ? n.w : n.room)) plain = n.said;
+          say(n.name, plain); if (watched) set(n.eye, "transform", n.see(wide(plain, n.size, true)));
+        }
         set(n.g, "aria-label", V.edit ? V.told ? V.told(id) : n.whole : n.whole + (named ? ", " + words.likely : also ? ", " + words.also : "") + (watched ? ", " + words.watched : "") + (was ? ", " + was : "") + (grades ? ", " + grade : "") + ". " +
           (n.here.length ? fill(words.here, { things: n.here.join(", ") }) : words.empty));
       });

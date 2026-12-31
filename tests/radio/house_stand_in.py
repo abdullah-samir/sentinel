@@ -1452,6 +1452,9 @@ class House:
                 who += "0123456789abcdefghijklmnopqrstuvwxyz"[ids.index(named)] if named else "-"
                 also += "".join(["0123456789abcdefghijklmnopqrstuvwxyz"[ids.index(x)] for x in others][:3]).ljust(3, "-")
             used += ids
+            if part.get("points"):                                     # several lines of one device say under which one it is shown
+                part = {**part, "points": [{**p, "one": self.row(p["key"])} if p and p["key"] in self.things and len(self.lines(self.row(p["key"]))) > 1 else p
+                                           for p in part["points"]]}
             parts.append({**part, "home": self.here, **({} if self.noted == "before" else {
                 "in": ids, "who": who.rstrip("-"), "also": also.rstrip("-"), "rooms": self._names(ids)})})
         told = [{**e, "in": self._in_at(e["at"], e["lasts"])} for e in data["events"]]

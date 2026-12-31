@@ -90,7 +90,7 @@
 .rd-card .rd-ask{padding:12px 14px} .rd-card .rd-ask .r-acts{flex-wrap:wrap;gap:8px;margin:0} .rd-card .rd-ask .btn{flex:1 1 auto;width:auto;min-height:40px;margin:0;padding-inline:12px;justify-content:center} .rd-ask>p:empty,.rd-ask>p:has(>b:only-child:empty){display:none}
 .rd-card .rd-rename{flex:1 1 auto;flex-wrap:nowrap;min-width:0} .rd-card .rd-rename input{flex:1 1 60px;width:60px;min-height:40px;padding:0 10px;border:1px solid var(--cyan-600);border-radius:var(--r-sm);background:var(--surface-1);color:var(--ink);font:600 16px var(--font-sans)} .rd-card .rd-rename .btn{min-height:40px;margin:0}
 .rd-into{display:grid;gap:8px;padding-top:10px;border-top:1px solid var(--hairline)} .rd-into p{margin:0;color:var(--ink)} .rd-into .rd-at,.rd-stands .rd-at{margin:0}
-.rd-print{flex:none;width:44px;height:44px;margin:-6px 0 -6px -4px} .rd-where{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px} .rd-where .rd-at{margin:0;max-width:100%;overflow-wrap:anywhere} .rd-at.is-none{border-style:dashed}
+.rd-print{flex:none;width:44px;height:44px;margin:-6px 0 -6px -4px} .rd-print.is-bare{margin:-6px -12px -6px -14px} .rd-where{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px} .rd-where .rd-at{margin:0;max-width:100%;overflow-wrap:anywhere} .rd-at.is-none{border-style:dashed}
 .rd-card-lines{list-style:none;margin:0;padding:0;border-top:1px solid var(--hairline)} .rd-card-lines li{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px;padding:6px 0;border-bottom:1px solid var(--hairline);font-size:13px} .rd-card-lines b{flex:none;min-width:58px;font-weight:600;color:var(--ink)} .rd-card-lines em{margin-left:auto;font-style:normal;font-weight:600;color:var(--cyan-2)}
 .rd-more-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 12px} .rd-more-row small{font-size:13px;color:var(--ink-dim)} .rd-more-row .rd-switch{font-weight:600} .rd-cannot{font-size:13px;color:var(--muted)}
 .rd-stands{display:grid;gap:8px;color:var(--ink)} .rd-stands .rd-chips{gap:6px} .rd-at[aria-pressed=true]{border-color:var(--cyan);background:var(--glow-soft);color:var(--cyan-2)}
@@ -154,7 +154,7 @@
 
 /* ---- 6. a phone: the plan as high as it needs (--house-h, house.js), then the time, then what happened or the question; a card is a sheet above the bar ---- */
 @media screen and (max-width:900px) and (min-width:320px) and (min-height:600px){
-  .rd-live.has-house[data-tab=plan][data-view=""]:not([data-mode=edit]):not(.is-off) .rd-picture{flex:0 1 var(--house-h,3000px)}
+  .rd-live.has-house[data-tab=plan][data-view=""]:not([data-mode=edit]) .rd-picture{flex:0 1 var(--house-h,3000px)}
   .rd-live.has-house[data-tab=plan][data-view=""] .rd-last{flex:1 1 44px;overflow:hidden} .rd-live.has-house[data-tab=plan] .rd-what{height:100%;min-height:44px} .rd-live.has-house[data-tab=plan] .rd-last .rd-events{height:100%;max-height:132px;display:flex;flex-flow:column wrap;overflow:hidden}
   .rd-live.has-house[data-tab=plan] .rd-last .rd-events li:not(.rd-day):not(:nth-child(n+4)){display:flex!important;width:100%}
   .rd-top .rd-floors{order:3;max-width:100%;overflow-x:auto;scrollbar-width:none} .rd-live .rd-floors .rd-tab{flex:none;min-height:44px} .rd-live .rd-top .rd-tool{padding-inline:15px}
@@ -178,6 +178,7 @@
   .rd-live.is-off.has-house[data-view=""]:not([data-mode=edit]) .rd-view{display:flex} .rd-live.is-off.has-house .rd-left{display:none}
   .rd-live.is-off.has-house[data-view] .rd-off{order:-1;flex:none;align-self:stretch;width:auto;max-width:none;margin:0;padding:12px 16px 6px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;border:0;background:none;box-shadow:none}
   .rd-live.is-off.has-house .rd-off .r-big{padding:4px 0 4px 14px;font-size:26px} .rd-live.is-off.has-house .rd-off .btn.primary{margin:0;min-height:44px} .rd-live.is-off.has-house .rd-off :is(.r-why,.mo-say,.mo-hint,.btn:not(.primary)){grid-column:1/3;margin:0;font-size:13px}
+  .rd-live.is-back .mo-ends[data-mo=ends] .mo-above{flex:4 1 auto;text-align:right;white-space:nowrap}
   .rd-live .mo-tile [data-mo=then-lines].is-room{font-size:18px} .rd-live .mo-tile [data-mo=then-lines]{margin-top:2px}
 }
 /* the smallest phone (360 x 640): the facts move together, so the plan keeps its place */
