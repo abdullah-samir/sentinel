@@ -25,7 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
-from core.radio import motion_ear_words as ear_words, motion_walk_words as walk_words, motion_words as words, places
+from core.radio import motion_ear_words as ear_words, motion_walk_words as walk_words, motion_words as words
 from core.radio.files import number
 from core.radio.motion_rooms import (BOX, ROOMS_MIN, SHORT_S, VISITS_MIN, Guess, Level, Proof, Rooms, Spent,
                                      missing)
@@ -38,7 +38,6 @@ LATE_S = 15.0                              # a tap may reach the box so late, an
 QUIET_S, FORGOTTEN_S = 300.0, 1800.0       # no tap for so long: the visit ends, the walk ends
 STAYS_S = 120.0                            # ... and of that visit only so much counts
 YOUNG_S = 1800.0                           # an interrupted walk that is older cannot go on
-OFFER = 30                                 # names that are offered
 Ears = Dict[str, Tuple[str, str]]          # letter -> (id, room), as ``motion_ears.Ears.rooms``
 
 
@@ -519,37 +518,6 @@ class RoomWalk:
                 "rooms": [{"id": room, "name": self._name(room), "right": right, "of": of} for room, (right, of) in
                           sorted(proof.by_room.items(), key=lambda x: order.get(x[0], len(order)))]}
 
-    # --- as long as part R is not joined: its fields, as they were -------------------------------------
-    def rest(self, _net: str) -> Dict[str, Any]:
-        return {}
-
-    def view(self, box: str, stand: Mapping[str, str], used: Sequence[str], by: str, moves: bool, _paused: bool,
-             _can: bool, _net: str = "") -> Dict[str, Any]:
-        """``stand``: key of a line -> room, for each device that stands somewhere; ``used``: rooms
-        that the owner has named anywhere."""
-        guess = self.guess(by) if moves else None
-        room = self._name(guess.room) if guess else ""
-        shown = replace(guess, room=room, second=self._name(guess.second) if guess.second else "") if guess else None
-        proof = self.result
-        return {"box": box, "offer": offered(stand, box, [*(map(self._name, proof.by_room) if proof else ()), *used]),
-                "given": sum(map(bool, stand.values())),
-                "now": {"room": room, "second": words.close(shown),
-                        "keys": [k for k, r in stand.items() if same_room(r) == same_room(room)]}
-                if guess else None,
-                "unsure": moves and guess is None and self.speaks(by)}
-
-
-def offered(stand: Mapping[str, str], box: str, used: Sequence[str]) -> List[str]:
-    """Names of rooms for somebody who chooses: those with devices first, the ones with most of them
-    in front, then the owner's other ones, then the ready words."""
-    rooms = [r for r in stand.values() if r]
-    most = sorted(dict.fromkeys(rooms), key=lambda r: -rooms.count(r))
-    out: Dict[str, str] = {}
-    for name in (*most, box, *used, *places.ROOMS):
-        if name:
-            out.setdefault(same_room(name), name)
-    return list(out.values())[:OFFER]
-
 
 def _ears(said: Any) -> Ears:
     return {str(k): (str(v[0]), str(v[1])) for k, v in said.items()
@@ -568,4 +536,4 @@ def seconds_ago(value: Any) -> float:
     return min(LATE_S, max(0.0, number(value, 0.0)))
 
 
-__all__ = ["About", "Facts", "Going", "RoomWalk", "YOUNG_S", "finished", "offered", "read", "seconds_ago"]
+__all__ = ["About", "Facts", "Going", "RoomWalk", "YOUNG_S", "finished", "read", "seconds_ago"]
