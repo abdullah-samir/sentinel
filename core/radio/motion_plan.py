@@ -60,23 +60,29 @@ class Turns:
         self._looked: Dict[str, float] = {}        # since when somebody's strength is wanted
         self._told: Dict[str, float] = {}          # when the kernel was told whose address it is
         self.waits = 0                             # so many wait for their turn
+        self.fewer = 1.0                           # share of what the owner wants that there is room for
         self.asked: List[str] = []
 
     def share_out(self, lines: Mapping[str, Line], may_ask: Callable[[str], bool], pace: float,
                   angles: Mapping[str, float], at: float, full: float = FULL,
                   wants: Mapping[str, float] = MappingProxyType({}), wide: bool = False,
-                  ears: bool = False) -> List[Wish]:
+                  ears: bool = False,
+                  more: Mapping[str, float] = MappingProxyType({})) -> List[Wish]:
         """Who gets how many pings a second, in the order round the picture. ``angles``: where
         the devices stand in the picture, by key. ``full``: what one line needs. ``wants``: lines
         that the signal chain wants to see more closely, and with how many waves a second.
         ``wide``: every wave is used, so all lines get as many as the pace allows. ``ears``: extra
-        ears listen, too; then it matters more that nobody waits than that each line gets many."""
+        ears listen, too; then it matters more that nobody waits than that each line gets many.
+        ``more``: devices that somebody wants to hear more often, and how often (``motion_more``);
+        0: as the others, but it never has to wait.
+        They get it before the chain gets its wishes, but only half of what is to spare while it
+        has any, and never what the others need."""
         full = min(full, FOR_EARS) if ears else full
         router = lines.get(ROUTER)
         ask = [x for x in lines.values() if x.key != ROUTER and x.watched and x.ip
                and may_ask(x.ip)]
-        phones = [x for x in ask if x.kind == "phone"]
-        fixed = [x for x in ask if x.kind != "phone"]
+        phones = [x for x in ask if x.kind == "phone" and more.get(x.key, 0.0) <= full]
+        fixed = [x for x in ask if x not in phones]
         if router is not None and not (router.watched and router.ip and may_ask(router.ip)):
             router = None
         left = pace - (ROUTER_AMONG if router else 0)
@@ -86,16 +92,34 @@ class Turns:
         left -= sum(wishes.values())
         room = max(1, int(left // full))
         here = {x.key for x in fixed}
-        more = [k for k in wants if k in here]
-        if more:                                   # what the others need stays theirs
-            others = len(fixed) - len(more)
+        self.fewer = 1.0
+        first = [k for k, v in more.items() if k in here and v <= full and k not in wants]
+        mine = {k: v for k, v in more.items() if k in here and v > full}
+        left -= full * len(first)                  # these get as many as the others, but always
+        fixed = [x for x in fixed if x.key not in first]
+        room = max(1, int(left // full))
+        if mine:                                   # by the owner
+            spare = max(0.0, min(left - full * len(fixed), WANTED_MAX * pace))
+            spare *= .5 if any(k in here for k in wants) else 1
+            asks = sum(max(0.0, v - full) for v in mine.values())
+            self.fewer = min(1.0, spare / asks) if asks > 0 else 1.0
+            for k, v in mine.items():
+                wishes[k] = full + max(0.0, v - full) * self.fewer
+            left -= sum(wishes[k] for k in mine)
+            fixed = [x for x in fixed if x.key not in mine]
+            room = max(1, int(left // full))
+        closer = [k for k in wants if k in here]
+        if closer:                                 # what the others need stays theirs
+            others = len(fixed) - sum(k not in mine for k in closer)
+            left += sum(wishes[k] for k in closer if k in mine)
             spare = max(left - WELL * others, min(left - full * others, WANTED_MAX * pace))
-            for i, k in enumerate(more):           # one line with many waves tells more than two
-                rest = full * (len(more) - i - 1)
-                wishes[k] = min(BEAM_MAX, wants[k], max(full, spare - rest))
+            for i, k in enumerate(closer):         # one line with many waves tells more than two
+                rest = full * (len(closer) - i - 1)
+                wishes[k] = max(wishes.get(k, 0.0) if k in mine else 0.0,
+                                min(BEAM_MAX, wants[k], max(full, spare - rest)))
                 spare -= wishes[k]
-            left -= sum(wishes[k] for k in more)
-            fixed = [x for x in fixed if x.key not in more]
+            left -= sum(wishes[k] for k in closer)
+            fixed = [x for x in fixed if x.key not in closer]
             room = max(1, int(left // full))
         if len(fixed) > room:                      # one place is for those who wait
             room = max(1, room - 1)
@@ -105,9 +129,10 @@ class Turns:
         self.waits = len(waiting)
         if waiting:                                # one after the other, some seconds each
             wishes[waiting[int(at / TURN_S) % len(waiting)].key] = full
-        each = min(ONE_MAX, max(full, left / max(1, len(chosen) + bool(waiting))))
-        for x in chosen:
-            wishes[x.key] = min(each, ONE_MAX if wide else 2 * FULL)
+        each = min(ONE_MAX, max(full, (left + full * len(first)) / max(
+            1, len(chosen) + len(first) + bool(waiting))))
+        for k in [x.key for x in chosen] + first:
+            wishes[k] = min(each, ONE_MAX if wide else 2 * FULL)
         self._since = {x.key: self._since.get(x.key, at) for x in chosen}
         if router is not None:
             wishes[ROUTER] = max(ROUTER_AMONG, ROUTER_ALONE - sum(wishes.values()),
