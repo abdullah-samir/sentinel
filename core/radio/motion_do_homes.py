@@ -151,8 +151,11 @@ class HomeOrders(Orders):
         elsewhere = {k for n, place in nets.items() if n != net for k in place["keys"]}
         only = {k for k in nets.get(net, {}).get("keys", ()) if k not in elsewhere}
         only |= {e.mac.lower() for e in self.extra.book.values() if e.network == net}
-        goes: Dict[str, List[str]] = {room: [] for room in [self._room_of_box()] if room}
-        stays = {book.now(place.get("in", "")) for n, place in nets.items() if n != net}
+        # The places where the box stood behind this router, but not one that has only come along (``twin``): that
+        # one goes home (``_another_place`` in ``motion_do_stands.py``).
+        here = [x for x in self.stands.list if x.net == net and not x.twin]
+        goes: Dict[str, List[str]] = {book.now(x.in_): [] for x in here}
+        stays = {book.now(x.in_) for x in self.stands.list if x.net != net}
         for entry, (id_, _) in places.rooms(self.box.config).items():
             room = book.now(id_)
             if room and book.home(room) == home.id:
@@ -160,11 +163,12 @@ class HomeOrders(Orders):
         for r in book.shown(home.id):
             if r.net == net and r.id not in stays:
                 goes.setdefault(r.id, [])
-        box, new = self._room_of_box(), room_book.apart(self.box.config, {r: r not in stays for r in goes},
-                                                        self.box.now())
+        goes.pop("", None)
+        new = room_book.apart(self.box.config, {r: r not in stays for r in goes}, self.box.now())
         places.set_rooms(self.box.config, {k: new[r] for r in new for k in goes[r]})
-        if box in new:
-            self._room_was_wrong(room_book.load(self.box.config).room(new[box]))
+        for x in here:
+            x.in_ = new.get(book.now(x.in_), x.in_)
+        self._keep_stand()
 
     # --- one is forgotten ----------------------------------------------------------------------------------
     def _do_home_gone(self, args: dict) -> Answer:
@@ -186,7 +190,7 @@ class HomeOrders(Orders):
         try:
             places.set_rooms(self.box.config, {k: "" for k, (id_, _) in places.rooms(self.box.config).items()
                                                if id_ in rooms})
-            self.stands.forget([x for x in self.stands.list if x.net in old.nets])
+            self.places.forget_rooms(old.nets)
             if not self._keep_place() or not self.kept.watch(old.id, (), False):
                 return Answer(False, room_book.NOT_SAVED)
             floor_plan.home_gone(self.box.config, old.id)
