@@ -137,14 +137,14 @@
       if (p.beam > 0) D.shine(g, D.BOX, x, y, Math.max(12, 1.9 * r), .32 * p.beam);
       if (p.kind !== "light") { g.globalAlpha = .82 * p.here; g.fillStyle = "#0a1322"; g.beginPath(); g.arc(x, y, p.print ? 1.03 * r : r + 3, 0, ALL); g.fill(); }
       if (p.print && p.kind !== "light") { wreath(p, x, y, r, rgb, alpha * (1 - .85 * Math.min(1, p.glow))); if (p.glow > .06) wreath(p, x, y, r, D.MOVES, p.here * Math.min(1, 1.3 * p.glow)); }
-      g.globalAlpha = alpha; D.sign(g, p.kind, x, y, core); g.fillStyle = g.strokeStyle = D.css(rgb);
+      g.globalAlpha = alpha; D.sign(g, p.sign, x, y, core); g.fillStyle = g.strokeStyle = D.css(rgb);
       if (p.known || p.kind === "light") g.fill(); else { g.lineWidth = 1.5; g.stroke(); }
       if (p.home && scene.back === null) { g.globalAlpha = p.here; g.lineWidth = 2.5; g.strokeStyle = D.css(D.MOVES); g.beginPath(); g.arc(x, y, r + 4, 0, ALL); g.stroke(); D.shine(g, D.MOVES, x, y, Math.max(26, 3 * r), .5); }
       if (p === picked) { g.globalAlpha = 1; g.lineWidth = 1.5; g.strokeStyle = D.INK; g.beginPath(); g.arc(x, y, r + 5, 0, ALL); g.stroke(); }
       tick(p, x, y, r);
     }
     function faint(p, x, y, part) {              /* nobody watches it */
-      g.globalAlpha = (scene.picks ? .8 : .24) * part; D.sign(g, p.kind, x, y, p.kind === "light" ? 2 : 4); g.fillStyle = g.strokeStyle = D.css(D.rgbOf(p.kind));
+      g.globalAlpha = (scene.picks ? .8 : .24) * part; D.sign(g, p.sign, x, y, p.kind === "light" ? 2 : 4); g.fillStyle = g.strokeStyle = D.css(D.rgbOf(p.kind));
       if (p.known || p.kind === "light") g.fill(); else { g.lineWidth = 1.2; g.stroke(); }
     }
     /* While somebody chooses: a ring around everybody who can be chosen, and a tick on who is */

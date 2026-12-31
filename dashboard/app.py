@@ -46,7 +46,7 @@ from core import updates as updates_mod
 from core.device_match import device_count
 from core import notify
 from core.radio import (KEYS, NAMES, air_five_words, air_record, doors_words, link, motion_book,
-                        motion_sure, notices, places)
+                        motion_ear_words, motion_sure, notices, places)
 from core.radio import settings as radio_settings
 from core.radio.about import ABOUT
 from core.schema import (host_counts, is_recheck, make_run_id, moment, run_end, run_order,
@@ -1724,7 +1724,7 @@ def create_app(core_config: Optional[Config] = None,
         live = radio_now()
         live["parts"] = {k: v for k, v in live["parts"].items() if k == "motion"}
         return render("radar.html", request, nav_active="radar", live=live, about=ABOUT["motion"],
-                      exact=motion_sure, curve=motion_sure.CURVE,
+                      exact=motion_sure, curve=motion_sure.CURVE, ears_guide=motion_ear_words.GUIDE,
                       v=radio_mod.view_of(live, "motion"), scripts=radio_mod.RADAR)
 
     @app.get("/api/radio")

@@ -88,11 +88,11 @@
       var key = String(p.key), r = rows[key] = rows[key] || row(p.key), ring = { near: 1, middle: 2, far: 3 }[p.ring] || p.ring;
       keep[key] = true; r.on = p.on !== false; r.at = i;
       R.text(r.name, nameOf(p));
-      R.text(r.about, [p.kind === "light" ? "" : words.kind[p.kind], words.ring[ring], words.band[p.band], p.near && p.near !== p.room ? "near " + p.near : "", !r.on ? words.device.off : p.watched === false ? words.device.out : p.used === false ? words.device.waits : p.carried === true ? words.device.carried : ""]
+      R.text(r.about, [p.kind === "light" ? "" : words.kind[p.ear ? "ear" : p.kind], words.ring[ring], words.band[p.band], p.near && p.near !== p.room ? "near " + p.near : "", !r.on ? words.device.off : p.watched === false ? words.device.out : p.used === false ? words.device.waits : p.carried === true ? words.device.carried : ""]
         .filter(Boolean).join(", "));
       r.room.hidden = typeof p.room !== "string"; R.text(r.room, p.room || words.room); r.room.classList.toggle("is-none", !p.room);
       r.room.setAttribute("aria-label", nameOf(p) + ", " + (p.room || words.room));
-      var look = "mo-dev k-" + (/^(router|phone|light)$/.test(p.kind) ? p.kind : "fixed") + (picks ? picks[key] && r.on ? " is-picked" : "" : r.on && p.watched !== false ? "" : " is-off");
+      var look = "mo-dev k-" + (p.ear ? "ear" : /^(router|phone|light)$/.test(p.kind) ? p.kind : "fixed") + (picks ? picks[key] && r.on ? " is-picked" : "" : r.on && p.watched !== false ? "" : " is-off");
       if (r.li.className !== look) r.li.className = look;
       R.text(r.button, picks ? picks[key] && r.on ? words.picked : words.pick : r.on ? words.off : words.use); r.button.hidden = picks ? !r.on : p.kind === "router";
       if (picks) r.button.setAttribute("aria-pressed", String(!!picks[key])); else if (r.button.getAttribute("aria-pressed")) r.button.removeAttribute("aria-pressed");

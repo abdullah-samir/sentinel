@@ -62,7 +62,10 @@ window.RadarDraw = (function () {
     g.beginPath();
     if (kind === "router") { g.moveTo(x, y - 1.35 * r); g.lineTo(x + 1.35 * r, y); g.lineTo(x, y + 1.35 * r); g.lineTo(x - 1.35 * r, y); g.closePath(); }
     else if (kind === "phone") g.rect(x - .72 * r, y - 1.25 * r, 1.44 * r, 2.5 * r);
-    else g.arc(x, y, r, 0, 2 * Math.PI);
+    else if (kind === "ear") {                   /* a ring with a dot in it: it listens */
+      g.arc(x, y, 1.45 * r, 0, 2 * Math.PI); g.closePath(); g.moveTo(x + r, y); g.arc(x, y, r, 2 * Math.PI, 0, true); g.closePath();
+      g.moveTo(x + .48 * r, y); g.arc(x, y, .48 * r, 0, 2 * Math.PI); g.closePath();
+    } else g.arc(x, y, r, 0, 2 * Math.PI);
   }
   function rgbOf(kind) { return kind === "router" ? ROUTER : kind === "phone" ? PHONE : DEVICE; }
   function short(words, most) {

@@ -52,7 +52,7 @@
   "look": {"sonar": "A disc with the box in the middle and the devices around it", "room": "The same devices on a floor, seen from the side",
            "waves": "The measured waves, flowing downwards", "hour": ""},
   "stage": {"reading": "Reading", "paused": "Paused", "restart": "Back in a few seconds", "silent": "Waiting for the sensor board", "begins": "Listening. It fits itself to this place."},
-  "kind": {"router": "Access point", "fixed": "Device that stands still", "phone": "Phone, tablet or laptop", "light": "Sender of another network"},
+  "kind": {"router": "Access point", "fixed": "Device that stands still", "phone": "Phone, tablet or laptop", "light": "Sender of another network", "ear": "An extra ear of the radar"},
   "ring": {"1": "near", "2": "middle", "3": "far"},
   "device": {"none": "Not measured now.", "disturbed": "Something moves near its line now.", "calm": "Its line is calm now.",
              "carried": "It seems to be carried.", "unknown": "Its direction is not known.",
@@ -85,7 +85,7 @@
               "none": "None yet. Press \"Save a time span\" above, choose the time, and it stays here until you delete it.",
               "none_off": "None yet. When the radar has been on, you can save a time span of what it noticed.",
               "note_none": "What it notices is only in memory now: the last ten minutes, and what happened. Only what you save stays on the card of this box."},
-  "calc": {"strength": "strength", "phase": "phase", "limit": "limit", "minute": "1 min ago", "now": "now", "later": "later", "breaths": "a minute", "lines": "one bar for each line", "waves": "waves a second",
+  "calc": {"this_box": "this box", "ear": "the ear in {room}", "surest": " (surest now)", "strength": "strength", "phase": "phase", "limit": "limit", "minute": "1 min ago", "now": "now", "later": "later", "breaths": "a minute", "lines": "one bar for each line", "waves": "waves a second",
            "known": "{n} % of its noise is known", "of": "{a}, limit {b}", "step": "about {n} m a second", "other": "Another network", "asks": "The next values come at once",
            "learns": "It still learns the noise of this line", "few": "Only while something moves,|and on a line with many waves", "slow": "It needs about a minute of this line",
            "shift": "{n} decibels. What is usual here is not known yet", "shift_usual": "{n} decibels, {d} {side} the usual {u}", "above": "above", "below": "below", "no_shift": "Too few waves of this line just now",
@@ -94,7 +94,7 @@
            "percent": "{n} %, estimated", "quiet": "No movement, so no percentage for it", "simple": "Only the simple measure of the board shows it, so no percentage", "says": "from here on: movement", "noise": "like noise", "clear": "not like noise at all"},
   "unturned": "The rings are true, the directions are not known yet.",
   "beside": "The directions are not known yet. Devices stand beside each other because they were disturbed together.",
-  "list": {"band": {"2.4": "2.4 GHz", "5": "5 GHz"}, "kind": {"router": "access point", "fixed": "stands still", "phone": "phone, tablet or laptop", "light": "Another network"},
+  "list": {"band": {"2.4": "2.4 GHz", "5": "5 GHz"}, "kind": {"router": "access point", "fixed": "stands still", "phone": "phone, tablet or laptop", "light": "Another network", "ear": "extra ear of the radar"},
            "ring": {"1": "near", "2": "middle", "3": "far"},
            "device": {"off": "left out", "out": "not watched", "waits": "waits for its turn", "carried": "being carried"},
            "devices": "All devices ({n})", "off": "Leave out", "use": "Use again", "pick": "Choose", "picked": "Chosen", "more": " and {n} more",
@@ -123,6 +123,11 @@
             "waits": "The box has not heard that yet. It is sent again.", "lost": "The box did not hear your last tap. Tap the room again.",
             "sure_stop": "Stop without a result? The visits so far are lost.", "sure_forget": "Forget what the walks have taught? The rooms of the devices stay.",
             "box": "The box", "where_box": "In which room is this box?", "where": "In which room is {name}?", "no_room": "Which room?", "untested": "Not tested in your home yet."},
+  "ears": {"title": {"plug": "Plug the new board in", "choose": "In which room will it be?", "writes": "The board is written", "carry": "Carry it to its room", "there": "The ear is there", "failed": "That did not work"},
+           "hears": "Hears {n} devices, {w} waves a second.", "hears_1": "Hears 1 device, {w} waves a second.", "box": "This box", "room": "Room", "forget": "Forget", "where": "In which room is this ear now?",
+           "before": "Until now this board was the ear in {room}.", "uses": "It will use the Wi-Fi {name}, like this box.", "other": "Which Wi-Fi shall it use?", "write": "Write the board for {room}", "write_none": "Choose a room",
+           "again": "Try again", "cancel": "Cancel", "close": "Close", "add": "Add an ear", "more": "Add another ear", "full": "There are eight ears, more are not possible.",
+           "sure": "Forget the ear in {room}? It is told to delete the password of your Wi-Fi. If the box cannot reach it now, it keeps the password until it is plugged in again. If you do not have it any more, give your Wi-Fi a new password."},
   "phone": {"helps": "This phone helps: it tells the box which way it faces and how many steps you make.",
             "touch": "Touch the radar once, and this phone helps with its compass and your steps.",
             "denied": "This phone does not share its compass. The radar works without it.",
@@ -138,6 +143,8 @@
 {% set waits = not runs and v.returns is true %}
 {% set place = v.place if not runs and v.place is string else "" %}
 {% set to = "your access point" if v.to == "your access point" else "your router" %}
+{% set ear = v.ears if v.ears is mapping else {} %}
+{% set ears_ = ear.all if ear.all is sequence and ear.all is not string else [] %}
 {% macro count(x) %}{{ x if x is integer and x is not boolean and 0 <= x < 10000 else 0 }}{% endmacro %}
 
 <section class="radar" id="radar" data-part="motion" aria-label="Movement radar">
@@ -148,6 +155,10 @@
 </div>
 <style>.radar > [data-why]{display:none}</style>
 <div class="rd-only"><p class="mo-say" data-mo="readonly" data-words='{{ {"on": words.on, "off": words.off} | tojson }}'>{{ words.on if runs or v.now == "on" else words.off }}</p></div>
+{% if ears_ %}<section class="rd-ears" aria-labelledby="rd-ears-h">
+  <h2 id="rd-ears-h">Ears</h2>
+  <ul class="rd-ear-list">{% for e in ears_ if e is mapping %}<li class="rd-ear"><b>{{ e.room }}</b><span class="rd-ear-say">{{ e.say }}</span></li>{% endfor %}</ul>
+</section>{% endif %}
 {% else %}
   <div class="r-acts" data-mo="acts"{{ " hidden" if not runs }}>
     <button type="button" class="btn sm" data-mo="look"{{ " hidden" if not runs }} disabled>Look round</button>
@@ -229,6 +240,13 @@
     <p class="mo-hint" data-mo="hint-off"{{ " hidden" if runs or not (v.hint is string and v.hint) }}>{{ v.hint if v.hint is string and not runs }}</p>
   </div>
 
+  {# --- in which room a device, the box or an extra ear stands; also while the radar is off --- #}
+  <div class="rd-roomer" data-mo="roomer" tabindex="-1" role="dialog" aria-labelledby="rd-roomer-h" hidden>
+    <h3 id="rd-roomer-h" data-mo="roomer-title"></h3>
+    <p class="rd-chips" data-mo="roomer-chips"></p>
+    <form class="mo-rooms" data-mo="roomer-own"><input type="text" maxlength="40" autocomplete="off" aria-label="Another room" placeholder="Another room" data-mo="roomer-name"><button type="submit" class="btn">Save</button></form>
+    <p class="r-acts"><button type="button" class="btn" data-mo="roomer-none">No room</button><button type="button" class="btn" data-mo="roomer-close">Close</button></p>
+  </div>
   {# --- beside it: the word, and what is known ---------------------------------------------- #}
   <div class="rd-side" data-mo="top" data-words='{{ words | tojson }}' data-curve='{{ curve | tojson }}'{{ " hidden" if not runs }}>
     {% set quiet = w.quiet if shown == "still" and w.quiet is string else "" %}
@@ -279,12 +297,6 @@
       <p class="mo-say">A look is two seconds of a visit. Each one was judged by what the other rounds of the walk had taught, never by its own.</p>
     </div>
     <div class="r-acts"><button type="button" class="btn primary" data-mo="walk-go">Begin</button><button type="button" class="btn" data-mo="walk-back">Take back</button><button type="button" class="btn" data-mo="walk-pause">Pause</button><button type="button" class="btn" data-mo="walk-done">Done</button><button type="button" class="btn" data-mo="walk-stop">Stop</button><button type="button" class="btn" data-mo="walk-forget">Forget the walks</button><button type="button" class="btn" data-mo="walk-close">Close</button></div>
-  </div>
-  <div class="rd-roomer" data-mo="roomer" tabindex="-1" role="dialog" aria-labelledby="rd-roomer-h" hidden>
-    <h3 id="rd-roomer-h" data-mo="roomer-title"></h3>
-    <p class="rd-chips" data-mo="roomer-chips"></p>
-    <form class="mo-rooms" data-mo="roomer-own"><input type="text" maxlength="40" autocomplete="off" aria-label="Another room" placeholder="Another room" data-mo="roomer-name"><button type="submit" class="btn">Save</button></form>
-    <p class="r-acts"><button type="button" class="btn" data-mo="roomer-none">No room</button><button type="button" class="btn" data-mo="roomer-close">Close</button></p>
   </div>
 
     <div class="mo-side" data-mo="side">
@@ -369,6 +381,7 @@
 <div class="rd-legend">
   <p class="mo-key" data-mo="key" hidden>
       <span><i class="k-box"></i>this box</span><span><i class="k-moves"></i>movement</span><span><i class="k-router"></i>access point</span><span><i class="k-fixed"></i>device</span><span><i class="k-phone"></i>phone</span><span><i class="k-open"></i>direction not known</span><span><i class="k-light"></i>another network</span><span data-mo="key-five" hidden><i class="k-five"></i>line on 5 GHz</span>
+    <span data-mo="key-ear" hidden><i class="k-ear"></i>extra ear</span>
     <span data-mo="key-room" hidden><i class="k-room"></i>in the named room</span>
     <span data-mo="key-hot" hidden><i class="k-hot"></i>busy in the last hour</span>
     </p>
@@ -378,6 +391,32 @@
   <p class="mo-say" data-mo="fitted"{{ " hidden" if not runs }}>{{ words.fitted if v.fitted is true else words.rough }}</p>
 </div>
 {% if runs or can %}<noscript><p class="mo-say">The buttons and the pictures need JavaScript.</p></noscript>{% endif %}
+
+{# --- the extra ears in other rooms, and how one is set up; on a phone that takes the whole screen
+   (js/radar/ears.js, core/radio/motion_ears.py) ------------------------------------------------ #}
+<section class="rd-ears" data-mo="ears" data-words='{{ words.ears | tojson }}' aria-labelledby="rd-ears-h"{{ " hidden" if v.ears is not mapping }}>
+  <h2 id="rd-ears-h">Ears</h2>
+  <ul class="rd-ear-list" data-mo="ears-list"></ul>
+  <div data-mo="ears-leaving"></div>
+  <div class="rd-ear-add">
+    <button type="button" class="btn sm" data-mo="ears-add"{{ " hidden" if ear.can is not true }} disabled>{{ words.ears.more if ears_ else words.ears.add }}</button>
+    <p class="mo-say">A small board in another room can tell the box more about that room. Not tried on a real board yet. <a href="#ears-guide" data-mo="ears-guide-go">What you need and how it goes</a></p>
+  </div>
+  <div class="mo-guide rd-walk rd-ear-set" data-mo="ears-set" tabindex="-1" role="group" aria-label="Set up an ear" hidden>
+    <h3 data-mo="ears-title"></h3>
+    <p class="mo-guide-say" data-mo="ears-say" aria-live="polite"></p>
+    <p class="mo-say" data-mo="ears-place"></p>
+    <div class="mo-teach" data-mo="ears-choose" hidden>
+      <p class="mo-exam" data-mo="ears-board"></p>
+      <p class="rd-chips" data-mo="ears-rooms" role="group" aria-label="Its room"></p>
+      <form class="mo-rooms" data-mo="ears-own"><input type="text" maxlength="40" autocomplete="off" aria-label="Another room" placeholder="Another room" data-mo="ears-name"><button type="submit" class="btn">Take</button></form>
+      <p class="mo-say" data-mo="ears-wifi"></p>
+      <p class="rd-chips rd-ear-nets" data-mo="ears-nets" role="group" aria-label="Its Wi-Fi"></p>
+    </div>
+    <div class="mo-clock" data-mo="ears-clock" hidden><b data-mo="ears-percent"></b> <span>%</span><i><i data-mo="ears-gone"></i></i></div>
+    <div class="r-acts"><button type="button" class="btn primary" data-mo="ears-go"></button><button type="button" class="btn" data-mo="ears-end"></button></div>
+  </div>
+</section>
 
 {# --- the saved records, and how long everything is kept (js/radar/records.js) ----------------- #}
 <section class="rd-records" data-mo="records" aria-labelledby="rd-records-h" hidden>
@@ -405,7 +444,7 @@
 {% macro step(n, title, words) %}<li><h3><i>{{ n }}</i>{{ title }}</h3><canvas data-mo="calc-{{ n }}" aria-hidden="true"></canvas><b class="rd-n" data-mo="calc-n{{ n }}"></b><p>{{ words }}</p></li>{% endmacro %}
 <details class="rd-lane" data-mo="calc"{{ " hidden" if not (runs and v.signals is mapping and v.signals.state in ("learns", "on")) }}>
   <summary>How it calculates<span>The signal processing of one line, live</span></summary>
-  <p class="rd-line"><label for="calc-line">The line to</label> <select id="calc-line" data-mo="calc-line"></select><span>Everything here is measured at this moment.</span></p>
+  <p class="rd-line"><label for="calc-line">The line to</label> <select id="calc-line" data-mo="calc-line"></select><span class="rd-by" data-mo="calc-by" hidden><label for="calc-ear">heard by</label> <select id="calc-ear" data-mo="calc-ear"></select></span><span>Everything here is measured at this moment.</span></p>
   <ol class="rd-steps">
     {{ step(1, "What is measured", "A Wi-Fi channel is 52 narrow slices. Each row is one wave: how strong every slice arrives, and where in its swing it is. The phase looks wild, because the clocks of two radios are never the same.") }}
     {{ step(2, "Cleaned", "The same waves without the changes that the radios themselves make, compared with the quiet room. Dark: as always. Blue and orange: less and more than usual.") }}
@@ -490,6 +529,7 @@
     <dt>Hardware</dt><dd><ul>{% for h in about.hardware %}<li>{{ h[:1]|upper }}{{ h[1:] }}</li>{% endfor %}</ul></dd>
     <dt>How to use it</dt><dd><ol>{% for step in about.use %}<li>{{ step }}</li>{% endfor %}</ol></dd>
     <dt>Good to know</dt><dd>{{ about.limits }}</dd>
+    {% if not readonly %}<dt id="ears-guide" tabindex="-1">Extra ears</dt><dd>{% for title, text in ears_guide %}<p><b>{{ title }}.</b> {{ text }}</p>{% endfor %}</dd>{% endif %}
   </dl>
 </details>
 {% if not readonly %}
