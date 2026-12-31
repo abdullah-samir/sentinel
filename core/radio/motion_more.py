@@ -90,7 +90,7 @@ class More:
         if slower > LATER:
             self._hold(at + CALM_S, "full", at)
             for x in self._all.values():   # who is asked more shows it first, and was no worse
-                if x.why == "late" and at - x.last < SAME_S and at < x.rest:
+                if x.why != "silent" and at - x.last < SAME_S and at < x.rest:
                     (x.bad, x.bears), x.rest = x.before, at
         elif frames is not None and frames > FULL:
             self._hold(at + FREE_S, "full", at)
