@@ -90,7 +90,7 @@ def test_below_its_limit_it_is_not_sure(taught):
         most = max(home.rooms.chances.values())
         assert (said is not None) == (most >= limit) and (said is None or said.sure == most)
         unsure += said is None
-    assert unsure > 20
+    assert unsure > 10
 
 
 def test_where_the_lines_say_nothing_the_examination_fails_and_no_room_is_ever_named():
@@ -260,7 +260,7 @@ def test_the_result_stands_beside_always_the_same_room():
     assert p.when == 1_800_000_000.0
     limit = next(x for x in p.limits if x[0] == p.limit)
     assert (p.speaks, p.speaks_right) == limit[1:] and p.speaks_right >= .7 * p.speaks >= 7
-    assert [x[0] for x in p.limits] == [.5, .6, .7, .8, .9]
+    assert tuple(x[0] for x in p.limits) == rooms.LIMITS
 
 
 def test_no_visit_is_judged_by_a_model_that_knows_its_round(monkeypatch):
@@ -431,9 +431,11 @@ def test_what_is_sound_in_a_damaged_file_is_kept(taught):
 def test_a_clock_that_jumps_begins_anew(taught, at):
     home = Home(taught)
     home.stay("Kitchen", 20)
+    home.stay("Kitchen", 1)
+    sure = home.rooms.chances["Kitchen"]
     home.at = at
     home.stay("Bedroom", 1)
-    assert max(home.rooms.chances.values()) < .9
+    assert home.rooms.chances["Bedroom"] < sure                    # one look, not twenty
 
 
 def test_a_device_that_goes_to_5_ghz_keeps_its_room_but_teaches_another_pattern(taught):

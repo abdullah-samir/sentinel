@@ -57,9 +57,12 @@ TAP_S = 2.0                                # so long before and after a tap nobo
 #                                            where
 LITTLE = 4                                 # so many looks in a room count as much as the first guess
 SPREAD_MIN = 1.0                           # dB: no line is steadier than that
-GUESS, TAUGHT = 2.0, 1.0                   # how much one look says, by the places alone and after a
+GUESS, TAUGHT = 2.0, 1.5                   # how much one look says, by the places alone and after a
 #                                            walk. Both tried in invented flats only
 ROUND_OFF = .02                            # a room whose pattern is flat says nothing, not much
+WANDERS, WANDERS_MIN = .6, .3              # variance of a line within one room, in units of its spread:
+#                                            so long nothing is known, and no line is steadier
+TOGETHER = 4.0                             # variance of what all lines do together
 ROOMS_MIN, ROOMS_MAX = 2, 12               # of one walk
 VISITS, VISITS_MIN = 3, 2                  # of each room: wanted, and the least
 VISIT_LOOKS = 2                            # a shorter visit is none
@@ -67,7 +70,7 @@ LOOKS_MAX, LINES_MAX = 2000, 256           # that are stored; lines of one look
 NUMBERS_MAX = 60_000                       # ... in all of them: thirty lines in each look
 FOLDS = 8                                  # so many models judge at most. With more rounds each of
 #                                            them leaves out several that follow each other
-LIMITS = (.5, .6, .7, .8, .9)              # how sure it must be before it names a room
+LIMITS = (.5, .6, .7, .8, .9, .95, .98)    # how sure it must be before it names a room
 RIGHT, OF_MIN = .7, 10                     # then it was right so often, in so many looks at least
 CLEARLY, VISITS_OF = 1.645, 5              # sigmas (one side), in so many visits at least. Five
 #                                            limits are tried, so one alone must do better than 9 of
@@ -165,7 +168,14 @@ class Places(NamedTuple):
 
 
 class Model:
-    """The expected pattern of every room, from the places and from the examples."""
+    """The expected pattern of every room, from the places and from the examples.
+
+    Before a walk only the *form* of the pattern is known (which lines should be louder than others), so a
+    room is as good as its form goes together with the lines now. After a walk it is also known how much each
+    line wanders while somebody stays in one room. Then every line counts by what it has proven: the more
+    steadily it says the same in a room, the more it counts, and one that says anything everywhere counts for
+    little (Gauss, each line by itself). What all lines do together is taken out with the same weights: a loud
+    second is loud on all lines."""
 
     def __init__(self, looks: Sequence[Look], places: Places, rooms: Iterable[str]) -> None:
         self.rooms = sorted(rooms)
@@ -175,15 +185,34 @@ class Model:
         self._of = {room: dict.fromkeys(lines, 0.0) for room in self.rooms}
         sums = {room: Counter() for room in self.rooms}
         many = {room: Counter() for room in self.rooms}
-        for x in looks:
-            for k, z in _beside({k: self.beside(k, v) for k, v in x.much.items()}).items():
-                sums[x.room][k] += z
-                many[x.room][k] += 1
+        beside = [(x.room, {k: self.beside(k, v) for k, v in x.much.items()}) for x in looks]
+        for at, z in beside:
+            for k, v in z.items():
+                sums[at][k] += v
+                many[at][k] += 1
         for room, of in self._of.items():
-            first = _beside({k: places.share(k, room) for k in lines})
+            share = {k: v for k in lines if (v := places.share(k, room)) is not None}
+            # Beside the middle of the lines of the walk: another one must not move their pattern.
+            some = [v for k, v in share.items() if not self.middle or k in self.middle]
+            middle = sum(some) / len(some) if some else 0.0
             for k in lines:
                 n = many[room][k]
-                of[k] = (sums[room][k] + LITTLE * first.get(k, 0.0)) / (n + LITTLE)
+                first = share[k] - middle if k in share else 0.0
+                of[k] = (sums[room][k] + LITTLE * first) / (n + LITTLE)
+        self._wanders = self._wander(beside) if looks else {}
+
+    def _wander(self, beside: Sequence[Tuple[str, Mapping[str, float]]]) -> Dict[str, float]:
+        """How much each line wanders while he stays in one room: the variance around the pattern of that
+        room, in units of the line's spread over the walk."""
+        size: Counter = Counter()
+        many: Counter = Counter()
+        for room, z in beside:
+            of = self._of[room]
+            for k, v in z.items():
+                size[k] += (v - of[k]) ** 2
+                many[k] += 1
+        return {k: max(WANDERS_MIN, (size[k] + LITTLE * WANDERS) / (many[k] + LITTLE))
+                for k in next(iter(self._of.values()), {})}
 
     def beside(self, line: str, much: float, level: Optional[Level] = None) -> Optional[float]:
         """How much louder than usual a line is, in its own spread. What is usual the walk has shown,
@@ -197,9 +226,24 @@ class Model:
     def scores(self, now: Mapping[str, Optional[float]]) -> List[float]:
         """How well the lines go together with the pattern of each room."""
         some = next(iter(self._of.values()), {})
-        z = _beside({k: v for k, v in now.items() if k in some})
+        z = {k: v for k, v in now.items() if v is not None and k in some}
         if len(z) < 2:
             return [0.0] * len(self.rooms)
+        return self._taught(z) if self._wanders else self._guessed(_beside(z))
+
+    def _taught(self, z: Mapping[str, float]) -> List[float]:
+        """The logarithm of the chance of these lines in each room, but for what is the same in all."""
+        counts = {k: 1 / self._wanders[k] for k in z}
+        whole = sum(counts.values()) + 1 / TOGETHER
+        out = []
+        for room in self.rooms:
+            of = self._of[room]
+            off = [(counts[k], v - of[k]) for k, v in z.items()]
+            both = sum(w * e for w, e in off)                      # all lines louder by the same
+            out.append((both * both / whole - sum(w * e * e for w, e in off)) / 2)
+        return out
+
+    def _guessed(self, z: Mapping[str, float]) -> List[float]:
         out = []
         for room in self.rooms:
             of = self._of[room]

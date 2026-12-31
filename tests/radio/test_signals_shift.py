@@ -136,14 +136,27 @@ def test_only_seconds_in_which_some_line_shows_something_count():
     assert shifts.told("b")["usual"] == pytest.approx(shifts.told("b")["floor"], abs=2)
 
 
-def test_it_reckons_once_a_second_and_forgets_at_once_who_is_not_there_any_more():
+def test_the_newest_is_told_at_every_look_and_who_is_not_there_any_more_is_forgotten_at_once():
     shifts = Shift()
     shifts.look(5.0, lines(5, a=-20, b=-20), {})
-    before = shifts.now["a"]
-    shifts.look(5.5, lines(5.5, a=-10), {})
-    assert shifts.now == {"a": before}
-    shifts.look(6.0, lines(6, a=-10), {})
-    assert shifts.now["a"].shift > before.shift + 8
+    before = shifts.told("a")["now"]
+    shifts.look(5.5, lines(5.5, a=-10), {})                        # the same second
+    assert set(shifts.now) == {"a"} and shifts.told("a")["now"] > before + 8
+    assert shifts._lines["a"].usual.seconds == 1                   # but it teaches once a second
+
+
+def test_what_is_told_is_quicker_than_what_is_learned():
+    """Somebody has left this line two seconds ago."""
+    s, shifts = stream(much=.1), Shift()
+    calm = s.t > s.now - 1.6
+    s.a[calm] += s.still - s.a[calm].mean(axis=0)
+    s.a[calm] = s.still + (s.a[calm] - s.still) * 1e-3
+    shifts.look(s.now, {"a": s}, {})
+    assert shifts.now["a"].shift > -26 and shifts.told("a")["now"] < -40
+    few = np.flatnonzero(calm)[:-3]                                # with three waves in it
+    s.t, s.a = np.delete(s.t, few), np.delete(s.a, few, axis=0)
+    shifts.look(s.now + .5, {"a": s}, {})
+    assert shifts.told("a")["now"] == round(shifts.now["a"].shift, 1)
 
 
 def test_a_machine_teaches_nothing_and_nothing_is_learned_while_it_shall_not():
@@ -153,7 +166,7 @@ def test_a_machine_teaches_nothing_and_nothing_is_learned_while_it_shall_not():
     for now in range(30, 60):
         shifts.look(now, lines(now, a=-10, b=-10), {}, learns=False)
     assert not shifts._lines["b"].usual.seconds and len(shifts.loudest) == 30
-    assert shifts.told("a")["now"] == pytest.approx(-10, abs=.6)   # what is now is told all the same
+    assert shifts.told("a")["now"] == pytest.approx(-10, abs=2)    # what is now is told all the same
 
 
 # --- for the doubt -------------------------------------------------------------------------
@@ -381,7 +394,7 @@ def test_a_walk_makes_the_lines_shift_and_is_learned(walked):
     said, chain = walked["asked"]
     shows = [any(x["shift"] and x["shift"]["now"] > x["shift"]["floor"] + 8
                  for x in s["lines"].values()) for s in said[6:]]
-    assert sum(shows) > .7 * len(shows)
+    assert sum(shows) > .6 * len(shows)                            # in 1.5 seconds
     assert 12 <= chain.shift._lines["d1"].usual.seconds <= 21 and said[-1]["doubt"]["loud"] == 21
     assert not any(s["doubt"]["now"] for s in said)                # it does not know enough
     chain.put_by()

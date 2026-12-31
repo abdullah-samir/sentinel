@@ -413,6 +413,12 @@ STEADY_S = 300.0                           # so long it is remembered after it w
 NO_MEMORY = .1                             # so little alike after 1/80 s: nobody is so quick
 TONES, ONE_TONE = (2.0, 40.0), .4          # Hz of a drum or motor; its share of all that moves
 TIMES, TIMES_OF = 6, 8                     # looks that must say so
+HARDLY = .3                                # so little alike in every one of these looks is a blade,
+#                                            too: 26 strangers who moved about had .41 at least in
+#                                            their quickest four seconds, most of them .8 to .9
+ALONE = 2.5                                # the rest of the wave beside its noise: with a blade it stays
+#                                            as it was learned (.9 to 1.5). When it is louder, waves
+#                                            were disturbed (12 and more), and no memory is no proof
 
 
 def repeats(z: np.ndarray, n: np.ndarray, hz: float = 8.0) -> Optional[float]:
@@ -496,9 +502,12 @@ class Machine:
             if period or len(self._tones) == 3 and min(self._tones) > 0 \
                     and np.ptp(self._tones) < .15:
                 self._until = s.now + STEADY_S
-        if memory is not None:
+        # A sender with two antennas makes waves unlike each other also where somebody walks.
+        if memory is not None and s.first != TWO_LEVEL \
+                and float(np.mean(s.rest[s.t > s.now - SPEED_S])) < ALONE * OTHERS:
             self._short.append(memory.short)
-            if sum(r < NO_MEMORY for r in self._short) >= TIMES:
+            if sum(r < NO_MEMORY for r in self._short) >= TIMES \
+                    or len(self._short) == TIMES_OF and max(self._short) < HARDLY:
                 self._until = s.now + STEADY_S
 
     def runs(self, now: float) -> bool:
