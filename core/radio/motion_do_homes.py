@@ -185,7 +185,7 @@ class HomeOrders(Orders):
         try:
             places.set_rooms(self.box.config, {k: "" for k, (id_, _) in places.rooms(self.box.config).items()
                                                if id_ in rooms})
-            self.places.forget_rooms(old.nets)
+            self.stands.forget([x for x in self.stands.list if x.net in old.nets])
             if not self._keep_place() or not self.kept.watch(old.id, (), False):
                 return Answer(False, room_book.NOT_SAVED)
             if hasattr(floor_plan, "home_gone"):       # J

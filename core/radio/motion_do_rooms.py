@@ -380,14 +380,7 @@ class RoomOrders(HomeOrders):
 
     def _room_was_wrong(self, room: Optional[room_book.Room]) -> Answer:
         """The box stood in this room all the time: the room was wrong, and nothing was carried."""
-        if hasattr(self, "_do_box_room"):              # J: part S has it, and all below goes
-            return self._do_box_room({"id": room.id if room else "", "carried": False})
-        before = self.place.room, self.place.room_id
-        self.place.room, self.place.room_id = (room.name, room.id) if room else ("", "")
-        if not self._keep_place():                     # what is not on the card does not count
-            self.place.room, self.place.room_id = before
-            return Answer(False, room_book.NOT_SAVED)
-        return Answer(True, words.stands("The box", room.name if room else ""))
+        return self._do_box_room({"id": room.id if room else "", "carried": False})
 
     def _room_now(self, room: str) -> str:
         """The id under which this room is shown now, "" for a deleted one. Also for a word: a walk of before knew
@@ -396,8 +389,7 @@ class RoomOrders(HomeOrders):
 
     def _room_of_box(self) -> str:
         """The id of the room of the box, "" when nobody has said one, or it was deleted."""
-        stand = getattr(self, "stand", None)           # J: part S has it; until then the place does
-        room = self._rooms_book.room(stand.in_ if stand else self.place.room_id)
+        room = self._rooms_book.room(self.stand.in_)
         return room.id if room and room.home == self._rooms_book.here else ""
 
     def _ears_in_rooms(self, rooms: Collection[str]) -> List[str]:

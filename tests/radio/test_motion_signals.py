@@ -332,7 +332,11 @@ def test_it_leads_through_the_steps_and_tells_how_often_it_was_right(lab):
     assert t["say"].startswith("Right in 10 of 10 in the empty room, in 10 of 10 while somebody kept")
     lab.ask("motion", "anew")
     lab.run(2)
-    assert view(lab)["test"] is None, "another place: it says nothing there"
+    assert view(lab)["test"]["total"] == t["total"], "it is the same place, and the results belong to it"
+    lab.ask("motion", "test", what="walk")
+    assert lab.ask("motion", "test_forget").ok
+    lab.run(1)
+    assert view(lab)["test"] is None
 
 
 def test_it_can_be_stopped_and_a_scan_or_a_turn_ends_it(lab):

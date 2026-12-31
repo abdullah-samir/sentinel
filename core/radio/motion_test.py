@@ -7,7 +7,8 @@ what was asked for, in ten pieces of six seconds, and the answer is "right in 9 
 the radar nothing and is needed for nothing: it only tells how far it can be trusted in this place.
 
 The time before a step counts is given with it: a person has to get there first, and a breath is
-looked for in a whole minute. In memory only, and gone when the box is moved.
+looked for in a whole minute. The results belong to the place where the box stood (``motion_stands.Stand.tests``):
+they rest with it, and are here again when the box is back.
 """
 from __future__ import annotations
 
@@ -45,7 +46,7 @@ def right(what: str, said: Said) -> bool:
 class Trial:
     def __init__(self) -> None:
         self.now: Optional[_Step] = None
-        self.results: Dict[str, Tuple[int, int]] = {}      # what: right, of
+        self.results: Dict[str, Tuple[int, int]] = {}      # what: right, of. The table of the place itself
 
     def begin(self, what: str, at: float) -> bool:
         if what not in STEPS:
@@ -89,7 +90,8 @@ class Trial:
         self.now = None
 
     def forget(self) -> None:
-        self.now, self.results = None, {}
+        self.now = None
+        self.results.clear()
 
     @property
     def total(self) -> Optional[Tuple[int, int]]:
