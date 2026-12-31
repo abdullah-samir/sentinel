@@ -23,7 +23,7 @@ const window = { requestAnimationFrame: nothing, RadarDraw: { LIMIT: 1 / 3, stil
   each: (a, g) => Array.from(a).forEach(g), text: (e, t) => { e.textContent = t; }, clear: nothing, make: () => el("made"), part: (_, p) => { part = p; },
   ask: (_, verb, args) => ({ then: g => { if (!args.events) { asked += 1; if (answer) g({ ok: true, data: answer }); } } }) } };
 const scene = { all: [{ key: "a", at: 0, on: true, name: "Lamp" }], fogs(c) { this.now = c; } }; window.RadarNow = { scene, wake: nothing };
-const words = { speed: {}, past: { live: "now", ago: "ago", quiet: "Quiet", moved: "Movement", unknown: "Not known", paused: "Paused", kept: "", trembled: "{to}" } };
+const words = { speed: {}, past: { live: "now", ago: "ago", at: "{t}", quiet: "Quiet", moved: "Movement", unknown: "Not known", paused: "Paused", kept: "", trembled: "{to}" } };
 class Clock extends Date { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } }
 const start = () => { D.forEach(src => new Function("window", "document", "Date", "setInterval", src)(window, { hidden: false }, Clock, g => { second = g; }));
   const all = section.querySelectorAll(); section.querySelectorAll = () => all; f.top.dataset.words = JSON.stringify(words); part.init(section); };

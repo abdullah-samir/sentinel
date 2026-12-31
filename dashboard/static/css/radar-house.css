@@ -57,6 +57,7 @@
 /* the floors as pills: a phone, and beside an open drawer. A dot: something moves there */
 .rd-floors{gap:4px;padding:4px;border-radius:var(--r-pill);background:rgba(10,16,27,.72);border:1px solid rgba(126,172,208,.18)} .rd-floors:not([hidden]){display:flex} .rd-floors .rd-tab{display:inline-flex;align-items:center;gap:6px;overflow:hidden} .rd-floors .rd-tab .ic{flex:none;width:15px;height:15px;vertical-align:0}
 .rd-floors .is-lit::after{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--lit)}
+.rd-live[data-tab=plan] .rd-tips{display:none}                                                                                                /* the three sentences of the first visit explain the Sonar */
 .rd-wide-only{display:none} @media (min-width:901px){.rd-wide-only{display:inline}}
 
 /* ---- 2. the word, the question, what happened ---- */
@@ -70,6 +71,7 @@
 .rd-last{display:grid;gap:14px} .rd-one{gap:10px;padding:13px 14px 14px;background:rgba(17,25,40,.94)} .rd-one>p b{font-size:16px;line-height:1.3;overflow-wrap:anywhere} .rd-one>p+p{margin-top:-7px;font-size:13.5px;line-height:1.45}
 .rd-one .r-acts{margin:2px 0 0} .rd-one .r-acts .btn{flex:0 1 auto;min-height:38px;margin:0;padding-inline:16px}
 /* what happened: the room first (em.rd-in; radar.css has another .rd-in, the line of the save form) */
+@media (min-width:901px){.rd-live .rd-last .rd-event{margin-inline:-8px;padding-inline:8px}}
 .rd-last .rd-event .rd-in{display:inline;min-height:0;font:inherit;font-weight:600;color:var(--ink)} .rd-last .rd-events li.is-watched .rd-in{color:var(--cyan-2)}
 .rd-pick .rd-beside-it{display:inline} @media (max-width:900px){.rd-pick .rd-beside-it{display:none}}
 
@@ -83,7 +85,7 @@
 /* the quiet buttons of a card, and what "More" opens */
 .rd-quiet{display:flex;gap:6px} .rd-quiet button{flex:1 1 auto;white-space:nowrap} :is(.rd-quiet,.rd-card-more) button{min-height:36px;padding:2px 8px;border:1px solid var(--border);border-radius:var(--r-sm);background:none;color:var(--ink-dim);font:600 13px/1.2 var(--font-sans);cursor:pointer}
 :is(.rd-quiet,.rd-card-more) button:hover{border-color:var(--border-strong);color:var(--ink)} :is(.rd-quiet,.rd-card-more) button:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px} .rd-quiet [data-mo=room-delete]:hover{border-color:#5b2330;color:#ffb0b8}
-.rd-card-more{display:grid;gap:6px;padding-top:10px;border-top:1px solid var(--hairline)} .rd-card-more button{text-align:left;padding-inline:12px} .rd-card-more p{margin:2px 0 0;font-size:13px;line-height:1.45;color:var(--muted)} .rd-card-more p:empty{display:none}
+.rd-card-more{display:grid;gap:6px} [aria-expanded=true]:is([data-mo=room-more-go],[data-mo=card-rest-go]){border-color:var(--cyan-600);color:var(--cyan-2)} .rd-card-more button{text-align:left;padding-inline:12px} .rd-card-more p{margin:2px 0 0;font-size:13px;line-height:1.45;color:var(--muted)} .rd-card-more p:empty{display:none}
 .rd-card .rd-ask{padding:12px 14px} .rd-card .rd-ask .r-acts{flex-wrap:wrap;gap:8px;margin:0} .rd-card .rd-ask .btn{flex:1 1 auto;width:auto;min-height:40px;margin:0;padding-inline:12px;justify-content:center} .rd-ask>p:empty,.rd-ask>p:has(>b:only-child:empty){display:none}
 .rd-card .rd-rename{flex:1 1 auto;flex-wrap:nowrap;min-width:0} .rd-card .rd-rename input{flex:1 1 60px;width:60px;min-height:40px;padding:0 10px;border:1px solid var(--cyan-600);border-radius:var(--r-sm);background:var(--surface-1);color:var(--ink);font:600 16px var(--font-sans)} .rd-card .rd-rename .btn{min-height:40px;margin:0}
 .rd-into{display:grid;gap:8px;padding-top:10px;border-top:1px solid var(--hairline)} .rd-into p{margin:0;color:var(--ink)} .rd-into .rd-at,.rd-stands .rd-at{margin:0}
@@ -109,6 +111,7 @@
 .rd-edit-saved{margin-left:4px;font-size:13px;color:var(--muted)} .rd-edit-saved.is-bad{color:var(--warn)} .rd-edit-told{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)} .rd-edit .rd-floors{margin-left:auto;min-width:0} .rd-edit .rd-edit-done{width:auto;min-height:40px;margin:0;padding:0 22px;border-radius:var(--r-pill)}
 .rd-menu{position:absolute;z-index:4;left:150px;top:48px;display:grid;gap:2px;width:270px;padding:6px;border:1px solid var(--border-strong);border-radius:var(--r);background:var(--surface-2);box-shadow:var(--shadow-2)}
 .rd-menu button{min-height:40px;padding:0 12px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font:500 14px var(--font-sans);text-align:left;cursor:pointer} .rd-menu button:hover{background:var(--surface-3)} .rd-menu button:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px} .rd-menu button:disabled{color:var(--muted)} .rd-menu p{margin:4px 12px 6px;font-size:12.5px;line-height:1.4;color:var(--muted)}
+.rd-edit-hint{position:absolute;z-index:1;left:0;right:0;bottom:calc(var(--low,74px) + 32px);margin:0;padding:0 16px;font-size:14px;text-align:center;color:var(--ink-dim);pointer-events:none}
 /* the bar of what is chosen: above the tray, never on a room */
 .rd-sel{position:absolute;z-index:2;left:50%;bottom:calc(var(--low,74px) + 18px);transform:translateX(-50%);display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 24px);padding:8px 8px 8px 16px;border:1px solid var(--border-strong);border-radius:var(--r-lg);background:var(--card);box-shadow:var(--shadow-2)}
 .rd-sel-name{margin-right:4px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 16px var(--font-display);color:var(--ink)} .rd-sel-ask{font-size:14px;color:var(--ink-dim)} .rd-sel .rd-ask{flex:1 1 100%;max-width:440px;padding:8px 14px;border-width:0 0 0 3px;border-radius:0;background:none} .rd-sel .rd-ask .r-acts{margin:0} .rd-sel .rd-ask .btn{flex:0 1 auto;width:auto;min-height:40px;margin:0}
@@ -166,9 +169,9 @@
   .rd-edit{gap:6px} .rd-edit>b{margin:0 2px;font-size:17px} .rd-ebtn{min-height:44px;padding:0 13px} .rd-ebtn:is([data-mo=edit-undo],[data-mo=edit-redo]) span{display:none} .rd-edit-saved:not(.is-bad){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)} .rd-edit .rd-edit-done{min-height:44px;margin-left:auto;padding:0 18px}
   .rd-edit .rd-floors{order:9;margin:0;max-width:100%;overflow-x:auto;scrollbar-width:none} .rd-edit-saved.is-bad{order:8;flex:1 1 100%;margin:0 6px} .rd-menu{left:10px;top:54px} .rd-menu button{min-height:44px}
   .rd-tray{bottom:8px;gap:6px 8px;padding:8px 10px} .rd-tray .rd-chip{min-height:44px} .rd-tray h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  .rd-sel{left:10px;right:10px;bottom:calc(var(--low,60px) + 14px);transform:none;width:auto;max-width:none;padding:8px 8px 8px 14px} .rd-sel>button:not(.rd-x),.rd-sel-more>button:not(.rd-at){min-height:44px;padding:0 12px} .rd-sel .rd-x{margin:0 0 0 auto} .rd-sel-name{max-width:140px;margin:0}
+  .rd-sel{left:10px;right:10px;bottom:calc(var(--low,60px) + 14px);transform:none;width:auto;max-width:none;padding:8px 8px 8px 14px} .rd-sel>button:not(.rd-x),.rd-sel-more>button:not(.rd-at){min-height:44px;padding:0 12px} .rd-sel{gap:6px} .rd-sel>button:not(.rd-x){padding:0 10px} .rd-sel .rd-x{margin:0 0 0 -2px} .rd-sel-name{flex:1 1 40px;min-width:40px;max-width:none;margin:0}
   .rd-sel>[data-mo=sel-arrows]{display:inline-block} .rd-sel:not(.has-arrows) .rd-pad{display:none} .rd-pad{order:5} .rd-pad button{width:44px;height:44px} .rd-pad>span{padding:0 8px 0 10px}
-  .rd-sel.is-asking .rd-sel-name{flex:1 1 0;max-width:none} .rd-sel.is-asking .rd-x{order:1} .rd-sel.is-asking>:not(.rd-x):not(.rd-sel-name){order:2} .rd-sel.is-asking .rd-sel-ask{flex:1 1 100%} .rd-sel .rd-rename{flex:1 1 100%} .rd-sel .rd-rename input{flex:1 1 60px;width:60px;min-height:44px} .rd-sel .rd-rename .btn,.rd-sel .rd-at{min-height:44px} .rd-sel .rd-at{padding-inline:11px} .rd-sel-more{order:9;gap:6px;max-height:196px}
+  .rd-sel.is-asking .rd-x{order:1} .rd-sel.is-asking>:not(.rd-x):not(.rd-sel-name){order:2} .rd-sel.is-asking .rd-sel-ask{flex:1 1 100%} .rd-sel .rd-rename{flex:1 1 100%} .rd-sel .rd-rename input{flex:1 1 60px;width:60px;min-height:44px} .rd-sel .rd-rename .btn,.rd-sel .rd-at{min-height:44px} .rd-sel .rd-at{padding-inline:11px} .rd-sel-more{order:9;gap:6px;max-height:196px}
   .rd-aslist{inset:112px 8px 8px;padding-inline:14px} .rd-aslist select{min-height:44px} .rd-live[data-mode=edit] .rd-said{position:fixed;left:10px;right:10px;top:calc(168px + env(safe-area-inset-top));bottom:auto;width:auto;max-width:none;transform:none}
   /* off: the word and its button in one row, then the plan */
   .rd-live.is-off.has-house[data-view=""]:not([data-mode=edit]) .rd-view{display:flex} .rd-live.is-off.has-house .rd-left{display:none}

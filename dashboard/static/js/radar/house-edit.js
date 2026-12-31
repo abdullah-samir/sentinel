@@ -15,7 +15,7 @@
   if (!R || !H || !D) return;
   var OFTEN = 400, AGAIN = 5000, STEPS = 50, PART = 60, EIGHT = 8, NEAR = 6, FINGER = 10, LEAST = .5, MOST = 4;              /* ms; things in one order; pixels until a drag begins; zoom */
   var el = null, f = {}, words, v = {}, S = null, base = null, V = {}, undo = [], redo = [], hold = null, dragged = false, fingers = {}, pinch = null, frame = 0;
-  var flying = false, timer = null, careful = false, trouble = "", views = 0, handing = false, question = null, me;
+  var flying = false, timer = null, careful = false, carries = false, trouble = "", views = 0, handing = false, question = null, me;                    /* careful: an undo waits to be sent; carries: the box was carried to its new room; views: since the last answer */
 
   function keys(x) { return Object.keys(x || {}); }
   function clone(x) { return JSON.parse(JSON.stringify(x)); }
@@ -89,7 +89,7 @@
     if (!d) { careful = false; state("saved"); return; }
     if (!trouble) state("saving");
     k = keys(d["in"])[0];
-    if (k) { stands(k, d["in"][k], false); return; }
+    if (k) { stands(k, d["in"][k], k === "box" && carries); return; }
     args = { rev: base.rev };
     if (base.none) {                             /* the first plan carries all floors and rooms */
       keys(S.rooms).forEach(function (id) { rooms[id] = rect(S.rooms[id]); });
@@ -126,6 +126,7 @@
     flying = true;
     R.ask("motion", box ? "box_room" : "room", args, true).then(function (a) {
       flying = false; views = 0;
+      if (box && (a.ok || !a.lost)) carries = false;
       if (a.ok) { trouble = ""; if (base.things[k]) { base.things[k].room = id; base.things[k].uv = null; } if (carried) H.say(a.words); hand(); save(); }
       else if (!failed(a)) { if (base.things[k]) { S.things[k].room = base.things[k].room; S.things[k].uv = clone(base.things[k].uv); } H.say(a.words); if (edits()) draw(); save(); }
     });
@@ -149,7 +150,7 @@
   function step(from, to, way, says) {
     var x = from.pop();
     if (!x) return;
-    to.push(x); apply(S, x[way]); careful = true; question = null;
+    to.push(x); unask(); apply(S, x[way]); careful = true;
     if (V.sel && !S.rooms[V.sel] && !S.things[V.sel]) V.sel = "";
     if (!S.floors.some(function (q) { return q[0] === V.floor; })) V.floor = S.floors[0][0];
     draw(); R.text(f["edit-told"], says); soon();
@@ -169,10 +170,9 @@
     if (S.things.box.room === before.room) { var now = S.things.box; S.things.box = before; return change(function () { return stood(k); }, function () { S.things.box = now; }); }
     S.things.box.waits = true;
     function put_(carried) {
-      var now = S.things.box, id = now.room;
+      var now = S.things.box;
       delete now.waits; S.things.box = before; question = null;
-      change(function () { return stood("box"); }, function () { S.things.box = now; });
-      if (carried) { clearTimeout(timer); if (!flying) stands("box", id, true); }
+      carries = carried; change(function () { return stood("box"); }, function () { S.things.box = now; });
     }
     ask(words.box_ask, words.carried, words.wrong, function () { put_(true); }, function () { put_(false); }, function () { S.things.box = before; });
     draw(); return true;
@@ -192,8 +192,9 @@
     else { H.say(words.box_room); return; }
     V.sel = ""; draw();
   }
-  function choose(id) { V.sel = id; V.carry = ""; V.open = ""; question = null; draw(); }
-  function let_go() { var q = question; question = null; if (q && q.never) q.never(); V.sel = V.carry = V.open = ""; draw(); }
+  function unask() { var q = question; question = null; if (q && q.never) q.never(); }                    /* not answered: as if nothing had been done */
+  function choose(id) { unask(); V.sel = id; V.carry = ""; V.open = ""; draw(); }
+  function let_go() { unask(); V.sel = V.carry = V.open = ""; draw(); }
   function ask(text, yes, no, act, other, never, red) { question = { text: text, yes: yes, no: no, act: act, other: other, never: never, red: red }; V.sel = V.carry = V.open = ""; }
 
   /* === rooms and floors that are new, renamed or gone: orders of their own ================================================ */
@@ -249,7 +250,7 @@
   function draw(still) {
     var i, box;
     if (!edits()) return;
-    bar(); tray(); pills(); menu(); show(f["edit-aslist"], V.list); if (V.list && me.list) me.list(f["edit-aslist"]);
+    bar(); tray(); pills(); menu(); show(f["edit-hint"], !V.list && !undo.length && !redo.length && f["edit-sel"].hidden && keys(S.rooms).length); show(f["edit-aslist"], V.list); if (V.list && me.list) me.list(f["edit-aslist"]);
     if (V.list) f.house.setAttribute("hidden", ""); else f.house.removeAttribute("hidden");
     if (V.list) return;
     i = S.floors.map(function (q) { return q[0]; }).indexOf(V.floor); box = f.house.getBoundingClientRect(); V.size = [Math.round(box.width), Math.round(box.height)];
@@ -311,7 +312,7 @@
   function chip(kind, id) {
     var x = kind === "room" ? S.rooms[id] : S.things[id], c = button("", function () {
       if (c.pulled) return;
-      if (kind === "room") { lay(id); choose(id); } else { V.carry = V.carry === id ? "" : id; V.sel = V.open = ""; question = null; draw(); }
+      if (kind === "room") { lay(id); choose(id); } else { unask(); V.carry = V.carry === id ? "" : id; V.sel = V.open = ""; draw(); }
     }, "rd-chip k-" + (kind === "room" ? "room" : x.none ? "none" : x.kind)), from = null, ghost = null;
     c.appendChild(R.make("i")); c.appendChild(R.make("span", "", x.name)); c.setAttribute("data-" + (kind === "room" ? "off" : "thing"), id); if (kind !== "room") c.setAttribute("aria-pressed", String(V.carry === id));
     c.addEventListener("pointerdown", function (e) { from = e.button > 0 ? null : [e.clientX, e.clientY]; c.pulled = false; try { c.setPointerCapture(e.pointerId); } catch (x_) { /* it has gone */ } });
@@ -339,7 +340,7 @@
     if (t.dataset.is === is) return;
     held = t.contains(document.activeElement) ? document.activeElement.textContent : ""; t.dataset.is = is; R.clear(t);
     function part(title, chips) { var s = R.make("section"); s.appendChild(R.make("h2", "", title)); chips.forEach(function (c) { s.appendChild(c); }); t.appendChild(s); }
-    b = button("", function () { V.sel = V.carry = ""; question = null; opened("new"); }, "rd-chip is-add"); b.setAttribute("data-new", ""); b.setAttribute("aria-expanded", String(V.open === "new")); plus(b, words["new"]);
+    b = button("", function () { unask(); V.sel = V.carry = ""; opened("new"); }, "rd-chip is-add"); b.setAttribute("data-new", ""); b.setAttribute("aria-expanded", String(V.open === "new")); plus(b, words["new"]);
     part(words.rooms, rooms.map(function (id) { return chip("room", id); }).concat(rooms.length > 1 ? [button(words.every, every, "rd-chip is-add")] : [], [b]));
     if (loose.length) part(words.loose, loose.slice(0, V.all ? 200 : EIGHT).map(function (k) { return chip("thing", k); }).concat(loose.length > EIGHT && !V.all ? [button(fill("all", { n: loose.length }), function () { V.all = true; draw(); }, "rd-chip is-add")] : []));
     if (lost) t.appendChild(R.make("span", "rd-tray-say", lost === 1 ? words.lost_1 : fill("lost_n", { n: lost })));
@@ -365,11 +366,11 @@
     if (into.dataset.is === is) return;
     held = into.contains(document.activeElement); into.dataset.is = is; R.clear(into);
     S.floors.slice().reverse().forEach(function (q) {                                    /* the highest first, as in a house */
-      var now = q[0] === V.floor, b = button(q[1], function () { if (now) { V.sel = V.carry = ""; question = null; opened("here"); return; } V.floor = q[0]; V.sel = V.open = ""; V.zoom = 1; V.pan = [0, 0]; draw(); }, "rd-tab");
+      var now = q[0] === V.floor, b = button(q[1], function () { unask(); if (now) { V.sel = V.carry = ""; opened("here"); return; } V.floor = q[0]; V.sel = V.open = ""; V.zoom = 1; V.pan = [0, 0]; draw(); }, "rd-tab");
       b.setAttribute("aria-pressed", String(now)); if (now) b.setAttribute("aria-expanded", String(V.open === "here" || V.open === "floor-name")); into.appendChild(b); if (now && held) b.focus({ preventScroll: true });
     });
     if (S.floors.length >= 6) return;
-    var add_ = button("", function () { V.sel = V.carry = ""; question = null; opened("floor"); if (V.open) f["sel-word"].focus({ preventScroll: true }); }, "rd-tab");
+    var add_ = button("", function () { unask(); V.sel = V.carry = ""; opened("floor"); if (V.open) f["sel-word"].focus({ preventScroll: true }); }, "rd-tab");
     add_.setAttribute("aria-label", words.new_floor_go); add_.setAttribute("aria-expanded", String(V.open === "floor")); plus(add_, words.floor); into.appendChild(add_);
   }
   function menu() {
@@ -410,7 +411,7 @@
     if (!hold || e.pointerId !== hold.pointer) return;
     dx = p[0] - hold.from[0]; dy = p[1] - hold.from[1];
     if (!hold.far && Math.hypot(dx, dy) < hold.needs) return;                            /* a drag begins after some pixels, so a tap never moves anything */
-    if (!hold.far) { hold.far = dragged = true; V.open = ""; if (hold.kind !== "ground") { V.sel = hold.id; question = null; } }
+    if (!hold.far) { hold.far = dragged = true; V.open = ""; if (hold.kind !== "ground") { unask(); V.sel = hold.id; } }
     if (hold.kind === "ground") { V.pan = [hold.pan[0] + dx, hold.pan[1] + dy]; draw(); return; }
     k = H.house.picture.k; x = Math.round(dx / k); y = Math.round(dy / k); a = hold.at;
     if (hold.kind === "room") S.rooms[hold.id].at = D.clamp([a[0] + x, a[1] + y, a[2], a[3]]);
@@ -500,9 +501,9 @@
   }
   function leave(told) {                         /* told: the back gesture has done it */
     if (!edits()) return;
-    let_be(); question = null; keys(S.things).forEach(function (k) { if (S.things[k].waits) S.things[k] = clone(base.things[k]); });
+    let_be(); unask();
     save(); el.dataset.mode = "";
-    ["edit-bar", "edit-sel", "edit-tray", "edit-aslist", "edit-menu"].forEach(function (n) { show(f[n], false); }); f.house.removeAttribute("hidden");
+    ["edit-bar", "edit-hint", "edit-sel", "edit-tray", "edit-aslist", "edit-menu"].forEach(function (n) { show(f[n], false); }); f.house.removeAttribute("hidden");
     if (trouble) H.say(words[trouble], save, true); else H.hush();
     if (told !== true) window.RadarSteps.done("edit");
     el.dispatchEvent(new CustomEvent("mode")); H.house.draw();
@@ -534,7 +535,7 @@
       on("house-edit", function () { enter(""); }); on("edit-done", function () { leave(); });
       on("edit-undo", function () { step(undo, redo, "back", words.undone); }); on("edit-redo", function () { step(redo, undo, "forth", words.redone); });
       on("edit-more", function () { unfold(f["edit-menu"].hidden); }); f["edit-menu"].addEventListener("click", function (e) { if (e.target.closest && e.target.closest("button")) unfold(false); });
-      on("edit-list", function () { V.list = !V.list; V.sel = V.carry = V.open = ""; question = null; draw(); }); on("edit-lay", function () { layout(true); });
+      on("edit-list", function () { unask(); V.list = !V.list; V.sel = V.carry = V.open = ""; draw(); }); on("edit-lay", function () { layout(true); });
       on("edit-before", function () { before(false); }); on("edit-forth", function () { before(true); });
       R.each(f["sel-move"].querySelectorAll("button"), function (b) { b.addEventListener("click", function () { if (V.sel) nudge(V.sel, b.dataset.by.split(",").map(Number), false); }); });
       R.each(f["sel-size"].querySelectorAll("button"), function (b) { b.addEventListener("click", function () { if (V.sel) nudge(V.sel, b.dataset.by.split(",").map(Number), true); }); });

@@ -48,16 +48,21 @@ window.RadarHouse = (function () {
     var w = Math.max(LEAST, Math.min(MOST, at[2])), h = Math.max(LEAST, Math.min(MOST, at[3]));
     return [Math.max(-EDGE, Math.min(EDGE - w, at[0])), Math.max(-EDGE, Math.min(EDGE - h, at[1])), w, h];
   }
-  function glue(S, id) {                         /* let go one step beside another room, it is pulled to it: nobody means a gap of one step */
-    var a = S.rooms[id].at, all = on(S, S.rooms[id].floor).filter(function (o) { return o !== id; }), best = null;
-    if (all.some(function (o) { return gap(a, S.rooms[o].at) === 0; })) return;
-    all.forEach(function (o) {
-      var b = S.rooms[o].at, dx, dy, to;
+  /* Let go one step beside another room, it is pulled to it: nobody means a gap of one step. Of all such moves the one by which
+     it touches the most rooms, and none lies over it that did not before */
+  function glue(S, id) {
+    var a = S.rooms[id].at, all = on(S, S.rooms[id].floor).filter(function (o) { return o !== id; }).map(function (o) { return S.rooms[o].at; }), X = [0], Y = [0], best;
+    function touches(at) { return all.filter(function (b) { return gap(at, b) === 0; }).length; }
+    all.forEach(function (b) {
       if (gap(a, b) !== 1) return;
-      dx = a[0] - b[0] - b[2] === 1 ? -1 : b[0] - a[0] - a[2] === 1 ? 1 : 0; dy = dx ? 0 : a[1] - b[1] - b[3] === 1 ? -1 : 1; to = [a[0] + dx, a[1] + dy, a[2], a[3]];
-      if (!all.some(function (q) { return gap(to, S.rooms[q].at) === -1; })) best = to;
+      if (a[0] - b[0] - b[2] === 1) X.push(-1); else if (b[0] - a[0] - a[2] === 1) X.push(1); else Y.push(a[1] - b[1] - b[3] === 1 ? -1 : 1);
     });
-    if (best) S.rooms[id].at = best;
+    best = [touches(a), a];
+    X.forEach(function (x) { Y.forEach(function (y) {
+      var to = [a[0] + x, a[1] + y, a[2], a[3]], n = touches(to);
+      if (n > best[0] && !all.some(function (b) { return gap(to, b) === -1 && gap(a, b) !== -1; })) best = [n, to];
+    }); });
+    S.rooms[id].at = best[1];
   }
   function sizeOf(S, id) {                       /* the first size of a room, by its name */
     var many = keys(S.things).filter(function (k) { return S.things[k].room === id; }).length;

@@ -103,7 +103,7 @@
     [f.then, f.now].forEach(function (e) { e.hidden = !there; });
     f.tile.hidden = there; f.play.hidden = !runs() || !there;
     R.text(f.play, plays ? words.pause : words.play);
-    R.text(f.ends.querySelector(".mo-above"), there ? words.shows : words.drag);
+    if (f.ends) R.text(f.ends.querySelector(".mo-above"), there ? words.shows : words.drag);
     var text = there ? clock(Math.round(back)) + ", " + L.lasted(last() - back) + " " + words.ago : words.live;
     if (f.time.getAttribute("aria-valuetext") !== text) { f.time.setAttribute("aria-valuetext", text); f.time.setAttribute("aria-valuenow", String(there ? Math.round(back - last()) : 0)); }
     if (!there) return;

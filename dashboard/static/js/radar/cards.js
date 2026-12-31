@@ -209,8 +209,11 @@
     inside(name + "-q");
   }
   function typing(name) { f[name + "-word"].value = f[name + "-name"].textContent; inside(name + "-rename"); f[name + "-word"].focus({ preventScroll: true }); if (f[name + "-word"].select) f[name + "-word"].select(); }
-  function folded() { [["room-more-go", "room-more"], ["card-rest-go", "card-rest"]].forEach(function (p) { set(f[p[0]], "aria-expanded", String(!f[p[1]].hidden)); }); }
-  function unfold(name) { show(f[name], f[name].hidden); folded(); if (!f[name].hidden && f.cards.scrollTop !== undefined) f.cards.scrollTop = f.cards.scrollHeight; }
+  /* "More" takes the place of what stands above it, so a card never grows over the word */
+  function folded() {
+    [["room-more-go", "room-more", "room-body", "room-q"], ["card-rest-go", "card-rest", "card-body", "card-q"]].forEach(function (p) { var is = !f[p[1]].hidden; set(f[p[0]], "aria-expanded", String(is)); show(f[p[2]], !is && inner !== p[3]); });
+  }
+  function unfold(name) { show(f[name], f[name].hidden); folded(); }
 
   /* --- one card -------------------------------------------------------------------------------------------------------- */
   function filled_() { return open.kind === "room" ? room() : open.kind === "thing" ? device() : open.kind === "box" ? box() : dot(); }

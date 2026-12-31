@@ -79,6 +79,7 @@ def test_of_two_rooms_over_each_other_the_smaller_one_is_on_top_and_both_are_nei
 def test_a_room_that_is_let_go_one_step_beside_another_is_pulled_to_it_and_no_plan_leaves_its_limits():
     move = "(at => { S.rooms.k.at = at; H.glue(S, 'k'); return S.rooms.k.at; })"
     assert rules(f"[{move}([11,-2,6,4]), {move}([12,0,6,3]), {move}([10,0,6,4]), {move}([30,0,6,4])]") == [[10, -2, 6, 4], [12, 1, 6, 3], [10, 0, 6, 4], [30, 0, 6, 4]]
+    assert rules(f"[{move}([11,-1,6,4]), {move}([11,0,6,4])]") == [[10, 0, 6, 4], [10, 0, 6, 4]], "to both walls at once"
     assert rules("[H.clamp([-900, 5, 1, 99]), H.clamp([190, 199, 40, 40])]") == [[-200, 5, 2, 40], [160, 160, 40, 40]]
 
 
@@ -347,3 +348,226 @@ def test_a_card_goes_when_what_it_shows_has_gone(radar):
     without, data = h.view(), plan(h)["data"]
     out = radar(House().scene("2"), f"""tapped(room("{KITCHEN}")); run(); const out = [shown("room-card")]; words.plan = {{ ok: true, data: D.data }}; await turn(D.without, D.pulse); run(); out.push(shown("room-card"), is()[1], room("{KITCHEN}")); return out;""", without=without, data=data)
     assert out == [True, False, "", None]
+
+
+# --------------------------------------------------------------------------- #
+# looking back
+# --------------------------------------------------------------------------- #
+def seconds(house, rows):
+    """An answer of the order `past`: ``rows`` as [named, also ...] for each second, None for one that was not noted."""
+    ids = list(dict.fromkeys(i for r in rows for i in (r or ())))
+    return {"ok": True, "data": {"keys": ["d5", "d9"], "in": ids, "names": {i: house.name(i) for i in ids} | {"r000001": "Old room"}, "events": [], "rows": [
+        ["m", "0z", [], None, [], *([] if r is None else [[*(ids.index(i) for i in r), -1, -1, -1, -1][:4]])] for r in rows]}}
+
+
+@needs_node
+def test_looking_back_the_plan_shows_the_rooms_and_the_lines_of_that_moment(radar):
+    h = House().scene("2")
+    past = seconds(h, [[BED, HALL]] * 40 + [["r000001"]] * 20 + [[]] * 20 + [None] * 20)
+    past["data"]["names"]["r000001"] = "Old room"
+    out = radar(h, f"""
+      await box(); const out = [], keys_ = (k, n) => {{ for (let i = 0; i < n; i++) at("time").send("keydown", {{ key: k, preventDefault() {{}} }}); }};
+      const said = () => [at("then-lines").textContent, at("then-lines").className.includes("is-room"), cls(room("{BED}")), cls(room("{HALL}")), cls(room("{KITCHEN}")), thing("d9").attrs.class.includes("is-hot"), el.className.includes("is-back")];
+      keys_("ArrowLeft", 2); out.push(said()); keys_("ArrowLeft", 5); out.push(said()); keys_("ArrowLeft", 4); out.push(said()); keys_("ArrowLeft", 5); out.push(said(), at("then-word").textContent, at("then-when").textContent.slice(0, 3)); press("now"); out.push(said().slice(2)); return out;""", {"past": past})
+    assert out[0][0] == "Near the line to Camera. In which room was not noted then." and out[0][1:5] == [False, [], [], []]
+    assert out[1][:2] == ["Near the line to Camera.", False] and out[2][:2] == ["Old room, likely.", True], "a deleted room keeps its name there"
+    assert out[3] == ["Bedroom, likely. Or Hall.", True, ["is-lit"], ["is-also"], [], True, True] and out[4:6] == ["It moved", "at "]
+    assert out[6] == [[], ["is-also"], ["is-lit"], False, False]
+
+
+# --------------------------------------------------------------------------- #
+# editing
+# --------------------------------------------------------------------------- #
+EDIT = """
+      const plan_ = () => window.RadarEdit.plan(), saved = async () => { for (let i = 0; i < 6; i++) { after(); await box(); } }, puts = () => sent.filter(s => /^(plan_put|room|box_room) /.test(s)).map(s => { const i = s.indexOf(" "); return [s.slice(0, i), JSON.parse(s.slice(i + 1))]; });
+      const press_key = (k, n, more = {}) => svg().send("keydown", { key: k, target: n, preventDefault() {}, ...more }), ctrl = (k, shift) => seen.keydown.forEach(fn => fn({ key: k, ctrlKey: true, shiftKey: !!shift, target: body, preventDefault() {} }));
+      const drag = (from, to, how = "mouse") => { const p = { pointerId: 7, pointerType: how, button: 0 }, s = svg(); s.send("pointerdown", { ...p, clientX: from[0], clientY: from[1] }); for (let i = 1; i <= 4; i++) s.send("pointermove", { ...p, clientX: from[0] + (to[0] - from[0]) * i / 4, clientY: from[1] + (to[1] - from[1]) * i / 4 }); s.send("pointerup", { ...p, clientX: to[0], clientY: to[1] }); };
+      const P = () => window.RadarHome.house.picture, mid = (id, u = .5, v = .7) => { const r = P().rect(id); return [r[0] + u * r[2], r[1] + v * r[3]]; }, chips = () => at("edit-tray").querySelectorAll("button").map(b => b.textContent);
+      press("house-edit"); run(); const start = sent.length;
+"""
+
+
+@pytest.fixture
+def edited(radar):
+    """Editing a home whose box answers as the stand-in would: every `plan_put` counts `rev`."""
+    def run(house, scenario, answers=None, **data):
+        rev = house.view()["plan"]["rev"]
+        said = {"plan_put": [{"ok": True, "data": {"rev": rev + i}} for i in range(1, 9)], "room": {"ok": True, "words": "It stands there now."}, "box_room": {"ok": True, "words": "The box stands there now."}}
+        return radar(house, EDIT + scenario, {**said, **(answers or {})}, **data)
+    return run
+
+
+@needs_node
+def test_a_change_is_made_at_once_and_only_what_changed_is_sent_a_moment_later(edited):
+    out = edited(House().scene("1"), f"""
+      const out = [el.dataset.mode, is()[1], held(), shown("tile"), puts().length]; press_key("ArrowRight", room("{KITCHEN}")); press_key("ArrowRight", room("{KITCHEN}")); out.push(plan_().rooms["{KITCHEN}"].at, puts().length, at("edit-told").textContent);
+      press_key("ArrowDown", room("{KITCHEN}"), {{ shiftKey: true }}); await saved(); out.push(puts(), at("edit-saved").textContent); await saved(); out.push(puts().length); return out;""")
+    assert out[0:3] == ["edit", " #edit", "edit-done"] and out[4] == 0
+    assert out[5:8] == [[12, 0, 6, 4], 0, "Kitchen touches Hall."] and out[8] == [["plan_put", {"rev": 14, "rooms": {KITCHEN: ["f1", 12, 0, 6, 5]}}]] and out[9] == "Saved" and out[10] == 1
+
+
+@needs_node
+def test_undo_says_what_has_to_stand_there_and_a_room_goes_the_other_way_round(edited):
+    out = edited(House().scene("1"), f"""
+      const out = []; drag(P().at("d4"), mid("{KITCHEN}", .3, .6)); out.push(plan_().things.d4.room === "{KITCHEN}"); await saved(); out.push(puts().map(p => p[0]), puts()[0][1]);
+      ctrl("z"); out.push(plan_().things.d4); await saved(); out.push(puts().slice(2)); ctrl("y"); out.push(plan_().things.d4.room === "{KITCHEN}"); ctrl("z", true); return out;""")
+    assert out[0] is True and out[1] == ["room", "plan_put"] and out[2] == {"key": "d4", "id": KITCHEN, "was": LIVING}
+    assert out[3]["room"] == LIVING and out[3]["uv"] == [.62, .15]
+    assert out[4][0] == ["room", {"key": "d4", "id": LIVING, "was": KITCHEN}] and out[4][1][1]["things"] == {"d4": [LIVING, .62, .15]} and out[4][1][1]["was"] == {"things": {"d4": None}}
+    assert out[5] is True
+
+
+@needs_node
+def test_a_room_is_dragged_stretched_at_its_corner_and_a_tap_moves_nothing(edited):
+    out = edited(House().scene("1"), f"""
+      const k = P().k, m = mid("{BED}"), out = []; drag(m, [m[0] + 4, m[1] + 3]); out.push(plan_().rooms["{BED}"].at); drag(m, [m[0] + 2 * k, m[1] + 1.1 * k]); out.push(plan_().rooms["{BED}"].at, at("sel-name").textContent);
+      const r = P().rect("{BED}"), c = [r[0] + r[2] + 8, r[1] + r[3] + 8]; drag(c, [c[0] - 3 * P().k, c[1] + P().k], "touch"); out.push(plan_().rooms["{BED}"].at); key("Escape"); out.push(shown("edit-sel"), el.dataset.mode); return out;""")
+    assert out[0] == [7, 6, 9, 4] and out[1:3] == [[9, 6, 9, 4], "Bedroom"], "one step below the hall it is pulled to it"
+    assert out[3] == [9, 6, 6, 5] and out[4:] == [False, "edit"], "Escape lets go, it never leaves the plan"
+
+
+@needs_node
+def test_the_box_in_another_room_asks_and_nothing_is_sent_before_the_answer(edited):
+    move = f"""drag(P().at("box"), mid("{BED}", .5, .7)); await saved();"""
+    out = edited(House().scene("1"), f"""const out = []; {move} out.push(at("edit-q-say").textContent, puts().length); key("Escape"); out.push(plan_().things.box.room);
+      {move} press("edit-q-yes"); await saved(); out.push(puts()); return out;""")
+    assert out[0] == "Did you carry the box, or was the room wrong?" and out[1] == 0 and out[2] == STUDY
+    assert out[3][0] == ["box_room", {"id": BED, "carried": True}] and out[3][1][0] == "plan_put" and out[3][1][1]["things"]["box"][0] == BED
+    wrong = edited(House().scene("1"), f"""{move} press("edit-q-no"); await saved(); return puts()[0];""")
+    assert wrong == ["box_room", {"id": BED, "carried": False}]
+
+
+@needs_node
+def test_what_is_not_saved_is_kept_and_tried_again_and_the_page_says_so(edited):
+    out = edited(House().scene("1"), f"""
+      const out = []; press_key("ArrowRight", room("{KITCHEN}")); after(); await box(); out.push(at("edit-saved").textContent, at("edit-saved").className.includes("is-bad"), plan_().rooms["{KITCHEN}"].at[0]);
+      press_key("ArrowRight", room("{KITCHEN}")); after(); await box(); out.push(at("edit-saved").textContent); await saved(); out.push(at("edit-saved").textContent, puts().map(p => p[1].rooms["{KITCHEN}"][1])); return out;""",
+                 {"plan_put": [{"ok": False, "lost": True, "words": "The box did not answer. Try again."}, {"ok": False, "words": "It could not be saved. The card may be full."}, {"ok": True, "data": {"rev": 15}}]})
+    assert out[:3] == ["Not saved yet. The box does not answer.", True, 11] or out[0].startswith("Not saved yet.")
+    assert out[3].startswith("Not saved yet.") and out[4] == "Saved" and out[5] == [11, 12, 12]
+
+
+@needs_node
+def test_two_pages_at_once_both_changes_are_on_the_plan(edited):
+    h = House().scene("1")
+    h.quicker = True
+    theirs = h.ask("plan_put", rev=14, rooms={KITCHEN: ["f1", 11, 0, 6, 4]})
+    assert theirs.data["other"] is True and theirs.data["rooms"][BED] == ["f1", 8, 6, 9, 4]
+    out = edited(House().scene("1"), f"""const out = []; press_key("ArrowRight", room("{KITCHEN}")); after(); const p = box(); press_key("ArrowLeft", room("{STUDY}")); await p; out.push(plan_().rooms["{BED}"].at[0], plan_().rooms["{KITCHEN}"].at[0], plan_().rooms["{STUDY}"].at[0], at("said-words").textContent);
+      await saved(); out.push(puts().at(-1)); return out;""", {"plan_put": [{"ok": True, "data": theirs.data}, {"ok": True, "data": {"rev": theirs.data["rev"] + 1}}]})
+    assert out[:4] == [8, 11, -1, "The plan was changed somewhere else, too. Both changes are on it."]
+    assert out[4] == ["plan_put", {"rev": theirs.data["rev"], "rooms": {STUDY: ["f1", -1, 6, 7, 4]}}]
+
+
+@needs_node
+def test_an_undo_that_somebody_else_has_overtaken_changes_nothing_and_says_so(edited):
+    h = House().scene("1")
+    h.ask("plan_put", rev=14, rooms={KITCHEN: ["f1", 20, 0, 6, 4]})
+    whole_ = {**h.ask("plan").data, "other": True}
+    out = edited(House().scene("1"), f"""press_key("ArrowRight", room("{KITCHEN}")); await saved(); ctrl("z"); await saved(); return [puts().at(-1)[1].was, plan_().rooms["{KITCHEN}"].at, at("said-words").textContent, at("edit-undo").disabled];""",
+                 {"plan_put": [{"ok": True, "data": {"rev": 15}}, {"ok": False, "words": "It was changed somewhere else meanwhile.", "data": whole_}]})
+    assert out == [{"rooms": {KITCHEN: ["f1", 11, 0, 6, 4]}}, [20, 0, 6, 4], "It was changed somewhere else meanwhile.", True]
+
+
+@needs_node
+def test_the_first_plan_after_a_guess_carries_all_floors_and_rooms(edited):
+    h = House().scene("23")
+    guess = h.ask("plan").data
+    out = edited(h, f"""press_key("ArrowRight", room("{KITCHEN}")); await saved(); press_key("ArrowRight", room("{KITCHEN}")); await saved(); return puts();""")
+    first, second = (x[1] for x in out)
+    assert first["rev"] == 0 and first["floors"] == guess["floors"] and set(first["rooms"]) == set(guess["rooms"]) and "was" not in first
+    assert set(second["rooms"]) == {KITCHEN} and "floors" not in second
+    answer = h.ask("plan_put", **first)
+    assert answer.ok, "and the box takes it"
+
+
+@needs_node
+def test_the_tray_has_what_is_not_on_the_plan_and_a_tap_on_a_room_puts_it_there(edited):
+    out = edited(House().scene("1"), f"""
+      const chip = n => at("edit-tray").querySelectorAll("button").filter(b => b.textContent === n)[0], out = [chips()]; chip("Toothbrush charger").click(); out.push(shown("sel-ask"), svg().attrs.class.includes("is-pick"), chip("Toothbrush charger").attrs["aria-pressed"]);
+      svg().send("click", {{ detail: 1, clientX: mid("{BED}")[0], clientY: mid("{BED}")[1] }}); await saved(); out.push(plan_().things.d10.room, plan_().things.d10.uv.map(x => Math.round(10 * x) / 10), chips(), puts().map(p => p[0]));
+      press_key("Delete", room("{KITCHEN}")); out.push(chips(), at("edit-tray").textContent.includes("2 devices stand in rooms that are not on the plan.")); chip("Kitchen").click(); await saved(); out.push(plan_().rooms["{KITCHEN}"].at !== null, at("sel-name").textContent); return out;""")
+    assert out[0] == ["New room", "Toothbrush charger"] and out[1:4] == [True, True, "true"]
+    assert out[4] == BED and out[5] == [.5, .7] and out[6] == ["New room"] and out[7] == ["room", "plan_put"]
+    assert out[8] == ["Kitchen", "New room"] and out[9:] == [True, True, "Kitchen"]
+
+
+@needs_node
+def test_new_rooms_are_tapped_one_after_the_other_and_lie_beside_each_other(edited):
+    out = edited(House().scene("6"), """
+      const word = n => at("sel-extra").children.filter(b => b.textContent === n)[0], out = [at("sel-name").textContent, at("sel-extra").children.length]; word("Kitchen").click(); await box(); word("Hall").click(); await box(); await saved();
+      const S = plan_(), R_ = Object.values(S.rooms); out.push(R_.map(r => [r.name, r.at]), window.RadarHouse.beside(S, "r000001").length, !!word("Kitchen"), sent.filter(s => s.startsWith("room_add")), puts().at(-1)[1].floors); return out;""",
+                 {"room_add": [{"ok": True, "data": {"id": "r000001"}}, {"ok": True, "data": {"id": "r000002"}}]})
+    assert out[0] == "Which rooms are there?" and out[1] == 12
+    assert out[2][0] == ["Kitchen", [0, 0, 6, 5]] and sorted(out[2][1][1][2:]) == [3, 8] and out[3] == 1 and out[4] is False
+    assert out[5] == ['room_add {"name":"Kitchen"}', 'room_add {"name":"Hall"}'] and out[6] == [["f1", "Ground floor"]]
+
+
+@needs_node
+def test_floors_are_added_and_a_room_moves_to_another_one(edited):
+    out = edited(House().scene("1"), f"""
+      const pill = n => at("edit-floors").querySelectorAll("button").filter(b => b.textContent === n)[0], more = n => at("sel-extra").querySelectorAll("button").filter(b => b.textContent === n)[0];
+      pill("Floor").click(); more("Upstairs").click(); const out = [at("edit-floors").children.map(b => b.textContent), svg().querySelectorAll(".ghost").length, texts("pl-none")]; pill("Ground floor").click(); tapped(room("{BED}")); press("sel-more"); more("To Upstairs").click(); await saved();
+      out.push(plan_().rooms["{BED}"].floor, window.RadarEdit.floor(), svg().querySelectorAll("[data-room]").length, puts().map(p => Object.keys(p[1]).sort())); pill("Ground floor").click(); pill("Floor").click(); more("Basement").click(); out.push(plan_().floors); return out;""")
+    assert out[0] == ["Upstairs", "Ground floor", "Floor"] and out[1] == 5 and out[2] == ["No room on this floor yet."]
+    assert out[3:6] == ["f2", "f2", 1] and out[6] == [["floors", "rev", "rooms"]] and out[7] == [["f3", "Basement"], ["f1", "Ground floor"], ["f2", "Upstairs"]]
+
+
+@needs_node
+def test_as_it_was_before_and_take_that_back(edited):
+    h = House().scene("1")
+    h.ask("plan_put", rev=14, rooms={KITCHEN: ["f1", 12, 0, 6, 4]})
+    now = h.view()
+    old = House().scene("1").ask("plan").data
+    out = edited(h, f"""press("edit-more"); press("edit-before"); await box(); const out = [plan_().rooms["{KITCHEN}"].at, at("said-words").textContent, at("said-undo").textContent, sent.at(-1)]; press("said-undo"); await box(); out.push(sent.at(-1)); return out;""",
+                 {"plan_back": {"ok": True, "data": {**old, "rev": 16, "after": True}}})
+    assert now["plan"]["rev"] == 15 and out == [[10, 0, 6, 4], "The plan is as it was before.", "Take that back", 'plan_back {"rev":15}', 'plan_back {"rev":16,"forth":true}']
+
+
+@needs_node
+def test_the_same_plan_as_a_list_without_a_picture(edited):
+    out = edited(House().scene("1"), f"""
+      press("edit-more"); press("edit-list"); const list = at("edit-aslist"), pick = (label, v) => {{ const s = list.querySelectorAll("select").filter(s => s.attrs["aria-label"] === label)[0]; s.value = v; s.send("change"); }};
+      const out = [svg().attrs.hidden !== undefined, list.querySelectorAll("h2").map(h => h.textContent), list.querySelectorAll("li").length]; pick("Size of Kitchen", "large"); pick("Side, Study", "above"); pick("Beside which room, Study", "{KITCHEN}"); pick("Room of TV", "{BED}"); await saved();
+      out.push(plan_().rooms["{KITCHEN}"].at, plan_().rooms["{STUDY}"].at, plan_().things.d4, puts().map(p => p[0])); press("edit-list"); out.push(svg().attrs.hidden === undefined); return out;""")
+    assert out[0] is True and out[1] == ["Ground floor", "Devices and the box"] and out[2] >= 5 + 11
+    assert out[3] == [10, 0, 8, 6] and out[4] == [10, -4, 7, 4] and out[5]["room"] == BED and out[5]["uv"] is None and out[6][0] == "room" and out[7] is True
+
+
+@needs_node
+def test_a_file_has_no_address_and_nothing_in_it_is_believed(edited):
+    good = {"what": "sentinel plan", "version": 1, "floors": ["Ground floor", "Upstairs"], "rooms": [{"name": "Kitchen", "floor": 1, "at": [0, 0, 6, 4]}, {"name": "kitchen", "at": [0, 0, 6, 4]}, {"name": "Lab", "floor": 9, "at": [0, 0, 1e9, -3]}, {"name": 7}],
+            "things": [{"name": "TV", "room": "Kitchen", "at": [.5, .25]}, {"name": "Nobody", "room": "Kitchen", "at": None}, {"name": "Printer", "room": "nowhere"}, {"name": "Plug", "room": "Kitchen", "at": [7, "x"]}]}
+    bad = [None, {}, [], {**good, "version": 2}, {**good, "floors": []}, {**good, "rooms": []}, {**good, "floors": ["a"] * 7}]
+    out = edited(House().scene("1"), """return [D.bad.map(window.RadarEdit.read), window.RadarEdit.read(D.good)];""", good=good, bad=bad)
+    assert out[0] == [None] * len(bad)
+    assert out[1]["floors"] == [["f1", "Ground floor"], ["f2", "Upstairs"]] and out[1]["rooms"] == [{"name": "Kitchen", "floor": "f2", "at": [0, 0, 6, 4]}, {"name": "Lab", "floor": "f1", "at": None}]
+    assert [(t["name"], t["uv"]) for t in out[1]["things"]] == [("TV", [.5, .25]), ("Nobody", None), ("Plug", None)]
+
+
+@needs_node
+def test_leaving_closes_only_and_the_back_gesture_leaves_it_too(edited):
+    out = edited(House().scene("1"), f"""
+      const out = []; press_key("ArrowRight", room("{KITCHEN}")); press("edit-done"); await saved(); run(); out.push(el.dataset.mode, shown("edit-bar"), is()[1], puts().length, held(), window.RadarHome.plan.rooms["{KITCHEN}"][1]);
+      press("house-edit"); run(); go("rooms").click(); run(); out.push(el.dataset.mode, is()[1]); key("Escape"); run(); out.push(is()[1], el.dataset.mode); gesture(-1); out.push(el.dataset.mode, is()[1]); return out;""")
+    assert out[:6] == ["", False, "", 1, "house-edit", 11]
+    assert out[6:8] == ["edit", " #rooms #edit"] and out[9] == "edit" and out[10] == ""
+
+
+# --------------------------------------------------------------------------- #
+# every scene, once more, with all that can be opened on the picture
+# --------------------------------------------------------------------------- #
+@needs_node
+@pytest.mark.parametrize("wide", [1536, 390])
+def test_no_scene_stops_a_script_on_the_picture(section, wide):  # noqa: F811
+    houses = {n: House(SCENES[n].home).scene(n) for n in SCENES}
+    out = in_browser(ON_PLAN + """
+      Node.prototype.scrollIntoView = () => {}; const out = [];
+      for (const [name, view, pulse_, plan_, now_] of D.all) {
+        words.plan = { ok: true, data: plan_ }; await open(view, pulse_); let n = 0;
+        for (const q of ["[data-room]", "[data-thing]", "[data-dot]"]) for (const e of svg().querySelectorAll(q).slice(0, 4)) { tapped(e); after(); n += shown("cards") ? 1 : 0; tapped(svg()); after(); }
+        if (shown("house-edit")) { press("house-edit"); after(); for (const e of svg().querySelectorAll("[data-room]").slice(0, 2)) tapped(e); after(); press("edit-done"); after(); }
+        at("tabs").children[1].click(); at("tabs").children[0].click(); out.push([name, n]); }
+      return out;""", page=whole(section(houses["2"].view())), wide=wide, size=[860, 560] if wide > 900 else [370, 420], answers={"plan_put": {"ok": True, "data": {"rev": 99}}},
+                     all=[[n, h.view(), h.pulse(), h.ask("plan").data, n] for n, h in houses.items()])
+    assert len(out) == len(SCENES) and dict(out)["2"] >= 5 and dict(out)["16"] >= 5
