@@ -136,7 +136,10 @@ def keep(path: Path, value: Any, raw: Optional[bytes] = None) -> None:
     read is not written over: see :func:`spare`. Raises ``OSError``; then nothing was replaced. ``raw``: the same as
     text, when somebody has made it already."""
     spare(path, value)
-    write_raw(path, dumps(value) if raw is None else raw, durable=True)
+    if raw is None:
+        write_json(path, value, durable=True)
+    else:
+        write_raw(path, raw, durable=True)
     _sound[str(path)] = stamp(path)
 
 

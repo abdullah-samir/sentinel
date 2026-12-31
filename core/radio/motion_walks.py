@@ -128,12 +128,17 @@ class Walks:
                 self._done[name] = turn
 
     def heads(self) -> Dict[str, Head]:
-        """Every finished walk that there is."""
+        """Every finished walk that there is. Asked once, at a start; so what is half written there is from before a power
+        cut, and goes."""
         try:
-            ids = sorted(p.stem for p in self._path(DRAFT).parent.iterdir() if p.suffix == ".json" and is_id(p.stem))
+            there = sorted(self._path(DRAFT).parent.iterdir())
         except OSError:
             return {}
-        return {id_: self._head(id_) for id_ in ids}
+        with self._lock:
+            for path in there:
+                if path.name.startswith(".") and path.suffix == ".tmp":
+                    files.unlink(path)
+        return {p.stem: self._head(p.stem) for p in there if p.suffix == ".json" and is_id(p.stem)}
 
     def _head(self, id_: str) -> Head:
         """From the beginning of the file: the looks are its end."""
@@ -339,8 +344,10 @@ class Desk:
             if task.keeps:
                 try:
                     task.done(task.work())
+                except OSError as why:
+                    log.warning("movement radar: work on the walk (%s) could not be saved at the end: %s", name, why)
                 except Exception:  # noqa: BLE001 - one of them must not cost the others
-                    log.exception("movement radar: %s could not be kept at the end", name)
+                    log.exception("movement radar: work on the walk (%s) went wrong", name)
 
 
 __all__ = ["AGAIN_S", "DRAFT", "Desk", "Head", "MOST", "OLD", "VERSION", "Walks", "head", "id_of_old", "is_id", "new_id",

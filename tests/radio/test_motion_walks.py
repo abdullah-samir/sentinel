@@ -77,11 +77,13 @@ def test_the_heads_of_all_walks_are_read_without_their_looks(config, monkeypatch
     all_.write("w000002", walk("w000002", OFFICE, box="", old=True), 2)
     all_.write(DRAFT, walk("w000003"), 3)
     path(config, "nobody").write_text("{}")
+    half = path(config, "x").with_name(".w000001.json.77.abcdef.tmp")
+    half.write_text("half a wa")                               # the power went while it was written
     monkeypatch.setattr(files, "read_json", lambda *a, **k: pytest.fail("the whole file was read"))
     heads = Walks(config).heads()
     assert set(heads) == {"w000001", "w000002"}
     assert heads["w000001"] == Head("w000001", HOME, 1767186000.0, KITCHEN, {"a": -52, "b": -60}, ("w0000aa",))
-    assert heads["w000002"].old and heads["w000002"].net == OFFICE
+    assert heads["w000002"].old and heads["w000002"].net == OFFICE and not half.exists()
 
 
 def test_what_was_decided_later_is_never_undone_by_work_that_comes_late(config):
