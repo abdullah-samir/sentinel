@@ -60,13 +60,18 @@ class Things:
                  rows: Optional[Callable[[], MutableMapping[str, str]]] = None) -> None:
         own: Dict[str, str] = {}
         self._box, self._table, self._kept = box, keys, rows or (lambda: own)
+        # As text and only once: this is asked every second, day and night, and a Path costs more than the look.
+        self._paths = [str(of(box.config)) for of in (places.path, room_book.path, room_book.last_path,
+                                                      device_names.path, device_bonds.path, outpost_book.path)]
         self.stamp = 0                     # another number as soon as anything here may say something else
         self.gave = False                  # somebody got a new key that the card does not have yet
         self.bonds = Bonds()
         self.rows = Rows(lambda: self.bonds, self._kept, self._of_left)        # the lines of now, by device
         self.waits: Set[str] = set()       # entries whose room is only a word: the list does not know it
         self._files: Any = None            # as they were when they were read
-        self._around: Any = None
+        self._known: Any = None            # the address book and the network, as they were then
+        self._home: Any = None
+        self._around: Any = None           # what counts of the network here
         self._list = room_book.Book()
         self._said: Dict[str, dict] = {}
         self._rooms: Dict[str, Tuple[str, str]] = {}           # entry -> (id as it was written, word of now)
@@ -78,21 +83,23 @@ class Things:
 
     def look(self) -> None:
         """Every second: has somebody written something meanwhile, on whichever page?"""
-        config, home = self._box.config, self._box.home()
-        now = (places.stamp(config), files.stamp(device_names.path(config)), device_bonds.stamp(config),
-               outpost_book.mark(config))
-        around = (self._box.known(), home.router, home.own, home.link and home.link.bssid,
-                  sorted((p.bssid, p.ssid) for p in home.points.values()))
-        if now == self._files and self._around is not None and around[0] is self._around[0] \
-                and around[1:] == self._around[1:]:
+        known, home, now = self._box.known(), self._box.home(), [files.stamp(p) for p in self._paths]
+        if known is self._known and home is self._home and now == self._files:
+            return
+        around = self._around
+        if home is not self._home:                     # it is read anew all the time: how strong, how quick
+            around = (home.router, home.own, home.link and home.link.bssid,
+                      sorted((p.bssid, p.ssid) for p in home.points.values()))
+        another = known is not self._known or around != self._around or now != self._files
+        self._known, self._home, self._around = known, home, around
+        if not another:
             return
         self.stamp += 1
-        self._around = around
-        for known in (self._stands, self._called, self._placed):
-            known.clear()
+        for found in (self._stands, self._called, self._placed):
+            found.clear()
         if now != self._files:
             self._files = now
-            self._read(config)
+            self._read(self._box.config)
 
     def _read(self, config) -> None:
         self._list, self._said = room_book.load(config), places.places(config)
