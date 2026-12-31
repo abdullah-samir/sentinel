@@ -9,14 +9,14 @@ after a power cut there is the old list or the new one.
 
     {"v": 1, "here": "h1a2b3c",
      "homes": [{"id": "h1a2b3c", "nets": ["02:00:00:00:00:01"], "name": "", "at": 1767186000.0}],
-     "rooms": [{"id": "r0c4d1e", "home": "h1a2b3c", "name": "Study", "was": ["Office"], "at": ...,
-                "floor": 0, "shape": [[0, 0, 4.0, 3.0]]},
+     "rooms": [{"id": "r0c4d1e", "home": "h1a2b3c", "name": "Study", "was": ["Office"], "at": ...},
                {"id": "r77aa01", ..., "gone": 1767190000.0},                 deleted
                {"id": "r5b2c3d", ..., "gone": 1767190500.0, "into": "r0c4d1e"}]}         joined
 
-The order of the list is the order in which rooms are shown. ``floor`` and ``shape`` belong to the plan of
-the home, and nobody needs one. Every other file keeps the name beside the id, as it was when it was
-written: for a program from before this list, and so that a lost list can be made again.
+The order of the list is the order in which rooms are shown. Where a room lies is not said here: that is
+the plan of the home (``floor_plan.py``), and nobody needs one. Every other file keeps the name beside the
+id, as it was when it was written: for a program from before this list, and so that a lost list can be
+made again.
 """
 from __future__ import annotations
 
@@ -40,7 +40,6 @@ log = logging.getLogger("sentinel.radio")
 VERSION = 1
 MOST, GONE_MOST, WAS_MOST = 48, 48, 8      # rooms of one home; deleted ones of all; former names
 HOMES_MOST, NETS_MOST = 12, 8
-SHAPES_MOST, FAR = 8, 1000.0               # rectangles of one room; how far out one may lie
 _ROOM, _HOME = re.compile(r"r[0-9a-f]{6}"), re.compile(r"h[0-9a-f]{6}")
 _lock = threading.RLock()
 
@@ -72,8 +71,6 @@ class Room:
     home: str
     was: Tuple[str, ...] = ()              # former names, the newest first
     at: float = 0.0
-    floor: int = 0
-    shape: Tuple[Tuple[float, ...], ...] = ()      # x, y, width, height; (): not on the plan
     gone: float = 0.0                      # when it was deleted or joined, 0: it is there
     into: str = ""                         # ... to this one
 
@@ -205,23 +202,9 @@ def _room(said: Mapping[str, Any]) -> Optional[Room]:
     id_, name, into = said.get("id"), device_names.clean(said.get("name")), said.get("into")
     if not isinstance(id_, str) or not _ROOM.fullmatch(id_) or not name:
         return None
-    floor = said.get("floor")
     return Room(id_, name, str(said.get("home")), _names(said.get("was"), WAS_MOST),
-                files.number(said.get("at"), 0.0),
-                floor if type(floor) is int and -9 <= floor <= 99 else 0,
-                shape(said.get("shape")) or (), files.number(said.get("gone"), 0.0),
+                files.number(said.get("at"), 0.0), files.number(said.get("gone"), 0.0),
                 into if isinstance(into, str) and _ROOM.fullmatch(into) else "")
-
-
-def shape(value: Any) -> Optional[Tuple[Tuple[float, ...], ...]]:
-    """Rectangles [x, y, width, height]; None when it makes no sense."""
-    if not isinstance(value, (list, tuple)) or len(value) > SHAPES_MOST:
-        return None
-    for box in value:
-        if not isinstance(box, (list, tuple)) or len(box) != 4 or any(
-                files.number(v) is None or abs(v) > FAR for v in box) or min(box[2:]) <= 0:
-            return None
-    return tuple(tuple(round(float(v), 3) for v in box) for box in value)
 
 
 def _change(config, change: Callable[[Book], Book]) -> Book:
@@ -345,17 +328,6 @@ def order(config, ids: Sequence[str]) -> Book:
     return _change(config, change)
 
 
-def draw(config, id_: str, floor: Optional[int] = None, shape_: Any = None) -> Room:
-    """Where it lies on the plan. ``shape_`` []: not on the plan any more."""
-    def change(book: Book) -> Book:
-        room, box = _there(book, id_), None if shape_ is None else shape(shape_)
-        if shape_ is not None and box is None:
-            raise NotDone("That is no shape of a room.")
-        return _with(book, id_, floor=room.floor if floor is None else max(-9, min(99, floor)),
-                     shape=room.shape if box is None else box)
-    return _change(config, change).room(id_)
-
-
 # --- the home ------------------------------------------------------------------------------------
 def _with_home(book: Book, net: str, now: float) -> Book:
     home = Home(_new("h", (h.id for h in book.homes)), (net,) if net else (), "", now)
@@ -409,5 +381,5 @@ def gather(config, said: Iterable[Tuple[str, str]], now: float = 0.0) -> Dict[st
 
 
 __all__ = ["Book", "FULL", "Home", "MOST", "NOT_SAVED", "NOT_THERE", "NotDone", "Room", "add", "back",
-           "book_of", "delete", "draw", "enter", "gather", "join", "load", "order", "path",
-           "rename", "same_room", "shape", "stamp", "there_is", "written"]
+           "book_of", "delete", "enter", "gather", "join", "load", "order", "path",
+           "rename", "same_room", "stamp", "there_is", "written"]
