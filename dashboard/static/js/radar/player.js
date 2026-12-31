@@ -216,7 +216,7 @@
       b.type = "button"; b.appendChild(R.make("b", "", L.clock(e.at, true)));
       var room = name(e["in"]) || e.room, s = R.make("span");
       if (room) s.appendChild(R.make("em", "rd-in", room));
-      s.appendChild(R.make("span", "", (room ? ", " + words.event_likely + ". " : "") + [L.lasted(e.lasts), words.speed[e.speed] || "", !room && e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : ""].filter(Boolean).join(", ")));
+      s.appendChild(R.make("span", "", (room ? ", " + words.event_likely + ", " : "") + [L.lasted(e.lasts), words.speed[e.speed] || "", !room && e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : ""].filter(Boolean).join(", ")));
       b.appendChild(s);
       b.addEventListener("click", function () { go(e.at - start - 2); if (!plays) play(); });
       li.appendChild(b); f.events.appendChild(li);
