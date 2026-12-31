@@ -189,13 +189,13 @@ def test_the_steps_lead_from_the_button_to_the_room(section):
     assert out[0] == ["ears_add {}"], "pressed twice it is asked once"
     assert out[1:4] == [True, False, ["Plug the new board in", "Plug the new board into a free USB socket of the box.",
                                       False, "Cancel"]]
-    assert out[4] == ["In which room will it be?", "This board can be an ear.", True, "Cancel"]
+    assert out[4] == ["Choose its room", "This board can be an ear.", True, "Cancel"]
     assert out[5:7] == ["Choose a room", True] and out[7] == ["Kitchen", "Office"]
     assert out[8:11] == ["It will use the Wi-Fi Lab-WiFi, like this box.", False, "ESP32-S3, 16 MB"]
     assert out[11:13] == ["Write the board for Office", False]
     assert out[13:15] == ["Write the board for My den", ["My den", "Kitchen", "Office"]]
     assert out[15] == 'ears_write {"room":"My den"}'
-    assert out[16:19] == [["The board is written", "It is being written. Do not pull it out.", False, ""], "40", "40%"]
+    assert out[16:19] == [["Writing the board", "It is being written. Do not pull it out.", False, ""], "40", "40%"]
     assert out[19] == ["Carry it to its room", carry("My den"), False, "Close"]
     assert out[20:22] == [["The ear is there", "The ear in My den is connected.", False, "Close"], GOOD]
     assert out[22:] == ["ears_stop {}", False]
@@ -204,7 +204,7 @@ def test_the_steps_lead_from_the_button_to_the_room(section):
 @needs_node
 def test_another_wifi_has_to_be_chosen_where_that_of_the_box_does_not_suit(section):
     out = in_browser(PAGE + """
-      card(D.choose); out.push(at("ears-go").textContent, at("ears-go").disabled, chips("ears-nets"), at("ears-wifi").textContent, at("ears-board").textContent);
+      card(D.none); out.push(shown("ears-go"), at("ears-wifi").textContent); card(D.ended); card(D.choose); out.push(at("ears-go").textContent, at("ears-go").disabled, chips("ears-nets"), at("ears-wifi").textContent, at("ears-board").textContent);
       chip("ears-nets", "Shop").click(); out.push(at("ears-go").disabled, at("ears-wifi").textContent);
       at("ears-go").click(); out.push(verbs()); await no(D.why); out.push(at("ears-go").disabled);
       card(D.failed); out.push(at("ears-title").textContent, at("ears-say").textContent, at("ears-go").textContent, at("ears-end").textContent);
@@ -213,8 +213,11 @@ def test_another_wifi_has_to_be_chosen_where_that_of_the_box_does_not_suit(secti
                      choose=ears(set=step("choose", "This board can be an ear.", network="Lab-5G", why="It is on 5 GHz only.",
                                           others=(("Shop", "This Wi-Fi has no password."), ("Lab-WiFi", "")), before="Kitchen",
                                           board="ESP32-S3, 8 MB")),
+                     none=ears(set=step("choose", "This board can be an ear.", why="The box is on a cable.")), ended=ears(),
                      failed=ears(set=step("failed", "This board is locked by its maker.")))
-    assert out[:3] == ["Write the board for Kitchen", True, ["Shop", "Lab-WiFi"]], "its room of before is chosen"
+    assert out[0] is False and out[1].startswith("The box is on a cable. The box has saved no Wi-Fi")
+    out = out[2:]
+    assert out[:3] == ["Choose the Wi-Fi", True, ["Shop", "Lab-WiFi"]], "its room of before is chosen"
     assert out[3] == "It is on 5 GHz only. Which Wi-Fi shall it use?"
     assert out[4] == "ESP32-S3, 8 MB. Until now this board was the ear in Kitchen."
     assert out[5:7] == [False, "It is on 5 GHz only. Which Wi-Fi shall it use? This Wi-Fi has no password."]

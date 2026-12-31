@@ -216,4 +216,5 @@
 .rd-ear.is-on::before{border-color:var(--cyan);background:radial-gradient(circle,var(--cyan) 32%,transparent 38%)} .rd-ear.is-silent::before,.rd-ear.is-never::before{background:none;border-style:dashed}
 .mo-key .k-ear,.mo-dev.k-ear::before{width:13px;height:13px} .rd-ear-add{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:12px} .rd-ear-add .mo-say{flex:1 1 260px;margin:0} 
 .rd-ear-set .mo-say:empty,.rd-ear-set .mo-exam:empty{display:none} .rd-ear-set>.mo-say{margin:10px 0 0;font-size:15px} .rd-ear-set .rd-chips{max-height:none} .rd-by{display:inline-flex;align-items:center;gap:8px} .rd-line .rd-by[hidden]{display:none}
+@media (max-width:700px),(max-height:500px){.rd-ears>.rd-ear-set{margin:0}}
 @media (max-width:700px){.rd-ear{grid-template-columns:22px minmax(0,1fr) auto} .rd-ear-say{grid-column:2/-1;grid-row:2} .rd-ear-acts .btn{min-height:40px} .rd-ear-add .btn{min-height:44px} .rd-ear-set .rd-chip{min-height:44px}}

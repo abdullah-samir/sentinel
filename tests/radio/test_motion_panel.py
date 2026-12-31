@@ -482,7 +482,7 @@ def test_the_row_for_the_ears_is_only_there_with_an_ear():
     assert row({"all": [kitchen, office]}) == ["Ears 1 of 2 Not heard: Office"]
     assert row({"all": [kitchen]}) == ["Ears 1 of 1 Kitchen"]
     assert row({"all": []}) == row(None) == row(7) == row({"all": [7]}) == []
-    assert row({"all": [{}]}) == ["Ears 0 of 1 Not heard:"]
+    assert row({"all": [{}]}) == ["Ears 0 of 1 Not heard: "]
 
 
 def test_who_is_not_watched_is_not_on_the_small_sonar():

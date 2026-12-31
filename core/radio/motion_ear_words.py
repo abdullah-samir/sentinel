@@ -8,6 +8,8 @@ from typing import Sequence
 NOT_HERE = "It is not in the network that the box is in now."
 IN_A_MINUTE = "In a minute it is known whether the place is good."
 SWITCH_ON = "Switch the radar on: a minute later it is known whether the place is good."
+WALK_NEXT = "When all ears stand in their places, walk through your rooms once more: only then they count " \
+            "for the rooms."
 NO_EAR = "There is no such ear any more."
 NO_ROOM = "Choose the room first."
 

@@ -293,7 +293,7 @@ def test_is_the_place_good(make):
     assert lab.view("motion")["ears"]["set"]["place"] == words.IN_A_MINUTE
     lab.run(80)
     view = lab.view("motion")["ears"]
-    assert view["set"]["good"] and view["set"]["place"].endswith("The place is good.")
+    assert view["set"]["good"] and view["set"]["place"].endswith("The place is good. " + words.WALK_NEXT)
     row = view["all"][0]
     # The laptop has not been moved for a while, so it counts as well; the ear does not hear it.
     assert (row["well"], row["of"], row["devices"]) == (3, 4, 3) and row["waves"] > 15

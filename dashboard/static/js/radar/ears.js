@@ -60,7 +60,7 @@
       step = now;
     }
     if (!s) return;
-    R.text(f["ears-title"], words.title[now] || ""); R.text(f["ears-say"], word(s.say)); R.text(f["ears-place"], word(s.place)); show(f["ears-place"], word(s.place));
+    R.text(f["ears-title"], words.title[now] || ""); R.text(f["ears-say"], word(s.say)); R.text(f["ears-place"], now === "plug" ? words.stays : word(s.place));
     show(f["ears-choose"], now === "choose"); show(f["ears-clock"], now === "writes");
     R.text(f["ears-percent"], number(s.percent)); f["ears-gone"].style.width = Math.max(0, Math.min(100, number(s.percent))) + "%";
     if (now === "choose") {
@@ -68,13 +68,13 @@
       R.text(f["ears-board"], [word(s.board), s.before ? fill(words.before, { room: s.before }) : ""].filter(Boolean).join(". "));
       rooms.chips(f["ears-rooms"], offer(), function (name) { return same(name, room); }, function (name) { room = name; draw(); });
       var hint = net ? (others.filter(function (x) { return x[0] === net; })[0] || ["", ""])[1] : word(s.hint);
-      R.text(f["ears-wifi"], [own ? fill(words.uses, { name: s.network }) : [word(s.why), others.length ? words.other : ""].filter(Boolean).join(" "), hint].filter(Boolean).join(" "));
+      R.text(f["ears-wifi"], [own ? fill(words.uses, { name: s.network }) : [word(s.why), others.length ? words.other : words.no_other].filter(Boolean).join(" "), hint].filter(Boolean).join(" "));
       show(f["ears-nets"], !own && others.length);
       if (!own) rooms.chips(f["ears-nets"], others.map(function (x) { return x[0]; }), function (name) { return name === net; }, function (name) { net = name; draw(); });
-      R.text(f["ears-go"], room ? fill(words.write, { room: room }) : words.write_none);
+      R.text(f["ears-go"], !room ? words.write_none : !own && !net ? words.write_net : fill(words.write, { room: room }));
       f["ears-go"].disabled = busy || !room || !own && !net;
     } else { R.text(f["ears-go"], words.again); f["ears-go"].disabled = busy; }
-    show(f["ears-go"], now === "choose" || now === "failed");
+    show(f["ears-go"], now === "choose" && (own || others.length) || now === "failed");
     show(f["ears-end"], now !== "writes"); f["ears-end"].disabled = busy;
     R.text(f["ears-end"], now === "plug" || now === "choose" ? words.cancel : words.close);
   }

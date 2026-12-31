@@ -13,7 +13,7 @@ The owner of no ear notices nothing: there is no thread, no port, and nothing be
 """
 from __future__ import annotations
 
-from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core import device_names
 from core.oui import mac_key
@@ -27,6 +27,7 @@ from core.radio.parts import Answer
 from core.radio.places import room_of
 
 WHO_S = 1.0                                # between two looks at the book and at who is around
+NONE_S = 5.0                               # ... at the book while there is no ear
 LATELY_S = 5.0                             # ears that brought nothing for so long do not hear
 JUDGE_S = 60.0                             # so long they listen before a place is called good or not
 HERE_S = 10.0                              # a device that was heard so lately is there
@@ -61,11 +62,12 @@ class Ears:
 
     # --- which ears there are -----------------------------------------------------------------
     def look(self) -> None:
-        """Once a second: somebody may have added one, moved it or forgotten it."""
+        """Somebody may have added one, moved it or forgotten it."""
         mono = self._box.mono()
         if mono < self._next:
             return
-        self._next, mark = mono + WHO_S, book_.mark(self._box.config)
+        self._next = mono + (WHO_S if self.book else NONE_S)
+        mark = book_.mark(self._box.config)
         if mark == self._mark:
             return
         self._mark = mark
@@ -224,18 +226,23 @@ class Ears:
         return Answer(not why, why or words.forgotten(ear.room))
 
     # --- shown ----------------------------------------------------------------------------------
-    def view(self, box_room: str, used: Sequence[str], lines: Optional[Lines] = None,
+    def view(self, box_room: str, used: Callable[[], Sequence[str]], lines: Optional[Lines] = None,
              heard_by: Mapping[str, Mapping[str, float]] = {}) -> Dict[str, Any]:
-        """For the card *Ears*. ``used``: rooms that the owner has named anywhere; ``lines``: of the
-        radar while it runs; ``heard_by``: line -> ear -> waves a second, "" is the box."""
+        """For the card *Ears*. ``used``: gives the rooms that the owner has named anywhere;
+        ``lines``: of the radar while it runs; ``heard_by``: line -> ear -> waves a second, "" is
+        the box."""
+        can = self.kit.installed
+        step = self.kit.state().step if can else "off"
+        if step not in QUIET or step == "there" and not self.book:             # it may be a new one
+            self._changed()
         told = {e.letter: e for e in self.out.ears()} if self.there else {}
         standing = self._standing(lines)
         rows = [self._row(e, told.get(e.letter), standing) for e in self.book.values()]
         own = [n for by in heard_by.values() if (n := by.get("", 0.0)) >= HEARS]
-        return {"can": self.kit.installed, "full": len(self.book) >= book_.MOST, "all": rows,
+        return {"can": can, "full": len(self.book) >= book_.MOST, "all": rows,
                 "box": {"room": box_room, "devices": len(own), "waves": round(sum(own))}
                 if rows and heard_by else None,
-                "offer": offered({}, box_room, used) if rows or self.kit.installed else [],
+                "offer": offered({}, box_room, used()) if rows or can else [],
                 "leaving": [words.leaving(e.room) for e in self.out.leaving()],
                 "set": self._setting_up(rows)}
 
@@ -272,6 +279,7 @@ class Ears:
         if s.step == "there" and row:
             place = row["place"] or (words.IN_A_MINUTE if self._who is not None else
                                      words.SWITCH_ON)
+            place += " " + words.WALK_NEXT if row["good"] else ""
         return {**s._asdict(), "others": [list(x) for x in s.others], "place": place,
                 "good": row["good"] if row else None}
 

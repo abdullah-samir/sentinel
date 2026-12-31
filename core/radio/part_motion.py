@@ -1459,8 +1459,10 @@ class MotionPart(Part):
         return self.short(state, why.format(to=to), headline, level, **own)
 
     def _ears(self, *more) -> dict:
-        self.homes.look()
-        return self.extra.view(self.place.room, self.homes.used(), *more)
+        def used() -> list:
+            self.homes.look()
+            return self.homes.used()
+        return self.extra.view(self.place.room, used, *more)
 
     def _bands(self, run: Optional[_Run]) -> dict:
         """Which bands count, how many lines each has, and how the ear for 5 GHz is."""

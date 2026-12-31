@@ -169,7 +169,7 @@ it also finds who keeps still, by their breath. You choose which lines count. Wi
 [extra ear](MOVEMENT-RADAR.md#extra-ears) a board in another room; when one fails the others go on. The page
 looks back up to seven days, saves the time span that you choose, and plays it again.
 
-No alarm system: pets count, who keeps still is found only now and then. Tell people. [More](MOVEMENT-RADAR.md).
+No alarm system: a pet counts, and who keeps still is rarely found. Tell people. [More](MOVEMENT-RADAR.md).
 
 ## How warm the board is
 
