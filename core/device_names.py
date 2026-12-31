@@ -4,20 +4,20 @@
 A scan can only repeat what a device says about itself, and a phone says nothing. The
 owner knows, so their name comes first wherever a device is shown. Kept by the device's
 key in the inventory (:func:`key_of`), apart from the scan results: deleting a scan does
-not lose a name. Reading never raises; writing is atomic.
+not lose a name. Reading never raises; writing is atomic, and a list that cannot be read is
+put aside, never written over.
 """
 from __future__ import annotations
 
 import json
 import logging
-import os
-import tempfile
 import threading
 from pathlib import Path
 from typing import Dict, Iterable
 
 from core.device_match import (SELF, UNKNOWN_TIME, Sighting, clean_ip, clean_mac,
                                shared_macs)
+from core.radio import files
 
 log = logging.getLogger("sentinel.names")
 
@@ -68,16 +68,10 @@ def load(config) -> Dict[str, str]:
 
 
 def _write(config, names: Dict[str, str]) -> None:
-    target = path(config)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".names-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(names, f, indent=1, ensure_ascii=False, sort_keys=True)
-        os.replace(tmp, target)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    """On the card before this returns. In lines, because people read this file, too."""
+    files.spare(path(config), names)
+    files.write_raw(path(config), json.dumps(names, indent=1, ensure_ascii=False, sort_keys=True).encode(),
+                    durable=True)
 
 
 def save(config, key: str, name: str) -> str:

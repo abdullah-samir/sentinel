@@ -6,7 +6,9 @@ Two places. What changes every second lives in memory and is gone after a restar
 ``data/state/radio`` (:func:`folder`): written whole, synced, then put in place, so a reader
 finds the old state or the new one and never half of it.
 
-Reading never raises. A file can be missing, damaged, too big or from another version.
+Reading never raises. A file can be missing, damaged, too big or from another version. What cannot be
+read is never written over: who writes what has to last does it with :func:`keep`, which puts such a file
+aside first.
 """
 from __future__ import annotations
 
@@ -18,8 +20,9 @@ import os
 import secrets
 import stat
 import tempfile
+import time
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from core.state import make_folder, new_file, to_folder_owner
 
@@ -112,6 +115,61 @@ def write_raw(path: Path, raw: bytes, *, durable: bool = False) -> None:
         raise
     if durable:
         _sync_folder(path.parent)
+
+
+def stamp(path: Path) -> tuple:
+    """Another one as soon as the file is another one, () when there is none: for whoever remembers something
+    that was made of it."""
+    try:
+        st = os.stat(path)
+        return st.st_mtime_ns, st.st_size, st.st_ino
+    except OSError:
+        return ()
+
+
+_sound: Dict[str, tuple] = {}              # path -> stamp of the file that we have written or could read
+_aside: Dict[str, str] = {}                # path -> what the file is called that was put aside
+
+
+def keep(path: Path, value: Any) -> None:
+    """Replace a file that has to last; it is on the card before this returns. One that is there and cannot be
+    read is not written over: see :func:`spare`. Raises ``OSError``; then nothing was replaced."""
+    spare(path, value)
+    write_json(path, value, durable=True)
+    _sound[str(path)] = stamp(path)
+
+
+def spare(path: Path, value: Any) -> None:
+    """Before ``value`` is written to ``path``: is a file there that this program cannot read, because it is
+    damaged, too big, or from a later program (a higher ``v``)? Then it is put aside: ``rooms.json`` becomes
+    ``rooms.damaged``, and with the day behind it when there is one of that name. The file is only looked at
+    when it is not the one of last time."""
+    now = stamp(path)
+    if not now or now == _sound.get(str(path)):
+        return
+    there = read_json(path, _NOTHING)
+    if type(there) is type(value) and _version(there) <= _version(value):
+        _sound[str(path)] = now
+        return
+    day, n, to = time.strftime("%Y-%m-%d"), 1, path.with_suffix(".damaged")
+    while os.path.lexists(to):
+        to, n = path.with_suffix(f".damaged-{day}" + (f"-{n}" if n > 1 else "")), n + 1
+    os.replace(path, to)
+    _aside[str(path)] = to.name
+    log.error("%s could not be read; it is kept as %s", path.name, to.name)
+
+
+_NOTHING = object()
+
+
+def _version(value: Any) -> float:
+    return number(value.get("v"), 0) if isinstance(value, dict) else 0
+
+
+def unread(config) -> List[str]:
+    """What could not be read since the program began and was put aside: "rooms", "device_names"."""
+    below = Path(config.root) / "data" / "state"
+    return sorted({Path(p).stem for p in _aside if Path(p).is_relative_to(below)})
 
 
 def _sync_folder(path: Path) -> None:

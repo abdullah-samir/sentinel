@@ -401,10 +401,10 @@ class Box:
 
     def store(self, name: str, value: Any) -> bool:
         """Keep a small file through a power cut. Every few minutes at most, or when
-        something happened: it goes to the SD card."""
+        something happened: it goes to the SD card. False when that was not possible; what
+        could not be read there is put aside, never written over (``files.keep``)."""
         try:
-            files.write_json(files.folder(self.config) / f"{_name(name)}.json", value,
-                             durable=True)
+            files.keep(files.folder(self.config) / f"{_name(name)}.json", value)
             return True
         except OSError as e:
             self._e.complain(f"{name} could not be saved: {e}")
