@@ -177,19 +177,19 @@
     them.splice(i + by, 0, them.splice(i, 1)[0]);
     order = { ids: them, until: Date.now() + 4000 }; draw(); near(r.li);
     if (held && r.li.contains(held)) (held.disabled ? r.parts[by < 0 ? "down" : "up"] : held).focus({ preventScroll: true });
-    R.ask("motion", "room_order", { ids: them }, true).then(function (a) { if (!a.ok) { order = null; H.say(a.words); draw(); } });
+    H.order("room_order", { ids: them }, false).then(function (a) { if (!a.ok) { order = null; draw(); } });
   }
 
   /* --- watching only some rooms ---------------------------------------------------------------------------- */
   function tell(them, likely, undo) { return H.order("watch_rooms", { ids: them, likely: likely }, undo); }
   function watch(id) {                           /* the box refuses a room that was not walked through: then the walk is offered in its row */
     var them = watched(), r = rows[id];
+    function first(a) { return !!rows[id] && /^Walk through it/.test(a.words); }
     r.watch.disabled = true;
-    R.ask("motion", "watch_rooms", { ids: them.indexOf(id) < 0 ? them.concat(id) : them.filter(function (i) { return i !== id; }), likely: book().likely === true }, true).then(function (a) {
+    H.order("watch_rooms", { ids: them.indexOf(id) < 0 ? them.concat(id) : them.filter(function (i) { return i !== id; }), likely: book().likely === true }, false, first).then(function (a) {
       r.watch.disabled = false;
       if (a.ok) news = a.words;
-      else if (rows[id] && /^Walk through it/.test(a.words)) ask(r, { title: a.words, say: words.shut, from: r.watch, buttons: (H.runs() ? [[words.shut_yes, function () { el.dispatchEvent(new CustomEvent("walk-open")); }, "primary"]] : []).concat([[words.shut_no]]) });
-      else H.say(a.words);
+      else if (first(a)) ask(r, { title: a.words, say: words.shut, from: r.watch, buttons: (H.runs() ? [[words.shut_yes, function () { el.dispatchEvent(new CustomEvent("walk-open")); }, "primary"]] : []).concat([[words.shut_no]]) });
     });
   }
   function told() {

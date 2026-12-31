@@ -1726,9 +1726,10 @@ def create_app(core_config: Optional[Config] = None,
             return login_redirect()
         live = radio_now()
         live["parts"] = {k: v for k, v in live["parts"].items() if k == "motion"}
-        return render("radar.html", request, nav_active="radar", live=live, about=ABOUT["motion"],
-                      exact=motion_sure, curve=motion_sure.CURVE, ears_guide=motion_ear_words.GUIDE,
-                      v=radio_mod.view_of(live, "motion"), scripts=radio_mod.RADAR)
+        return _packed(request, render(
+            "radar.html", request, nav_active="radar", live=live, about=ABOUT["motion"], exact=motion_sure,
+            curve=motion_sure.CURVE, ears_guide=motion_ear_words.GUIDE, v=radio_mod.view_of(live, "motion"),
+            scripts=radio_mod.RADAR), store=True)          # 130 KB with all that its drawers can show
 
     @app.get("/api/radio")
     def radio_api(request: Request):
@@ -1736,14 +1737,16 @@ def create_app(core_config: Optional[Config] = None,
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return JSONResponse(radio_now())
 
-    def _packed(request: Request, resp: Response) -> Response:
-        """Ten minutes of looks are 600 KB of text, and a fifth of that when packed."""
+    def _packed(request: Request, resp: Response, store: bool = False) -> Response:
+        """Ten minutes of looks are 600 KB of text, and a fifth of that when packed. ``store``: a browser may
+        keep it, as it may keep any page."""
         if "gzip" in request.headers.get("accept-encoding", ""):
             resp.body = gzip.compress(resp.body, 1)
             resp.headers["Content-Encoding"] = "gzip"
             resp.headers["Content-Length"] = str(len(resp.body))
         resp.headers["Vary"] = "Accept-Encoding"
-        resp.headers["Cache-Control"] = "no-store"
+        if not store:
+            resp.headers["Cache-Control"] = "no-store"
         return resp
 
     def _no_recording(request: Request) -> HTMLResponse:

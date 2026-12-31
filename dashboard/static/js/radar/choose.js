@@ -43,7 +43,7 @@
     bands();
     if (f.choose.getAttribute("aria-pressed") !== String(!!picks)) f.choose.setAttribute("aria-pressed", String(!!picks));
     show(f["chosen-go"], w);
-    if (!w) { R.text(f.watching, words.off); [f.hand, f.others, f.all].forEach(function (e) { show(e, false); }); f.choice.classList.toggle("is-part", false); f.choice.classList.toggle("is-only", false); return; }
+    if (!w) { n = H.things().filter(function (x) { return x.key !== "box"; }).length; R.text(f.watching, n > 1 ? words.off.replace("{n}", n) : n ? words.off_1 : ""); [f.hand, f.others, f.all].forEach(function (e) { show(e, false); }); f.choice.classList.toggle("is-part", false); f.choice.classList.toggle("is-only", false); return; }
     part = count(w.on) < count(w.of);
     R.each(f.rings.children, function (b) {
       var on = w.only !== true && Array.isArray(w.rings) && w.rings.indexOf(+b.dataset.ring) >= 0;

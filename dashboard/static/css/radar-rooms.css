@@ -102,6 +102,7 @@
 .rd-devs .rd-dev-head::after{content:"";grid-area:1/3/3/4;width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg) translate(-2px,-2px);transition:transform var(--dur)} .rd-devs .rd-dev-head:hover::after{border-color:var(--ink)} .rd-dev.is-open>.rd-dev-head::after{transform:rotate(-135deg) translate(-2px,-2px)}
 .k-phone>.rd-dev-head .rd-dev-mark{width:7px;height:12px;border-radius:1px} .k-light>.rd-dev-head .rd-dev-mark{width:5px;height:5px}
 .rd-dev .rd-n{display:inline-flex;align-items:center;gap:4px;margin:0;padding:1px 7px;border:1px solid var(--cyan-600);border-radius:var(--r-pill);font:600 11px/1.5 var(--font-sans);color:var(--cyan-2);font-variant-numeric:tabular-nums} .rd-dev .rd-n.is-rests{border-color:var(--border-strong);color:var(--muted)} .rd-dev .rd-n .ic{width:11px;height:11px}
+.rd-devs .rd-dev-head{align-content:center} .rd-devs .rd-dev-head>span:not([class]):empty{display:none}                                /* a name alone stands in the middle of its row */
 .rd-devs .mo-meter{position:absolute;grid-area:auto;left:32px;bottom:3px;width:150px;max-width:calc(100% - 60px);height:3px;visibility:hidden} .rd-devs .mo-meter.is-on{visibility:visible}                /* only while a line is restless, and no row grows by it */
 .rd-dev.is-off .rd-dev-head{opacity:.55}
 .rd-dev-more{grid-column:1/-1;display:grid;gap:12px;margin:0 0 16px 32px} .rd-dev-more>p{margin:0} .rd-dev-more .mo-say{font-size:13px}
@@ -120,7 +121,7 @@
 .rd-chosen .r-acts{display:flex;flex-wrap:wrap;gap:8px;margin:0} .rd-chosen .btn{flex:1 1 auto;min-height:42px;justify-content:center}
 .rd-chosen .rd-ask{border:0;border-radius:0;padding:0;background:none}
 @media (max-width:900px){.rd-chosen{margin:14px -16px 0;padding:12px 16px 14px} .rd-chosen .btn{min-height:46px}}
-@media (max-height:599px),(max-width:319px){.rd-chosen{bottom:calc(59px + max(4px,env(safe-area-inset-bottom)));padding-block:8px 10px;gap:6px}}      /* here the page scrolls and not the drawer: the bar of the page lies at its lower edge */
+@media (max-height:599px),(max-width:319px){.rd-chosen{bottom:calc(59px + max(4px,env(safe-area-inset-bottom)));padding-block:8px 10px;gap:6px}} @media (max-height:599px) and (min-width:320px){.rd-chosen{margin-inline:-20px;padding-inline:20px}}      /* here the page scrolls and not the drawer: the bar of the page lies at its lower edge */
 
 /* ================= History: today's rows, the room first (em.rd-in) ================= */
 .rd-event .rd-in{display:inline;min-height:0;margin:0;font:inherit;font-style:normal;color:var(--ink)} .rd-event i{font-style:normal} .rd-drawer .rd-event .rd-in+i,.rd-last .rd-event .rd-else,.rd-last li.is-unknown .rd-in,.rd-last li.is-unknown .rd-in+i{display:none}

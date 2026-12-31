@@ -806,7 +806,7 @@ def test_look_round_leads_step_by_step_and_stop_ends_it_on_the_box(section):
       at("guide-end").click(); out.push(asked.at(-1), shown(), active.dataset.mo);
       return out;""", page=section(RUNS["still"])[1], view=RUNS["still"],
                      steps=[[steps[0], 7.2], [steps[1], 31], [steps[2], 12], [done, None]])
-    assert out[0] is None and out[1] == ["Look round", "", None, ["Begin", "Stop"]] and out[2] is False
+    assert out[0] is None and out[1] == ["Look round", "", None, ["Begin", "Close"]] and out[2] is False
     assert out[3] == ["/api/radio/motion/round", "{}"]
     assert out[4][0] == "Get ready" and out[4][2] == "8" and out[4][3] == ["Stop"]
     assert out[5] == ["Turn to the right", "Turn slowly with the mark, once round.", "31", ["Stop"]]
@@ -822,7 +822,7 @@ def test_stop_ends_the_turn_on_the_box_and_the_next_one_begins_anew(section):
       live({ ...D.view, round: { step: "failed", say: "Stopped." } }); at("look").click(); out.push(shown());
       live({ ...D.view, round: { step: "ready", say: "" } }); live({ ...D.view, round: { step: "failed", say: "Stopped." } }); out.push(shown());
       return out;""", page=section(RUNS["still"])[1], view=RUNS["still"])
-    assert out == ["/api/radio/motion/round_stop", ["Look round", "", None, ["Begin", "Stop"]],
+    assert out == ["/api/radio/motion/round_stop", ["Look round", "", None, ["Begin", "Close"]],
                    ["That did not work", "Stopped.", None, ["Once more", "Close"]]]
 
 

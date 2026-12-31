@@ -74,7 +74,7 @@
     clock(turning && q ? q.left : null, step === "ready" ? 8 : 40);
     show(f["guide-go"], !r || ends); R.text(f["guide-go"], ends ? words.round.again : words.round.go);
     f["guide-go"].disabled = busy;
-    R.text(f["guide-end"], ends ? words.close : words.stop);
+    R.text(f["guide-end"], !r || ends ? words.close : words.stop);                      /* before it has begun there is nothing to stop */
   }
 
   /* --- teach ------------------------------------------------------------------------------------------------ */

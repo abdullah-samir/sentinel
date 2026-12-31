@@ -71,6 +71,7 @@ ROUND = {"ready": ("Get ready", "box at your chest"), "first": ("Turn right", "f
          "failed": ("Not clear", "")}
 ENDS = ("done", "failed")
 BANDS = {"both": "both", "2.4": "2.4 GHz", "5": "5 GHz"}
+ALL_TOLD = "All movement is told: it cannot tell rooms apart yet."
 NOT_YET = ("Movement", "One moment")            # rooms are watched, and the box has not said yet whose it is
 RINGS = {1: "near", 2: "middle", 3: "far"}
 
@@ -176,7 +177,7 @@ class MotionPanel(RadioPart):
             where = f"{v['many']}."
         told = _told(v)
         if told and moves:                      # whose movement it is; the word says the rest
-            where = told["small"]
+            where = ALL_TOLD if told["tells"] == "all" else told["small"]       # there the page's sentence is too long
         if now == "still" and pulse and not (breath or where):      # how well it would notice a walk
             where = f"{_would_show(pulse)} {_helping(v)}".strip()
         said, rooms = str(_test(v).get("say") or ""), _tested_rooms(v)

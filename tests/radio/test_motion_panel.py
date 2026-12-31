@@ -491,7 +491,7 @@ def test_the_row_for_the_ears_is_only_there_with_an_ear():
 TOLD = [state for state in STATES if state.startswith("told-")]
 
 
-def green(state: str) -> bool:
+def is_green(state: str) -> bool:
     return painted(blocks(shown(state))[0]).img.getpixel((115, 5)) == OK
 
 
@@ -502,7 +502,7 @@ def test_the_word_is_that_of_the_watched_rooms_and_green_only_for_what_is_told()
     for state, said in says.items():
         head = texts(blocks(shown(state))[0])
         assert head == said, (state, head)
-    assert [s for s in TOLD if green(s)] == ["told-here", "told-likely-on", "told-blind", "told-long"]
+    assert [s for s in TOLD if is_green(s)] == ["told-here", "told-likely-on", "told-blind", "told-long"]
 
 
 def test_where_it_moves_is_what_the_box_says_of_the_watched_rooms():
@@ -510,7 +510,7 @@ def test_where_it_moves_is_what_the_box_says_of_the_watched_rooms():
         return texts(next(b for b in blocks(shown(state)) if b.name == "where"))
     assert where("told-elsewhere") == "Kitchen, likely" and where("told-unsure") == "It cannot say in which room."
     assert where("told-likely") == "Not sure in which room. It may be Study."
-    assert where("told-blind") == "It cannot tell your rooms apart yet, so every movement is told."
+    assert where("told-blind") == "All movement is told: it cannot tell rooms apart yet.", "shorter than on the page, so nothing is cut"
     assert where("told-here") == "6 of 9 devices help.", "the word has said it"
 
 

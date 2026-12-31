@@ -262,6 +262,16 @@ def test_a_room_that_was_not_walked_through_leads_to_the_walk(section):  # noqa:
 
 
 @needs_node
+def test_what_could_not_be_saved_stays_said_until_it_is_tried_again(section):  # noqa: F811
+    out = used(section, "2", f"""go("rooms").click(); const eye = kid(room("{HALL}"), ".rd-rm-watch"); eye.click(); await box(); out.push(said(), eye.disabled); pass(20); out.push(said()); at("said-undo").click(); await box(); out.push(sent.slice(-2), said());
+      head("{HALL}").click(); act("{HALL}", "up").click(); out.push(at("rooms").children[1].dataset.id); await box(); out.push(said(), at("rooms").children[1].dataset.id); at("said-undo").click(); await box(); out.push(sent.at(-1).slice(0, 10), said());""", watch_rooms=[FULL, OK], room_order=[FULL, OK])
+    assert out[:3] == [[NOT_SAVED, "Try again"], False, [NOT_SAVED, "Try again"]] and out[4] is None
+    assert out[3] == [f'watch_rooms {{"ids":["{HALL}"],"likely":false}}'] * 2
+    assert out[5:8] == [HALL, [NOT_SAVED, "Try again"], KITCHEN], "a room that could not be moved stands where it stood"
+    assert out[8:] == ["room_order", None]
+
+
+@needs_node
 def test_without_a_walk_the_card_says_that_every_movement_is_told(section):  # noqa: F811
     out = used(section, "21", """go("rooms").click(); out.push(at("rooms-told-say").textContent);""")
     assert out == ["It cannot tell your rooms apart yet, so every movement is told. It is no alarm system."]
@@ -411,7 +421,7 @@ def test_only_the_owner_knows_whether_the_box_was_carried(section):  # noqa: F81
 def test_while_the_radar_is_off_rooms_and_names_can_be_changed(section):  # noqa: F811
     h = House().scene("8")
     out = used(section, h, """go("devices").click(); out.push(seen_(at("devices-off")), devs().map(r => r[1]).sort().join(" "), at("watching").textContent); top_("d3").click(); out.push(inside_("d3")); go("rooms").click(); out.push(at("rooms").children.length, seen_(at("rooms-add")));""", views={"pulse": None})
-    assert out[0] is True and out[1] == "box d10 d12 d2 d3 d4 d5 d6 d7 d8 d9 router" and out[2] == "The radar is off"
+    assert out[0] is True and out[1] == "box d10 d12 d2 d3 d4 d5 d6 d7 d8 d9 router" and out[2] == "11 devices", "that it is off stands above"
     assert out[3] == [["Rename"]] and out[4:] == [5, True]
 
 
