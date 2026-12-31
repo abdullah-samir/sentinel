@@ -272,14 +272,14 @@ class MeterSheet(Sheet):
 
     # --- the place ------------------------------------------------------------
     def here(self, app) -> None:
-        """Where is it? The present place, places used before, then the rooms."""
+        """Where is it? The present place, the rooms of this home and places used before, then the ready words."""
         v = app.model().radio.part(KEY)
         now = str(_device(v, self.key).get("place") or "")
         used = v.get("used") if isinstance(v.get("used"), list) else []
         own = [now] if now else []
-        own += [str(p) for p in used if p and p != now and p not in places.ROOMS]
+        own += [str(p) for p in used if p and p != now]
         options = [(p, *_split(p)) for p in own]
-        options += [(room, room, "") for room in places.ROOMS if room != now]
+        options += [(room, room, "") for room in places.ROOMS if room not in own]
         if now:
             options.append(("", "No place", "Forget the saved one."))
         sheet = _Answers("Where is it?", options, now or None,
@@ -287,7 +287,7 @@ class MeterSheet(Sheet):
         app.open(sheet)
 
     def _chosen(self, app, sheet: "_Answers", place: str) -> None:
-        if place not in places.ROOMS:       # a whole answer
+        if places.room_of(place) != place:  # a whole answer: "Kitchen, on a shelf"
             self._save(app, place)
             return
 

@@ -305,10 +305,11 @@ def _at(ns: Sequence[int]) -> str:
     return f"spots {', '.join(some[:-1])} and {some[-1]}"
 
 
-def names(before: Sequence[str], used: Sequence[str], outside: bool) -> List[str]:
-    """Ready names for the next spot: those of the last walk of this kind in its order, then
-    the usual ones; a word that is used already comes last, with a number."""
-    words = list(dict.fromkeys([*(b for b in before if b), *(OUTSIDE if outside else ROOMS)]))
+def names(before: Sequence[str], used: Sequence[str], outside: bool, rooms: Sequence[str] = ROOMS) -> List[str]:
+    """Ready names for the next spot: those of the last walk of this kind in its order, then the ``rooms`` (those
+    of this home first, ``places.offered``) or what lies outside; a word that is used already comes last, with a
+    number."""
+    words = list(dict.fromkeys([*(b for b in before if b), *(OUTSIDE if outside else rooms)]))
     free = [name for name in words if name not in used]
     again = [f"{name} {i}" for name in words if name in used and name[-1:].isalpha()
              for i in [next(i for i in range(2, 99) if f"{name} {i}" not in used)]]

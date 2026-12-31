@@ -71,8 +71,8 @@ class Knows(Signals):
 class EarLab(Lab):
     def __init__(self, root: Any, rooms: Mapping[str, str], *parts: Any, addition: bool = True,
                  rates: Mapping[str, float] = RATES, **more: Any) -> None:
-        self.flat = simear.Flat(root, rooms, start=100.0, rates=rates, **more)
-        self.flat.net = self.flat.net._replace(router=simear.ROUTER)
+        # Behind the router of the lab: else their rooms would be those of another home.
+        self.flat = simear.Flat(root, rooms, start=100.0, rates=rates, router=sim.ROUTER, **more)
         self.kit = Kit()
         super().__init__(root, *(parts or (MotionPart,)), addition=addition,
                          config=self.flat.config)

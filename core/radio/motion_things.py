@@ -25,7 +25,7 @@ All of it comes from some small files and from the address book. They are only r
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from core import device_bonds, device_kinds, device_names
 from core.device_bonds import Bonds
@@ -96,12 +96,17 @@ class Things:
         self._list, self._said = room_book.load(config), places.places(config)
         self._names, self.bonds = device_names.load(config), device_bonds.load(config)
         self._ears = {e.mac.lower(): e.room for e in outpost_book.load(config).ears if e.mac}
-        rooms = places.rooms(config)
-        spelt: Dict[str, str] = {}         # one spelling for each room, the newest
-        for _, word in rooms.values():
-            spelt.setdefault(same_room(word), word)
-        self._rooms = {k: (id_, spelt[same_room(word)]) for k, (id_, word) in rooms.items()}
-        self.waits = {k for k, (id_, _) in rooms.items() if not self._list.knows(id_)}
+        rooms, book = places.rooms(config), self._list
+        self.waits = {k for k, (id_, _) in rooms.items() if not book.knows(id_)}
+        spelt: Dict[str, str] = {}         # one spelling for each room that is only a word, the newest
+        for k in self.waits:
+            spelt.setdefault(same_room(rooms[k][1]), rooms[k][1])
+        self._rooms = {}
+        for k, (id_, word) in rooms.items():
+            if k in self.waits:
+                self._rooms[k] = id_, spelt[same_room(word)]
+            elif book.home(id_) == book.here:          # who stands in a room of another home stands in none here
+                self._rooms[k] = id_, book.name(id_) if book.room(id_) else ""
 
     # --- who is who ---------------------------------------------------------------------------
     @staticmethod
@@ -161,6 +166,16 @@ class Things:
             places.set_place(config, first, room, self._box.now())
         self.look()
 
+    def put_in(self, ident: str, id_: str) -> Dict[str, Optional[dict]]:
+        """Into the room with this id, "" into none, as :meth:`put`; but what is written beside the room stays.
+        Returns what ``places.put_back`` needs to undo it."""
+        first, *others = self._entries(ident)
+        if id_ and self.bonds.bond(first):
+            others = []
+        before = places.set_rooms(self._box.config, {**dict.fromkeys(others, ""), first: id_}, self._box.now())
+        self.look()
+        return before
+
     def used(self) -> List[str]:
         """The owner's own words for rooms, the newest first."""
         return list(dict.fromkeys(filter(None, map(places.room_of, places.used(self._said, OFFER)))))
@@ -198,10 +213,13 @@ class Things:
         were only found in other networks, and what people carry about, unless the owner has put it into a
         room."""
         home, known = self._box.home(), self._box.known()
+        mine = self._list.home_of(self._list.net)
+        moved = mine is not None and len(mine.nets) > 1        # who was found behind the old router is at home, too
         found = [Thing(e, outpost_book.called(room), "ear", True, True) for e, room in self._ears.items()]
         for d in known.devices:
             stands = d.kind not in CARRIED and not private(d.mac) or bool(self.word(d.key))
-            if d.here is not False and d.mac not in home.own and d.kind != "appliance" and stands:
+            here = d.here is not False or moved and bool(self.shown(d.key))
+            if here and d.mac not in home.own and d.kind != "appliance" and stands:
                 found.append(Thing(d.key, d.name, "router" if d.mac and d.mac == home.router[1] else "fixed",
                                    d.name != device_kinds.called(d.kind, d.vendor), d.in_last_run))
         found += [Thing(p.bssid.lower(), p.ssid or "Access point", "router" if p.linked else "fixed",

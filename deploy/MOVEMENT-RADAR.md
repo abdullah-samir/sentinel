@@ -105,6 +105,21 @@ Nobody draws a plan, and nobody types metres. Without any of this the radar says
 the room it is in. It is the same place as on *Assets* and in *Find it*. The room of the box stands above the
 list; it belongs to the place where the box stands, and comes back with it. Both help, neither is needed.
 
+**A room is a thing of its own.** Add one by its name, call it otherwise, delete it, join it to another one. The new
+name is on every page at once, on *Assets*, in *Find it*, in reports and on the panel, and nothing that was learned
+there is lost. A deleted room can be brought back with all that stood in it.
+
+**Another home.** A room belongs to a home, and the box knows a home by its router. In a new network the list is empty
+at first. When three devices that stand in rooms of your home are there, and they are more than half of all that stand
+anywhere, it is your home with a new router, and everything is back. Else the box asks once: *It is the same home*, or
+*Another place*. A wrong answer is put right by *This is another place*.
+
+**Watch only some rooms.** Then only movement in them is told aloud; everything goes on being measured and noted.
+"Movement in Study" is said only in seconds in which the radar names the study. It never says that a watched room is
+quiet while anything moves, and as long as no walk has shown that your rooms can be told apart, every movement is told.
+In 6 invented flats, with the box alone, the word was true in 67 of 100 of its seconds, 86 of 100 stays of four seconds
+and more were told, and it came wrongly 31 times in an hour of movement elsewhere. It is no alarm system.
+
 **The walk** (*Set up*). Leave the box where it is and take a phone with this page along. Choose your rooms (2 to 12),
 press *Begin*, and tap each room when you go in. Walk about there as usual for half a minute. Three visits of
 each room are wanted, two are the least. *Take back* undoes a tap by mistake. A scan, a restart of the board or

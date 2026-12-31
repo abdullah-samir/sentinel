@@ -82,6 +82,7 @@ class Stand:
     before: str = ""                       # the place from which the box came
     moved: bool = False                    # ... as the strengths say; nobody has said yet whether that is so
     no: Tuple[str, ...] = ()               # places that this one is not: somebody has said so
+    twin: str = ""                         # the same place as it was behind the router of before
     at: float = 0.0                        # when it began, epoch
 
     @property
@@ -132,6 +133,16 @@ class Stand:
                                      self.directions.looked)
         self.tests, self.taught = {**self.tests, **now.tests}, self.taught or now.taught
         self.room, self.in_ = (now.room, now.in_) if now.room else (self.room, self.in_)
+
+    def since(self, twin: "Stand") -> Dict[str, Any]:
+        """What somebody has made here after it was taken for the place that ``twin`` still is, but for the room."""
+        mine, old = self.directions.without_strangers(), twin.directions
+        angles = {k: a for k, a in mine.angles.items() if k not in old.angles}
+        hand = {k: xy for k, xy in mine.hand.items() if old.hand.get(k) != xy}
+        return {"directions": Directions(angles, hand, mine.looked and bool(angles)),
+                "north": self.north if self.north != twin.north else None,
+                "tests": {k: v for k, v in self.tests.items() if twin.tests.get(k) != v},
+                "walk": self.walk if self.walk != twin.walk else ""}
 
 
 def _ours(directions: Directions) -> bool:
@@ -236,12 +247,41 @@ class Stands:
         stand.net, self.now[net], self.list = net, stand.id, [*others, stand]
         return stand
 
-    def new(self, at: float = 0.0, **what: Any) -> Stand:
-        """A place of which nothing is known yet; it counts from :meth:`use` on."""
+    def _new_id(self) -> str:
         taken = {s.id for s in self.list}
         while (id_ := "s" + secrets.token_hex(3)) in taken:
             pass
-        return Stand(id_, at=at, **what)
+        return id_
+
+    def new(self, at: float = 0.0, **what: Any) -> Stand:
+        """A place of which nothing is known yet; it counts from :meth:`use` on."""
+        return Stand(self._new_id(), at=at, **what)
+
+    def along(self, stand: Stand, net: str) -> Stand:
+        """The box stands where it stood, only behind another router (``net``). Until the strengths have said so
+        (:meth:`sure`) the place is also kept as it was: it may turn out that this is another home after all."""
+        twin = self.of(stand.twin)
+        if twin is not None and twin.net == net:       # it is behind the one of before again
+            self.sure(stand)
+        elif twin is None and stand.worth and stand.net != net:
+            twin = _read({**_written(stand), "id": self._new_id()})
+            self.list.insert(self.list.index(stand), twin)
+            stand.twin = self.now[stand.net] = twin.id
+        return stand
+
+    def sure(self, stand: Stand) -> None:
+        """It is the same place: nobody needs it twice."""
+        self.forget([s for s in self.list if stand.twin and s.id == stand.twin])
+        stand.twin = ""
+
+    def as_before(self, stand: Stand) -> Optional[Stand]:
+        """It was not the same place: that one is there again as it was, under its own name."""
+        twin, stand.twin = self.of(stand.twin), ""
+        if twin is not None:
+            swap = {twin.id: stand.id, stand.id: twin.id}
+            self.now = {net: swap.get(id_, id_) for net, id_ in self.now.items()}
+            twin.id, stand.id = stand.id, twin.id
+        return twin
 
     def trim(self, home: Lead) -> None:
         """No more than ``MOST`` places of a home, and ``ALL_MOST`` of all. The one that was not used for longest goes
@@ -271,7 +311,7 @@ class Stands:
         now = self.last(net)
         says = carried(now.stood, head.stood) if now else True
         if now is None or says or says is None and head.bare and now.worth:
-            head.id, head.before = of if is_id(of) else self.new().id, now.id if now else ""
+            head.id, head.before = of if is_id(of) else self._new_id(), now.id if now else ""
             self.use(head, net)
             return
         if head.room and same_room(head.room) != same_room(now.room) and (not head.in_ or head.in_ != now.in_):
@@ -321,7 +361,7 @@ def _written(s: Stand) -> Dict[str, Any]:
            "beside": _closest(s.beside).written(), "walk": s.walk, "tests": {k: list(v) for k, v in s.tests.items()},
            "taught": s.taught, "faces": s.faces, "at": round(s.at, 1)}
     more = {"router": s.router, "since": faced(*since) if since and _ours(since.directions) else None,
-            "before": s.before, "moved": s.moved, "no": list(s.no)}
+            "before": s.before, "moved": s.moved, "no": list(s.no), "twin": s.twin}
     return {**out, **{k: v for k, v in more.items() if v}}
 
 
@@ -351,7 +391,7 @@ def _read(said: Any) -> Optional[Stand]:
         walk=walk if _WALK.fullmatch(walk) else "", tests=read_tests(said.get("tests")),
         taught=said["taught"] if isinstance(said.get("taught"), dict) else {}, before=_text(said, "before"),
         moved=said.get("moved") is True, no=tuple(filter(is_id, no[:EACH_MOST])) if isinstance(no, list) else (),
-        at=number(said.get("at"), 0.0))
+        twin=_text(said, "twin"), at=number(said.get("at"), 0.0))
 
 
 def _text(said: Mapping[str, Any], name: str) -> str:

@@ -142,3 +142,19 @@ def test_whatever_the_file_holds_it_can_be_read(config):
     assert said(config) == {LAMP: "Kitchen", PLUG: "Hall", "c": "Hall"}
     assert places.rooms(config) == {LAMP: ("", "Kitchen"), PLUG: ("", "Hall"), "c": ("r000009", "Hall")}
     assert set(places.without_id(config)) == {LAMP, PLUG, "c"}
+
+
+def test_several_devices_at_once_and_back(config):
+    places.set_place(config, LAMP, "Kitchen, On a shelf", 5.0)
+    raw = places._raw(config)
+    study = room_book.add(config, "Study")
+    before = places.set_rooms(config, {LAMP: study.id, PLUG: study.id}, 9.0)
+    assert said(config) == {LAMP: "Study, On a shelf", PLUG: "Study"}
+    places.put_back(config, before)
+    assert places._raw(config) == raw                      # the plug had no place, and has none again
+    with pytest.raises(ValueError):
+        places.set_rooms(config, {LAMP: "", PLUG: "r999999"})
+    assert places._raw(config) == raw
+    mark = places.stamp(config)
+    places.set_rooms(config, {PLUG: ""})                   # nothing to do: nothing is written
+    assert places.stamp(config) == mark

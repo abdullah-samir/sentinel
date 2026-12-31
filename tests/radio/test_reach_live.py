@@ -10,7 +10,7 @@ from dataclasses import replace
 import pytest
 
 from core import ear
-from core.radio import adapter, files, history, reach_book, reach_listen, reach_words
+from core.radio import adapter, files, history, reach_book, reach_listen, reach_words, room_book
 from core.radio.adapter import NoAdapter
 from core.radio.known import Home, Link, Point
 from core.radio.link import Reading
@@ -560,6 +560,18 @@ def test_the_names_of_the_last_walk_come_first(tmp_path):
     spot(lab, 7)
     lab.ask("reach", "rename", id=number, n=1, label="Sam's desk")
     assert running(lab)["names"][:2] == ["Kitchen", "Living room"]
+
+
+def test_the_rooms_of_the_home_come_before_the_ready_words(tmp_path):
+    lab = WalkLab(tmp_path, ReachPart).run(1)
+    room_book.enter(lab.config, sim.ROUTER)                # as the movement radar does it; it is not in this lab
+    for name in ("Study", "The room behind the big stairs", "Kitchen"):
+        room_book.add(lab.config, name)
+    begin(lab)
+    assert running(lab)["names"][:4] == ["Study", "The room behind the big", "Kitchen", "Living room"]
+    spot(lab, 7)
+    lab.ask("reach", "rename", id=running(lab)["id"], n=1, label="Study")
+    assert running(lab)["names"][0] == "The room behind the big" and "Study 2" in running(lab)["names"]
 
 
 # --------------------------------------------------------------------------- #

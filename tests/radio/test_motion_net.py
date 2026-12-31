@@ -213,7 +213,8 @@ def test_the_first_start_shows_the_words_of_before(make, on):
         assert lab.ask("motion", "on").ok
     lab.run(12)
     now = points(lab)
-    assert (now["lamp"]["room"], now["camera"]["room"], now["Router"]["room"]) == ("Kitchen", "Hall", "")
+    # The camera was met behind the other router: its room is one of the office, and here it stands in none.
+    assert (now["lamp"]["room"], now["camera"]["room"], now["Router"]["room"]) == ("Kitchen", "", "")
     assert now["lamp"]["key"] == "d4" and lab.view("motion")["rooms"]["box"] == "Study"
     book = room_book.load(lab.config)
     assert {r.name for r in book.shown()} == {"Kitchen", "Study"}

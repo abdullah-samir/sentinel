@@ -27,14 +27,6 @@ def names(d: known.Device) -> Tuple[str, str]:
     return device_names.clean(d.name) if named else "", device_names.clean(what)
 
 
-def _written(config) -> int:
-    """When the places were last written down, 0 for never: the time stamp of their file."""
-    try:
-        return places.path(config).stat().st_mtime_ns
-    except OSError:
-        return 0
-
-
 def _number(ip: str) -> Tuple[int, int]:
     try:
         address = ipaddress.ip_address(ip)
@@ -52,7 +44,8 @@ class FindList:
         self.linked: Set[str] = set()                  # devices whose radio the Pi is connected to
         self.points: Dict[str, int] = {}               # access points: device key -> their channel
         self.places: List[dict] = []                   # by place, then name
-        self.used: List[str] = []                      # different places, the newest first
+        self.used: List[str] = []                      # to be offered: the rooms of the home of now in the
+        #                                                owner's order, then places used before, the newest first
 
     def place_of(self, key: str) -> str:
         return next((p["place"] for p in self.places if p["key"] == key), "")
@@ -63,7 +56,7 @@ class FindList:
     def refresh(self) -> None:
         book, home, heard = self._box.known(), self._box.home(), self._box.presence
         mono, listening = self._box.mono(), self._listening()
-        made_of = (book, home, heard.at, listening, _written(self._box.config))
+        made_of = (book, home, heard.at, listening, places.stamp(self._box.config))
         if self._made_of and made_of[2:] == self._made_of[2:] and all(
                 a is b for a, b in zip(made_of[:2], self._made_of)):
             return
@@ -98,7 +91,7 @@ class FindList:
         self.places = sorted(placed, key=lambda p: (p["place"].casefold(), p["name"].casefold(),
                                                     p["key"]))[:MOST]
         self.radios, self.linked, self.points = radios, linked, points
-        self.used, self._made_of = places.used(stand), made_of
+        self.used, self._made_of = places.offered_again(self._box.config, stand), made_of
 
     def _listening(self) -> FrozenSet[Optional[int]]:
         """The channels on which an ear listens now, so that silence there says something."""

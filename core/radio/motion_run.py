@@ -198,7 +198,8 @@ class Orders:
 # --------------------------------------------------------------------------- #
 # the hooks
 # --------------------------------------------------------------------------- #
-SUBJECTS = ("one", "stands", "walk", "rooms", "plan", "more")      # called in this order, always
+# Called in this order, always: which rooms are lit (plan) is known before it is decided what is told (rooms).
+SUBJECTS = ("one", "stands", "walk", "plan", "rooms", "more")
 HOOKS: Dict[str, Tuple[str, ...]] = {      # what each one gets
     "start": (), "enter": ("run", "net"), "tick": ("run",), "second": ("run", "moves"), "moved": ("run",),
     "fell": ("run",), "lines": ("run",), "view": ("run",), "pulse": ("run",), "point": ("run", "row"),

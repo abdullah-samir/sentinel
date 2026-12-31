@@ -1,0 +1,239 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Movement radar: to which home the network of now belongs.
+
+The box is portable, and a room belongs to a home. A home is known by its routers, so a new network has no rooms
+at first. It may be the old home with a new router, though. So every half minute, whether the radar is on or not,
+the box compares who is here with who stands in the rooms of the homes it knows. Is it sure, the two are one home
+from then on; is it not, the owner is asked, once: "It is the same home" or "Another place".
+
+Joining is one write into the list of rooms (``room_book.same``). Walks and places of the box name only their
+network, and devices the ids of their rooms, so all of that follows by itself.
+
+``RoomOrders`` in ``motion_do_rooms.py`` is made of this class: there are its hooks."""
+# While the house view is built this file belongs to part R.
+from __future__ import annotations
+
+import logging
+from collections import Counter
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from core.radio import floor_plan, motion_room_words as words, outpost_book, places, room_book, room_first
+from core.radio.motion_run import RANKS, Orders, Question, Run
+from core.radio.motion_watch import FILE as CHOSEN
+from core.radio.parts import Answer
+
+log = logging.getLogger("sentinel.radio")
+
+COMPARE_S, BEGINS_S = 30.0, 10.0           # so often it is compared; so long after coming here for the first time
+LOOKS = 2                                  # so many times before the owner is asked
+ENOUGH = 3                                 # so many devices of one home have to be here
+
+
+class HomeOrders(Orders):
+    def _begin_homes(self) -> None:
+        self._homes_due, self._homes_looks = self.box.mono() + BEGINS_S, 0
+
+    def _ask_home(self) -> List[Tuple[int, Question]]:
+        """Where the box knows no other home there is nothing to ask."""
+        book = self._rooms_book
+        if self._homes_looks < LOOKS or self.walk.walking or not book.new or not book.others():
+            return []
+        return [(RANKS["home"], Question("home", words.NEW_PLACE, words.SAME_HOME, words.ANOTHER, answer=lambda yes:
+                                         self._do_home_same({}) if yes else self._do_home_new({})))]
+
+    # --- is it one of the homes? -----------------------------------------------------------------
+    def _compare_homes(self, run: Optional[Run]) -> None:
+        """Three devices at least that stand in rooms of one home are here, and they are more than half of all
+        that are here and stand anywhere: then it is that home. Not where somebody has made rooms already."""
+        book = self._rooms_book
+        if not book.others() or not book.new and book.shown() or self.walk.walking or self._no_rooms_now():
+            return
+        self._homes_looks += 1
+        book = self._rooms_book
+        home = book.home_of(book.net)
+        if home and (home.own or book.shown(home.id)):
+            return
+        here = self._homes_here(run)
+        id_, n = here.most_common(1)[0] if here else ("", 0)
+        if n >= ENOUGH and 2 * n > sum(here.values()):
+            answer = self._one_home(id_)
+            log.info("movement radar: %d devices of a known home are here. %s", n, answer.words)
+            if answer.ok:
+                self.news = answer.words, self.box.mono()
+
+    def _here_now(self, run: Optional[Run]) -> set:
+        """Every device that is here: heard by the radar, or found behind this router by the newest scan that has
+        met it. As in ``places.json``."""
+        return {d.key for d in self.box.known().devices if d.here} | (
+            {x.ident for x in run.lines.all.values() if x.kind != "light"} if run else set())
+
+    def _homes_here(self, run: Optional[Run]) -> Counter:
+        """How many of these stand in rooms of each other home. Several entries of one device are one."""
+        book, here, of = self._rooms_book, self._here_now(run), {}
+        for entry, (id_, _) in places.rooms(self.box.config).items():
+            room = book.room(id_)
+            if entry in here and room and room.home != book.here:
+                of.setdefault(self.things.lead(entry), room.home)
+        return Counter(of.values())
+
+    def _do_home_same(self, args: dict) -> Answer:
+        """This network belongs to the ``home``; without one to that of which most is here, else to the one where
+        the box was last."""
+        why, others = self._no_rooms_now(), [h.id for h in self._rooms_book.others()]
+        id_ = args.get("home")
+        if why or self.walk.walking:
+            return Answer(False, why or words.FINISH_FIRST)
+        if id_ is None:
+            here = self._homes_here(self.run)
+            id_ = max(others, key=lambda h: (here[h], others.index(h)), default="")
+        return self._one_home(id_) if isinstance(id_, str) else Answer(False, room_book.NO_HOME)
+
+    def _one_home(self, id_: str) -> Answer:
+        """The network of now is one of this home. After the first write it is so; the rest are choices that were
+        made at one of the two."""
+        book = self._rooms_book
+        made, nets = book.here, next((h.nets for h in book.homes if h.id == id_), ())
+        try:
+            room_book.same(self.box.config, id_, self.box.now())
+        except room_book.NotDone as why:
+            return self._room_refused(why)
+        if made and made != id_:                       # which rooms somebody watches here meanwhile
+            mine, theirs = self.kept.watched(made), self.kept.watched(id_)
+            self.kept.watch(id_, (*theirs.rooms, *mine.rooms), theirs.likely or mine.likely)
+            self.kept.watch(made, (), False)
+        self._same_choices(nets)
+        plan = self._plan_goes(made, id_) if made != id_ else ""
+        self._another_home()
+        return Answer(True, f"{words.JOINED} {plan or words.ALL_BACK}",
+                      {"home": id_, "rooms": [r.name for r in self._rooms_book.shown()]})
+
+    def _same_choices(self, nets: Sequence[str]) -> None:
+        """Which lines count and whom the radar asks more often is chosen for each network. A new one of the home
+        begins with what was chosen in that of these ``nets`` in which the box was last."""
+        net = self.places.net
+        last = next((n for n in reversed(list(self.places.written()["nets"])) if n in nets and n != net), "")
+        if not last:
+            return
+        before = self.watch.now
+        self.kept.copy(last, net)
+        self.watch.copy(last, net)
+        self.box.store(CHOSEN, self.watch.written())
+        if self.run and self.watch.now is not before:
+            self.run.lines.choose(self.watch.now.takes, self.watch.now.off)
+            self._other_lines(self.run)
+
+    # --- another place -------------------------------------------------------------------------------
+    def _do_home_new(self, _args: dict) -> Answer:
+        """This network is another place, and gets a home of its own. When it was taken for one of a known home,
+        whatever only it knows takes its room along."""
+        why, home, net = self._no_rooms_now(), self._rooms_book.home_of(self.places.net), self.places.net
+        if why or self.walk.walking:
+            return Answer(False, why or words.FINISH_FIRST)
+        said = words.OF_ITS_OWN
+        try:
+            if home is None or set(home.nets) <= {net}:
+                said = words.HAS_ITS_OWN if home and not home.new else said
+                room_book.home_for(self.box.config, own=True, now=self.box.now())
+            else:
+                self._home_apart(home)
+        except room_book.NotDone as why:
+            return self._room_refused(why)
+        except OSError:
+            return Answer(False, room_book.NOT_SAVED)
+        self._another_home()
+        return Answer(True, said)
+
+    def _home_apart(self, home: room_book.Home) -> None:
+        """The network of now leaves this home. What was made behind its router goes with it, and so do rooms in which
+        something stands that no other network knows: whole, when nothing else stands there, else the new home gets
+        one of the same name."""
+        book, net, nets = self._rooms_book, self.places.net, self.places.written()["nets"]
+        elsewhere = {k for n, place in nets.items() if n != net for k in place["keys"]}
+        only = {k for k in nets.get(net, {}).get("keys", ()) if k not in elsewhere}
+        only |= {e.mac.lower() for e in self.extra.book.values() if e.network == net}
+        # The places where the box stood behind this router, but not one that has only come along (``twin``): that
+        # one goes home (``_another_place`` in ``motion_do_stands.py``).
+        here = [x for x in self.stands.list if x.net == net and not x.twin]
+        goes: Dict[str, List[str]] = {book.now(x.in_): [] for x in here}
+        stays = {book.now(x.in_) for x in self.stands.list if x.net != net}
+        for entry, (id_, _) in places.rooms(self.box.config).items():
+            room = book.now(id_)
+            if room and book.home(room) == home.id:
+                goes.setdefault(room, []).append(entry) if entry in only else stays.add(room)
+        for r in book.shown(home.id):
+            if r.net == net and r.id not in stays:
+                goes.setdefault(r.id, [])
+        goes.pop("", None)
+        new = room_book.apart(self.box.config, {r: r not in stays for r in goes}, self.box.now())
+        places.set_rooms(self.box.config, {k: new[r] for r in new for k in goes[r]})
+        for x in here:
+            x.in_ = new.get(book.now(x.in_), x.in_)
+        self._keep_stand()
+        try:                                           # and the plan that somebody has drawn of them
+            floor_plan.home_apart(self.box.config, home.id, room_book.load(self.box.config).here)
+        except OSError as why:
+            log.warning("movement radar: the plan of a home could not be moved: %s", why)
+
+    # --- one is forgotten ----------------------------------------------------------------------------------
+    def _do_home_gone(self, args: dict) -> Answer:
+        """The home used longest ago is forgotten, with all that is in it. This is the only thing about rooms that
+        cannot be taken back."""
+        why, book = self._no_rooms_now(), self._rooms_book
+        old = next((h for h in book.homes if h.id != book.here), None)
+        if why or old is None:
+            return Answer(False, why or words.NO_OTHER)
+        rooms = {r.id for r in book.rooms if r.home == old.id}
+        ears = self._ears_in_rooms(rooms)
+        if ears:                                       # each of them has the password of the Wi-Fi there
+            return Answer(False, words.ear_of([self.extra.book[k].room for k in ears]))
+        if args.get("sure") is not True:
+            ask = words.ask_forget([r.name for r in book.shown(old.id)])
+            return Answer(False, ask, {"ask": ask})
+        # First whoever points to its rooms, the list last: what speaks of a room that the list does not know
+        # makes it anew at the next start (``room_first.py``).
+        try:
+            places.set_rooms(self.box.config, {k: "" for k, (id_, _) in places.rooms(self.box.config).items()
+                                               if id_ in rooms})
+            self.places.forget_rooms(old.nets)
+            if not self._keep_place() or not self.kept.watch(old.id, (), False):
+                return Answer(False, room_book.NOT_SAVED)
+            floor_plan.home_gone(self.box.config, old.id)
+            room_book.forget_home(self.box.config, old.id)
+        except room_book.NotDone as why:
+            return self._room_refused(why)
+        except OSError:
+            return Answer(False, room_book.NOT_SAVED)
+        self._rooms_changed()
+        return Answer(True, words.FORGOTTEN)
+
+    # --- both ----------------------------------------------------------------------------------------------
+    def _plan_goes(self, old: str, new: str) -> str:
+        """The plan that was drawn in the home ``old`` goes to ``new``. "", or what the page has to say about it."""
+        try:
+            return floor_plan.home_moved(self.box.config, old, new) if old else ""
+        except OSError as why:
+            log.warning("movement radar: the plan of a home could not be moved: %s", why)
+            return words.PLAN_STAYS
+
+    def _another_home(self) -> None:
+        """The network is the same, but another home is behind it now: everybody enters it."""
+        self._rooms_changed()
+        self._each("enter", self.run, self.places.net)
+
+    def _take_words(self, run: Optional[Run]) -> None:
+        """Devices whose room is still only a word, because nobody knew to which home they belong
+        (``room_first.py``): who was found behind this router, or is heard here, belongs to its home. A
+        network without a home gets one by that only when the box knows no other: else it may be the known
+        home with a new router, and that has to be found out first."""
+        net, book = self.places.net, room_book.load(self.box.config)
+        if book.homes and not book.home_of(net):
+            return
+        here = self._here_now(run)
+        if self.things.waits & here:
+            try:
+                room_first.take_over(self.box.config, net, here)
+            except (OSError, room_book.NotDone, outpost_book.NotDone) as why:
+                log.warning("movement radar: the rooms of some devices are still words: %s", why)
+
+
+__all__ = ["HomeOrders"]

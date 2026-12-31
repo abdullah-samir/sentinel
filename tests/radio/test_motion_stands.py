@@ -375,3 +375,35 @@ def test_a_list_that_was_lost_is_made_again_under_the_same_names():
     places = Places(head(stand=s.id, **{"in": "r0c4d1e"}), Stands())
     assert places.enter(HOME).stand.id == s.id and places.now.room_id == "r0c4d1e"
     assert Places(head(stand="../x")).stands.list[0].id != "../x"
+
+
+# --------------------------------------------------------------------------- behind another router
+def test_a_place_that_goes_along_to_another_router_is_kept_as_it_was_until_that_is_sure():
+    stands, s = whole()
+    stands.use(stands.along(s, HOME_2), HOME_2)
+    twin = stands.of(s.twin)
+    assert (s.net, twin.net, twin.walk, twin.room) == (HOME_2, HOME, "w1a2b3c", "Study") and stands.last(HOME) is twin
+    s.directions.hand[NAMES[5]] = (.1, .9)                             # nothing that is done here changes that one
+    s.beside.second(["d2", "router"])
+    assert NAMES[5] not in twin.directions.hand and twin.beside.written() != s.beside.written()
+    stands.use(stands.along(s, OFFICE), OFFICE)
+    assert len(stands.list) == 2 and stands.of(s.twin) is twin         # the first one, however many routers there are
+    back = again(stands)
+    here = back.last(OFFICE)
+    back.sure(here)
+    assert back.list == [here] and not here.twin
+    stands.use(stands.along(s, HOME), HOME)
+    assert stands.list == [s] and not s.twin                           # it is behind the old one again
+
+
+def test_when_it_was_another_home_after_all_the_old_place_has_its_name_again():
+    stands, s = whole()
+    id_ = s.id
+    stands.use(stands.along(s, OFFICE), OFFICE)
+    s.directions.hand[NAMES[5]] = (.1, .9)
+    s.tests["walk"] = (3, 10)
+    twin = stands.of(s.twin)
+    assert s.since(twin) == {"walk": "", "north": None, "tests": {"walk": (3, 10)},
+                             "directions": Directions({}, {NAMES[5]: (.1, .9)}, False)}
+    assert stands.as_before(s) is twin and twin.id == id_ and s.id != id_
+    assert stands.last(HOME) is twin and stands.last(OFFICE) is s and not s.twin

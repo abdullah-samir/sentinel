@@ -9,7 +9,8 @@ the mark away brings back everything.
 
     {"v": 1, "net": "02:00:00:00:00:01",
      "homes": [{"id": "h1a2b3c", "name": "", "nets": ["02:00:00:00:00:01"], "at": 1767186000.0}],
-     "rooms": [{"id": "r0c4d1e", "name": "Study", "home": "h1a2b3c", "was": ["Office"], "at": 1767186000.0},
+     "rooms": [{"id": "r0c4d1e", "name": "Study", "home": "h1a2b3c", "was": ["Office"], "at": 1767186000.0,
+                "net": "02:00:00:00:00:01"},
                {"id": "r77aa01", ..., "gone": 1767190000.0},                             deleted
                {"id": "r5b2c3d", ..., "gone": 1767190500.0, "into": "r0c4d1e"}],         joined
      "took": ["w1a2b3c"]}
@@ -18,8 +19,9 @@ the mark away brings back everything.
 behind which the box is now, by its hardware address, and the home of now is the one that has it among its
 ``nets``. A network in which nobody has said anything has no home, and its list is empty. Being somewhere
 never makes a home (:func:`enter`); the first room does, or somebody who says "Another place" (``own``).
-The homes stand in the order of use, the newest last, and nothing goes by ``at``: this Pi has no clock of
-its own.
+But a new router at home is a new network, too. So a home that somebody has begun by a first room, while the
+box knows others, waits for a word (``new``): is it one of them (:func:`same`) or not? The homes stand in the
+order of use, the newest last, and nothing goes by ``at``: this Pi has no clock of its own.
 
 The order of the rooms is the order in which they are shown. Where a room lies is not said here: that is
 the plan of the home (``floor_plan.py``), and nobody needs one. Every other file keeps the name beside the
@@ -40,8 +42,7 @@ import unicodedata
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import (Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence,
-                    Tuple)
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from core import device_names
 from core.radio import files
@@ -63,8 +64,10 @@ NOT_SAVED = "It could not be saved. The card may be full."
 NO_NAME = "Write a name first."
 A_SPOT = "That is a place inside a room. Give the room another name."
 NOT_THERE = "There is no such room any more."
+CHANGED = "It was changed somewhere else meanwhile."
 FULL = f"{MOST} rooms are the most."
 HOMES_FULL = f"{HOMES_MOST} places are the most. Forget the one used longest ago?"
+NO_HOME = "There is no such place any more."
 SAME = "That is the same room."
 NO_NET = "The box is still looking for its network. Try again in a minute."
 
@@ -99,7 +102,11 @@ def is_home_id(value: Any) -> bool:
 
 
 class NotDone(Exception):
-    """Why not, in a sentence for the page."""
+    """Why not, in a sentence for the page. ``join``: the id of the room that has the name already."""
+
+    def __init__(self, why: str, join: str = "") -> None:
+        super().__init__(why)
+        self.join = join
 
 
 @dataclass(frozen=True)
@@ -111,6 +118,7 @@ class Room:
     at: float = 0.0
     gone: float = 0.0                      # when it was deleted or joined, 0: it is there
     into: str = ""                         # ... to this one
+    net: str = ""                          # the router behind which it was made
 
 
 @dataclass(frozen=True)
@@ -120,13 +128,26 @@ class Home:
     name: str = ""
     at: float = 0.0
     own: bool = False                      # somebody has said "Another place": it is never compared again
+    new: bool = False                      # nobody has said yet whether it is one of the others
 
 
-class Book(NamedTuple):
+@dataclass(frozen=True)
+class Book:
+    """The whole list. It never changes: every change makes another one, so what is asked of it several times a
+    second for each device is looked up and not searched."""
     rooms: Tuple[Room, ...] = ()
     homes: Tuple[Home, ...] = ()           # the one used last is the last one
     net: str = ""                          # the router of now, or of the last time
     took: Tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        home = self.home_of(self.net)
+        for name, value in (("_by_id", {r.id: r for r in reversed(self.rooms)}), ("_by_home", {}),
+                            ("_here", home.id if home else "")):
+            object.__setattr__(self, name, value)
+
+    def _replace(self, **changes: Any) -> "Book":
+        return replace(self, **changes)
 
     # --- homes ------------------------------------------------------------------------------
     def home_of(self, net: str) -> Optional[Home]:
@@ -137,12 +158,22 @@ class Book(NamedTuple):
     @property
     def here(self) -> str:
         """The home of now, "" while its network has none."""
+        return self._here
+
+    def others(self, net: str = "") -> List[Home]:
+        """The homes with rooms to which this router (that of now) does not belong, the one used last at the end."""
+        full, mine = {r.home for r in self.rooms if not r.gone}, self.home_of(net or self.net)
+        return [h for h in self.homes if h.id in full and h is not mine]
+
+    @property
+    def new(self) -> bool:
+        """Is it still open whether the network of now belongs to one of the homes?"""
         home = self.home_of(self.net)
-        return home.id if home else ""
+        return home is None or home.new
 
     # --- one room, by its id ------------------------------------------------------------------
     def _of(self, id_: str) -> Optional[Room]:
-        return next((r for r in self.rooms if r.id == id_), None)
+        return self._by_id.get(id_)
 
     def knows(self, id_: str) -> bool:
         """Also a deleted one."""
@@ -179,15 +210,19 @@ class Book(NamedTuple):
         return room.name if room else then or (old.name if old else "")
 
     # --- the rooms of a home; None: of the one of now -------------------------------------------
+    def _in(self, home: Optional[str]) -> Tuple[Room, ...]:
+        in_ = self.here if home is None else home
+        if in_ not in self._by_home:
+            self._by_home[in_] = tuple(r for r in self.rooms if r.home == in_)
+        return self._by_home[in_]
+
     def shown(self, home: Optional[str] = None) -> List[Room]:
         """In the owner's order."""
-        in_ = self.here if home is None else home
-        return [r for r in self.rooms if r.home == in_ and not r.gone]
+        return [r for r in self._in(home) if not r.gone]
 
     def deleted(self, home: Optional[str] = None) -> List[Room]:
         """Those that can be brought back, the newest first; also those that were joined to others."""
-        in_ = self.here if home is None else home
-        return sorted((r for r in self.rooms if r.home == in_ and r.gone), key=lambda r: -r.gone)
+        return sorted((r for r in self._in(home) if r.gone), key=lambda r: -r.gone)
 
     def named(self, name: str, home: Optional[str] = None) -> Optional[Room]:
         """The room that is shown under this name."""
@@ -219,11 +254,21 @@ def last_path(config) -> Path:
 
 
 _read: Dict[str, Tuple[tuple, Book]] = {}
+_at: Dict[str, Tuple[str, str]] = {}       # the two files as text: this is asked many times a second, and to
+#                                            put a path together costs five times as much as the look
+
+
+def _where(config) -> Tuple[str, str]:
+    root = str(config.root)
+    if root not in _at:
+        _at[root] = str(path(config)), str(last_path(config))
+    return _at[root]
 
 
 def stamp(config) -> tuple:
     """Changes whenever the list does: for whoever keeps something that was made of it."""
-    return files.stamp(path(config)), files.stamp(last_path(config))
+    list_, last = _where(config)
+    return files.stamp(list_), files.stamp(last)
 
 
 def lost(config) -> bool:
@@ -233,7 +278,7 @@ def lost(config) -> bool:
 
 def load(config) -> Book:
     """Never raises. The same object until the file is another one: this runs every second."""
-    mark, where = stamp(config), str(path(config))
+    mark, where = stamp(config), _where(config)[0]
     if where not in _read or _read[where][0] != mark:
         said = _said(path(config))
         _read[where] = mark, book_of(_said(last_path(config)) if said is None else said)
@@ -277,7 +322,7 @@ def _home(said: Mapping[str, Any]) -> Optional[Home]:
     if not is_home_id(id_):
         return None
     return Home(id_, _names(said.get("nets"), NETS_MOST), device_names.clean(said.get("name")),
-                files.number(said.get("at"), 0.0), said.get("own") is True)
+                files.number(said.get("at"), 0.0), said.get("own") is True, said.get("new") is True)
 
 
 def _room(said: Mapping[str, Any]) -> Optional[Room]:
@@ -286,7 +331,7 @@ def _room(said: Mapping[str, Any]) -> Optional[Room]:
         return None
     return Room(id_, name, str(said.get("home")), _names(said.get("was"), WAS_MOST),
                 files.number(said.get("at"), 0.0), files.number(said.get("gone"), 0.0),
-                into if is_id(into) else "")
+                into if is_id(into) else "", device_names.clean(said.get("net")))
 
 
 def _change(config, change: Callable[[Book], Book]) -> Book:
@@ -357,7 +402,7 @@ def _free(book: Book, name: Any, home: str, but: str = "") -> str:
     name = _good(name)
     there = book.named(name, home)
     if there is not None and there.id != but:
-        raise NotDone(there_is(there.name))
+        raise NotDone(there_is(there.name), there.id)
     return name
 
 
@@ -375,7 +420,7 @@ def typed(config, name: str, home: str = "", net: str = "", now: float = 0.0) ->
     def change(book: Book) -> Book:
         called = _good(name)
         book, in_ = (book, home) if home in {h.id for h in book.homes} else \
-            _with_home(book, net or book.net, now)
+            _with_home(book, net or book.net, now, new=bool(book.others(net)))
         there = book.named(called, in_)
         if there is not None:
             made.append((there, THERE))
@@ -386,7 +431,8 @@ def typed(config, name: str, home: str = "", net: str = "", now: float = 0.0) ->
         if old is not None:
             made.append((replace(old, name=called, gone=0.0, into=""), BACK))
             return _with(book, old.id, name=called, gone=0.0, into="")
-        made.append((Room(_new("r", (r.id for r in book.rooms)), called, in_, at=now or time.time()), NEW))
+        made.append((Room(_new("r", (r.id for r in book.rooms)), called, in_, at=now or time.time(),
+                          net=net or book.net), NEW))
         return book._replace(rooms=(*book.rooms, made[0][0]))
     _change(config, change)
     return made[0]
@@ -401,9 +447,12 @@ def add(config, name: str, now: float = 0.0) -> Room:
         return typed(config, name, now=now)[0]
 
 
-def rename(config, id_: str, name: str) -> Room:
+def rename(config, id_: str, name: str, before: Optional[str] = None) -> Room:
+    """``before``: only if it is still called so, for whoever takes a new name back."""
     def change(book: Book) -> Book:
         room = _there(book, id_)
+        if before is not None and room.name != before:
+            raise NotDone(CHANGED)
         called = _free(book, name, room.home, but=id_)
         was = tuple(w for w in dict.fromkeys((room.name, *room.was)) if w != called)
         return _with(book, id_, name=called, was=was[:WAS_MOST])
@@ -415,13 +464,14 @@ def delete(config, id_: str, now: float = 0.0) -> Book:
 
 
 def join(config, id_: str, into: str, now: float = 0.0) -> Book:
-    """Two were one all the time: all of ``id_`` is in ``into`` from now on."""
+    """Two were one all the time: all of ``id_`` is in ``into`` from now on. Also a deleted one: when another
+    room has its name meanwhile it can only come back like this."""
     def change(book: Book) -> Book:
-        a, b = _there(book, id_), _there(book, into)
+        a, b = book._of(id_) if isinstance(id_, str) else None, _there(book, into)
+        if a is None or a.home != b.home:
+            raise NotDone(NOT_THERE)
         if a.id == b.id:
             raise NotDone(SAME)
-        if a.home != b.home:
-            raise NotDone(NOT_THERE)
         return _with(book, a.id, gone=now or time.time(), into=b.id)
     return _change(config, change)
 
@@ -461,14 +511,76 @@ def home_for(config, net: str = "", own: bool = False, now: float = 0.0) -> Home
     def change(book: Book) -> Book:
         book, id_ = _with_home(book, net or book.net, now)
         if own:
-            book = book._replace(homes=tuple(replace(h, own=True) if h.id == id_ else h for h in book.homes))
+            book = book._replace(homes=tuple(replace(h, own=True, new=False) if h.id == id_ else h
+                                             for h in book.homes))
         made.append(next(h for h in book.homes if h.id == id_))
         return book
     _change(config, change)
     return made[0]
 
 
-def _with_home(book: Book, net: str, now: float) -> Tuple[Book, str]:
+def same(config, id_: str, now: float = 0.0) -> Book:
+    """The network of now belongs to this home: it only has a new router. The rooms that somebody has made there
+    meanwhile move into it, behind its own; two of one name are one from now on."""
+    def change(book: Book) -> Book:
+        if not book.net:
+            raise NotDone(NO_NET)
+        home, made = next((h for h in book.homes if h.id == id_), None), book.home_of(book.net)
+        if home is None:
+            raise NotDone(NO_HOME)
+        if made is home:
+            return book
+        moves, stay = [], [r for r in book.rooms if made is None or r.home != made.id]
+        for r in book.rooms if made else ():
+            if r.home == made.id:
+                there = None if r.gone else book.named(r.name, id_)
+                moves.append(replace(r, home=id_) if there is None else
+                             replace(r, home=id_, gone=now or time.time(), into=there.id))
+        nets = tuple(dict.fromkeys((*home.nets, *(made.nets if made else ()), book.net)))
+        homes = [h for h in book.homes if h not in (home, made)]
+        return book._replace(rooms=(*stay, *moves), homes=(*homes, replace(home, nets=nets[-NETS_MOST:])))
+    return _change(config, change)
+
+
+def apart(config, along: Mapping[str, bool], now: float = 0.0) -> Dict[str, str]:
+    """The network of now is a place of its own, and no longer one of the home in which it is. ``along``: the
+    rooms (as they are now) of which something stands only there. True: nothing of the old home stands in this
+    one, so it goes, with all that was learned in it. False: from now on both homes have a room of this name; if
+    the network had one before it was taken for this home, that one is back. Returns which room stands for which
+    in the new home: ``{old: new}``."""
+    copies: Dict[str, str] = {}
+
+    def change(book: Book) -> Book:
+        old = book.home_of(book.net)
+        if old is None or set(old.nets) <= {book.net}:
+            raise NotDone(NO_HOME)
+        left = replace(old, nets=tuple(n for n in old.nets if n != book.net))
+        new, id_ = _with_home(book._replace(homes=tuple(left if h is old else h for h in book.homes)), book.net, now)
+        goes = {r.id for r in book.rooms if r.home == old.id and along.get((book._end(r.id) or r).id)}
+        rooms = [replace(r, home=id_) if r.id in goes else r for r in book.rooms]
+        for r in book.shown(old.id):
+            if along.get(r.id) is False:
+                own = next((x for x in rooms if x.into == r.id and x.net == book.net), None)
+                copies[r.id] = own.id if own else _new("r", (x.id for x in rooms))
+                rooms = [x for x in rooms if x is not own] + [replace(own, home=id_, gone=0.0, into="") if own else Room(
+                    copies[r.id], r.name, id_, at=now or time.time(), net=book.net)]
+        return new._replace(rooms=tuple(rooms), homes=tuple(replace(h, own=True) if h.id == id_ else h
+                                                            for h in new.homes))
+    _change(config, change)
+    return copies
+
+
+def forget_home(config, id_: str) -> Book:
+    """This home and all its rooms are gone, and cannot be brought back. Never the one of now."""
+    def change(book: Book) -> Book:
+        if id_ == book.here or id_ not in {h.id for h in book.homes}:
+            raise NotDone(NO_HOME)
+        return book._replace(homes=tuple(h for h in book.homes if h.id != id_),
+                             rooms=tuple(r for r in book.rooms if r.home != id_))
+    return _change(config, change)
+
+
+def _with_home(book: Book, net: str, now: float, new: bool = False) -> Tuple[Book, str]:
     """The book with a home for this router, and its id. A new one pushes out the one used longest ago of
     those without a room. A home with rooms never goes by itself, also when all of them are deleted."""
     there = book.home_of(net)
@@ -482,7 +594,7 @@ def _with_home(book: Book, net: str, now: float) -> Tuple[Book, str]:
         if empty is None:
             raise NotDone(HOMES_FULL)
         homes = tuple(h for h in homes if h is not empty)
-    made = Home(_new("h", (h.id for h in book.homes)), (net,), at=now or time.time())
+    made = Home(_new("h", (h.id for h in book.homes)), (net,), at=now or time.time(), new=new)
     return book._replace(homes=(*homes, made)), made.id
 
 
@@ -502,7 +614,7 @@ def take(config, said: Iterable[Tuple[str, str]], now: float = 0.0) -> Dict[Tupl
                 if room is None:
                     if len(grown.shown(in_)) >= MOST:
                         raise NotDone(FULL)
-                    room = Room(_new("r", (r.id for r in grown.rooms)), name, in_, at=now or time.time())
+                    room = Room(_new("r", (r.id for r in grown.rooms)), name, in_, at=now or time.time(), net=net)
                     grown = grown._replace(rooms=(*grown.rooms, room))
             except NotDone as why:
                 log.warning("a room from before there was a list of rooms stays a word: %s", why)
@@ -523,8 +635,8 @@ def make_again(config, book: Book) -> Book:
     return _change(config, lambda _lost: book)
 
 
-__all__ = ["A_SPOT", "BACK", "Book", "FULL", "HOMES_FULL", "HOMES_MOST", "Home", "MOST", "NEW", "NOT_SAVED",
-           "NOT_THERE", "NO_NET", "NotDone", "Room", "SPOTS", "THERE", "add", "back", "book_of", "delete",
-           "enter", "home_for", "is_back", "is_home_id", "is_id", "join", "last_path", "load", "lost",
-           "make_again", "name_of", "new_home_id", "order", "path", "rename", "same_room", "stamp", "take",
-           "there_is", "took", "typed", "written"]
+__all__ = ["A_SPOT", "BACK", "Book", "CHANGED", "FULL", "HOMES_FULL", "HOMES_MOST", "Home", "MOST", "NEW",
+           "NOT_SAVED", "NOT_THERE", "NO_HOME", "NO_NAME", "NO_NET", "NotDone", "Room", "SPOTS", "THERE", "add",
+           "apart", "back", "book_of", "delete", "enter", "forget_home", "home_for", "is_back", "is_home_id",
+           "is_id", "join", "last_path", "load", "lost", "make_again", "name_of", "new_home_id", "order", "path",
+           "rename", "same", "same_room", "stamp", "take", "there_is", "took", "typed", "written"]

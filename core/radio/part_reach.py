@@ -25,7 +25,7 @@ from statistics import median
 from typing import Deque, List, Optional, Sequence, Tuple
 
 from core import bands
-from core.radio import protocol, reach_five
+from core.radio import places, protocol, reach_five
 from core.radio import reach_words as words
 from core.radio.adapter import NoAdapter
 from core.radio.known import Home, Point
@@ -650,8 +650,8 @@ class ReachPart(Part):
                 "five": bool(test["five"]), "no_five": words.not_at_5(test),
                 "takes": round(self._seconds()), "offline": self._offline,
                 "blocked": self._blocked(), "spots": spots,
-                "names": words.names([s["label"] for s in before["spots"]],
-                                     [s["label"] for s in spots], test["outside"])}
+                "names": words.names([s["label"] for s in before["spots"]], [s["label"] for s in spots],
+                                     test["outside"], [label(r) for r in places.offered(self.box.config)])}
 
     def pulse(self, now: float) -> Optional[dict]:
         """Also between two spots: when none comes the page knows that the box is out of its

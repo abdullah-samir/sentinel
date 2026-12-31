@@ -14,7 +14,8 @@ An ear is a new device in the owner's own network. The one place where names of 
 is ``core.device_names``, and where they stand ``core.radio.places``. So the ear gets its name and
 its room there, before it is in the network for the first time, and every page, report, scan and
 alarm calls it by them. Its room stands here as well, with its id in the list of rooms (``in``): what the
-walk has learned with this ear counts only in that room.
+walk has learned with this ear counts only in that room. So whoever says where an ear stands says it here
+(:func:`place`, :func:`write_down`), and what has come another way is brought in (:func:`follow`).
 
 Reading never raises. What can be read is used, and a damaged file is kept beside the new one.
 """
@@ -43,6 +44,7 @@ _lock = threading.RLock()
 
 FULL = f"There are {MOST} ears already. Forget one of them first."
 NO_ROOM = "Choose the room first."
+NEEDS_ROOM = "An extra ear needs a room. Say where it stands now."
 NOT_THERE = "There is no such ear any more."
 NOT_SAVED = "It could not be saved. Is the card full?"
 
@@ -80,6 +82,11 @@ class Book:
 
     def ear(self, letter: str) -> Optional[Ear]:
         return next((e for e in self.ears if e.letter == letter), None)
+
+    def with_mac(self, mac: str) -> Optional[Ear]:
+        """The ear that is this device, if it is one."""
+        mac = mac_key(mac)
+        return next((e for e in self.ears if mac and e.mac == mac), None)
 
 
 def path(config) -> Path:
@@ -184,20 +191,64 @@ def add(config, key: bytes, room: str, *, mac: str, network: str, wifi: str = ""
     return made[0]
 
 
-def place(config, letter: str, room: str) -> str:
-    """"" or why not. The ear stands in another room now."""
-    room = device_names.clean(room)
-    if not room:
-        return NO_ROOM
-    was = load(config).ear(letter)
-    if was is None:
-        return NOT_THERE
+def place(config, letter: str, room: str = "", id_: str = "") -> str:
+    """"" or why not. The ear stands in another room now: in the one of this name, or in the one with this id.
+    Two files say so, the places first: after a power cut in between :func:`follow` does the rest."""
+    was, there = load(config).ear(letter), room_book.load(config).room(id_)
+    room = there.name if there else "" if id_ else device_names.clean(room)
+    if was is None or not room:
+        return NOT_THERE if was is None else room_book.NOT_THERE if id_ else NO_ROOM
+    key, before = was.mac.lower(), {}
     try:
-        book = _set(config, letter, room=room, room_id=_room_id(config, room, was.mac, was.network))
-    except NotDone as why:
-        return str(why)
-    _call(config, replace(was, room=room), book, was)
+        id_ = id_ or _room_id(config, room, was.mac, was.network)
+        if key and id_:
+            before = places.set_rooms(config, {key: id_})
+        book = _set(config, letter, room=room, room_id=id_)
+    except (NotDone, OSError, ValueError) as why:
+        _put_back(config, before)
+        return str(why) if isinstance(why, NotDone) else NOT_SAVED
+    now = replace(was, room=room, room_id=id_)
+    if key:
+        _name(config, now, book, was)
+    if key and not id_:                                    # the list of rooms has no place for it: a word, then
+        _where(config, now)
     return ""
+
+
+def _put_back(config, before: Mapping[str, Optional[dict]]) -> None:
+    try:
+        places.put_back(config, before)
+    except OSError as error:                               # then follow() brings the new room in one day
+        log.warning("the ear's place could not be put back: %s", error)
+
+
+def write_down(config, key: str, text: str, now: float = 0.0) -> str:
+    """``places.set_place`` for whoever does not ask whether this device is an extra ear: the room of an ear
+    stands here, too, and it always has one. Raises as that does."""
+    ear = load(config).with_mac(key)
+    if ear is not None and not places.room_of(device_names.clean(text)):
+        raise ValueError(NEEDS_ROOM)
+    text = places.set_place(config, key, text, now)
+    if ear is not None:
+        try:
+            follow(config)
+        except NotDone as why:
+            raise OSError(str(why)) from why
+    return text
+
+
+def follow(config) -> None:
+    """The place of an ear was changed on another page or by an older program, or its room is called otherwise
+    now: this book and the name of the device say the same again. ``NotDone`` when it cannot be saved."""
+    rooms, stands = room_book.load(config), places.rooms(config)
+    for e in load(config).ears:
+        id_, word = stands.get(e.mac.lower(), ("", ""))
+        if e.mac and not word and rooms.room(e.room_id):       # somebody took it out of its room
+            _where(config, e)
+        elif rooms.room(id_) and (word, rooms.now(id_)) != (e.room, rooms.now(e.room_id)):
+            moved = rooms.now(id_) != rooms.now(e.room_id)
+            now = replace(e, room=word, room_id=id_ if moved else e.room_id)
+            _name(config, now, _set(config, e.letter, room=now.room, room_id=now.room_id), e, asked=False)
 
 
 def _room_id(config, room: str, mac: str, network: str) -> str:
@@ -286,23 +337,47 @@ def called(room: str) -> str:
     return device_names.clean(f"{SAID}, {room}")
 
 
+def _made_of(name: str, room: str) -> bool:
+    """Has this program made this name of the room, perhaps with a number behind it?"""
+    whole = called(room)
+    return name == whole or name[:-2] == whole[:device_names.MAX_LENGTH - 2] and name[-2:-1] == " " and name[-1].isdigit()
+
+
 def _call(config, ear: Ear, book: Book, was: Optional[Ear] = None) -> None:
-    """Its name and room, where all of Sentinel looks. A name that the owner has given it stays."""
-    if not ear.mac:
-        return
+    """Its name and room, where all of Sentinel looks."""
+    if ear.mac:
+        _name(config, ear, book, was)
+        _where(config, ear)
+
+
+def _name(config, ear: Ear, book: Book, was: Optional[Ear] = None, asked: bool = True) -> None:
+    """What it is called. A name that the owner has given it stays. ``asked``: a person has said where it stands;
+    else only the name that this program had made of the room ``was`` follows."""
     try:
         key, names = ear.mac.lower(), device_names.load(config)
         now = names.get(key, "")
-        if not now or now.startswith(SAID) or was and now == called(was.room):
+        if not now or asked and now.startswith(SAID) or was and _made_of(now, was.room):
             others = {names.get(e.mac.lower()) for e in book.ears if e.letter != ear.letter}
             name, n = called(ear.room), 1
             while name in others:
                 n += 1
                 name = f"{called(ear.room)[:device_names.MAX_LENGTH - 2]} {n}"
-            device_names.save(config, key, name)
-        places.set_place(config, key, ear.room)
+            if name != now:
+                device_names.save(config, key, name)
     except (OSError, ValueError) as error:
         log.warning("the ear's name could not be saved: %s", error)
+
+
+def _where(config, ear: Ear) -> None:
+    """Its room, in the list of places. A spot in the room that is written there stays."""
+    key = ear.mac.lower()
+    try:
+        if room_book.load(config).room(ear.room_id):
+            places.set_rooms(config, {key: ear.room_id})
+        else:
+            places.set_place(config, key, ear.room)
+    except (OSError, ValueError) as error:
+        log.warning("the ear's place could not be saved: %s", error)
 
 
 def _uncall(config, ear: Ear) -> None:
@@ -317,6 +392,6 @@ def _uncall(config, ear: Ear) -> None:
         log.warning("the ear's name could not be taken away: %s", error)
 
 
-__all__ = ["Book", "Ear", "FULL", "LETTERS", "MOST", "NO_ROOM", "NOT_SAVED", "NOT_THERE",
-           "NotDone", "SAID", "add", "called", "drop", "forget", "give_ids", "heard", "load", "mark", "path",
-           "place", "sensor_is", "told"]
+__all__ = ["Book", "Ear", "FULL", "LETTERS", "MOST", "NEEDS_ROOM", "NO_ROOM", "NOT_SAVED", "NOT_THERE",
+           "NotDone", "SAID", "add", "called", "drop", "follow", "forget", "give_ids", "heard", "load", "mark",
+           "path", "place", "sensor_is", "told", "write_down"]

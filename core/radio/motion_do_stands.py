@@ -51,6 +51,7 @@ class StandOrders(Orders):
 
     def _enter_stands(self, run: Optional[Run], net: str) -> None:
         """Also when the network is the same one and belongs to another home now."""
+        self._another_place(run)
         self._another_router(run)
 
     def _tick_stands(self, run: Optional[Run]) -> None:
@@ -246,7 +247,7 @@ class StandOrders(Orders):
         only those in that room, and never one of which he has said that it is not there."""
         book = self._book()
         home, room = book.home_of(here.net), book.now(here.in_) or here.room
-        return [s for s in self.stands.list if s is not here and s.id not in here.no
+        return [s for s in self.stands.list if s is not here and s.id not in (*here.no, here.twin)
                 and (s.net == here.net or home is not None and book.home_of(s.net) is home)
                 and (not room or room == (book.now(s.in_) or s.room))]
 
@@ -270,6 +271,7 @@ class StandOrders(Orders):
         self._perhaps = place.id if place and how == ASK else ""
         if place and how == SAME:
             log.info("movement radar: the box is back at a place that it knows")
+            self.stands.sure(place)
             self._back(run, place)
             self.news = say.back(self._room_of(place), bool(place.walk)), self.box.mono()
 
@@ -307,10 +309,28 @@ class StandOrders(Orders):
                 or not self._home(here.net) or before not in self._known_here(here):
             return
         self._lessons_rest(here)
-        before.takes(here)
+        self.stands.along(before, here.net).takes(here)
         self._go_to(run, before, here)
         if run:
             run.stood = dict(before.stood)
+
+    def _another_place(self, run: Optional[Run]) -> None:
+        """"This is another place": this network was taken for one of the home, by a wrong tap or because three devices
+        were on the journey, too. The place at home is as it was before. Here a new one begins, with what
+        somebody has said and made here since."""
+        for s in [s for s in self.stands.list if s.twin]:
+            twin, home = self.stands.of(s.twin), self._home(s.net)
+            if twin is None or not home or self._home(twin.net) in ("", home):
+                continue
+            made = s.since(twin)
+            if s.in_ != twin.in_ and self._book().home(s.in_) == home:
+                made.update(room=s.room, in_=s.in_)
+            self.stands.as_before(s)
+            if s is self.stand:
+                self._go_to(run, self.stands.new(self.box.now(), **made), s)
+            else:
+                self.stands.forget([s])
+                self._keep_or_tell()
 
     def _moved_while_off(self, run: Run) -> bool:
         """The place of the last time counts from the first second on. When most arrive quite differently than
@@ -322,6 +342,8 @@ class StandOrders(Orders):
         if says is None or self._just_now(run):        # not enough of them are known yet, or somebody has it in his hand
             return False
         run.stood = {}
+        if not says:
+            self.stands.sure(self.stand)
         return says
 
     def _box_moved(self, run: Run) -> None:

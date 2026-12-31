@@ -16,6 +16,10 @@ minutes" and is gone with the program.
 Nothing of devices of other networks is noted. The radar leaves them out before it calls; here only
 who stands on the picture that it gave is noted, and nobody whom it calls a "light". The breath of
 somebody who keeps still is not noted either, only that he kept still near a line.
+
+Every line of a device is noted by itself, also when the page shows several of them as one: whoever
+takes that apart finds all that was. Which rooms were lit is noted by their ids, second for second;
+where they lie on the plan of the home is not.
 """
 from __future__ import annotations
 
@@ -27,7 +31,7 @@ import secrets
 from collections import deque
 from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
-from core.radio import motion_book as book, protocol
+from core.radio import motion_book as book, protocol, room_book
 from core.radio.files import number
 from core.radio.motion_past import HOLE, JOINED_S, LETTERS, LINES, MUCH, TREMBLES, Events
 from core.radio.parts import Answer
@@ -123,7 +127,8 @@ class Records:
         self._points: List[Dict[str, Any]] = []
         self._ours: Set[str] = set()                   # their keys
         self._mapped = 0                               # when they were noted last
-        self._at, self._rows = 0, []                   # the seconds that are no line yet
+        self._at, self._rows = 0, []                   # the seconds that are no line yet: state, letters, what
+        #                                                else there was, and the rooms that were lit
         self._events = Events(JOINED_S, 1)
         self._told: Optional[Tuple[int, int, bool]] = None     # of the event: began, lasts, over
         self._headed: Set[str] = set()                 # days that know this run already
@@ -174,8 +179,10 @@ class Records:
     @_quietly
     def second(self, at: float, state: str, shares: Mapping[str, Optional[float]],
                clouds: Sequence[Mapping[str, float]] = (), speed: Optional[str] = None,
-               still: Sequence[str] = (), room: str = "") -> None:
-        """What was shown in this second. ``room``: the one that was named."""
+               still: Sequence[str] = (), rooms: Sequence[str] = ("",), of: Mapping[str, str] = {}) -> None:
+        """What was shown in this second. ``rooms``: the ids of those that were lit, the named one first, "" for
+        none. ``of``: lines that are one device with others, and the line under which the page has that device: an
+        event names three devices, not three lines of one."""
         sec = self._second(at) if self._run else None
         if sec is None:
             return
@@ -185,7 +192,7 @@ class Records:
                     or book.day_of(sec) != book.day_of(self._at):
                 self._pack()
             else:
-                self._rows += [(HOLE, {}, ())] * missing
+                self._rows += [(HOLE, {}, (), ())] * missing
         if not self._rows:
             self._at = sec
         self._end_event(sec)
@@ -195,9 +202,12 @@ class Records:
                   round(c["turn"]), round(c["heat"], 1)] for c in clouds]
         self._rows.append((state if state in book.STATES else HOLE,
                            {k: _noted(v) for k, v in ours.items()},
-                           (spots, speed, kept) if spots or speed or kept else ()))
+                           (spots, speed, kept) if spots or speed or kept else (),
+                           tuple(rooms) if state in ("m", MUCH) else ()))
         if state in ("m", MUCH):
-            self._events.second(sec, state == MUCH, ours, speed, room)
+            for k in of.keys() & ours.keys():
+                ours[of[k]] = max(ours.pop(k), ours.get(of[k], 0.0))
+            self._events.second(sec, state == MUCH, ours, speed, rooms[0])
             self._tell_event()
         if len(self._rows) >= BLOCK:
             self._pack()
@@ -373,10 +383,10 @@ class Records:
             return
         keys = [p["key"] for p in self._points]
         out = []
-        for state, letters, more in rows:
+        for state, letters, more, _ in rows:
             told = "".join(letters.get(k, HOLE) for k in keys).rstrip(HOLE)
             out.append([state, told, *more])
-        self._put(book.rows_line(self._at, self._run, keys, out))
+        self._put(book.rows_line(self._at, self._run, keys, out, [rooms for *_, rooms in rows]))
 
     def _end_event(self, now: Optional[int] = None) -> None:
         """Is the last movement over? ``now``: before this second is told."""
@@ -392,11 +402,14 @@ class Records:
                 or not same and not over and lasts < SURE_S:
             return
         self._told = (event.began, lasts, over)
+        # The word beside the id: for a program from before the list of rooms, and for the day when the list has
+        # forgotten this room.
+        room = room_book.load(self.box.config).name(event.room) if event.room else ""
         self._put({"k": "event", "at": event.began, "run": self._run, "lasts": lasts,
                    "much": event.much,
                    "speed": event.speeds.most_common(1)[0][0] if event.speeds else None,
                    "lines": [k for k, _ in event.lines.most_common(LINES)], "on": not over,
-                   **({"room": event.room} if event.room else {})})
+                   **({"room": room, "in": event.room} if event.room else {})})
         if over or not same:
             self._soon()
 
@@ -671,6 +684,12 @@ class Records:
         return self.box.store(FILE, {"v": VERSION, "days": self._days, "plan": plan})
 
     # --- what others ask for ------------------------------------------------------------------
+    @property
+    def at_work(self) -> bool:
+        """Is something done with the files just now? Old days go, or lines get the time that is right: whoever wants
+        to read them waits for that."""
+        return self._working or bool(self._jobs)
+
     @_quietly
     def _recent(self, net: str, now: float) -> Dict[str, Any]:
         return book.recent(self.box.config, net, now)

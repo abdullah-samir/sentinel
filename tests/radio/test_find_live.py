@@ -1014,7 +1014,7 @@ def test_a_place_is_written_down_and_shown_at_once(make):
         {"key": LAMP, "name": "lamp", "place": "Kitchen, in a cupboard", "at": lab.time - 3}]
     assert view["places"][0]["room"]                       # the id of the kitchen: another one every time
     assert view["headline"] == "1 device has a place" and view["used"] == [
-        "Kitchen, in a cupboard"]
+        "Kitchen", "Kitchen, in a cupboard"]           # the rooms of the home are offered before the places
     assert [r["place"] for r in view["candidates"] if r["key"] == LAMP] == [
         "Kitchen, in a cupboard"]
     part = part_of(lab)

@@ -513,11 +513,21 @@ def test_the_own_words_come_first_and_are_saved_at_once(panel, engine):
     panel.shows(searching(used=["Room 2, behind the big shelf", "Kitchen"]), WORDS["same"])
     panel.tap("ok")
     values = [v for v, *_ in panel.app.sheet.options]
-    # a bare room stays among the rooms: there it can be said more exactly
-    assert values == ["Room 2, behind the big shelf", *places.ROOMS]
+    assert values == ["Room 2, behind the big shelf", "Kitchen", *(r for r in places.ROOMS if r != "Kitchen")]
     panel.tap("ok")
     panel.finish_jobs()
     assert engine.asked[-1][1]["text"] == "Room 2, behind the big shelf"
+
+
+def test_the_rooms_of_the_home_come_first_and_can_be_said_more_exactly(panel, engine):
+    search(panel)
+    panel.shows(searching(used=["Study", "Kitchen", "Study, on a shelf"]), WORDS["same"])
+    panel.tap("ok")
+    assert [v for v, *_ in panel.app.sheet.options][:4] == ["Study", "Kitchen", "Study, on a shelf", "Living room"]
+    choose(panel, "Study")
+    choose(panel, "By the window")
+    panel.finish_jobs()
+    assert engine.asked[-1][1]["text"] == "Study, by the window"
 
 
 def test_the_present_place_is_ticked_and_can_be_forgotten(panel, engine):

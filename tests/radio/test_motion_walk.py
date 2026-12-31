@@ -9,7 +9,7 @@ import pytest
 
 from core.radio import files, places, room_book
 from core.radio.motion_rooms import Guess, Level, Proof, Rooms
-from core.radio.motion_walk import (FORGOTTEN_S, LATE_S, QUIET_S, About, Going, RoomWalk, finished, offered, read,
+from core.radio.motion_walk import (FORGOTTEN_S, LATE_S, QUIET_S, About, Going, RoomWalk, finished, read,
                                     seconds_ago)
 from core.radio import motion_walk_words as walk_words, motion_words as words
 from core.radio.part_motion import MotionPart
@@ -410,13 +410,6 @@ def test_another_name_a_deletion_and_a_join_change_what_is_said_and_nothing_is_e
 
 
 # --------------------------------------------------------------------------- words
-def test_the_names_that_are_offered():
-    stand = {"d1": "Lab", "d2": "Pantry", "d3": "Lab", "d4": ""}
-    names = offered(stand, "Hall", ["pantry", "Attic"])
-    assert names[:4] == ["Lab", "Pantry", "Hall", "Attic"]
-    assert len({n.casefold() for n in names}) == len(names) and "Kitchen" in names
-
-
 @pytest.mark.parametrize("place, room", [
     ("Kitchen", "Kitchen"), ("kitchen, On a shelf", "Kitchen"), ("on a shelf", ""), ("", ""),
     ("Cupboard, room 2", "Room 2"), ("Sewing room, by the window", "Sewing room"), (None, "")])
@@ -490,7 +483,7 @@ def test_who_has_two_rooms_is_asked_for_a_walk_and_nobody_else(lab):
     """The line that invited (``say``) is one of the box's questions now (SPEC 5.11)."""
     said = rooms(lab)
     assert (said["say"], said["proof"], said["walk"], said["draft"], said["busy"]) == ("", None, None, None, False)
-    assert said["given"] == 0 and said["box"] == ""
+    assert said["given"] == 0 and said["box"] == "" and said["list"] == [] and said["ready"][0] == "Living room"
     asked = lambda: {x[1].id for x in lab.part._question_walk(lab.part.run)}
     room_book.add(lab.config, "Kitchen")
     assert asked() == set(), "in a single room the lines say where it moves"
@@ -659,7 +652,8 @@ def test_forgetting_the_walks_leaves_the_rooms_of_the_devices(known):
     assert known.ask("motion", "room", key=key, room="Pantry").ok
     assert known.ask("motion", "walk_forget").ok
     said = rooms(known)
-    assert said["proof"] is None and said["given"] == 1 and on_card(known) == [] and known.part.stand.walk == ""
+    assert said["proof"] is None and said["given"] == 1 and "Pantry" in [r["name"] for r in said["list"]]
+    assert on_card(known) == [] and known.part.stand.walk == ""
     known.restart_engine()
     known.run(5)
     assert known.view("motion")["rooms"]["proof"] is None
@@ -671,7 +665,7 @@ def test_the_room_of_a_device_is_its_place_everywhere(lab):
     points = {p["name"]: p for p in lab.view("motion")["map"]["points"]}
     lamp = points["lamp"]
     assert lamp["room"] is not None and points["Sam's phone"]["room"] is None
-    assert lab.ask("motion", "room", key=lamp["key"], room="kitchen").words == "lamp: Kitchen."
+    assert lab.ask("motion", "room", key=lamp["key"], room="kitchen").words == "lamp stands in Kitchen now."
     lab.run(1)
     now = {p["name"]: p["room"] for p in lab.view("motion")["map"]["points"]}
     assert now["lamp"] == "Kitchen"
@@ -705,8 +699,7 @@ def test_two_spellings_of_a_room_are_one_everywhere(lab):
     lab.run(1)
     told = {p["room"] for p in lab.view("motion")["map"]["points"] if p["key"] in keys}
     assert len(told) == 1
-    said = lab.part.walk.view("", {"d1": "Lab", "d2": "LAB"}, ["lab"], "", False, False, True)
-    assert [x for x in said["offer"] if x.casefold() == "lab"] == ["Lab"]
+    assert [r["name"] for r in rooms(lab)["list"]] == ["Sewing room"] == [*told]
 
 
 @pytest.mark.parametrize("args", [{}, {"key": "d1"}, {"key": "d1", "room": 5}, {"room": "Lab"},
@@ -724,7 +717,7 @@ def test_a_phone_has_no_room(lab):
 
 
 def test_the_room_of_the_box_belongs_to_its_place(lab):
-    assert lab.ask("motion", "room", key="box", room="Hall").words == "The box: Hall."
+    assert lab.ask("motion", "room", key="box", room="Hall").words == "The box stands in Hall now."
     assert rooms(lab)["box"] == "Hall"
     lab.part._box_moved(lab.part.run)
     assert rooms(lab)["box"] == ""

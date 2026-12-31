@@ -114,6 +114,7 @@ def test_ready_names_begin_with_those_of_the_last_walk():
     assert names[:2] == ["Hall", "Living room"] and len(names) <= 24
     assert "Kitchen 3" in names and "Kitchen" not in names and "Room 1 2" not in names
     assert W.names([], [], True)[0] == "Front door"
+    assert W.names(["Hall"], ["Study"], False, ["Study", "Hall", "Kitchen"]) == ["Hall", "Kitchen", "Study 2"]
 
 
 def test_every_invented_walk_gets_true_and_short_sentences():
