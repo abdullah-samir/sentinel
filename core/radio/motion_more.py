@@ -43,6 +43,7 @@ class Seen:
     silent: float = 0.0                    # seconds since the last answer, while it was asked
     waves: float = 0.0                     # a second that arrive, at the ear that hears it best
     usual: Optional[float] = None          # ms until its usual answer
+    asked: float = 0.0                     # pings a second that it really gets
 
 
 @dataclass
@@ -102,13 +103,13 @@ class More:
             if x.bears is not None and at - x.last > DAY_S:
                 x.bears, x.bad = None, 0
             top = min(v for v in (most, x.most, x.bears) if v is not None)
-            self._one(x, at, top, max(usual, top), usual, seen.get(key) or Seen())
+            self._one(x, at, top, usual, seen.get(key) or Seen())
             rate = usual + (top - usual) * x.step / STEPS
             if x.step and at >= self._held and rate > usual:
                 out[key] = rate
         return out
 
-    def _one(self, x: _One, at: float, top: float, most: float, usual: float, s: Seen) -> None:
+    def _one(self, x: _One, at: float, top: float, usual: float, s: Seen) -> None:
         if at < x.rest or at < self._held:
             return
         bad = "silent" if s.silent > SILENT_S else "away" if s.away >= AWAY else \
@@ -125,7 +126,7 @@ class More:
         if x.step < STEPS:
             x.step, x.since = x.step + 1, at
         elif x.most is None and at - x.since >= LOOK_S:
-            if s.waves < WORTH * most:
+            if s.waves < WORTH * s.asked:  # it may get less than it was to: no room
                 x.most, x.tried = ROOM * s.waves, at
             else:
                 x.since = at               # looked at again after as long

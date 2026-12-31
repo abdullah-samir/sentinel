@@ -168,7 +168,7 @@ class SimAsker:
         return {k: rate for k, _, rate in self.wishes}
 
     def seen(self) -> dict:
-        return {k: self.how.get(k, Seen(1.0)) for k, _, _ in self.wishes}
+        return {k: replace(self.how.get(k, Seen(1.0)), asked=r) for k, _, r in self.wishes}
 
     def answers(self, key: str) -> Optional[float]:
         return 1.0 if any(k == key for k, _, _ in self.wishes) else None

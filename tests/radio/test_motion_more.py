@@ -13,7 +13,7 @@ from core.radio.motion_watch import Watch
 from tests.radio.test_motion_watch import begun, lines, view
 
 A, B = "02:00:00:00:00:0a", "02:00:00:00:00:0b"
-GOOD = Seen(1.0, 0, 0.0, MOST)
+GOOD = Seen(1.0, 0, 0.0, MOST, asked=MOST)
 
 
 def goes(more, at, until, seen=GOOD, usual=4.0, chosen=None):
@@ -86,8 +86,11 @@ def test_who_chooses_again_begins_anew():
 
 def test_when_no_more_waves_arrive_it_is_not_asked_for_nothing():
     m = More()
-    out = goes(m, 0, 120, Seen(1.0, 0, 0.0, 8.0))
+    out = goes(m, 0, 120, Seen(1.0, 0, 0.0, 8.0, asked=MOST))
     assert out["d"] == pytest.approx(10.0) and m.state("d", 120)["is"] == "little"
+    m = More()                                       # there was no room for more: that is not it
+    goes(m, 0, 120, Seen(1.0, 0, 0.0, 8.0, asked=9.0))
+    assert m.state("d", 120)["is"] == "more"
 
 
 def test_after_a_fall_of_the_board_and_in_full_air_nobody_gets_more():
