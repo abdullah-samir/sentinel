@@ -124,7 +124,7 @@
     /* a phone: the picture is as high as the plan needs, what is left over goes to what happened last */
     el.style.removeProperty("--house-h"); el.style.removeProperty("--house-b");
     beside = besides(); floors(beside); box = f.house.getBoundingClientRect(); few = phone() || box.width < FEW; F = field(beside);
-    function go() { picture.draw(S, { floor: floor, field: F, guess: H.plan.guess === true, finger: phone() && !picks, few: few && !picks, minis: beside ? 14 : null, to: hearers(Date.now()), sel: sel }); }
+    function go() { picture.draw(S, { floor: floor, field: F, guess: H.plan.guess === true, finger: phone() && !picks, few: few && !picks, minis: beside ? 14 : null, to: hearers(Date.now()), sel: sel, watched: list(record(v.rooms).watched) }); }
     go();
     if (phone() && picture.nodes) {
       need = Math.ceil(F[1] + picture.high + 12);
@@ -138,7 +138,7 @@
   /* The names stand where few lines run. When a line runs to another ear, they may have to stand elsewhere: at once after
      the first word of who hears what, later at most three times a minute */
   function turned() { return !!quick && laid[2] !== JSON.stringify(hearers(Date.now())) && (!laid[1] || Date.now() - laid[0] > 20000); }
-  function sign() { return JSON.stringify([S.floors, S.rooms, S.things, H.plan.guess]); }
+  function sign() { return JSON.stringify([S.floors, S.rooms, S.things, H.plan.guess, record(v.rooms).watched]); }
   function look() {                              /* is anything else on it now? then it is drawn anew */
     if (!H.plan || !seen()) return;
     S = gather();

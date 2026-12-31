@@ -336,7 +336,7 @@ def test_a_tap_on_the_box_shows_how_well_it_notices_every_room_and_asks_whether_
       at("box-rooms").children[0].click(); run(); out.push(shown("box-q"), sent.at(-1).startsWith("box_room")); press("box-carried"); await box(); out.push(sent.at(-1)); press("said-undo"); await box(); out.push(sent.at(-1));
       at("box-rooms").children[1].click(); press("box-wrong"); await box(); out.push(sent.at(-1)); press("said-undo"); await box(); out.push(sent.at(-1)); press("box-close"); out.push(svg().attrs.class.includes("is-words")); return out;""",
                 {"box_room": {"ok": True, "words": "The box stands there now."}})
-    assert out[0] is True and out[1] == ["well", "weakly", "well", "here", "hardly"] and out[2] == ["is-well"] and out[3].startswith("Bedroom, hardly.")
+    assert out[0] is True and out[1] == ["well", "hardly", "here", "weakly", "well"] and out[2] == ["is-well"] and out[3].startswith("Bedroom, hardly.")
     assert out[4] == [["Living room", "false"], ["Kitchen", "false"], ["Hall", "false"], ["Study", "true"], ["Bedroom", "false"]] and out[5].startswith("On the plan now: how well it noticed you")
     assert out[6:8] == [True, False] and out[8:10] == [f'box_room {{"id":"{LIVING}","carried":true}}', 'box_room {"undo":true}']
     assert out[10:12] == [f'box_room {{"id":"{KITCHEN}","carried":false}}', f'box_room {{"id":"{STUDY}","carried":false}}'] and out[12] is False
@@ -385,7 +385,7 @@ EDIT = """
       const esc = () => { const e = { key: "Escape", target: active, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }; seen.keydown.forEach(fn => fn(e)); };
       const drag = (from, to, how = "mouse") => { const p = { pointerId: 7, pointerType: how, button: 0 }, s = svg(); s.send("pointerdown", { ...p, clientX: from[0], clientY: from[1] }); for (let i = 1; i <= 4; i++) s.send("pointermove", { ...p, clientX: from[0] + (to[0] - from[0]) * i / 4, clientY: from[1] + (to[1] - from[1]) * i / 4 }); frame(); s.send("pointerup", { ...p, clientX: to[0], clientY: to[1] }); };
       const P = () => window.RadarHome.house.picture, mid = (id, u = .5, v = .7) => { const r = P().rect(id); return [r[0] + u * r[2], r[1] + v * r[3]]; }, chips = () => at("edit-tray").querySelectorAll("button").map(b => b.textContent);
-      press("house-edit"); run(); const start = sent.length;
+      press(shown("house-edit") ? "house-edit" : "ask-yes"); run(); const start = sent.length;             // without a room the question leads there
 """
 
 
@@ -560,9 +560,10 @@ def test_leaving_closes_only_and_the_back_gesture_leaves_it_too(edited):
 # every scene, once more, with all that can be opened on the picture
 # --------------------------------------------------------------------------- #
 @needs_node
+@pytest.mark.parametrize("part", range(5))
 @pytest.mark.parametrize("wide", [1536, 390])
-def test_no_scene_stops_a_script_on_the_picture(section, wide):  # noqa: F811
-    houses = {n: House(SCENES[n].home).scene(n) for n in SCENES}
+def test_no_scene_stops_a_script_on_the_picture(section, wide, part):  # noqa: F811
+    houses = {n: House(SCENES[n].home).scene(n) for n in list(SCENES)[part::5]}
     out = in_browser(ON_PLAN + """
       Node.prototype.scrollIntoView = () => {};
       for (const [name, view, pulse_, plan_, now_] of D.all) {
@@ -570,9 +571,9 @@ def test_no_scene_stops_a_script_on_the_picture(section, wide):  # noqa: F811
         for (const q of ["[data-room]", "[data-thing]", "[data-dot]"]) for (const e of svg().querySelectorAll(q).slice(0, 4)) { tapped(e); after(); n += shown("cards") ? 1 : 0; tapped(svg()); after(); }
         if (shown("house-edit")) { press("house-edit"); after(); for (const e of svg().querySelectorAll("[data-room]").slice(0, 2)) tapped(e); after(); press("edit-done"); after(); }
         at("tabs").children[1].click(); at("tabs").children[0].click(); out.push([name, n]); }
-      return out;""", page=whole(section(houses["2"].view())), wide=wide, size=[860, 560] if wide > 900 else [370, 420], answers={"plan_put": {"ok": True, "data": {"rev": 99}}},
+      return out;""", page=whole(section(House().scene("2").view())), wide=wide, size=[860, 560] if wide > 900 else [370, 420], answers={"plan_put": {"ok": True, "data": {"rev": 99}}},
                      all=[[n, h.view(), h.pulse(), h.ask("plan").data, n] for n, h in houses.items()])
-    assert len(out) == len(SCENES) and dict(out)["2"] >= 5 and dict(out)["16"] >= 5
+    assert [n for n, _cards in out] == list(houses) and all(n >= 5 for name, n in out if name in ("1", "2", "16"))
 
 
 # --------------------------------------------------------------------------- #
@@ -600,7 +601,7 @@ def replayed(tmp_path):
             part.update(home=home or house.here, keys=keys, points=[{**p, "key": k, "name": n, **({"one": one[k]} if one and k in one else {})} for p, k, n in zip(part["points"], keys, ("Router", "Lamp by the door", "Speaker", "Camera"))], **(rooms_ or {}))
         hour.update(home=house.here, names={KITCHEN: "Cooking", HALL: "Hall", "r000001": "Old room"}, events=[{**e, "in": KITCHEN} for e in hour["events"]])
         files = [re.sub(r"^/static/js/|\?.*", "", x) for x in re.findall(r'<script src="([^"]+)"', page.text) if "/radar/" in x or "air_draw" in x]
-        size = SCREEN.replace("wide || 1536", "wide || 1536").replace("[0, 0, 0, 10]", "[0, 0, 600, 80]")
+        size = "\n".join(x for x in SCREEN.splitlines() if "frames" not in x).replace("[0, 0, 0, 10]", "[0, 0, 600, 80]") + "phone = { ...phone, innerWidth: D.wide || 1536 };"         # the frames are the player's
         return in_browser(PLAYER.replace("load(D.page);", size + "load(D.page);") + """
           const svg = () => mo(el, "house"), room = id => svg().querySelector(`[data-room="${id}"]`), cls = n => n.attrs.class.split(" ").slice(1), shown = n => { const e = mo(el, n); return !!e && !e.closest("[hidden]"); };
           const to = async n => { key("Home"); for (let i = 0; i < n / 5; i++) key("ArrowRight"); await wait(.3); };

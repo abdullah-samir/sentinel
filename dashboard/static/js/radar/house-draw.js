@@ -17,7 +17,7 @@ window.RadarHouse = (function () {
   "use strict";
   var NS = "http://www.w3.org/2000/svg";
   var LEAST = 2, MOST = 40, EDGE = 200;          /* steps: smallest and largest side of a room, how far the ground goes */
-  var STEP = 66, FINGER = 44;                    /* pixels: a step at most; what a finger needs */
+  var STEP = 66, FINGER = 44, DOT = 12;          /* pixels: a step at most; what a finger needs; the dot of several devices */
   var LIMIT = 1 / 3, LOUD = .62;                 /* of a line: from here on it is restless, and very restless */
   var MINI = 132;                                /* pixels: how wide a small floor is at most */
   var SIZES = { small: [4, 4], middle: [6, 5], large: [8, 6], long: [8, 3] };
@@ -209,8 +209,8 @@ window.RadarHouse = (function () {
     }
     /* A block of text in a room: may it stand there? Nothing of this room stands in it, no handle, and no other room lies over it */
     function open(id, x, y, w, h, far) {
-      var hit = scale() + far, a = me.steps(x, y), b = me.steps(x + w, y + h), i, q = V.edit && id !== V.sel && S.rooms[V.sel] && S.rooms[V.sel].at && S.rooms[V.sel].floor === V.floor ? rect(V.sel) : null;
-      if (keys(at).some(function (k) { var p = at[k]; return S.things[k].room === id && p[3] > x - hit && p[3] < x + w + hit && p[4] > y - hit && p[4] < y + h + hit; })) return false;
+      var a = me.steps(x, y), b = me.steps(x + w, y + h), i, q = V.edit && id !== V.sel && S.rooms[V.sel] && S.rooms[V.sel].at && S.rooms[V.sel].floor === V.floor ? rect(V.sel) : null;
+      if (keys(at).some(function (k) { var p = at[k], hit = p[5] ? DOT + 2 : scale() + far; return S.things[k].room === id && p[3] > x - hit && p[3] < x + w + hit && p[4] > y - hit && p[4] < y + h + hit; })) return false;
       if (q && [[q[0] - 5, q[1] - 5], [q[0] + q[2] + 5, q[1] - 5], [q[0] - 5, q[1] + q[3] + 5], [q[0] + q[2] + 5, q[1] + q[3] + 5]].some(function (c) { return c[0] > x - 9 && c[0] < x + w + 9 && c[1] > y - 9 && c[1] < y + h + 9; })) return false;
       for (i = 0; i < 9; i++) if (top(S, all, a[0] + (b[0] - a[0]) * (i % 3) / 2, a[1] + (b[1] - a[1]) * Math.floor(i / 3) / 2) !== id) return false;
       return true;
@@ -219,8 +219,8 @@ window.RadarHouse = (function () {
        wall; in a low room both stand in one line; in a narrow one the name stands upright */
     function room(id, g) {
       var r = S.rooms[id], q = rect(id), x = q[0], y = q[1], w = q[2], h = q[3], k = me.k, size = k >= 40 ? 16 : k >= 26 ? 14.5 : k >= 17 ? 12.5 : 11, small = size >= 14 ? 12.5 : 11;
-      var side = size >= 14 ? 12 : 8, upright = h > 1.6 * w && wide(r.name, size, true) > w - 2 * side && w > size + 10, said = cut(r.name, size, true, (upright ? h : w) - 2 * side), long = wide(said, size, true);
-      var two = !upright && h > size + small + 16, pad = Math.min(side, Math.max(4, (h - size - small - 7) / 2)), W = Math.max(long + 4, two ? 64 : 0), H = size + (two ? small + 6 : 0), spot = null, one = false, n = {};
+      var side = size >= 14 ? 12 : w < 90 ? 5 : 8, upright = h > 1.6 * w && wide(r.name, size, true) > w - 2 * side && w > size + 10, eye = has(V.watched, id) ? 26 : 0;
+      var two = !upright && h > size + small + 16, pad = Math.min(side, Math.max(4, (h - size - small - 7) / 2)), said, long, W, H = size + (two ? small + 6 : 0), spot = null, one = false, n = {};
       function place(W_, H_, more) {             /* [x, y, does it end there?, what speaks against it, one line?] */
         var c = [[x + side, y + pad, false, 0], [x + w - side - W_, y + pad, true, .1]], s;
         if (h > 2 * H_ + 3 * pad) c.push([x + side, y + h - pad - H_ - 2, false, .2], [x + w - side - W_, y + h - pad - H_ - 2, true, .3]);
@@ -228,11 +228,16 @@ window.RadarHouse = (function () {
         c.forEach(function (q) { q[3] += more + crossed(q[0], q[1], q[0] + W_, q[1] + H_); q.push(more > 0, W_, H_); });
         return c;
       }
-      if (!upright) [10, 3].some(function (far) {                      /* so far from every sign: its ring fits between, too; or only the sign */
-        return (two ? place(W, H, 0).concat(place(long + 4, size + 2, .9)) : place(W, H, 0)).sort(function (a, b) { return a[3] - b[3]; })
-          .some(function (q) { if (q[0] < x + 2 || q[0] + q[5] > x + w - 2 || !open(id, q[0], q[1], q[5], q[6], far)) return false; spot = q; one = q[4]; return true; });
+      function call(share) { said = cut(r.name, size, true, share * ((upright ? h : w) - 2 * side - eye)); long = wide(said, size, true); W = Math.max(long + 4 + eye, two ? 64 : 0); }
+      [1, .75, .55, .4].some(function (share) {                        /* a long name is cut shorter where a sign is in its way */
+        var before = said;
+        call(share);
+        return upright || said !== before && [10, 3].some(function (far) {                 /* so far from every sign: its ring fits between, too; or only the sign */
+          return (two ? place(W, H, 0).concat(place(long + 4 + eye, size + 2, .9)) : place(W, H, 0)).sort(function (a, b) { return a[3] - b[3]; })
+            .some(function (q) { if (q[0] < x + 2 || q[0] + q[5] > x + w - 2 || !open(id, q[0], q[1], q[5], q[6], far)) return false; spot = q; one = q[4]; return true; });
+        });
       });
-      spot = spot || [x + side, y + pad, false];
+      if (!spot) { call(1); spot = [x + side, y + pad, false]; one = true; }
       var right = !upright && spot[2], X = upright ? x + pad + size - 2 : right ? x + w - side : spot[0], Y = upright ? y + h - side : spot[1] + size - 2, end = right ? "end" : "start", few = wide(words.few[0], small) + 4;
       n.name = make("text", { "class": "pl-name", "font-size": size, "text-anchor": upright ? "start" : end, x: fixed(X), y: fixed(Y), transform: upright ? "rotate(-90 " + fixed(X) + " " + fixed(Y) + ")" : null }, said);
       n.more = two && !one || upright && w > size + small + 14 ? make("text", { "class": "pl-sub", "font-size": small, "text-anchor": upright ? "start" : end, x: fixed(upright ? X + small + 5 : X), y: fixed(upright ? Y : Y + small + 6),
@@ -271,10 +276,17 @@ window.RadarHouse = (function () {
       return out.filter(function (g) { return g.keys.length > 1; });
     }
     function rank(k) { var t = S.things[k]; return k === V.sel ? 0 : t.kind === "box" ? 1 : t.kind === "router" || t.kind === "ear" ? 2 : 3; }
+    /* All of them stand where their dot stands, and the dot beside the name of its room, where there is a place for both */
+    function meet(dots) { dots.forEach(function (q) { q.keys.forEach(function (k) { at[k][3] = q.x; at[k][4] = q.y; at[k][5] = true; }); }); }
+    function aside(q) {
+      var n = nodes.rooms[S.things[q.keys[0]].room], b = n && n.box, r = b && rect(S.things[q.keys[0]].room), d = DOT + 1;
+      if (!b || q.x + d < b[0] || q.x - d > b[2] || q.y + d < b[1] || q.y - d > b[3]) return;
+      [["y", b[3] + d, r[1] + r[3]], ["y", b[1] - d, r[1]], ["x", b[2] + d, r[0] + r[2]], ["x", b[0] - d, r[0]]].some(function (c, i) { var fits = i % 2 ? c[1] - DOT > c[2] : c[1] + DOT < c[2]; if (fits) q[c[0]] = c[1]; return fits; });
+    }
     function things(into) {
-      var s = scale(), dots = gather(), inside = {};
+      var s = scale(), dots = nodes.groups, inside = {};
       nodes.s = s; nodes.size = me.k < 17 ? 11 : V.finger || V.few ? 11.5 : 12.5; nodes.fixed = [];
-      dots.forEach(function (q, i) { q.keys.forEach(function (k) { inside[k] = i; }); nodes.fixed.push([q.x - 14, q.y - 14, q.x + 14, q.y + 14]); });
+      dots.forEach(function (q, i) { q.keys.forEach(function (k) { inside[k] = i; }); nodes.fixed.push([q.x - DOT - 2, q.y - DOT - 2, q.x + DOT + 2, q.y + DOT + 2]); });
       keys(nodes.rooms).forEach(function (id) { nodes.fixed.push(nodes.rooms[id].box); });
       keys(at).sort(function (a, b) { return rank(b) - rank(a); }).forEach(function (k) {             /* the important ones on top */
         var t = S.things[k], p = at[k], g, n;
@@ -287,7 +299,7 @@ window.RadarHouse = (function () {
       });
       dots.forEach(function (q, i) {
         var g = make("g", { "class": "pl-dot", "data-dot": i, tabindex: "0", role: "button", transform: "translate(" + fixed(q.x) + " " + fixed(q.y) + ")" });
-        g.appendChild(make("circle", { "class": "hit", r: FINGER / 2 })); g.appendChild(make("circle", { "class": "ring", r: 17 })); g.appendChild(make("circle", { "class": "sign", r: 12 }));
+        g.appendChild(make("circle", { "class": "hit", r: FINGER / 2 })); g.appendChild(make("circle", { "class": "ring", r: 17 })); g.appendChild(make("circle", { "class": "sign", r: DOT }));
         g.appendChild(make("text", { y: 4.5, "text-anchor": "middle" }, String(q.keys.length))); into.appendChild(g); nodes.dots.push({ g: g, keys: q.keys, x: q.x, y: q.y });
       });
       /* names: the important things first, each where it covers nothing, best inside its own room; what finds no place keeps its sign alone */
@@ -360,12 +372,13 @@ window.RadarHouse = (function () {
       if (!(r.width > 60) || !(r.height > 60)) { nodes = me.nodes = null; return false; }
       fit(); all = layers(S, V.floor); at = {}; p = places(S, V.floor);
       for (k in p) at[k] = p[k].concat(px(p[k][0], p[k][1]));
-      nodes.lines = lines();
+      meet(nodes.groups = gather()); nodes.lines = lines();
       wash = make("g"); ways = make("g"); names = make("g"); on_ = make("g"); hand = make("g");
       k = make("defs"); p = make("pattern", { id: "pl-hatch", width: 8, height: 8, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
       p.appendChild(make("rect", { "class": "pl-hatch-a", width: 8, height: 8 })); p.appendChild(make("rect", { "class": "pl-hatch-b", width: 1.6, height: 8 })); k.appendChild(p); svg.appendChild(k);
       if (V.edit) { ground(wash); if (V.below) layers(S, V.below).forEach(function (id) { wash.appendChild(walls(id, "ghost")); }); }
       all.forEach(function (id) { var g = walls(id, ""); wash.appendChild(g); room(id, g); });
+      nodes.groups.forEach(aside); meet(nodes.groups);
       if (!V.edit) keys(at).forEach(function (t) { var l = make("line", { "class": "pl-way" }); nodes.ways[t] = { e: l, to: null }; ways.appendChild(l); });
       things(on_);
       if (V.minis !== undefined && V.minis !== null) minis(hand);
