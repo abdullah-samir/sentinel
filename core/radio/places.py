@@ -19,7 +19,7 @@ import logging
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from core import device_names
 from core.radio import files, room_book
@@ -127,6 +127,19 @@ def room_of(place: str) -> str:
         or next((p for p in said if p.casefold() not in spots), "")
 
 
+def ready(names: Iterable[str]) -> List[str]:
+    """The ready words that are none of these names."""
+    taken = {same_room(n) for n in names}
+    return [r for r in ROOMS if same_room(r) not in taken]
+
+
+def offered(config) -> List[str]:
+    """Names of rooms for somebody who chooses one, on whichever page: those of the home of now in the owner's
+    order, then the ready words."""
+    names = [r.name for r in room_book.load(config).shown()]
+    return names + ready(names)
+
+
 def _word(place: str) -> str:
     """The same, as it is spelt in this text."""
     room = same_room(room_of(place))
@@ -159,23 +172,33 @@ def set_room(config, key: str, id_: str, now: float = 0.0) -> str:
     """Put a device into this room of the list, "" into none. The spot in its text stays: "Kitchen, On a
     shelf" becomes "Study, On a shelf". Returns the text; raises as :func:`set_place`."""
     key = _key(key)
-    room = room_book.load(config).room(id_)
-    if id_ and room is None:
-        raise ValueError(room_book.NOT_THERE)
+    set_rooms(config, {key: id_}, now)
+    return _raw(config).get(key, {}).get("place", "")
+
+
+def set_rooms(config, ids: Mapping[str, str], now: float = 0.0) -> Dict[str, Optional[dict]]:
+    """The same for several devices at once: ``{device key: id of the room, or ""}``. Returns what was written
+    down of them, so that :func:`put_back` can undo it."""
+    book, were = room_book.load(config), {}
     with _lock:
-        known = _raw(config)
-        before = known.pop(key, None)
-        spot = _without_room(before) if before else ""
-        name = room.name if room else ""
-        place = ", ".join(filter(None, (name, spot)))
-        place = place if len(place) <= device_names.MAX_LENGTH else name           # no half a spot
-        if place:
-            if len(known) >= _MAX:
-                raise ValueError(f"{_MAX} devices have a place already")
-            known[key] = {"place": place, "at": now or time.time(), "word": name,
-                          **({"room": room.id} if room else {})}
-        files.keep(path(config), known)
-    return place
+        had = _raw(config)
+        known = dict(had)
+        for key, id_ in ids.items():
+            room = book.room(id_)
+            if id_ and room is None:
+                raise ValueError(room_book.NOT_THERE)
+            before = were[_key(key)] = known.pop(_key(key), None)
+            spot, name = _without_room(before) if before else "", room.name if room else ""
+            place = ", ".join(filter(None, (name, spot)))
+            place = place if len(place) <= device_names.MAX_LENGTH else name       # no half a spot
+            if place:
+                if len(known) >= _MAX:
+                    raise ValueError(f"{_MAX} devices have a place already")
+                known[_key(key)] = {"place": place, "at": now or time.time(), "word": name,
+                                    **({"room": room.id} if room else {})}
+        if known != had:
+            files.keep(path(config), known)
+    return were
 
 
 def forget(config, keys: Iterable[str]) -> Dict[str, dict]:
@@ -189,10 +212,11 @@ def forget(config, keys: Iterable[str]) -> Dict[str, dict]:
     return gone
 
 
-def put_back(config, gone: Mapping[str, dict]) -> None:
-    """What :func:`forget` has taken away is there again."""
+def put_back(config, before: Mapping[str, Optional[dict]]) -> None:
+    """All is as it was before :func:`forget` or :func:`set_rooms`; None: nothing was written down."""
     with _lock:
-        files.keep(path(config), {**_raw(config), **gone})
+        now = {**_raw(config), **before}
+        files.keep(path(config), {k: v for k, v in now.items() if v is not None})
 
 
 def _key(key: str) -> str:
