@@ -289,7 +289,8 @@ def _room_for(table: Mapping[str, Any], most: int, counts: Callable[[str], bool]
 
 
 # --- laid out by itself -----------------------------------------------------------------------
-SIZES = {"small": (4, 4), "middle": (6, 5), "large": (8, 6), "long": (8, 3)}
+# Two of them side by side are never wider than ``_PHONE``.
+SIZES = {"small": (4, 4), "middle": (6, 5), "large": (7, 6), "long": (7, 3)}
 _READY = {"living room": "large", "bathroom": "small", "toilet": "small", "hall": "long", "hallway": "long",
           "corridor": "long", "stairs": "small", "balcony": "long", "terrace": "long", "garden": "large",
           "garage": "large", "classroom": "large", "lab": "large", "basement": "large", "attic": "large"}

@@ -377,7 +377,7 @@ def test_the_first_plan_is_nearly_as_high_as_wide(many):
         put = laid_out({f"r{i:06x}": size_of(n) for i, n in enumerate(names)}).values()
         wide, high = max(x + w for x, _, w, _ in put), max(y + h for _, y, _, h in put)
         assert many > 5 or wide <= 14
-        assert many < 4 or min(wide, high) * 2.2 >= max(wide, high) or wide <= 14 and many <= 5
+        assert many < 3 or min(wide, high) * 2 >= max(wide, high), (names, wide, high)
     without = laid_out({k: (6, 5) for k in (KITCHEN, LIVING, HALL, BATH)})
     assert list(without) == [KITCHEN, LIVING, HALL, BATH] and without[KITCHEN][:2] == (0, 0)       # the owner's order
 
