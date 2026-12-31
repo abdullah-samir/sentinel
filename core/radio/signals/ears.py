@@ -60,13 +60,15 @@ class Ear:
         self.letter, self.number = letter, number
         self.front = Front(ident, wave, f"ear {number}")
         self.whose = Whose(lambda key: ident(letter + key), moments)
+        self._tidies = bool(ord(letter) % 2)                       # not all ears in the same look
 
     def hear(self, rows: Sequence[Row], now: float, lines: Mapping[str, Mapping[str, Any]],
              aside: Container[str]) -> List[Row]:
         """Its waves in, those with an owner out. ``lines``, ``aside``: by the plain keys."""
         self.whose.who, self.whose.aside = lines, aside
+        self._tidies = not self._tidies
         rows = self.whose.sort([r._replace(line=r.line[1:]) for r in rows], now,
-                               self.front.gains.believed)
+                               self.front.gains.believed, self._tidies)
         self.whose.leave()                                         # whom it cannot name is no line
         return [r._replace(line=self.letter + r.line) for r in rows]
 

@@ -102,7 +102,7 @@ class Signals:
         self._ears: Dict[str, str] = {}                            # letter -> what it is called in
         #                                                            the book: the extra ears
         self._told: Dict[str, str] = {}                            # ... of which the process knows
-        self._router = many.RouterClock()
+        self._router, self._enough = many.RouterClock(), many.Enough()
         self._far_nameless = -1e9                                  # one had a wave without a name
 
     def chosen(self, lines: Lines) -> None:
@@ -184,10 +184,11 @@ class Signals:
         for key, x in waves:
             if x.how == NAMELESS:
                 self._far_nameless = at
-            line = many.name(x.ear, key)
-            if line in self._who:
-                rows.append(Row(self._router.of(x.at, x.router) - off, line, x.how, x.rssi, x.agc,
-                                x.fft, x.iq, None if x.rate == NO_RATE else x.rate))
+            line, moment = many.name(x.ear, key), self._router.of(x.at, x.router)
+            if line in self._who and (x.how == NAMELESS or self._enough.takes(
+                    line + x.how, moment, len(ears))):
+                rows.append(Row(moment - off, line, x.how, x.rssi, x.agc, x.fft, x.iq,
+                                None if x.rate == NO_RATE else x.rate))
         self._came(at)
         self.worker.feed(rows)
 

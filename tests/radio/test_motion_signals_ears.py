@@ -69,8 +69,25 @@ def test_the_waves_come_with_the_name_of_the_ear_and_only_of_known_lines(radar):
                                                            ("brouter", "n")}
     r = radar.worker.rows[0]
     assert (r.rssi, r.agc, r.fft, r.rate, r.iq) == (-60, 30, 4, 11, IQ)
-    radar.signals.hear_ears([("d1", radar.wave("b", rate=255))], radar.ears, radar.steady)
+    later = radar.wave("b", rate=255, at=radar.steady)
+    radar.signals.hear_ears([("d1", later)], radar.ears, radar.steady)
     assert radar.worker.rows[-1].rate is None, "an ear says 255 when it does not know"
+
+
+@pytest.mark.parametrize("ears, most", [("b", 90), ("bc", 17), ("bcd", 12), ("bcdefghi", 11)])
+def test_several_ears_bring_no_more_waves_of_a_line_than_are_of_use(radar, ears, most):
+    radar.ears = {e: f"47{e}" for e in ears}
+    radar.run(1, ("b", "d1", "d"))
+    radar.worker.rows.clear()
+    at = [200 + n / 90 for n in range(90)]
+    for how in "dn":
+        radar.signals.hear_ears([("d1" if how == "d" else "router", radar.wave(e, how, at=t))
+                                 for t in at for e in ears], radar.ears, 201.0)
+    got = {(e, how): [r.t for r in radar.worker.rows if r.line[0] == e and r.how == how]
+           for e in ears for how in "dn"}
+    assert all(min(9, most) < len(got[e, "d"]) <= most for e in ears)
+    assert all(got[e, "d"] == got["b", "d"] for e in ears), "all keep the same receipts"
+    assert all(len(got[e, "n"]) == 90 for e in ears), "of whom these are nobody knows yet"
 
 
 def test_the_radar_runs_with_the_ears_alone(radar):
