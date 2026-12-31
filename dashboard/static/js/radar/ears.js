@@ -60,7 +60,7 @@
       step = now;
     }
     if (!s) return;
-    R.text(f["ears-title"], words.title[now] || ""); R.text(f["ears-say"], word(s.say)); R.text(f["ears-place"], now === "plug" ? words.stays : word(s.place));
+    R.text(f["ears-title"], words.title[now] || ""); R.text(f["ears-say"], word(s.say)); R.text(f["ears-place"], now === "plug" ? words.stays : now === "carry" ? words.waits : word(s.place));
     show(f["ears-choose"], now === "choose"); show(f["ears-clock"], now === "writes");
     R.text(f["ears-percent"], number(s.percent)); f["ears-gone"].style.width = Math.max(0, Math.min(100, number(s.percent))) + "%";
     if (now === "choose") {

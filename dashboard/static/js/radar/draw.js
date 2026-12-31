@@ -70,6 +70,7 @@ window.RadarDraw = (function () {
   function rgbOf(kind) { return kind === "router" ? ROUTER : kind === "phone" ? PHONE : DEVICE; }
   function short(words, most) {
     words = String(words || "");
+    if (words.length > most) words = words.replace(/^Radar ear, /, "Ear, ");               /* the room is what matters */
     return words.length > most ? words.slice(0, most - 1).trim() + "\u2026" : words;
   }
 

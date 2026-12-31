@@ -178,7 +178,7 @@ def test_the_steps_lead_from_the_button_to_the_room(section):
       at("ears-name").value = " My  den "; at("ears-own").send("submit", { preventDefault() {} }); card(D.choose); out.push(at("ears-go").textContent, chips("ears-rooms"));
       at("ears-go").click(); out.push(verbs().at(-1)); await ok();
       card(D.writes); out.push(now(), at("ears-percent").textContent, at("ears-gone").style.width);
-      card(D.carry); out.push(now()); card(D.there); out.push(now(), at("ears-place").textContent);
+      card(D.carry); out.push([...now(), at("ears-place").textContent]); card(D.there); out.push(now(), at("ears-place").textContent);
       at("ears-end").click(); out.push(verbs().at(-1)); await ok(); card(D.none); out.push(shown("ears-set"));
       return out;""", page=section(running("still", ears=ears()))[1], view=running("still"), none=ears(),
                      plug=ears(set=step("plug", "Plug the new board into a free USB socket of the box.")),
@@ -196,7 +196,8 @@ def test_the_steps_lead_from_the_button_to_the_room(section):
     assert out[13:15] == ["Write the board for My den", ["My den", "Kitchen", "Office"]]
     assert out[15] == 'ears_write {"room":"My den"}'
     assert out[16:19] == [["Writing the board", "It is being written. Do not pull it out.", False, ""], "40", "40%"]
-    assert out[19] == ["Carry it to its room", carry("My den"), False, "Close"]
+    assert out[19] == ["Carry it to its room", carry("My den"), False, "Close",
+                       "This page says when it is connected."]
     assert out[20:22] == [["The ear is there", "The ear in My den is connected.", False, "Close"], GOOD]
     assert out[22:] == ["ears_stop {}", False]
 
@@ -248,8 +249,10 @@ EAR_POINT = point("d7", "Radar ear, Kitchen", ear="b", room="Kitchen")
 def test_an_ear_has_a_sign_of_its_own_in_the_picture():
     out = drawn("""
       const signs = v => { const at = place("room", v); at.go(); at.go(); return [at.scene.points.map(p => p.sign), bad.length]; };
-      return [signs({ map: { points: D.points } }), signs({ map: { points: [...D.points, D.ear] } }), signs({ map: { points: [{ ...D.ear, ear: 7 }] } })];""",
+      return [signs({ map: { points: D.points } }), signs({ map: { points: [...D.points, D.ear] } }), signs({ map: { points: [{ ...D.ear, ear: 7 }] } }),
+              M.short(D.ear.name, 22), M.short(D.ear.name, 14), M.short("Radar ear, Living room", 14)];""",
                 points=POINTS, ear=EAR_POINT)
+    assert out[3:] == ["Radar ear, Kitchen", "Ear, Kitchen", "Ear, Living r\u2026"], "the room is kept"
     assert out[0] == [["router", "fixed", "phone", "light"], 0]
     assert out[1] == [["router", "fixed", "phone", "light", "ear"], 0]
     assert out[2] == [["fixed"], 0]
