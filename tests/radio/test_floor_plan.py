@@ -387,6 +387,29 @@ def test_who_has_gone_back_to_his_own_drawing_after_a_wrong_tap_takes_nothing_fr
     assert left.rooms == of_known.rooms and [p.rooms for p in left.before] == [older.rooms] and not left.after
 
 
+@pytest.mark.skipif(not hasattr(room_book, "apart"), reason="part R takes homes apart")
+@pytest.mark.parametrize("along", [{}, {"Kitchen": False}, {"Kitchen": True, "Study": True}])
+def test_what_was_drawn_goes_by_where_its_rooms_were_made(config, along):
+    """Rooms of the same names were joined, and not all of them are back: nothing stood in some. Or rooms of the known
+    home have gone along, because nobody knew any more who stands there. Each keeps his drawing."""
+    plans, homes = {}, []
+    for n, net in enumerate((ROUTER, OTHER)):
+        room_book.enter(config, net)
+        rooms = [room_book.add(config, name).id for name in ("Kitchen", "Study")]
+        homes.append(room_book.load(config).here)
+        plans[n] = Plan(rooms={r: Rect("f1", 5 * i, n, 4, 4) for i, r in enumerate(rooms)})
+        put(config, homes[n], plans[n])
+    known, new = homes
+    room_book.same(config, known)
+    assert mp.home_moved(config, new, known) == mp.OTHERS_COUNT
+    book = room_book.load(config)
+    room_book.apart(config, {book.named(name).id: yes for name, yes in along.items()})
+    here = room_book.load(config).here
+    mp.home_apart(config, known, here)
+    for n, home in enumerate((known, here)):
+        assert [p.rooms for p in mp.load(config).of(home).all()] == [plans[n].rooms]
+
+
 # --------------------------------------------------------------------------- laid out by itself
 def test_laid_out_by_itself():
     rooms = {k: size_of(n) for k, n in ((LIVING, "Living room"), (KITCHEN, "Kitchen"), (HALL, "Hallway"), (BATH, "Bathroom"))}
