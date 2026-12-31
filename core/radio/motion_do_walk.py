@@ -24,7 +24,7 @@ from core.radio import motion_walk_words as walk_words, motion_words as words, r
 from core.radio.motion_one import Row
 from core.radio.motion_rooms import BOX, FEW_ROOMS, MANY_ROOMS, ROOMS_MAX, ROOMS_MIN, plain
 from core.radio.motion_run import LATER, RANKS, Orders, Question, Run
-from core.radio.motion_stands import Stand, which
+from core.radio.motion_stands import SOON_S, Stand, which
 from core.radio.motion_walk import YOUNG_S, About, Ears, Going, RoomWalk, finished, read, seconds_ago
 from core.radio.motion_walks import AGAIN_S, DRAFT, Desk, Head, Walks, head, new_id, too_many
 from core.radio.parts import Answer
@@ -104,7 +104,7 @@ class WalkOrders(Orders):
 
     def _view_walk(self, run: Optional[Run]) -> Dict[str, Any]:
         shown = self.walk.shown(self._walk_by(run) if run else None, bool(run and self._pause()))
-        return {"rooms": {**shown, "say": shown["say"] or self._no_walk_here(), "draft": self._draft_shown(run)}}
+        return {"rooms": {**shown, "say": shown["say"] or self._no_walk_here(run), "draft": self._draft_shown(run)}}
 
     def _pulse_walk(self, run: Run) -> Dict[str, Any]:
         return {}
@@ -174,9 +174,14 @@ class WalkOrders(Orders):
         """The extra ears that there are, with the ids of their rooms as they were written down."""
         return {k: (str(e.id), e.room_id) for k, e in self.extra.book.items()}
 
-    def _no_walk_here(self) -> str:
+    def _finds_its_place(self, run: Optional[Run]) -> bool:
+        """In the first two minutes the box may still find out that it stands at a place that it knows. Until then nobody is
+        told that it stands somewhere else, nor asked for another walk."""
+        return (run.at - self._since < SOON_S if run else self.wish.on) and bool(self._known_here(self.stand))
+
+    def _no_walk_here(self, run: Optional[Run]) -> str:
         """Why nothing is known of the rooms, although somebody has walked."""
-        if self.walk.taught or self.walk.walking or self.walk.busy or not self._heads:
+        if self.walk.taught or self.walk.walking or self.walk.busy or not self._heads or self._finds_its_place(run):
             return ""
         if self.stand.walk in self._heads:
             return walk_words.UNREAD
@@ -335,6 +340,10 @@ class WalkOrders(Orders):
         home = room_book.load(self.box.config).home_of(net)
         return home.id if home else net
 
+    def _walks_free(self) -> List[Head]:
+        """Those that no place names."""
+        return [x for x in (self._heads or {}).values() if x.sound and not self._named(x.id)]
+
     def _nobodys_walk(self, run: Optional[Run]) -> None:
         """A walk that no place names: an older program has made it, the list of places was lost, or a place was given up
         before its walk was finished. It belongs to the place where everybody arrives as strong as on that day; that of the
@@ -343,8 +352,7 @@ class WalkOrders(Orders):
         if self._heads is None or not stand.id or self._over or self.walk.walking:
             return
         self._owners_due = self.box.mono() + OWNERS_S
-        free = [x for x in self._heads.values() if x.sound and not self._named(x.id)]
-        has = self._heads.get(stand.walk)
+        free, has = self._walks_free(), self._heads.get(stand.walk)
         found = max((x for x in free if x.old and x.net == stand.net and (has is None or has.at < x.at)),
                     key=lambda x: x.at, default=None)
         if found is None and has is None and run:
@@ -366,14 +374,15 @@ class WalkOrders(Orders):
 
     # --- a walk that was interrupted -------------------------------------------------------------
     def _can_go_on(self, run: Optional[Run]) -> Tuple[bool, str]:
-        """Can the walk that waits go on, and if not, why? No reason: nobody can tell yet."""
+        """Can the walk that waits go on, and if not, why?"""
         if self.walk.draft is None or not self.stand.id or not self.box.clock_ok():
-            return False, ""               # nothing from the card has an age before the clock is set
+            return False, walk_words.SOON  # nothing from the card has an age before the clock is set
         about = self.walk.draft.about
         why = walk_words.ELSEWHERE if about.stand != self.stand.id else \
             walk_words.OLD if not 0 <= self.box.now() - about.at < YOUNG_S else \
             walk_words.IS_OFF if run is None else \
-            walk_words.OTHER_LINES if about.by != self._walk_by(run) else ""
+            walk_words.OTHER_LINES if about.by != self._walk_by(run) else \
+            walk_words.SOON if self.walk.busy or self._why_not_walk() else ""
         return not why, why
 
     def _draft_shown(self, run: Optional[Run]) -> Optional[Dict[str, Any]]:
@@ -387,7 +396,7 @@ class WalkOrders(Orders):
         """Only what can be answered now, and what is worth it: a walk that is too short to be finished and cannot go on
         waits without a word until the next one takes its place."""
         (on, why), draft = self._can_go_on(run), self.walk.draft
-        if not on and (why in ("", walk_words.IS_OFF) or draft.twice < ROOMS_MIN):
+        if not on and (why in (walk_words.SOON, walk_words.IS_OFF) or draft.twice < ROOMS_MIN):
             return []
         yes, no = (walk_words.GO_ON, walk_words.FINISH) if on else (walk_words.FINISH, walk_words.DROP)
 
@@ -416,8 +425,7 @@ class WalkOrders(Orders):
             self._finish(draft)
             return Answer(True, "")
         on, why = self._can_go_on(run)
-        why = why or self._why_not_walk() or ("" if on else walk_words.ONE_MOMENT)
-        if why:
+        if not on:
             return Answer(False, why)
         self.walk.go_on(run.at)
         self._only_the_walk()
@@ -427,7 +435,7 @@ class WalkOrders(Orders):
     def _wants_walk(self, run: Run) -> bool:
         """Is it worth asking for a walk? Only in a home with several rooms, and as long as none counts here."""
         if self.walk.walking or self.walk.busy or self._over or self._pause() or not self._can_walk(run) \
-                or len(room_book.load(self.box.config).shown()) < ROOMS_MIN:
+                or self._finds_its_place(run) or len(room_book.load(self.box.config).shown()) < ROOMS_MIN:
             return False
         result = self.walk.result
         return not self.walk.here or result is None or len(result.by_room) < ROOMS_MIN
