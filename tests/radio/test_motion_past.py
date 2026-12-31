@@ -214,7 +214,7 @@ def test_when_the_devices_stand_elsewhere_only_the_clouds_of_before_go():
     assert past.map == 1 and said["rows"] == [["M", "z", [], "walk", [], [-1, -1, -1, -1]]] * 3
     assert len(said["events"]) == 1
     past.elsewhere()
-    assert past.map == 2 and past.shown(["a"]) == {"keys": ["a"], "rows": [], "events": []}
+    assert past.map == 2 and past.shown(["a"]) == {"keys": ["a"], "rows": [], "in": [], "events": []}
 
 
 def test_a_device_that_is_put_elsewhere_makes_the_picture_a_new_one(tmp_path):
