@@ -57,6 +57,7 @@ BASE_PACKAGES=(
   network-manager dnsmasq-base nftables                               # the two hotspots
   libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core      # PDF reports
   python3-pil python3-spidev python3-gpiozero python3-lgpio           # screen and buttons
+  esptool                                                             # writes an extra ear of the radar
 )
 PENTEST_PACKAGES=(
   bettercap bully crunch ettercap-text-only hashcat hcxdumptool hcxtools john macchanger mdk4
@@ -1004,8 +1005,9 @@ do_services() {
     u="${f##*/}"
     if [ -n "$A" ] && [ ! -e "$A/system/systemd/$u" ]; then continue; fi        # was not installed
     # The Tripwire only waits until somebody switches it on, on its page. The witness of the scan
-    # receipt is only a socket until a scan begins, and the stick's unit waits for a stick.
-    if [ -z "$A" ]; then case "$u" in sentinel-dashboard.service|sentinel-tripwire.service|sentinel-witness*|sentinel-stick.service) ;; *) continue ;; esac; fi
+    # receipt is only a socket until a scan begins, the ear kit until the owner sets up an extra ear of the radar.
+    # And the stick's unit waits for a stick.
+    if [ -z "$A" ]; then case "$u" in sentinel-dashboard.service|sentinel-tripwire.service|sentinel-witness*|sentinel-stick.service|sentinel-ear-kit*) ;; *) continue ;; esac; fi
     if [ -n "$A" ] && ! git_repo show "$commit:deploy/systemd/$u" 2>/dev/null | cmp -s - "$A/system/systemd/$u"; then
       f="$A/system/systemd/$u"
       if ! cmp -s "$f" "$REPO/deploy/systemd/$u"; then log "$u: as it was on the old Pi, not as in the code"; fi
@@ -1075,6 +1077,7 @@ do_services() {
     switch_on sentinel-dashboard.service
     switch_on sentinel-tripwire.service
     switch_on sentinel-witness.socket
+    switch_on sentinel-ear-kit.socket
     # Sentinel starts Suricata itself, for a scan; all the time it would only cost memory.
     if is_new suricata.service; then quiet systemctl disable --now suricata.service || true; switched suricata.service; fi
     return 0

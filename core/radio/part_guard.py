@@ -221,6 +221,7 @@ class GuardPart(Part):
             self._newcomers.listened([b for b in home.points if mono - points.get(
                 b, -1e9) <= ROSTER_S], min(listened, POINT_S))
         told, now = [], round(self.box.now())
+        self._read_names()
         for s in seen.values():
             if s.ap or mono - s.last > ROSTER_S or s.mac in home.own \
                     or self._tie(s.bssid) not in OURS or self._tie(s.mac):
@@ -235,7 +236,9 @@ class GuardPart(Part):
                 self._kept.new[s.mac]["joined"] = True
             what = self._newcomers.look(
                 s.mac, s.bssid, now, mono, joined=joined is not False,
-                in_book=known, book=bool(book.devices), private=private(s.mac),
+                # One that has a name already is nobody new, such as an extra ear of the radar.
+                in_book=known or s.mac.lower() in self._names,
+                book=bool(book.devices), private=private(s.mac),
                 keep=self._keeps, far=far) if learns else ""
             if what:
                 told.append((what, s.mac, joined is True, (point and point.ssid) or s.ssid

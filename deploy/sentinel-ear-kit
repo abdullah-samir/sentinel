@@ -1,0 +1,914 @@
+#!/usr/bin/python3 -I
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Sets up an extra ear of the movement radar: a small board that is plugged into the box once, and
+then listens in another room (deploy/ear/README.md).
+
+1. The dashboard connects to the socket of this service, and the owner is asked to plug the board
+   in. This looks at the USB tree of the kernel, twice a second, and opens nothing.
+2. New is only what comes after that. **The box's own sensor board, which may be of the same kind,
+   is not opened** (class Watch): as long as it stays where it was, no other board can be it; and
+   when it moves, or was not there to begin with, this ends.
+3. The new board is asked what it is. That changes nothing on it. It has to be an ESP32-S3 with
+   4 MB or more. From then on it waits for its program, and the sensor board must still speak:
+   many boards have two sockets, and a second cable in the sensor board looks like a new board.
+   Then the sensor board has been asked, and started anew, but nothing is written on it.
+4. When the owner says so, the program is written, and behind it the settings: a key, the address
+   of the box, and the name and the password of the Wi-Fi, which only root may ask NetworkManager
+   for. They go to the board and nowhere else: to no file, no argument of a program, no line that
+   is said to the dashboard.
+
+It runs as root for the password, and to see whether somebody uses the port. What comes from the
+other side is not believed: a wrong order is refused, and a program goes only to its own place in
+the memory of the board. It has to be installed as a file that only root can change.
+
+`sentinel-ear-kit try` does the same from a terminal, and only looks: it says what it would do.
+It opens no port. `try ask` also asks the new board what it is.
+
+Both sides say one line of JSON after the other. Orders:
+{"do": "look", "sensor": {...}}, once and first; {"do": "speaks", "since": n}, when the box's own
+sensor board has said something after this had asked for it with {"listen": n}; {"do": "write",
+"key": ..., "network": ..., "files": [[place, size], ...]} and then the files themselves;
+{"do": "stop"}, or hang up. What is said stands in core/radio/outpost_kit.py, which reads it.
+"""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import NamedTuple
+
+ROOT = Path("/")                        # the tests put a made-up folder here
+PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+WRITER = ["/usr/bin/python3", "-I", "-u", "-m", "esptool"]     # Debian's package esptool
+WRITER_AT = "usr/lib/python3/dist-packages/esptool/__main__.py"
+
+# USB numbers of an ESP32-S3: the chip itself, and the converters that such boards carry.
+ITSELF = "303a:1001"
+KINDS = (ITSELF, "1a86:55d3", "1a86:7523", "10c4:ea60")
+PORT_NAMES = ("ttyACM", "ttyUSB")
+
+# Where the four files of a program belong, and how much room is there (deploy/ear/README.md).
+# The first and the last are programs of the chip number 9, an ESP32-S3.
+PLACES = {0x0: 0x8000, 0x8000: 0x1000, 0x9000: 0x7000, 0x10000: 0x180000}
+PROGRAMS, CHIP = (0x0, 0x10000), 9
+SETTINGS_AT, SETTINGS_BYTES = 0x310000, 4096
+EAR_PORT = 5599
+
+TURN_S, CALM_S = .5, 2.0                # between two looks; a new board is left alone at first
+LOOKS_S = 900.0                         # so long it waits for a board
+SLOW_S = 20.0                           # then it says what may be wrong
+PROOF_S = 30.0                          # so long the sensor board may take to say something
+ORDER_S, FILES_S = 10.0, 30.0
+ASK_S, WRITE_S = 45.0, 420.0            # at the slowest speed a program takes two minutes
+SPEEDS = (460800, 115200)
+LINE_MOST = 4096
+
+now, sleep = time.monotonic, time.sleep
+
+PROVES = "The box makes sure which board is its own sensor board. This takes some seconds."
+PROVES_NEW = "It has answered. The box makes sure that it is not its own sensor board."
+SECOND_SOCKET = ("The box's own sensor board fell silent when the new board was asked what it is. "
+                 "So both are most likely the same board, with a cable in each of its two "
+                 "sockets. Nothing was written. Pull out the cable that you have just plugged in. "
+                 "If the sensor board stays silent, press its button RESET.")
+WAITS = "Plug the new board into a free USB socket of the box."
+NOTHING = ("Nothing new was plugged in so far. Some USB cables only charge: try another one. If "
+           "the board was plugged in already, pull it out and plug it in again.")
+TWO = "Two boards were plugged in. Leave only the new one."
+SENSOR_SILENT = ("The box's own sensor board does not speak just now, so a new board could not be "
+                 "told from it for certain. Wait until it does, and begin again.")
+SENSOR_GONE = ("The box's own sensor board was pulled out, or has started anew. Nothing was "
+               "changed. Leave it where it was, wait a minute, and begin again.")
+SENSORS_PLACE = "This is the socket of the box's own sensor board. Take another one."
+SENSORS_NAME = "This may be the box's own sensor board. It is not touched."
+WAS_THERE = ("This board, or one just like it, was plugged in already when this began. Pull it "
+             "out, begin again, and plug it in when you are asked to.")
+NO_PORT = "The box sees the board, but cannot talk to it. Try its other USB socket."
+IN_USE = "Another program uses the new board. Nothing was changed."
+BUTTON = ("The board does not answer. Hold down its button BOOT while you plug it in, and let go "
+          "after two seconds.")
+LOCKED = "This board is locked by its maker, or by its first program. It cannot be used."
+PULLED = "The board was pulled out while it was written. Begin again."
+NOT_WRITTEN = "The board could not be written. Pull it out and begin again, with another cable."
+
+
+class NoKit(Exception):
+    """Why it goes no further, in words for the owner."""
+
+
+def note(text):
+    try:
+        print(text, file=sys.stderr, flush=True)
+    except OSError:
+        pass
+
+
+def run(*argv, limit=15):
+    """(status, output) of a command. Never raises."""
+    try:
+        done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=limit, check=False,
+                              env={"PATH": PATH, "LC_ALL": "C.UTF-8"})
+        return done.returncode, done.stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return 127, ""
+
+
+# ---------------------------------------------------------------------------------------------
+# What is plugged in. Read from /sys, nothing is opened.
+# ---------------------------------------------------------------------------------------------
+class Thing(NamedTuple):
+    """Something on the USB."""
+    usb: str                            # its place, such as 1-1.4: always the same socket
+    number: int                         # the kernel's; whatever is plugged in gets a new one
+    kind: str                           # "1a86:55d3"
+    serial: str                         # "" when it says none, which cheap converters do
+    ports: tuple                        # names such as ttyACM0
+    hub: bool
+
+    @property
+    def key(self):
+        """The same as long as it stays plugged in."""
+        return self.usb, self.number
+
+    def same(self, other):
+        """Is it this one, for certain? A chip that has its own USB gets a new number when it
+        starts anew. Its serial number is the chip's own address, no other has that."""
+        return self.key == other.key or (
+            self.kind == other.kind == ITSELF and self.serial != ""
+            and (self.usb, self.serial) == (other.usb, other.serial))
+
+
+def _said(path):
+    """A line that the kernel has about a thing, "" when it has none."""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def _thing_of(at):
+    """The folder of the USB thing above this one, None: it is not on the USB."""
+    at = at.resolve(strict=True)
+    for folder in (at, *at.parents):
+        if (folder / "idVendor").is_file():
+            return folder
+    return None
+
+
+def things():
+    """Everything that is plugged in now, and what hangs on it. key -> Thing."""
+    ports, out = {}, {}
+    for at in sorted((ROOT / "sys/class/tty").glob("tty*")):
+        if at.name.startswith(PORT_NAMES):
+            try:
+                folder = _thing_of(at)
+            except OSError:                              # it went away just now
+                continue
+            if folder is not None:
+                ports.setdefault(folder.name, []).append(at.name)
+    for at in sorted((ROOT / "sys/bus/usb/devices").glob("*")):
+        if ":" in at.name:                               # a part of a thing
+            continue
+        try:
+            maker, model, number = (_said(at / x) for x in ("idVendor", "idProduct", "devnum"))
+            one = Thing(at.name, int(number), f"{maker}:{model}", _said(at / "serial"),
+                        tuple(ports.get(at.name, ())), _said(at / "bDeviceClass") == "09")
+        except (OSError, ValueError):
+            continue
+        out[one.key] = one
+    return out
+
+
+def port_named(name):
+    """The port that a name in the settings means: /dev/serial/by-id/... points to one. "" when it
+    is none on the USB, None when it is not there."""
+    at = ROOT / name.lstrip("/")
+    for _ in range(8):
+        if at.name.startswith(PORT_NAMES):
+            return at.name if at.is_symlink() or at.exists() else None
+        try:
+            at = at.parent / os.readlink(at)
+        except OSError:
+            return "" if at.exists() else None
+    return None
+
+
+def used_by_somebody(device):
+    """Has a program this port open? ``device``: its number."""
+    for process in (ROOT / "proc").glob("[0-9]*"):
+        if process.name == str(os.getpid()):
+            continue
+        try:
+            files = os.listdir(process / "fd")
+        except (FileNotFoundError, ProcessLookupError):
+            continue                                     # it has ended
+        except OSError:
+            return True                                  # nobody can tell
+        for file in files:
+            try:
+                if os.stat(process / "fd" / file).st_rdev == device:
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def held(port):
+    """Has a program this port open? By its name."""
+    try:
+        return used_by_somebody(os.stat(ROOT / "dev" / port).st_rdev)
+    except OSError:
+        return False
+
+
+class Watch:
+    """Which one is the new board? It only thinks; the USB trees are handed to it.
+
+    While the box's own sensor board is switched on, there is a proof. At the beginning somebody
+    reads from the port that the settings name: the dashboard. Later the dashboard hears the sensor
+    board there. The thing with this port has not moved in between and does not move from then on.
+    So this thing is the sensor board, and no other one can be it. The other rules stand behind
+    that, for the day when somebody has an idea that nobody had before."""
+
+    def __init__(self, seen, sensor, at):
+        """``sensor``: {"name": the port in the settings, "must": is that board switched on?,
+        "was": what was known of it earlier}."""
+        self.old, self.began, self.lost = dict(seen), at, []
+        self.name = str(sensor.get("name") or "")
+        self.was = sensor.get("was") if isinstance(sensor.get("was"), dict) else {}
+        port = port_named(self.name) if self.name else None
+        self.sensor = next((t for t in seen.values() if port and port in t.ports), None)
+        self.sure = bool(sensor.get("must")) and port != ""
+        if self.sure and (self.sensor is None or not held(port)):
+            raise NoKit(SENSOR_SILENT)
+        self.proven = not self.sure                      # the dashboard says when
+        self._calm = (None, at)                          # the new one, and since when it is there
+
+    def marks(self):
+        """What to remember of the sensor board."""
+        s = self.sensor
+        return {"usb": s.usb, "kind": s.kind, "serial": s.serial} if s and self.sure else {}
+
+    def speaks(self):
+        """The dashboard has heard the sensor board, some time after this had begun."""
+        self.proven = True
+
+    def look(self, seen, at):
+        """(the new board or None, a sentence)."""
+        if self.sure and not any(t.same(self.sensor) for t in seen.values()):
+            raise NoKit(SENSOR_GONE)
+        if not self.proven:
+            if at - self.began > PROOF_S:
+                raise NoKit(SENSOR_SILENT)
+            return None, PROVES
+        self.lost += [t for key, t in self.old.items() if key not in seen]
+        self.old = {key: t for key, t in self.old.items() if key in seen}
+        new = [t for key, t in seen.items() if key not in self.old and not t.hub
+               and not (self.sensor and t.same(self.sensor))]
+        boards = [t for t in new if t.kind in KINDS]
+        one = boards[0] if len(boards) == 1 else None
+        before, since = self._calm
+        if one is None or before is None or not one.same(before):
+            since = at
+        self._calm = one, since
+        if len(boards) > 1:
+            return None, TWO
+        if one is None:
+            if new:
+                return None, (f"What was plugged in is not a board that can be an ear (USB number "
+                              f"{new[0].kind}).")
+            return None, NOTHING if at - self.began > SLOW_S else WAITS
+        why = self._why_not(one)
+        if why:
+            return None, why
+        if at - since < CALM_S:
+            return None, "Something was plugged in."
+        return (one, "") if one.ports else (None, NO_PORT)
+
+    def _why_not(self, one):
+        """Why this may be the sensor board, "" when it cannot be."""
+        if one.usb == (self.sensor.usb if self.sensor else self.was.get("usb")):
+            return SENSORS_PLACE
+        if port_named(self.name) in one.ports:
+            return SENSORS_NAME
+        if self.sensor and one.serial and one[2:4] == self.sensor[2:4]:
+            return SENSORS_NAME                          # cheap converters all say "0001"
+        if self.sure:
+            return ""
+        # Nobody has said which one is the sensor board. Then nothing is touched that was plugged
+        # in before, or that cannot be told from it.
+        def alike(kind, serial):
+            return kind == one.kind and (not serial or not one.serial or serial == one.serial)
+        if alike(self.was.get("kind"), self.was.get("serial")):
+            return SENSORS_NAME
+        return WAS_THERE if any(alike(t.kind, t.serial) for t in self.lost) else ""
+
+
+# ---------------------------------------------------------------------------------------------
+# The Wi-Fi, as NetworkManager knows it
+# ---------------------------------------------------------------------------------------------
+class Net(NamedTuple):
+    name: str
+    why: str                            # why an ear cannot use it, "" when it can
+    hint: str = ""                      # what the owner should know
+    password: str = ""
+
+    def __repr__(self):
+        return f"Net({self.name!r}, {self.why!r})"
+
+
+FIELDS = ("802-11-wireless.ssid", "802-11-wireless.hidden", "802-11-wireless.mode",
+          "802-11-wireless-security.key-mgmt", "802-11-wireless-security.psk-flags",
+          "802-11-wireless-security.psk")
+
+
+OPEN = ("This Wi-Fi has no password. What an ear sends is signed, but anybody near can read how "
+        "strong it hears your devices.")
+HIDES = ("This Wi-Fi hides its name, so the box cannot see whether it is there on 2.4 GHz. An ear "
+         "knows nothing else.")
+
+
+def manager(*words):
+    return run("nmcli", "-e", "no", *words)[1]
+
+
+def way_out():
+    """The interface of the box's own connection, "" when there is none."""
+    rows = [r.split() for r in _said(ROOT / "proc/net/route").splitlines()[1:]]
+    ways = [(int(r[6]), r[0]) for r in rows if len(r) > 7 and r[1] == r[7] == "00000000"]
+    return min(ways)[1] if ways else ""
+
+
+def saved(uuid):
+    """A Wi-Fi that is saved on the box, None: it is none that one can join."""
+    lines = manager("-s", "-g", ",".join(FIELDS), "connection", "show", "uuid", uuid).split("\n")
+    lines = lines[:-1] + (["", "0", ""] if len(lines) == 4 else [])        # no protection at all
+    if len(lines) != len(FIELDS):
+        return None                                      # a cable, or a name with a line break
+    name, hidden, mode, how, flags, password = lines
+    if not name or mode not in ("", "infrastructure"):
+        return None
+    if "\ufffd" in name or len(name.encode()) > 32:
+        return Net(name, "The name of this Wi-Fi has signs in it that an ear cannot be told.")
+    if how in ("wpa-eap", "wpa-eap-suite-b-192", "ieee8021x"):
+        return Net(name, "This Wi-Fi asks for a user name. An ear can only use one with a "
+                         "password for all.")
+    if how in ("none", "owe") or how not in ("", "wpa-psk", "sae"):
+        return Net(name, "This Wi-Fi is protected in a way that an ear does not know. It needs "
+                         "WPA2 or WPA3 with a password.")
+    if how and not password:
+        return Net(name, "The password of this Wi-Fi is not saved on the box." if flags != "0"
+                   else "The password of this Wi-Fi could not be read.")
+    if how and not 8 <= len(password.encode()) <= 64:
+        return Net(name, "The password of this Wi-Fi has a length that an ear cannot use.")
+    hint = HIDES if hidden == "yes" else "" if how else OPEN
+    return Net(name, "", hint, password if how else "")
+
+
+def in_sight(again=False):
+    """Names of the Wi-Fis that are heard on 2.4 GHz: an ear knows nothing else."""
+    out = set()
+    for line in manager("-g", "SSID,FREQ", "device", "wifi", "list", "--rescan",
+                        "yes" if again else "no").splitlines():
+        name, _, said = line.rpartition(":")
+        if name and said.split()[:1] and said.split()[0].isdigit() and int(said.split()[0]) < 2500:
+            out.add(name)
+    return out
+
+
+def networks():
+    """(the box's own one or None, others that an ear could use). ``why`` is filled in."""
+    iface = way_out()
+    if not iface:
+        raise NoKit("The box is in no network now.")
+    mine = manager("-g", "GENERAL.CON-UUID", "device", "show", iface).strip()
+    own = saved(mine) if mine else None
+    seen = in_sight()
+    if own and own.name not in seen:
+        seen |= in_sight(again=True)
+    if own and not own.why and own.name not in seen and own.hint != HIDES:
+        own = Net(own.name, "This Wi-Fi is not heard on 2.4 GHz here, and an ear knows nothing "
+                            "else. Switch 2.4 GHz on in the router, or choose the name that it "
+                            "has there.")
+    others = {}
+    for line in manager("-g", "UUID,TYPE", "connection", "show").splitlines():
+        uuid, _, kind = line.partition(":")
+        if kind == "802-11-wireless" and uuid != mine:
+            net = saved(uuid)
+            if net and not net.why and net.name in seen and (not own or net.name != own.name):
+                others[net.name] = net
+    return own, others
+
+
+def address():
+    """The box's own IPv4 address, 4 bytes."""
+    said = manager("-g", "IP4.ADDRESS", "device", "show", way_out()).split("/")[0].strip()
+    try:
+        return socket.inet_aton(said) if said.count(".") == 3 else None
+    except OSError:
+        return None
+
+
+def country():
+    """Two letters: which channels may be used here. "01" is the whole world."""
+    found = re.search(r"^country ([A-Z]{2}):", run("iw", "reg", "get")[1], re.M)
+    return found[1].encode() if found else b"01"
+
+
+def settings(key, net, box, land):
+    """What is written on the board, a whole sector. The same as settings_image() in
+    core/radio/outpost.py: a test compares the two."""
+    name, password = net.name.encode(), net.password.encode()
+    who = hashlib.sha256(b"sentinel ear" + key).digest()[:4]
+    out = struct.pack("<4sHH4s32s4sHB32sB64s2s6s", b"SEAR", 1, 156, who, key, box, EAR_PORT,
+                      len(name), name, len(password), password, land, bytes(6))
+    return (out + hashlib.sha256(out).digest()).ljust(SETTINGS_BYTES, b"\xff")
+
+
+# ---------------------------------------------------------------------------------------------
+# The board
+# ---------------------------------------------------------------------------------------------
+class Pinned:
+    """The port of a board, held open. As long as it is, the kernel gives its name to no other
+    board, whatever is plugged in or out: so the program that writes can only meet this one."""
+
+    def __init__(self, thing):
+        self.path, self.fd = str(ROOT / "dev" / thing.ports[0]), -1
+        try:
+            device = os.stat(self.path).st_rdev
+            if used_by_somebody(device):
+                raise NoKit(IN_USE)
+            self.fd = os.open(self.path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK | os.O_CLOEXEC)
+            device = os.fstat(self.fd).st_rdev
+            at = _thing_of(ROOT / f"sys/dev/char/{os.major(device)}:{os.minor(device)}")
+            if at is None or (at.name, int(_said(at / "devnum"))) != thing.key:
+                raise OSError("another board has this name now")
+        except BaseException as error:
+            self.close()
+            if isinstance(error, (OSError, ValueError)):
+                note(f"the port: {error}")
+                raise NoKit(BUTTON) from None
+            raise
+
+    def close(self):
+        if self.fd >= 0:
+            os.close(self.fd)
+        self.fd = -1
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+def writer(*words, files=(), limit=ASK_S, heard=lambda line: None):
+    """Run esptool. (did it work?, all that it said)."""
+    said, end = [], now() + limit
+    try:
+        work = subprocess.Popen([*WRITER, *words], stdin=subprocess.DEVNULL, cwd="/",
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, pass_fds=files,
+                                env={"PATH": PATH, "LC_ALL": "C.UTF-8"})
+    except OSError as error:
+        note(f"esptool: {error}")
+        return False, ""
+    try:
+        rest = b""
+        while now() < end:
+            if not select.select([work.stdout], [], [], max(0, end - now()))[0]:
+                break
+            more = os.read(work.stdout.fileno(), 4096)
+            if not more:
+                return work.wait(5) == 0, "\n".join(said)
+            *lines, rest = (rest + more).replace(b"\r", b"\n").split(b"\n")
+            for line in lines:
+                said.append(line.decode("utf-8", "replace"))
+                heard(said[-1])
+        note("esptool took too long")
+    except subprocess.TimeoutExpired:
+        note("esptool does not end")
+    finally:
+        if work.poll() is None:
+            work.kill()
+            work.wait()
+        work.stdout.close()
+    return False, "\n".join(said)
+
+
+class Chip(NamedTuple):
+    name: str
+    flash: int                          # MB
+    mac: str
+
+
+def ask(thing, after="no_reset"):
+    """(what the board is, "") or (None, why it cannot be an ear). Nothing on it is changed. It
+    waits for its program afterwards."""
+    try:
+        with Pinned(thing) as port:
+            good, said = writer("--port", port.path, "--no-stub", "--after", after, "flash_id")
+    except NoKit as why:
+        return None, str(why)
+    name = re.search(r"^Chip is (ESP[\w-]+)", said, re.M)
+    flash = re.search(r"^Detected flash size: (\d+)([KM])B", said, re.M)
+    mac = re.search(r"^MAC: *((?:[0-9a-f]{2}:){5}[0-9a-f]{2})\s*$", said, re.M)
+    if name and name[1] != "ESP32-S3":
+        return None, f"This is an {name[1]}. An ear has to be an ESP32-S3."
+    if "Secure Download Mode" in said:
+        return None, LOCKED
+    if not good or not name or not mac:
+        note("esptool: " + "; ".join(said.splitlines()[-2:]))
+        return None, BUTTON
+    size = int(flash[1]) // (1 if flash[2] == "M" else 1024) if flash else 0
+    if size < 4:
+        return None, "The memory of this board is too small, or cannot be read. An ear needs 4 MB."
+    if re.search(r"^Flash type set in eFuse: octal", said, re.M):
+        return None, ("The memory of this board has eight data lines (a module such as WROOM-2). "
+                      "The program of the ears cannot start from it. Take another ESP32-S3.")
+    return Chip(name[1], size, mac[1].upper()), ""
+
+
+def in_memory(data):
+    """A file that is on no disk."""
+    file = os.memfd_create("ear", os.MFD_CLOEXEC)
+    with open(file, "wb", closefd=False) as f:
+        f.write(data)
+    return file
+
+
+def write(thing, files, heard):
+    """All files, in this order: what is written last is there only when all the rest is. "" or
+    why not."""
+    total, last = sum(len(d) for _, d in files), 0
+
+    def progress(line):
+        nonlocal last
+        at = re.match(r"Writing at 0x([0-9a-f]{8})\.\.\. ", line)
+        for place, data in files if at else ():
+            if place <= int(at[1], 16) <= place + len(data):
+                done = sum(len(d) for p, d in files if p < place) + int(at[1], 16) - place
+                if done * 100 // total > last:
+                    last = done * 100 // total
+                    heard(last)
+    held = [in_memory(data) for _, data in files]
+    try:
+        for speed in SPEEDS:
+            last = 0
+            heard(last)
+            with Pinned(thing) as port:
+                good, said = writer(*words(port.path, speed),
+                                    *(x for (at, _), fd in zip(files, held)
+                                      for x in (hex(at), f"/proc/self/fd/{fd}")),
+                                    files=held, limit=WRITE_S, heard=progress)
+            if good and said.count("Hash of data verified.") == len(files):
+                return ""
+            note("esptool: " + "; ".join(said.splitlines()[-2:]))
+            thing = next((t for t in things().values() if t.same(thing) and t.ports), None)
+            if thing is None:
+                return PULLED
+        return NOT_WRITTEN
+    finally:
+        for fd in held:
+            os.close(fd)
+
+
+def words(port, speed):
+    """--no-stub: Debian's package has no helper program for this chip, so the chip's own one does
+    the work."""
+    return ["--chip", "esp32s3", "--port", port, "--baud", str(speed), "--no-stub", "--after",
+            "hard_reset", "write_flash", "--compress", "--flash_mode", "keep", "--flash_freq",
+            "keep", "--flash_size", "keep"]
+
+
+# ---------------------------------------------------------------------------------------------
+# The other side
+# ---------------------------------------------------------------------------------------------
+class Line:
+    """The dashboard, at the other end of the socket."""
+
+    def __init__(self, sock):
+        self.sock, self.rest = sock, b""
+        sock.settimeout(ORDER_S)
+
+    def say(self, **said):
+        self.sock.sendall(json.dumps(said).encode() + b"\n")
+
+    def order(self, wait):
+        """The next order, None when none has come. ConnectionError: it has hung up."""
+        end = now() + wait
+        while b"\n" not in self.rest:
+            if len(self.rest) > LINE_MOST:
+                raise NoKit("An order was too long.")
+            if not select.select([self.sock], [], [], max(0, end - now()))[0]:
+                return None
+            self._more()
+        line, _, self.rest = self.rest.partition(b"\n")
+        try:
+            said = json.loads(line)
+            if isinstance(said, dict):
+                return said
+        except (ValueError, RecursionError):
+            pass
+        raise NoKit("An order was not understood.")
+
+    def bytes(self, count):
+        end = now() + FILES_S
+        while len(self.rest) < count:
+            if not select.select([self.sock], [], [], max(0, end - now()))[0]:
+                raise NoKit("The program of the ear did not arrive.")
+            self._more()
+        out, self.rest = self.rest[:count], self.rest[count:]
+        return out
+
+    def _more(self):
+        got = self.sock.recv(1 << 16)
+        if not got:
+            raise ConnectionError
+        self.rest += got
+
+
+def files_of(order, line):
+    """[(place, data)] in the order in which they are written, the settings still missing."""
+    sizes = order.get("files")
+    if not isinstance(sizes, list) or not all(
+            isinstance(x, list) and len(x) == 2 and all(type(n) is int for n in x)
+            and 0 < x[1] <= PLACES.get(x[0], 0) for x in sizes) or \
+            sorted(x[0] for x in sizes) != sorted(PLACES):
+        raise NoKit("This is no program for an ear.")
+    out = {place: line.bytes(size) for place, size in sizes}
+    for place in PROGRAMS:
+        if out[place][:1] != b"\xe9" or out[place][12:14] != struct.pack("<H", CHIP):
+            raise NoKit("This is no program for an ESP32-S3.")
+    return sorted(out.items())
+
+
+class Kit:
+    """One set-up, from the question to the board that is written."""
+
+    def __init__(self, line):
+        self.line, self.last = line, None
+        self.asked = []                                  # (board, Chip or None, why not)
+        self.tested = None                               # one of these, and until when
+        self.found = None                                # (board, Chip) that is ready
+        self.listens = 0
+
+    def say(self, text):
+        if text != self.last:
+            self.last = text
+            self.line.say(look=text)
+
+    def go(self, order, may_ask=True):
+        if not (ROOT / WRITER_AT).is_file():
+            raise NoKit("The program that writes boards is missing on the box: Debian's package "
+                        "esptool (deploy/README.md).")
+        sensor = order.get("sensor")
+        watch = self.watch = Watch(things(), sensor if isinstance(sensor, dict) else {}, now())
+        self.own, self.others = networks()
+        own = self.own or Net("", "The box is on a cable. Choose the Wi-Fi of the ear.")
+        self.line.say(network=own.name, why=own.why, hint=own.hint, sensor=watch.marks(),
+                      others=sorted([n.name, n.hint] for n in self.others.values()))
+        self.listen()
+        end = now() + LOOKS_S
+        while now() < end:
+            seen = things()
+            one, text = watch.look(seen, now())
+            if self.found and not any(t.same(self.found[0]) for t in seen.values()):
+                self.found, self.last = None, None
+                self.line.say(gone=True)
+            if one and self.tested:
+                text = self.test(one)
+            elif one and not self.found:
+                text = self.meet(one, may_ask)
+                if not may_ask:
+                    return
+            elif one:
+                self.found = one, self.found[1]          # its port may have another name now
+            if text:
+                self.say(text)
+            if not one:
+                self.tested = None                       # it was pulled out: from the beginning
+            order = self.line.order(TURN_S)
+            if order is not None and order.get("do") == "speaks":
+                if order.get("since") == self.listens:
+                    self.speaks()
+                continue
+            if order is None:
+                continue
+            if order.get("do") != "write":
+                return
+            self.write(order, watch)
+            return
+        raise NoKit("No board was plugged in for a long time.")
+
+    def meet(self, one, may_ask):
+        """Ask the new board what it is, once. A sentence when it cannot be used."""
+        for board, chip, why in self.asked:
+            if board.same(one) and (chip or board.key == one.key):
+                break
+        else:
+            if not may_ask:
+                self.line.say(would=one)
+                return ""
+            self.line.say(asks=True)
+            chip, why = ask(one, "no_reset" if self.line.writes else "hard_reset")
+            if chip and chip.mac == (self.watch.sensor.serial.upper() if self.watch.sensor
+                                     else str(self.watch.was.get("serial")).upper()):
+                self.second_socket(one)
+            if self.watch.sure:
+                self.tested = (one, chip, why), now() + PROOF_S
+                self.listen()
+                return PROVES_NEW
+            self.asked.append((one, chip, why))
+        if chip:
+            self.found, self.last = (one, chip), None
+            self.line.say(board=chip._asdict())
+        return why
+
+    def listen(self):
+        """Ask the dashboard to say when it hears the sensor board from now on."""
+        if self.watch.sure:
+            self.listens += 1
+            self.line.say(listen=self.listens)
+
+    def speaks(self):
+        if self.tested:
+            self.asked.append(self.tested[0])
+            self.tested = None
+        self.watch.speaks()
+
+    def test(self, one):
+        """The new board waits for its program, so it says nothing to the dashboard. Whoever does
+        is another one."""
+        if now() > self.tested[1]:
+            self.second_socket(one)
+        return PROVES_NEW
+
+    def second_socket(self, one):
+        """It was the sensor board. Let it start anew, as after any other pause."""
+        ask(one, "hard_reset")
+        raise NoKit(SECOND_SOCKET)
+
+    def write(self, order, watch):
+        """The files come behind the order, so they are taken before anything is refused."""
+        files = files_of(order, self.line)
+        try:
+            key = base64.b64decode(str(order.get("key")), validate=True)
+        except ValueError:
+            key = b""
+        if len(key) != 32:
+            raise NoKit("The key of the ear is damaged.")
+        chosen = order.get("network")
+        net = self.others.get(chosen) if chosen and (not self.own or chosen != self.own.name) \
+            else self.own
+        if net is None or net.why:
+            raise NoKit(net.why if net else "This Wi-Fi cannot be used for an ear.")
+        box = address()
+        if box is None:
+            raise NoKit("The box has no address in its network now.")
+        # Once more, right before it: is it still the same new board, and the sensor in its place?
+        one = watch.look(things(), now())[0]
+        if self.found is None or one is None or not one.same(self.found[0]):
+            raise NoKit("The board was pulled out. Begin again.")
+        files.append((SETTINGS_AT, settings(key, net, box, country())))
+        why = write(one, files, self.progress)
+        if why:
+            raise NoKit(why)
+        self.line.say(done=True, mac=self.found[1].mac)
+
+    def progress(self, percent):
+        """Whoever hangs up now changes nothing: a board that is half written is worth nothing."""
+        try:
+            self.line.say(writes=percent)
+        except OSError:
+            pass
+
+
+def only_one():
+    """Nobody else sets up a board as long as this is open. None: somebody does."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.bind("\0sentinel-ear-kit")
+        return sock
+    except OSError:
+        sock.close()
+        return None
+
+
+def serve(line):
+    mine = only_one()
+    try:
+        order = line.order(ORDER_S)
+        if order is None or order.get("do") != "look":
+            return
+        if mine is None:
+            raise NoKit("Another board is being set up already.")
+        Kit(line).go(order)
+    except NoKit as why:
+        note(why)
+        try:
+            line.say(no=str(why))
+        except OSError:
+            pass
+    except (ConnectionError, TimeoutError):
+        pass                                             # it has hung up
+    finally:
+        if mine is not None:
+            mine.close()
+
+
+# ---------------------------------------------------------------------------------------------
+# From a terminal: it only looks
+# ---------------------------------------------------------------------------------------------
+class Terminal:
+    """Stands where the dashboard is otherwise, says everything to the one who sits there, and
+    never gives the order to write."""
+    writes = False
+
+    def __init__(self):
+        self.over, self.listens = False, 0
+
+    # Whoever types this has the page of the box to look at. Nothing is written in any case.
+    def order(self, wait):
+        sleep(wait)
+        return {"do": "stop" if self.over else "speaks", "since": self.listens}
+
+    def say(self, **said):
+        if "network" in said:
+            print("The Wi-Fi of the ear would be the one of the box."
+                  if not said["why"] else said["why"])
+            print(f"Others that it could use: {len(said['others'])}.")
+            mark = said["sensor"]
+            print("The box's own sensor board hangs at USB "
+                  f"{mark['usb']} ({mark['kind']}). It is not touched." if mark else
+                  "No sensor board was named: nothing that is plugged in now is touched.")
+        elif "listen" in said:
+            self.listens = said["listen"]
+        elif "look" in said:
+            print(said["look"])
+        elif "would" in said:
+            one = said["would"]
+            print(f"New: USB {one.usb}, {one.kind}, port /dev/{one.ports[0]}. It was not opened.")
+            print("It would be asked what it is:\n  " + " ".join(
+                [*WRITER, "--port", f"/dev/{one.ports[0]}", "--no-stub", "flash_id"]))
+            self.plan(one.ports[0])
+        elif "asks" in said:
+            print("The new board is asked what it is ...")
+        elif "board" in said:
+            print(f"It is an {said['board']['name']} with {said['board']['flash']} MB. "
+                  "It was started anew, nothing on it was changed.")
+            self.plan("...")
+        elif "gone" in said:
+            print("It was pulled out.")
+
+    def plan(self, port):
+        self.over = True
+        print("Then the program and the settings would be written, with the password of the Wi-Fi "
+              "among them:\n  " + " ".join([*WRITER, *words(f"/dev/{port}", SPEEDS[0]), *(
+                  f"{at:#x} ..." for at in (*sorted(PLACES), SETTINGS_AT))]))
+        print("Nothing was written.")
+
+
+Line.writes = True
+
+
+def look_only(argv):
+    """`try [ask] [name of the sensor's port]`."""
+    names = [a for a in argv if a != "ask"]
+    name = names[0] if names else "/dev/ttyACM0"
+    mine = only_one()
+    if os.geteuid() != 0 or mine is None:
+        print("Only root can do this (sudo)." if mine else "A board is being set up just now.")
+        return 1
+    try:
+        Kit(Terminal()).go({"sensor": {"name": name, "must": port_named(name) is not None}},
+                           may_ask="ask" in argv)
+    except NoKit as why:
+        print(why)
+        return 1
+    except KeyboardInterrupt:
+        print()
+    finally:
+        mine.close()
+    return 0
+
+
+def main():
+    if sys.argv[1:2] == ["try"]:
+        return look_only(sys.argv[2:])
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    serve(Line(socket.socket(fileno=3)))                 # systemd hands it over as file 3
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
