@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from core.radio import motion_rooms as rooms
+from core.radio import files, motion_rooms as rooms
 from core.radio.motion_rooms import BOX, FIVE, Level, Look, Places, Rooms, at_ear, examine, plain
 
 FLAT = {"Kitchen": ("aa", "bb"), "Living room": ("cc", "dd"), "Bedroom": ("ee", "ff")}
@@ -190,6 +190,39 @@ def test_a_new_start_knows_which_ear_heard_which_line(taught):
     home, fresh = Home(said), Rooms(said)
     assert fresh.proof == home.rooms.proof and fresh.proof.alone is not None
     assert right(home, "Bedroom") > .8
+
+
+def test_the_file_of_a_long_walk_with_many_ears_can_be_read_again(taught):
+    r = Rooms(json.loads(json.dumps(taught)))
+    names = [f"e4294967295 02:00:00:00:00:{i:02x}" for i in range(100)]
+    r._looks = rooms._fitting([
+        Look(i // 100, i // 20, "Kitchen" if i % 40 < 20 else "Bedroom",
+             dict.fromkeys(names, -33.3)) for i in range(rooms.LOOKS_MAX)])
+    r._hears = dict.fromkeys(names, "b")
+    said = json.dumps(r.written())
+    assert len(said) < files.READ_MAX and len(r._looks) >= 500
+    assert Rooms(json.loads(said))._looks == r._looks
+
+
+def test_a_phone_that_is_carried_teaches_at_no_ear():
+    home = Home(box=6.0)
+    r = home.rooms
+    r.walk(tuple(FLAT), home.at)
+    for room in tuple(FLAT) * 3:
+        r.enter(room, home.at)
+        home.stay(room, 20)
+    r.carry(["aa"])
+    assert r.finish(home.at) == ""
+    taught = {k for x in r._looks for k in x.much}
+    assert len(taught) == 15 and "aa" not in {plain(k) for k in taught}
+
+
+def test_an_ear_whose_room_is_spelt_otherwise_stands_in_the_same_room(taught):
+    home = Home(taught)
+    before = home.rooms.proof
+    home.rooms.ears = {"b": "KITCHEN", "c": "bedroom"}
+    assert right(home, "Kitchen") > .8 and home.rooms.proof == before
+    assert set(home.rooms.chances) == set(FLAT)
 
 
 @pytest.mark.parametrize("hears", [None, 5, {"e4711 aa": 7}, {"e4711 aa": "b" * 999}, ["b"]])

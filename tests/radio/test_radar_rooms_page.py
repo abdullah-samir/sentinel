@@ -17,7 +17,7 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 PROOF = {"ok": True, "say": "Right in 31 of 45 looks of your walk. Always saying Kitchen would be right in 15.",
          "then": "From now on it names a room when it is sure.",
          "sure": "When it was sure enough to name a room, it was right in 20 of 24 looks. On other days it is right less often.",
-         "short": "Rooms: right in 31 of 45 looks, by chance 15.", "rooms": [["Kitchen", 12, 15], ["Hall", 19, 30]]}
+         "short": "Rooms: right in 31 of 45 looks, always one room: 15.", "rooms": [["Kitchen", 12, 15], ["Hall", 19, 30]]}
 
 
 def walk(*names, inside=None, back=False, done=False, say="Tap a room.", n=0):
@@ -70,6 +70,11 @@ def test_the_page_says_when_the_rooms_were_never_tried_here(section):
     assert "Not tested in your home yet." in str(part)
 
 
+def test_the_bars_of_the_rooms_are_not_sold_as_how_often_it_is_right(section):
+    part, _, _ = section(running("still"))
+    assert "They are not how often that is right" in str(part) and "chances of the rooms" not in str(part)
+
+
 def test_odd_and_hostile_rooms_do_not_break_the_page(section):
     for odd in (None, 7, [], {}, {"say": 7, "box": [EVIL]}, {"say": EVIL, "box": EVIL}):
         part, _, page = section(running("still", rooms=odd))
@@ -96,6 +101,16 @@ def test_the_walk_is_opened_from_the_invitation_and_begins_with_two_rooms(sectio
     assert out[8:10] == [["My den", "Kitchen", "Bedroom"], "3 rooms chosen"]
     assert out[10] == ['walk {"rooms":["Kitchen","My den","Bedroom"]}']
     assert out[11:] == [True, False, 3, False]
+
+
+@needs_node
+def test_a_room_with_two_spellings_is_chosen_once_and_can_be_left_out(section):
+    out = in_browser(PAGE + """
+      box(D.said); at("walk-open").click(); at("walk-go").click(); out.push(chips("walk-rooms"), at("walk-count").textContent);
+      chip("walk-rooms", "Kitchen").click(); out.push(chips("walk-rooms"), at("walk-count").textContent);
+      return out;""", page=section(running("still"))[1], still=running("still"),
+                     said=rooms(box="kitchen", offer=["Kitchen", "Hall"], proof=PROOF))
+    assert out == [["Kitchen", "Hall"], "2 rooms chosen", ["Hall"], "Choose at least two rooms."]
 
 
 @needs_node

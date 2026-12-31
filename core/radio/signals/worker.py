@@ -24,6 +24,7 @@ from core.radio.signals.pipe import Row, pack, pack_say
 log = logging.getLogger("sentinel.radio")
 
 ROOT = Path(__file__).resolve().parents[3]
+AT_ONCE = 200                              # lines in one message: more of them may not fit into it
 WAIT_MAX = 512 * 1024                      # bytes that may wait for the pipe: twenty seconds of the
 #                                            board alone, seven of it and three extra ears
 AGAIN = (2.0, 10.0, 60.0)                  # seconds until it is started again: three times
@@ -32,6 +33,12 @@ HANGS_S = 30.0                             # waves came for so long, but no answ
 LASTS_S = 3600.0                           # who has run for so long may fall three times again
 END_S = 20.0                               # so long it may take to end by itself: a card is slow
 NO_NUMPY = 3                               # its exit code when it cannot work here at all
+
+
+def _pieces(who: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """With eight extra ears there are nine lines for each device."""
+    all_ = list(who.items())
+    return [dict(all_[i:i + AT_ONCE]) for i in range(0, max(1, len(all_)), AT_ONCE)]
 
 
 class Worker:
@@ -125,12 +132,15 @@ class Worker:
             log.warning("radar: its arithmetic cannot be started: %s", e)
             return self._again(now)
         self._proc, self._ran, self._fed = proc, now, None
-        first = {"who": self._who, "inside": self._inside, "aside": self._aside}
+        some, *more = _pieces(self._who)
+        first = {"who": some, "inside": self._inside, "aside": self._aside}
         if self._more:
             first["more"] = self._more
         if self._keep is not None:
             first["keep"] = self._place()
         self._out, self._in = bytearray(pack_say(first)), b""
+        for piece in more:
+            self._out += pack_say({"who": piece})
 
     def _fell(self, why: str, now: float) -> None:
         log.warning("radar: its arithmetic %s", why)
@@ -179,7 +189,8 @@ class Worker:
             else:
                 self._who[key] = dict(what)
         if self._proc is not None and who:
-            self._out += pack_say({"who": dict(who)})
+            for piece in _pieces(who):
+                self._out += pack_say({"who": piece})
             self._write()
 
     def aside(self, keys: Iterable[str]) -> None:

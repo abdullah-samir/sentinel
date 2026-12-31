@@ -81,15 +81,24 @@ def test_which_ears_show_a_movement():
 
 # --- one time for all ears --------------------------------------------------------------------
 def test_the_same_frame_gets_the_same_time_at_every_ear():
-    """Each ear's own clock is right to some milliseconds, and its error wanders."""
-    clock, rnd, apart = many.RouterClock(), random.Random(1), []
-    for n in range(4000):
+    """Each ear's own clock is right to some milliseconds, and the access point's is quicker."""
+    clock, rnd, apart, late = many.RouterClock(), random.Random(1), [], []
+    for n in range(12000):
         at = 100 + n / 20
-        router = int((at + 5000) * 1e6)
+        router = int((at * 1.00005 + 5000) * 1e6)
         a, b = (clock.of(at + rnd.uniform(0, .012), router + rnd.randint(-2, 2)) for _ in "ab")
         apart.append(abs(a - b))
-        assert abs(a - at) < .013
-    assert max(apart[200:]) < .00005, "as whose.py needs it"
+        late.append(a - at)
+    assert max(apart[400:]) < .00005, "as whose.py needs it"
+    assert -.002 < min(late[400:]) and max(late) < .013, "ten minutes later, too"
+
+
+def test_few_waves_are_enough_to_follow_the_clock_of_the_access_point():
+    clock, late = many.RouterClock(), []
+    for n in range(1200):
+        at = 100 + n
+        late.append(clock.of(at, int(at * 1.00005 * 1e6)) - at)
+    assert max(map(abs, late)) < .002
 
 
 def test_other_access_points_have_other_clocks_and_an_ear_without_one_keeps_its_own():

@@ -238,7 +238,7 @@ def test_it_says_where_and_how_many_help_and_what_would_give_more():
 
 def test_it_names_the_likely_room_and_says_whether_the_rooms_were_tested():
     assert "Kitchen, likely, or Living room." in words(shown("room"))
-    assert "Rooms: right in 31 of 45 looks, by chance 15." in words(shown("room"))
+    assert "Rooms: right in 31 of 45 looks, always one room: 15." in words(shown("room"))
     assert "Leave the box where it is." in words(shown("walk"))
     for state in ("still", "moving"):
         assert "Rooms:" not in words(shown(state)) and "Walk through" not in words(shown(state))
