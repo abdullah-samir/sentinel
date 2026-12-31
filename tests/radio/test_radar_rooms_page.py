@@ -54,8 +54,9 @@ const doors = () => at("walk-doors").children.map(b => [b.children[0].textConten
 const chips = n => at(n).children.filter(b => b.getAttribute("aria-pressed") === "true").map(b => b.textContent);
 const chip = (n, name) => at(n).children.find(b => b.textContent === name);
 const buttons = () => at("walk-go").up.children.filter(b => !b.hidden).map(b => b.textContent);
-const ask = () => { const q = el.querySelector('[role="alertdialog"]'); return q && q.children.map(e => e.textContent); };
-const press = words => el.querySelector('[role="alertdialog"]').all().find(b => b.tag === "button" && b.textContent === words).click();
+const open_ = () => el.querySelectorAll('[role="alertdialog"]').find(q => !q.closest("[hidden]")) || null;       // the picture has some, too, that wait
+const ask = () => { const q = open_(); return q && q.children.map(e => e.textContent); };
+const press = words => open_().all().find(b => b.tag === "button" && b.textContent === words).click();
 const verbs = () => asked.map(a => a[0].split("/").pop() + " " + a[1]).filter(v => !v.startsWith("plan"));
 const ok = async (words = "", data = {}) => { reply({ ok: true, words, data }); await settle(); };
 const no = async words => { reply({ ok: false, words }); await settle(); };

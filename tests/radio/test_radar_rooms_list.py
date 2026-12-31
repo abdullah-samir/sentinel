@@ -23,8 +23,9 @@ LIST = HOUSE + """
       const rooms_ = () => at("rooms").children.map(x => [x.className, (kid(x, ".rd-grade").attrs["data-word"] || "") + (kid(x, ".rd-grade").className.includes("is-guess") ? "?" : ""),
         ...[".rd-rm-name", ".rd-rm-in"].map(c => kid(x, c).children.length ? kid(x, c).children.filter(seen_).map(e => e.textContent).join(" | ") : kid(x, c).textContent)]);
       const more = id => kid(room(id), ".rd-rm-more").children.filter(seen_).map(e => e.children.length ? e.children.filter(seen_).map(b => b.textContent || b.attrs["data-act"] || b.children.map(c => c.attrs["data-act"]).join("+")).join(", ") : e.textContent);
-      const ask = () => { const q = el.querySelector('[role="alertdialog"]'); return q && [...q.children.filter(p => p.className !== "r-acts").map(p => p.textContent), kid(q, ".r-acts").children.map(b => b.textContent + (b.className.includes("primary") ? "*" : b.className.includes("danger") ? "!" : ""))]; };
-      const press = words_ => { const q = el.querySelector('[role="alertdialog"]'); q.all().find(b => b.tag === "button" && b.textContent === words_).click(); };
+      const open_ = () => el.querySelectorAll('[role="alertdialog"]').find(q => !q.closest("[hidden]")) || null;       // the picture has some, too, that wait
+      const ask = () => { const q = open_(); return q && [...q.children.filter(p => p.className !== "r-acts").map(p => p.textContent), kid(q, ".r-acts").children.map(b => b.textContent + (b.className.includes("primary") ? "*" : b.className.includes("danger") ? "!" : ""))]; };
+      const press = words_ => { const q = open_(); q.all().find(b => b.tag === "button" && b.textContent === words_).click(); };
       const type = (form, value) => { const i = kid(form, "input"); i.value = value; form.send("submit", { preventDefault() {} }); };
       const dev = key => li("devices", key), top_ = key => kid(dev(key), ".rd-dev-head"), chip = key => kid(dev(key), ".rd-at");
       const devs = () => at("devices").children.map(x => [x.className.replace("rd-dev ", ""), x.dataset.key, kid(x, ".rd-dev-head").children[1].children.filter(seen_).map(e => e.textContent).join(" "), kid(x, ".rd-dev-head").children[2].textContent, seen_(kid(x, ".rd-at")) ? kid(x, ".rd-at").textContent : null]);
@@ -165,7 +166,7 @@ def test_a_name_that_another_room_has_leads_to_the_question_whether_they_are_one
 def test_a_deletion_asks_in_the_row_when_something_stands_there_and_can_be_taken_back(section):  # noqa: F811
     h = House().scene("2")
     asks, done = said(h.ask("room_gone", id=BED)), said(h.ask("room_gone", id=BED, sure=True))
-    out = used(section, "2", """go("rooms").click(); head(D.bed).click(); act(D.bed, "gone").focus(); act(D.bed, "gone").click(); await box(); out.push(sent.at(-1), ask(), said(), el.querySelector(".is-asking") !== null, room(D.bed).className, active === el.querySelector('[role="alertdialog"]'));
+    out = used(section, "2", """go("rooms").click(); head(D.bed).click(); act(D.bed, "gone").focus(); act(D.bed, "gone").click(); await box(); out.push(sent.at(-1), ask(), said(), el.querySelector(".is-asking") !== null, room(D.bed).className, active === open_());
       press("Keep it"); out.push(ask(), active === act(D.bed, "gone"), el.querySelector(".is-asking")); act(D.bed, "gone").click(); await box(); key("Escape"); out.push(ask(), sent.length);
       act(D.bed, "gone").click(); await box(); press("Delete Bedroom"); await box(); out.push(sent.at(-1), said(), active === head(D.study)); live(D.after_); await box(); out.push(rooms_().at(-1).slice(0, 1), at("rooms").children.at(-1).children.map(e => e.textContent));
       at("said-undo").click(); await box(); out.push(sent.at(-1));""", views={"bed": BED, "study": STUDY, "after_": h.view()}, room_gone=[asks, asks, asks, done], room_back=OK)
@@ -519,7 +520,7 @@ def test_the_back_gesture_closes_what_lies_on_top(section):  # noqa: F811
 @needs_node
 def test_a_new_question_closes_the_one_before(section):  # noqa: F811
     h = House().scene("2")
-    out = used(section, "2", """go("rooms").click(); head(D.bed).click(); act(D.bed, "gone").click(); await box(); at("rooms-other-go").click(); out.push(ask()[0], el.all().filter(e => e.attrs.role === "alertdialog").length, room(D.bed).className); press("Keep it"); out.push(ask());""", views={"bed": BED}, room_gone=said(h.ask("room_gone", id=BED)))
+    out = used(section, "2", """go("rooms").click(); head(D.bed).click(); act(D.bed, "gone").click(); await box(); at("rooms-other-go").click(); out.push(ask()[0], el.all().filter(e => e.attrs.role === "alertdialog" && !e.closest("[hidden]")).length, room(D.bed).className); press("Keep it"); out.push(ask());""", views={"bed": BED}, room_gone=said(h.ask("room_gone", id=BED)))
     assert out == ["Is this another place?", 1, "rd-rm is-open", None]
 
 

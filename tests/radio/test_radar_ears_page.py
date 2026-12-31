@@ -171,7 +171,8 @@ def test_an_ear_is_put_into_a_room_of_the_home_by_its_id(section):
 @needs_node
 def test_forget_asks_once_more_and_says_what_becomes_of_the_password(section):
     out = in_browser(PAGE + """
-      const ask = () => { const q = el.querySelector('[role="alertdialog"]'); return q && q.children.map(e => e.textContent); }, press = words => el.querySelector('[role="alertdialog"]').all().find(b => b.tag === "button" && b.textContent === words).click();
+      const open_ = () => el.querySelectorAll('[role="alertdialog"]').find(q => !q.closest("[hidden]")) || null;
+      const ask = () => { const q = open_(); return q && q.children.map(e => e.textContent); }, press = words => open_().all().find(b => b.tag === "button" && b.textContent === words).click();
       card(D.ears); button(1, "Forget").click(); out.push(asked.length, ask()); card(D.other); out.push(ask() !== null); press("Keep it"); out.push(ask(), asked.length);
       card(D.ears); button(1, "Forget").click(); press("Forget it"); out.push(verbs()); await ok("The ear in Kitchen is forgotten."); out.push(at("said-words").textContent);
       return out;""", page=section(running("still", ears=ears()))[1], view=running("still"), ears=ears(ear()), other=ears(ear(waves=43)))
