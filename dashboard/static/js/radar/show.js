@@ -1,22 +1,26 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    The large picture on the page Radar: which one is shown, how large, what a finger or a mouse does with
-   it, and the three sentences of the first visit. disc.js draws the sonar and the room, waves.js the waves;
+   it, and the three sentences of the first visit. disc.js draws the Sonar, also from the side, waves.js the waves;
    only while they are on the screen. Off, the empty disc stands still behind the words. While it is paused,
    for example because the sensor board restarts, the last picture stays, dimmed.
+
+   The plan of the home is the first of the three as soon as it has two rooms; house.js draws it, here is only decided
+   that it is shown (data-tab on the section, and "tab" for whoever wants to hear of it). The one that a person chose
+   last in this browser wins.
 
    The page of a saved record (player.js) shows its picture with this file, too; it has fewer buttons. */
 (function () {
   "use strict";
   var R = window.Radio, D = window.RadarDraw, S = window.RadarScene;
-  var RUNS = ["begins", "still", "moving", "unsure", "paused"], SEEN = "sentinel_radar_seen";
+  var RUNS = ["begins", "still", "moving", "unsure", "paused"], SEEN = "sentinel_radar_seen", LAST = "sentinel_radar_tab";
   if (!R || !D || !S || !D.pictures.disc) return;                    /* then there are the words */
-  var el, f = {}, words, v = {}, live = false, tab = "sonar", at = "", seen = true, stood = "", scene, stage, made = {}, wake, size = [0, 0], picked = null, drag = null, touched = 0, rest = 0;
+  var el, f = {}, words, v = {}, live = false, tab = "sonar", leans = false, wish = "", at = "", seen = true, stood = "", scene, stage, made = {}, wake, size = [0, 0], picked = null, drag = null, touched = 0, rest = 0;
 
   function show(e, yes) { if (e) e.hidden = !yes; }
   function on(name, what, act) { if (f[name]) f[name].addEventListener(what, act); }
   function runs() { return RUNS.indexOf(v.now) >= 0; }
   function turning() { return el.dataset.guide === "round" || !!v.round && ["ready", "first", "second"].indexOf(v.round.step) >= 0; }
-  function name() { return tab === "waves" && !turning() ? "waves" : "disc"; }
+  function name() { return tab === "waves" && runs() && !turning() ? "waves" : "disc"; }           /* off: always the empty disc */
   function picture() {
     var n = name();
     if (!made[n] && D.pictures[n]) made[n] = D.pictures[n](stage, scene);
@@ -33,7 +37,8 @@
   }
   /* Paused, nothing is measured: the picture comes to rest, and is drawn no more until something happens */
   function paused() { return !!live && live.now === "paused"; }
-  function wanted() { return seen && (runs() && !(paused() && (!busy() || performance.now() > rest)) || touched > performance.now()); }
+  function drawn() { return tab !== "plan" || turning(); }                               /* by this file: not the plan */
+  function wanted() { return seen && drawn() && (runs() && !(paused() && (!busy() || performance.now() > rest)) || touched > performance.now()); }
   function busy() { return scene.lively() || !!drag || touched > performance.now() || !!(made.disc && made.disc.ground.moving) || scene.lights.length > 0 && !D.still(); }
   function touch() { touched = performance.now() + 1500; wake(); }                    /* somebody does something: draw it, also when it is off */
   function resized() {
@@ -41,19 +46,33 @@
   }
 
   /* --- which one --------------------------------------------------------------------------------- */
+  function kept() { try { return localStorage.getItem(LAST) || ""; } catch (e) { return ""; } }
+  function house() { return !!v.plan && typeof v.plan === "object" && v.plan.rooms >= 2; }              /* a plan, or the guess of the box */
+  function best() { return wish && (wish !== "plan" || house() || tab === "plan") ? wish : house() ? "plan" : "sonar"; }
   function choose(n) {
+    if (n === tab && el.dataset.tab) return;
     tab = n; pick(null);
-    R.each(f.tabs.querySelectorAll("[data-tab]"), function (b) { b.setAttribute("aria-pressed", String(b.dataset.tab === n)); });
-    lean(); below(); touch();
+    if (f.tabs) R.each(f.tabs.querySelectorAll("[data-tab]"), function (b) { b.setAttribute("aria-pressed", String(b.dataset.tab === n)); });
+    stood = ""; mark(); lean(); below(); touch();
   }
+  function tapped(n) {                           /* a person has chosen it */
+    wish = n; choose(n);
+    try { localStorage.setItem(LAST, n); } catch (e) { /* only until the page is loaded again */ }
+  }
+  function mark() {                              /* for the style sheet and for house.js */
+    var now = turning() ? "sonar" : tab;
+    if (el.dataset.tab === now) return;
+    el.dataset.tab = now; el.dispatchEvent(new CustomEvent("tab"));
+  }
+  function aside() { leans = !leans; f["from-side"].setAttribute("aria-pressed", String(leans)); pick(null); stood = ""; lean(); below(); touch(); }
   function halted() { return words.stage[/restart/i.test(v.headline) ? "restart" : /silent/i.test(v.headline) ? "silent" : "paused"]; }
-  function lean() { var p = made.disc || name() === "disc" && picture(); if (p) p.lean(tab === "room" && !turning() ? 1 : 0); }
+  function lean() { var p = made.disc || drawn() && name() === "disc" && picture(); if (p) p.lean(leans && tab === "sonar" && !turning() ? 1 : 0); }
   function fives() { return scene.points.some(function (p) { return p.five; }); }
   function below() {                             /* what stands under it */
-    var n = turning() ? "round" : tab, shapes = !!(n === "waves" && live && live.shape), now = [n, shapes, fives(), runs(), live && live.now, f.word.textContent, made.disc && made.disc.hot].join();
+    var n = turning() ? "round" : tab === "sonar" && leans ? "room" : tab, shapes = !!(n === "waves" && live && live.shape), now = [n, shapes, fives(), runs(), live && live.now, f.word.textContent, made.disc && made.disc.hot].join();
     if (now === stood) return;                   /* a pulse comes ten times a second */
     stood = now;
-    show(f.key, runs() && (n === "sonar" || n === "room")); show(f.caption, runs()); show(f.hot, n === "sonar" || n === "room"); show(f["key-hot"], made.disc && made.disc.hot); show(f["key-ear"], live && scene.points.some(function (p) { return p.sign === "ear"; })); show(f["key-room"], live && scene.points.some(function (p) { return p.home; })); show(f["key-five"], fives());
+    show(f.key, runs() && (n === "sonar" || n === "room" || n === "plan")); show(f.caption, runs()); show(f.hot, n === "sonar" || n === "room"); show(f["from-side"], n === "sonar" || n === "room"); show(f["key-hot"], made.disc && made.disc.hot); show(f["key-ear"], live && scene.points.some(function (p) { return p.sign === "ear"; })); show(f["key-room"], live && scene.points.some(function (p) { return p.home; })); show(f["key-five"], fives());
     R.text(f.caption, words.caption[n === "waves" && !shapes ? "lanes" : n]);
     f.stage.classList.toggle("is-old", runs() && (!live || paused()));
     var wait = !runs() || v.watch && v.watch.none ? "" : !live ? words.stage.reading : paused() ? halted() : live.now === "begins" ? words.stage.begins : "";
@@ -61,7 +80,7 @@
     var said = [words.look[n] || "", f.word.textContent, v.where || ""].filter(Boolean).join(". ");
     if (f.canvas.getAttribute("aria-label") !== said) f.canvas.setAttribute("aria-label", said);
     /* unless the box says the same already */
-    var turn = runs() && v.looked !== true && String(v.hint).indexOf("Look round") < 0 && scene.points.length > 0 && !turning() && n !== "waves";
+    var turn = runs() && v.looked !== true && String(v.hint).indexOf("Look round") < 0 && scene.points.length > 0 && !turning() && n !== "waves" && n !== "plan";
     show(f.unturned, turn); R.text(f["unturned-words"], v.beside === true ? words.beside : words.unturned);
   }
 
@@ -146,7 +165,8 @@
       window.RadarNow = { scene: scene, wake: touch, pick: function (key) { pick(scene.points.filter(function (p) { return p.key === key; })[0] || null); } };          /* for time.js and inside.js */
       wake = D.pace(draw, wanted, busy, function (level) { stage.most = level.most; scene.every = level.lights; });
       show(f.pictures, true);
-      R.each(f.tabs.querySelectorAll("[data-tab]"), function (b) { b.addEventListener("click", function () { choose(b.dataset.tab); }); });
+      if (f.tabs) R.each(f.tabs.querySelectorAll("[data-tab]"), function (b) { b.addEventListener("click", function () { tapped(b.dataset.tab); }); });
+      on("from-side", "click", aside);
       on("hot", "click", function () { var p = made.disc; p.hot = !p.hot; f.hot.setAttribute("aria-pressed", String(p.hot)); stood = ""; below(); touch(); });
       f.canvas.addEventListener("pointerdown", down); f.canvas.addEventListener("pointermove", move);
       f.canvas.addEventListener("pointerup", up); f.canvas.addEventListener("pointercancel", up);
@@ -157,27 +177,29 @@
       on("tips-go", "click", function () { meet(false); });
       show(f.large, !!f.view.requestFullscreen); on("large", "click", large);
       if (D.less.addEventListener) D.less.addEventListener("change", function () { touch(); });
-      el.addEventListener("guide", function () { lean(); stood = ""; below(); touch(); });       /* guide.js opened or closed one */
+      el.addEventListener("guide", function () { mark(); lean(); stood = ""; below(); touch(); });       /* guide.js opened or closed one */
       el.addEventListener("choosing", function (e) { scene.picks = e.detail.picks; scene.faint = e.detail.faint; pick(null); touch(); });          /* choose.js */
       if (window.ResizeObserver) new window.ResizeObserver(resized).observe(f.canvas); else window.addEventListener("resize", resized);
       if (window.IntersectionObserver) new window.IntersectionObserver(function (all) { seen = all[all.length - 1].isIntersecting; wake(); }).observe(f.stage);
-      resized(); choose("sonar");
+      wish = f.house ? kept() : ""; tab = el.dataset.tab || "sonar"; delete el.dataset.tab;
+      resized(); choose(tab);
     },
     view: function (view) {
       if (!el) return;
       v = view; scene.view(v);
+      if (f.house) { el.classList.toggle("has-house", house()); choose(best()); }
       if (!runs()) { live = false; scene.forget(); pick(null); show(f.tips, false); }
       if (picked && scene.points.indexOf(picked) < 0) pick(null);
-      stood = ""; lean(); below(); touch();
+      stood = ""; mark(); lean(); below(); touch();
     },
     pulse: function (p) {
       if (!el) return;
       live = p && runs() && RUNS.indexOf(p.now) >= 0 ? p : false;
       var t = performance.now();
-      picture();                                 /* the one that is shown is there from now on */
+      if (drawn()) picture();                    /* the one that is shown is there from now on */
       if (!live) scene.forget(); else if (!paused()) scene.pulse(p, t);                /* paused: nothing new is known, so the last picture stays */
       if (!paused()) Object.keys(made).forEach(function (n) { if (made[n].pulse) made[n].pulse(live || null, t); });
-      if (live && f.tips && f.tips.hidden && scene.points.length > 2 && !met() && made.disc && !made.disc.tips && !turning()) meet(true);
+      if (live && f.tips && f.tips.hidden && tab === "sonar" && scene.points.length > 2 && !met() && made.disc && !made.disc.tips && !turning()) meet(true);
       if (picked) card();
       below(); wake();
     }

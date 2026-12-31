@@ -225,7 +225,7 @@ def test_over_the_real_radar_it_is_the_same_home(tmp_path):
     assert view["now"] == "moving" and view["where"] == "Kitchen, likely. Or Hall."
     [speaker] = [p for p in view["map"]["points"] if p["name"] == "Speaker"]
     assert speaker["key"] == "d5" and speaker["in"] == KITCHEN and pulse["waves"]["rows"][0][view["map"]["points"].index(speaker)] > 1 / 3
-    assert [(e["in"], e["on"]) for e in past["events"][:2]] == [(KITCHEN, True), (BED, False)] and past["rows"][-1][5][:2] == [0, 1]
+    assert [(e["in"], e["on"]) for e in past["events"][:2]] == [(KITCHEN, True), (HALL, False)] and past["rows"][-1][5][:2] == [0, 1]
     assert lab.ask("motion", "room_name", id=KITCHEN, name="Cooking corner").ok
     assert lab.view("motion")["where"] == "Cooking corner, likely. Or Hall."
     log = lab.house.over_log({"events": []}, lab.time - 86400, lab.time)

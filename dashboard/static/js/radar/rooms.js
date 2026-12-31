@@ -21,8 +21,13 @@
   function runs() { return ["begins", "still", "moving", "unsure", "paused"].indexOf(v.now) >= 0; }
   function points() { return list(v.map && v.map.points).filter(function (p) { return p && typeof p === "object"; }); }
   function same(a, b) { return a.toLowerCase() === b.toLowerCase(); }
+  /* P2: the box means a room by its id now, {id, name, ...}; before it was its word. Until this file asks with ids, both are understood */
+  function called(x) {
+    var r = list(rooms().list).filter(function (r) { return r && r.id === x; })[0];
+    return Array.isArray(x) ? x : x && typeof x === "object" ? [word(x.name), "n" in x ? x.n : x.right, x.of] : r ? r.name : word(x);
+  }
   function offer() {
-    return added.concat(list(rooms().offer || v.ears && v.ears.offer).filter(word)).filter(function (name, i, all) { return all.findIndex(function (x) { return same(x, name); }) === i; });
+    return added.concat(list(rooms().offer || rooms().list && list(rooms().list).map(function (r) { return called(r)[0]; }).concat(list(rooms().ready)) || v.ears && v.ears.offer).filter(word)).filter(function (name, i, all) { return all.findIndex(function (x) { return same(x, name); }) === i; });
   }
   function stage() { return walk() ? "run" : wants !== "choose" && proof() ? "result" : "choose"; }
 
@@ -85,7 +90,7 @@
   function drawChoose() {
     var names = offer(), n;
     if (!chosen) {                               /* those that somebody has named already */
-      chosen = points().map(function (p) { return word(p.room); }).concat(word(rooms().box), list(proof() && proof().rooms).map(function (r) { return word(r[0]); }))
+      chosen = points().map(function (p) { return word(p.room); }).concat(word(rooms().box), list(proof() && proof().rooms).map(function (r) { return word(called(r)[0]); }))
         .filter(function (name, i, all) { return name && all.findIndex(function (x) { return same(x, name); }) === i; }).slice(0, MOST)
         .map(function (name) { return names.filter(function (x) { return same(x, name); })[0] || name; });      /* as it stands on its button */
     }
@@ -111,10 +116,10 @@
   function here() {                              /* what was tapped here, until the box has said it, too */
     if (mine) return mine.room;
     var q = quick && quick.rooms;
-    return q && typeof q.in === "string" ? q.in : word(walk() && walk().in);
+    return called(q && typeof q.in === "string" ? q.in : walk() && walk().in);
   }
   function drawRun() {
-    var w = walk(), names = list(w.rooms).filter(Array.isArray), is = JSON.stringify(names.map(function (r) { return r[0]; })), at = here(), any = false;
+    var w = walk(), names = list(w.rooms).map(called).filter(Array.isArray), is = JSON.stringify(names.map(function (r) { return r[0]; })), at = here(), any = false;
     if (asked !== is) { asked = is; doors = {}; R.clear(f["walk-doors"]); names.forEach(function (r) { doors[r[0]] = door(String(r[0])); }); f["walk-doors"].classList.toggle("is-many", names.length > 8); }
     names.forEach(function (r) {
       var d = doors[r[0]], n = typeof r[1] === "number" ? r[1] : 0, inside = r[0] === at;
@@ -155,7 +160,7 @@
 
   /* --- 3: what came of it --------------------------------------------------------------------------------------- */
   function drawResult() {
-    var p = proof(), rows = list(p.rooms).filter(Array.isArray), is = JSON.stringify(rows);
+    var p = proof(), rows = list(p.rooms).map(called).filter(Array.isArray), is = JSON.stringify(rows);
     R.text(f["walk-right"], p.say); R.text(f["walk-then"], p.then); R.text(f["walk-sure"], p.sure);
     if (f["walk-each"].dataset.is !== is) {
       f["walk-each"].dataset.is = is; R.clear(f["walk-each"]);
@@ -261,7 +266,7 @@
     pulse: function (p) {
       if (!el) return;
       quick = p;
-      if (mine && !tap && (p && p.rooms && p.rooms.in === mine.room || Date.now() > mine.until)) mine = null;
+      if (mine && !tap && (p && p.rooms && called(p.rooms.in) === mine.room || Date.now() > mine.until)) mine = null;
       if (open && walk() || !!named() !== large) draw();
     }
   });

@@ -1,0 +1,64 @@
+/* Sentinel - © 2026 Abdullah Samir. All rights reserved.
+   Parts of the page Radar that both halves use, the picture and the drawers: a question with two buttons, the message
+   with Undo, a switch, how well a room is noticed, the row of a device. Loaded after radar.css, only on that page.
+   Rule: add here, and change nothing that the other half uses without telling it (build/design/SHARED.md says who made what). */
+
+/* ---- 1. the chip of a room: today's .rd-at (radar.css). Nothing new; a sign in front is allowed ---- */
+.rd-at .ic{width:14px;height:14px;margin:-2px 5px 0 -2px;vertical-align:middle}
+
+/* ---- 2. a question with two buttons: .rd-ask. The careful answer is the second button; Escape gives it ---- */
+.rd-ask{display:grid;gap:12px;margin:0;padding:14px 16px;border:1px solid var(--border-strong);border-left:3px solid var(--cyan);border-radius:var(--r);background:var(--surface-2)}
+.rd-ask>p{margin:0;font-size:15px;line-height:1.45;color:var(--ink)} .rd-ask>p b{display:block;margin-bottom:2px;font:700 17px/1.3 var(--font-display)} .rd-ask>p+p{margin-top:-6px;font-size:13.5px;color:var(--ink-dim)}
+.rd-ask .r-acts{display:flex;flex-wrap:wrap;gap:8px;margin:0} .rd-ask .r-acts .btn{min-height:40px;justify-content:center}
+.rd-ask.is-gone{border-left-color:var(--danger)}                       /* a deletion: red, and only here */
+.rd-ask:focus{outline:none}
+@media (max-width:900px){.rd-ask .r-acts .btn{flex:1 1 130px;min-height:46px}}
+
+/* ---- 3. a message with Undo: .rd-msg. Ten seconds; the line under it runs out. .is-bad: it could not be saved ---- */
+.rd-msg{position:relative;display:flex;align-items:center;gap:12px;min-height:48px;margin:0;padding:8px 8px 8px 16px;overflow:hidden;border:1px solid var(--border-strong);border-radius:var(--r);background:var(--surface-3);box-shadow:var(--shadow-2);font-size:14px;line-height:1.4;color:var(--ink)}
+.rd-msg>span{flex:1 1 auto;min-width:0} .rd-msg .btn{flex:none;min-height:36px}
+.rd-msg>i{position:absolute;left:0;bottom:0;height:2px;width:100%;background:var(--cyan);transform-origin:left;animation:rd-msg-out 10s linear forwards} @keyframes rd-msg-out{to{transform:scaleX(0)}}
+.rd-msg.is-bad{border-color:var(--warn)} .rd-msg.is-bad>i{display:none}
+@media (prefers-reduced-motion:reduce){.rd-msg>i{animation:none;width:60%}}
+@media (max-width:900px){.rd-msg .btn{min-height:44px}}
+
+/* ---- 4. a switch: .rd-switch (button role=switch aria-checked). The knob moves, so colour is not the only sign ---- */
+.rd-switch{display:inline-flex;align-items:center;gap:10px;min-height:32px;padding:0;border:0;background:none;color:var(--ink);font:500 14px/1.3 var(--font-sans);text-align:left;cursor:pointer}
+.rd-switch>i{flex:none;position:relative;width:40px;height:24px;border:1px solid var(--border-strong);border-radius:12px;background:var(--surface-4);transition:background var(--dur),border-color var(--dur)}
+.rd-switch>i::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--ink-dim);transition:transform var(--dur) var(--ease)}
+.rd-switch[aria-checked=true]>i{border-color:var(--cyan);background:var(--cyan-600)} .rd-switch[aria-checked=true]>i::after{transform:translateX(16px);background:#fff}
+.rd-switch:focus-visible{outline:none} .rd-switch:focus-visible>i{box-shadow:0 0 0 3px var(--glow-soft)} .rd-switch:disabled{opacity:.5;cursor:not-allowed}
+@media (max-width:900px){.rd-switch{min-height:44px}}
+@media (forced-colors:active){.rd-switch[aria-checked=true]>i{background:Highlight}}
+
+/* ---- 5. how well a room is noticed: .rd-grade, three bars. data-word = here | well | weakly | hardly | unknown | not walked.
+        Never green: green is movement. The word always stands beside it or in its label ---- */
+.rd-grade{flex:none;display:inline-flex;align-items:flex-end;justify-content:center;gap:3px;width:34px;height:34px;padding:8px 0;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface-2)}
+.rd-grade>i{width:5px;border-radius:1.5px;background:var(--surface-4)} .rd-grade>i:nth-child(1){height:7px} .rd-grade>i:nth-child(2){height:12px} .rd-grade>i:nth-child(3){height:17px}
+.rd-grade[data-word=well]>i,.rd-grade[data-word=weakly]>i:nth-child(-n+2),.rd-grade[data-word=hardly]>i:nth-child(1){background:var(--cyan-2)}
+.rd-grade[data-word=unknown]>i{background:none;border:1px dashed var(--muted)}
+.rd-grade.is-guess>i{box-sizing:border-box;background:none!important;border:1px dashed var(--muted)}                       /* before a walk: outlines, nothing looks measured */
+.rd-grade.is-guess[data-word=well]>i,.rd-grade.is-guess[data-word=hardly]>i:nth-child(1){border:1.5px solid var(--cyan-2)}
+.rd-grade[data-word="not walked"]{background:repeating-linear-gradient(135deg,transparent 0 4px,rgba(126,140,163,.22) 4px 5px)} .rd-grade[data-word="not walked"]>i{display:none}
+.rd-grade[data-word=here]{align-items:center;padding:0} .rd-grade[data-word=here]>i{display:none}
+.rd-grade[data-word=here]::after{content:"";width:14px;height:16px;background:var(--cyan);clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}   /* the box, as on the picture */
+@media (forced-colors:active){.rd-grade>i{background:GrayText} .rd-grade[data-word=well]>i,.rd-grade[data-word=weakly]>i:nth-child(-n+2),.rd-grade[data-word=hardly]>i:nth-child(1){background:CanvasText}}
+
+/* ---- 6. the row of a device: .rd-dev. Mark by kind (k-router, k-fixed, k-ear, k-box, k-none), name, one small line, the chip of its room.
+        The drawer Devices adds what opens below it (drawers.css) ---- */
+.rd-dev{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:center;gap:0 10px;padding:0;border-top:1px solid var(--hairline)}
+.rd-dev-head{display:grid;grid-template-columns:22px minmax(0,1fr);gap:0 10px;align-items:center;min-height:54px;padding:8px 0;border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.rd-dev-head>b{grid-column:2;font:600 15px/1.3 var(--font-sans);overflow-wrap:anywhere} .rd-dev-head>span{grid-column:2;font-size:12.5px;line-height:1.35;color:var(--muted)}
+.rd-dev-mark{grid-row:1/3;justify-self:center;width:10px;height:10px;border-radius:50%;background:var(--ink-dim)}
+.k-router>.rd-dev-head .rd-dev-mark{border-radius:1px;background:var(--warn);transform:rotate(45deg)}
+.k-ear>.rd-dev-head .rd-dev-mark{width:11px;height:11px;border-radius:2px;background:var(--violet)}                         /* an extra ear, as on the plan */
+.k-box>.rd-dev-head .rd-dev-mark{width:13px;height:15px;border-radius:0;background:var(--cyan);clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}
+.k-none>.rd-dev-head .rd-dev-mark{background:none;border:1.5px dashed var(--muted)}             /* a device without a line */
+.rd-dev-head:focus-visible{outline:2px solid var(--cyan);outline-offset:2px;border-radius:var(--r-sm)}
+
+/* ---- 7. the ONE message of the page: p.rd-msg.rd-said[data-mo=said], filled by RadarHome.say (js/radar/home.js). Over the picture it
+        stands at its lower edge, above the bar of a phone; with an open drawer at the lower edge of that drawer ---- */
+.rd-said{position:absolute;z-index:6;left:50%;bottom:14px;transform:translateX(-50%);width:max-content;max-width:min(560px,calc(100% - 24px))} .rd-msg:not(.has-undo)>i{display:none}
+.rd-msg.rd-said{padding-right:16px} .rd-msg.rd-said:has(.btn:not([hidden])){padding-right:8px}
+@media screen and (min-width:901px) and (min-height:600px){.rd-live[data-view]:not([data-view=""]) .rd-said{left:auto;right:calc(var(--rail) + 16px);transform:none;width:calc(var(--open) - 32px);max-width:none}}
+@media (max-width:900px),(max-height:599px){.rd-said{position:fixed;z-index:60;bottom:calc(74px + env(safe-area-inset-bottom));width:calc(100% - 20px);max-width:560px}}

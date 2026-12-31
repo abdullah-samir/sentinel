@@ -1,0 +1,13 @@
+/* Sentinel - © 2026 Abdullah Samir. All rights reserved.
+   The plan of the home on the page Radar and everything that lies on the large picture: the rooms, the one question, the
+   cards, floors, editing. Loaded after radar.css and radar-shared.css, only on that page.
+   Green (--moves) is movement and nothing else; amber is looking back; red only deletes; no transition and no blur on the plan.
+
+   P1: this file is yours: build/design/picture/picture.css, chapters 0 to 8 and of 9 what forced colours and less motion need.
+   radar.css has the frame already: the row .rd-top, and that the svg has the place of the canvas in every arrangement.
+   What stands here now only serves the plain drawing of house.js. */
+.rd-live{--pl-room:#18263f;--pl-wall:rgba(132,176,214,.40);--pl-name:#C6D2E3;--lit:var(--moves)}
+.pl-room .body{fill:var(--pl-room);stroke:var(--pl-wall);stroke-width:1.3} .pl-room .light{fill:none}
+.pl-room.is-lit .light{fill:var(--lit);fill-opacity:.24;stroke:var(--lit);stroke-width:2.8} .pl-room.is-also .light{fill:var(--lit);fill-opacity:.075;stroke:var(--lit);stroke-opacity:.62;stroke-width:1.4}
+.is-guess .pl-room .body{stroke-dasharray:7 6} .pl-name{font:500 14px var(--font-display);fill:var(--pl-name)}
+.pl-thing .sign{fill:#AEBCD0} .pl-thing.k-box .sign{fill:var(--cyan)} .pl-thing.k-router .sign{fill:var(--warn)} .pl-thing.k-ear .sign{fill:var(--violet)} .pl-thing.k-none .sign{fill:none;stroke:var(--pl-name);stroke-dasharray:2.2 2.6}

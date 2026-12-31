@@ -59,7 +59,11 @@
   'turn': '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 3v4.5h-4.5"/>',
   'door': '<path d="M4 21V5.5L14 3v18M14 6h5v15M2.5 21h19"/><path d="M10.6 12v.4"/>',
   'teach': '<path d="M2.5 9 12 4.5 21.5 9 12 13.5z"/><path d="M6.5 11.2V16c3 2.4 8 2.4 11 0v-4.8"/>',
-  'tested': '<circle cx="12" cy="12" r="9"/><path d="m8 12.3 2.8 2.8L16 9.5"/>'
+  'tested': '<circle cx="12" cy="12" r="9"/><path d="m8 12.3 2.8 2.8L16 9.5"/>',
+  'rooms': '<path d="M3.5 4.5h17v15h-17zM3.5 11.5h8M11.5 4.5v15M11.5 14.5h9"/>',
+  'pen': '<path d="M4 20l4.2-1L18.6 8.6a2 2 0 0 0-2.8-2.8L5.4 16.2 4 20zM14.4 7.2l2.8 2.8"/>',
+  'tilt': '<ellipse cx="12" cy="15.5" rx="9" ry="4"/><path d="M12 15.5V4M8.8 7 12 3.8 15.2 7"/>',
+  'large': '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'
 } %}
 {% macro icon(name, cls='ic') -%}
 <svg class="{{ cls }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">{{ _ICONS.get(name, _ICONS['box']) | safe }}</svg>
