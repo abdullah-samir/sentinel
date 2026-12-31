@@ -43,7 +43,8 @@ def test_it_names_every_file_that_lasts():
     table = _section("Settings and files")
     # The features save the others by their own names, through the engine.
     for name in (*files, "guard.json", "proof.json", "doors.json", "ears.json", "jam.json",
-                 "reach.json", "ear5.json", "jam-five.json", "diary-5.jsonl"):
+                 "reach.json", "ear5.json", "jam-five.json", "diary-5.jsonl", "motion-stands.json", "motion-more.json",
+                 "floor-plan.json", "walks", "device_bonds.json"):
         assert re.search(rf"`{re.escape(name)}/?`", table), name
 
 

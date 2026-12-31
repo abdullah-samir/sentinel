@@ -1,9 +1,17 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Where the devices stand ("cupboard, room 2"), written down by whoever has found them.
+"""Where the devices stand ("Kitchen, On a shelf"), written down by whoever has found them.
 
 A scan knows an address and the radio a strength, but only a person knows the place. Kept by
 the key a device has in the inventory (``core.device_names.key_of``), like its name, and apart
 from the scans: deleting one does not lose a place.
+
+    {"02:00:00:00:01:01": {"place": "Kitchen, On a shelf", "at": 1767186000.0, "room": "r5b2c3d", "word": "Kitchen"}}
+
+``place`` is the text as it was written down, ``word`` what the room is called in it, and ``room`` the id of
+that room in the list of rooms (``room_book.py``). A room that gets another name, is deleted or joined
+changes nothing in this file: the text is shown with the name of today (:func:`places`). A text from before
+that list has no id yet, and is shown as it stands there (``room_first.py`` finds its room). An empty
+``word`` says that somebody has taken the device out of its room: what is left ("cupboard") is none.
 """
 from __future__ import annotations
 
@@ -11,11 +19,11 @@ import logging
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Mapping
+from typing import Any, Dict, Iterable, List, Mapping, Tuple
 
 from core import device_names
 from core.radio import files, room_book
-from core.radio.room_book import same_room
+from core.radio.room_book import SPOTS, same_room
 
 log = logging.getLogger("sentinel.radio")
 
@@ -24,14 +32,12 @@ _lock = threading.Lock()
 
 # Ready words, because the front panel has no keyboard. One list for all features, so that
 # "the lamp stands in the garage" and "the garage has weak Wi-Fi" speak of the same garage.
+# Those for a place inside a room are ``SPOTS``.
 ROOMS = ("Living room", "Kitchen", "Bedroom", "Bathroom", "Hallway", "Office", "Stairs",
          "Balcony", "Garage", "Basement", "Attic", "Garden", "Lab", "Classroom", "Room 1",
          "Room 2", "Room 3")
 OUTSIDE = ("Front door", "Street", "Garden", "Parking", "Courtyard", "Gate", "Corner",
            "Next door", "Stairwell", "Roof")
-SPOTS = ("In a cupboard", "On a shelf", "On a table", "Behind the TV", "On the wall",
-         "On the ceiling", "On the floor", "At a socket", "By the window", "By the door",
-         "In a bag")
 
 
 def path(config) -> Path:
@@ -41,17 +47,13 @@ def path(config) -> Path:
 def stamp(config) -> tuple:
     """Changes whenever :func:`places` may say something else: another place, or another name of a
     room. For whoever keeps something that was made of them."""
-    try:
-        st = path(config).stat()
-        own = st.st_mtime_ns, st.st_size, st.st_ino
-    except OSError:
-        own = ()
-    return own, room_book.stamp(config)
+    return files.stamp(path(config)), room_book.stamp(config)
 
 
+# --- reading ------------------------------------------------------------------------------------
 def places(config) -> Dict[str, dict]:
-    """``{device key: {"place": text, "at": epoch, "room": id}}``, with the rooms as they are called now;
-    "room" is "" when the text names none, or one that was deleted. Never raises."""
+    """``{device key: {"place": text, "at": epoch, "room": id}}``, with the rooms as they are now: "room" is
+    "" when the text names none, or one that was deleted. Never raises."""
     book, out = room_book.load(config), {}
     for key, value in _raw(config).items():
         place = _now(value, book)
@@ -60,29 +62,59 @@ def places(config) -> Dict[str, dict]:
     return out
 
 
+def rooms(config) -> Dict[str, Tuple[str, str]]:
+    """``{device key: (id, word)}`` for every device that was put into a room, the newest first. The id is the
+    one **that was written down**, whatever has become of the room since, and "" while the text has none; the
+    word is what the room is called now, "" when it was deleted."""
+    book, out = room_book.load(config), {}
+    for key, value in _newest(_raw(config)):
+        id_, word = value.get("room", ""), value.get("word", "")
+        name = _called(value, book) if id_ or "word" in value else room_of(value["place"])
+        if id_ or name:
+            out[key] = id_, name if name != word else room_of(word) or word
+    return out
+
+
+def _newest(raw: Mapping[str, Dict[str, Any]]) -> List[Tuple[str, Dict[str, Any]]]:
+    return sorted(raw.items(), key=lambda x: -x[1]["at"])
+
+
 def _raw(config) -> Dict[str, Dict[str, Any]]:
-    """What the file says: ``place`` as it was written down, ``room`` the id of the room and ``word`` what
-    it was called in that text."""
+    """What the file says."""
     data = files.read_json(path(config), {})
     out: Dict[str, Dict[str, Any]] = {}
     for key, value in data.items() if isinstance(data, dict) else ():
         place = device_names.clean(value.get("place")) if isinstance(value, dict) else ""
         if place:
-            out[str(key).lower()] = {"place": place, "at": files.number(value.get("at"), 0.0), **{
-                k: v for k in ("room", "word") if isinstance(v := value.get(k), str) and v}}
+            out[str(key).lower()] = {"place": place, "at": files.number(value.get("at"), 0.0)}
+            id_, word = value.get("room"), value.get("word")
+            if room_book.is_id(id_) and isinstance(word, str) and word:
+                out[str(key).lower()].update(room=id_, word=word)
+            elif word == "":
+                out[str(key).lower()]["word"] = ""
     return out
+
+
+def _called(value: Mapping[str, Any], book: room_book.Book) -> str:
+    """What the room of this text is called now. The spelling of the text stays until somebody gives the room
+    another name. "" when it was deleted; the word itself when the list does not know the room."""
+    id_, word = value.get("room", ""), value.get("word", "")
+    room = book.room(id_)
+    if room is None:
+        return "" if book.knows(id_) else word
+    return word if same_room(word) == same_room(room.name) and word not in room.was else room.name
 
 
 def _now(value: Mapping[str, Any], book: room_book.Book) -> str:
     """The text with the room's name of today; without it when the room was deleted."""
-    id_, word = value.get("room", ""), same_room(value.get("word", ""))
-    if not word or not book.knows(id_) or same_room(book.name(id_) if book.room(id_) else "") == word:
+    word, name = value.get("word", ""), _called(value, book)
+    if name == word:
         return value["place"]
     parts = [p.strip() for p in value["place"].split(",")]
-    at = next((i for i, p in enumerate(parts) if same_room(p) == word), None)
+    at = next((i for i, p in enumerate(parts) if same_room(p) == same_room(word)), None)
     if at is None:
         return value["place"]
-    parts[at] = book.name(id_) if book.room(id_) else ""
+    parts[at] = name
     return device_names.clean(", ".join(filter(None, parts)))
 
 
@@ -95,49 +127,132 @@ def room_of(place: str) -> str:
         or next((p for p in said if p.casefold() not in spots), "")
 
 
+def _word(place: str) -> str:
+    """The same, as it is spelt in this text."""
+    room = same_room(room_of(place))
+    return next((p.strip() for p in place.split(",") if room and same_room(p.strip()) == room), "")
+
+
+# --- writing ------------------------------------------------------------------------------------
 def set_place(config, key: str, place: str, now: float = 0.0) -> str:
-    """Write down where a device is; "" forgets it. Returns the text as stored.
+    """Write down where a device is, in the words of a person; "" forgets it. Returns the text as stored.
     ``ValueError`` for no device, ``OSError`` when it could not be saved."""
-    key, place = str(key or "").strip().lower(), device_names.clean(place)
-    if not key or len(key) > 200:
-        raise ValueError("no such device")
+    key, place = _key(key), device_names.clean(place)
     with _lock:
-        if path(config).exists() and not isinstance(files.read_json(path(config)), dict):
-            path(config).replace(path(config).with_suffix(".damaged"))     # not lost silently
-            log.error("the list of places was damaged; it is kept as places.damaged")
         known = _raw(config)
-        known.pop(key, None)
+        before = known.pop(key, {})
         if place:
             if len(known) >= _MAX:
                 raise ValueError(f"{_MAX} devices have a place already")
-            known[key] = _with_room(config, {"place": place, "at": now or time.time()})
-        files.write_json(path(config), known, durable=True)
+            known[key] = {"place": place, "at": now or time.time()}
+            try:
+                if room_of(place):
+                    known[key].update(room=_typed(config, key, room_of(place), before.get("room", "")),
+                                      word=_word(place))
+            except room_book.NotDone as why:           # then it is a text without a room for now
+                log.warning("the room could not be kept: %s", why)
+        files.keep(path(config), known)
     return place
 
 
-def _with_room(config, value: Dict[str, Any]) -> Dict[str, Any]:
-    """The same with the id of its room; a room that nobody knew is one from now on."""
-    word = next((p.strip() for p in value["place"].split(",")
-                 if same_room(p.strip()) == same_room(room_of(value["place"]))), "")
-    if not word:
-        return value
-    try:
-        id_ = room_book.gather(config, [("", room_of(value["place"]))]).get(same_room(word))
-    except room_book.NotDone as why:                   # then it is a text without a room, as before
-        log.warning("the room could not be kept: %s", why)
-        id_ = None
-    return {**value, "room": id_, "word": word} if id_ else value
-
-
-def take_over(config) -> None:
-    """Places from before there was a list of rooms get the ids of their rooms. May be done again."""
+def set_room(config, key: str, id_: str, now: float = 0.0) -> str:
+    """Put a device into this room of the list, "" into none. The spot in its text stays: "Kitchen, On a
+    shelf" becomes "Study, On a shelf". Returns the text; raises as :func:`set_place`."""
+    key = _key(key)
+    room = room_book.load(config).room(id_)
+    if id_ and room is None:
+        raise ValueError(room_book.NOT_THERE)
     with _lock:
         known = _raw(config)
-        now = {k: v if v.get("room") else _with_room(config, v) for k, v in known.items()}
+        before = known.pop(key, None)
+        spot = _without_room(before) if before else ""
+        name = room.name if room else ""
+        place = ", ".join(filter(None, (name, spot)))
+        place = place if len(place) <= device_names.MAX_LENGTH else name           # no half a spot
+        if place:
+            if len(known) >= _MAX:
+                raise ValueError(f"{_MAX} devices have a place already")
+            known[key] = {"place": place, "at": now or time.time(), "word": name,
+                          **({"room": room.id} if room else {})}
+        files.keep(path(config), known)
+    return place
+
+
+def forget(config, keys: Iterable[str]) -> Dict[str, dict]:
+    """These devices stand nowhere any more, all at once. Returns what was written down of them, so that
+    :func:`put_back` can undo it. ``OSError`` when it could not be saved."""
+    with _lock:
+        known = _raw(config)
+        gone = {k: known.pop(k) for k in dict.fromkeys(str(k).lower() for k in keys) if k in known}
+        if gone:
+            files.keep(path(config), known)
+    return gone
+
+
+def put_back(config, gone: Mapping[str, dict]) -> None:
+    """What :func:`forget` has taken away is there again."""
+    with _lock:
+        files.keep(path(config), {**_raw(config), **gone})
+
+
+def _key(key: str) -> str:
+    key = str(key or "").strip().lower()
+    if not key or len(key) > 200:
+        raise ValueError("no such device")
+    return key
+
+
+def _without_room(value: Mapping[str, Any]) -> str:
+    """What the text says beside the room."""
+    word = same_room(value["word"] if "word" in value else _word(value["place"]))
+    return ", ".join(p.strip() for p in value["place"].split(",") if p.strip() and same_room(p.strip()) != word)
+
+
+def room_for(config, key: str, word: str, net: str = "") -> str:
+    """The id of the room that a person means who writes this ``word`` for this device; it is made, or comes
+    back, when there is none (``room_book.typed``). It is one of the home in which the device stands, else of
+    the home of the router behind which the radar has met it last, else of the home of now. ``net``: the
+    router, for whoever knows better. ``NotDone`` when it cannot be kept."""
+    return _typed(config, _key(key), word, _raw(config).get(_key(key), {}).get("room", ""), net)
+
+
+def _typed(config, key: str, word: str, before: str, net: str = "") -> str:
+    home = room_book.load(config).home(before)
+    return room_book.typed(config, word, home, net or net_of(config, key))[0].id
+
+
+def net_of(config, key: str) -> str:
+    """The router behind which the radar has met this device last, "" when it never has. Who had which key on the
+    page stands in ``motion-place.json``, by network, the one used last at the end."""
+    said = files.read_json(files.folder(config) / "motion-place.json")
+    nets = said.get("nets") if isinstance(said, dict) else None
+    for net, place in reversed(nets.items()) if isinstance(nets, dict) else ():
+        keys = place.get("keys") if isinstance(place, dict) else None
+        if key == net.lower() or isinstance(keys, dict) and key in keys:
+            return net                                 # it is this router itself, or was heard behind it
+    return ""
+
+
+# --- texts without an id ----------------------------------------------------------------------------
+def without_id(config) -> Dict[str, str]:
+    """The devices whose text names a room of which the list knows nothing, with that room, the newest
+    first: ``{device key: "Kitchen"}``."""
+    book = room_book.load(config)
+    return {k: room for k, v in _newest(_raw(config)) if not book.knows(v.get("room", ""))
+            and v.get("word") != "" and (room := room_of(v["place"]))}
+
+
+def give_ids(config, ids: Mapping[str, str]) -> None:
+    """These texts belong to these rooms: ``{device key: id}``. Nothing that is shown changes."""
+    with _lock:
+        known = _raw(config)
+        now = {k: {**v, "room": ids[k], "word": _word(v["place"])} if k in ids and _word(v["place"]) else v
+               for k, v in known.items()}
         if now != known:
-            files.write_json(path(config), now, durable=True)
+            files.keep(path(config), now)
 
 
+# --- as names do ------------------------------------------------------------------------------------
 def move(config, moves: Dict[str, str]) -> Dict[str, dict]:
     """Keep every place at its device: ``moves`` maps the key a device used to have (only its
     address was known) to the one it has now. Returns them; never raises."""
@@ -149,7 +264,7 @@ def move(config, moves: Dict[str, str]) -> Dict[str, dict]:
                 now.setdefault(str(new).lower(), known[old])
         if now != known:
             try:
-                files.write_json(path(config), now, durable=True)
+                files.keep(path(config), now)
             except OSError as e:
                 log.warning("the places could not be moved: %s", e)
                 return {new: v for k, v in places(config).items()
@@ -160,5 +275,4 @@ def move(config, moves: Dict[str, str]) -> Dict[str, dict]:
 def used(known: Dict[str, dict], most: int = 8) -> List[str]:
     """The different places of ``places(config)``, the newest first: the owner's own words, to
     be offered again."""
-    newest = sorted(known.values(), key=lambda v: -v["at"])
-    return list(dict.fromkeys(v["place"] for v in newest))[:most]
+    return list(dict.fromkeys(v["place"] for _, v in _newest(known)))[:most]

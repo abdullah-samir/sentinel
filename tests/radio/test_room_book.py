@@ -1,5 +1,5 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""The rooms of the home as things of their own: a new name is one word in one file, and whatever is deleted or
+"""The rooms of the homes as things of their own: a new name is one word in one file, and whatever is deleted or
 joined can be taken back without a loss. All names and addresses are invented."""
 import json
 import types
@@ -7,33 +7,35 @@ import types
 import pytest
 
 from core.radio import files, room_book as book_
-from core.radio.room_book import NotDone
+from core.radio.room_book import BACK, NEW, THERE, NotDone
 
 HOME, OFFICE = "02:00:00:00:00:01", "02:00:00:00:00:99"
 
 
 @pytest.fixture
 def config(tmp_path):
-    book_._read.clear()
-    return types.SimpleNamespace(root=tmp_path)
+    config = types.SimpleNamespace(root=tmp_path)
+    book_.enter(config, HOME)
+    return config
 
 
-def names(config, home=""):
+def names(config, home=None):
     return [r.name for r in book_.load(config).shown(home)]
 
 
+# --------------------------------------------------------------------------- rooms
 def test_a_room_exists_before_anything_stands_in_it(config):
     room = book_.add(config, "  Sewing\nroom ")
     assert names(config) == ["Sewing room"] and book_.load(config).room(room.id) == room
 
 
-def test_a_new_name_changes_one_word_and_the_old_one_still_leads_there(config):
+def test_a_new_name_changes_one_word_and_old_files_still_find_the_room(config):
     room = book_.add(config, "Office")
     book_.rename(config, room.id, "Study")
     book = book_.load(config)
-    assert book.name(room.id) == "Study" and book.find("office").id == room.id
+    assert book.name(room.id) == "Study" and book.meant("office").id == room.id and book.named("office") is None
     new = book_.add(config, "Office")                      # the word is free again, and belongs to the new one
-    assert book_.load(config).find("OFFICE").id == new.id != room.id
+    assert book_.load(config).meant("OFFICE").id == new.id != room.id
 
 
 def test_two_spellings_are_one_room(config):
@@ -41,9 +43,28 @@ def test_two_spellings_are_one_room(config):
     with pytest.raises(NotDone, match="There is a room Kitchen already"):
         book_.add(config, "kitchen")
     assert book_.rename(config, room.id, "KITCHEN").name == "KITCHEN"
-    assert book_.load(config).room(room.id).was == ()
+    assert book_.load(config).room(room.id).was == ("Kitchen",)        # a text with this spelling follows, too
     with pytest.raises(NotDone):
         book_.rename(config, room.id, " \n ")
+
+
+@pytest.mark.parametrize("typed, kept", [
+    ("Bath, upstairs", "Bath upstairs"), ("a" * 60, "a" * 40), ("<b>Lab</b> \"1\"", "<b>Lab</b> \"1\""),
+    ("مطبخ", "مطبخ"), (" , Hall,, ", "Hall"), ("Küche\u0000", "Küche")])
+def test_a_name_is_one_line_without_a_comma(config, typed, kept):
+    """In "Kitchen, On a shelf" the comma stands between the room and the spot."""
+    room = book_.add(config, typed)
+    assert room.name == kept and names(config) == [kept]
+    assert book_.typed(config, typed)[0].id == room.id
+
+
+@pytest.mark.parametrize("name", ["On a shelf", "by the WINDOW", ", In a bag ,"])
+def test_a_place_inside_a_room_is_no_room(config, name):
+    with pytest.raises(NotDone, match="That is a place inside a room"):
+        book_.add(config, name)
+    room = book_.add(config, "Hall")
+    with pytest.raises(NotDone, match="Give the room another name"):
+        book_.rename(config, room.id, name)
 
 
 def test_a_deleted_room_comes_back_with_its_id(config):
@@ -75,8 +96,8 @@ def test_joined_rooms_are_one_and_can_be_two_again(config):
 
 def test_a_name_that_is_taken_meanwhile_does_not_come_back_twice(config):
     a, b = book_.add(config, "Lab"), book_.add(config, "Store")
-    book_.join(config, a.id, b.id)
-    book_.add(config, "Lab")
+    book_.delete(config, a.id)
+    book_.rename(config, b.id, "Lab")
     with pytest.raises(NotDone, match="already"):
         book_.back(config, a.id)
 
@@ -87,37 +108,120 @@ def test_the_order_is_the_owners(config):
     assert names(config) == ["C", "A", "B", "D"]
 
 
-def test_another_network_is_another_home_unless_our_devices_are_there(config):
-    book_.enter(config, HOME)
-    rooms = [book_.add(config, n).id for n in ("Kitchen", "Hall")]
-    first = book_.load(config).here
-    book_.enter(config, OFFICE, rooms[:1])                 # one of our devices is there, too: a laptop
-    assert names(config) == [] and book_.load(config).here != first
-    book_.add(config, "Kitchen")                           # the kitchen of the office
-    book_.enter(config, HOME)
-    assert names(config) == ["Kitchen", "Hall"] and len(book_.load(config).rooms) == 3
-    book_.enter(config, "02:00:00:00:00:02", [*rooms, rooms[0]])                  # only the router is new
-    assert names(config) == ["Kitchen", "Hall"] and book_.load(config).here == first
-    assert book_.load(config).home_of(HOME) == book_.load(config).home_of("02:00:00:00:00:02")
+# --------------------------------------------------------------------------- a word that somebody types
+def test_a_typed_word_is_the_room_that_is_there_or_one_that_comes_back_or_a_new_one(config):
+    hall = book_.add(config, "Hall")
+    assert book_.typed(config, "hall") == (hall, THERE)
+    shed, dining = book_.add(config, "Shed"), book_.add(config, "Dining corner")
+    book_.delete(config, shed.id)
+    book_.join(config, dining.id, hall.id)
+    assert (book_.typed(config, "shed")[0].id, book_.typed(config, "Shed")[1]) == (shed.id, THERE)
+    room, how = book_.typed(config, "Dining corner")       # two were one, and somebody speaks of the first again
+    assert (room.id, how) == (dining.id, BACK) and book_.load(config).now(dining.id) == dining.id
+    assert book_.typed(config, "Attic")[1] == NEW and names(config) == ["Hall", "shed", "Dining corner", "Attic"]
+    assert book_.is_back("Shed") == "Shed is back."
 
 
-def test_rooms_from_before_any_network_was_known_stay(config):
+def test_a_typed_word_belongs_to_the_home_of_the_device(config):
+    kitchen = book_.add(config, "Kitchen")
+    own = book_.load(config).here
+    book_.enter(config, OFFICE)
+    assert book_.typed(config, "Kitchen", home=own)[0].id == kitchen.id
+    assert book_.typed(config, "Kitchen", net=HOME)[0].id == kitchen.id
+    there = book_.typed(config, "Kitchen")[0]              # that of the office, and with it the office has a home
+    assert there.id != kitchen.id and there.home == book_.load(config).here != own
+
+
+# --------------------------------------------------------------------------- homes
+def test_being_somewhere_makes_no_home(config):
+    for net in (OFFICE, HOME, OFFICE):
+        assert book_.enter(config, net).homes == () and names(config) == []
+    assert book_.load(config).net == OFFICE and book_.load(config).here == ""
+
+
+def test_another_network_is_another_home(config):
+    first = book_.add(config, "Kitchen").home
+    book_.enter(config, OFFICE)
+    assert names(config) == [] and names(config, first) == ["Kitchen"] and book_.load(config).here == ""
+    assert book_.add(config, "Kitchen").home == book_.load(config).here != first
+    book_.enter(config, HOME)
+    assert names(config) == ["Kitchen"] and book_.load(config).here == first and len(book_.load(config).rooms) == 2
+
+
+def test_without_a_network_nothing_can_be_kept(tmp_path):
+    config = types.SimpleNamespace(root=tmp_path)
+    for what in (lambda: book_.add(config, "Kitchen"), lambda: book_.home_for(config)):
+        with pytest.raises(NotDone, match="still looking for its network"):
+            what()
+    assert book_.enter(config, "") == book_.Book() and not book_.path(config).exists()
+
+
+def test_the_homes_stand_in_the_order_of_use(config):
+    nets = [HOME, OFFICE, "02:00:00:00:00:77"]
+    homes = []
+    for net in nets:
+        book_.enter(config, net)
+        homes.append(book_.add(config, "Hall").home)
+    book_.enter(config, HOME)
+    assert [h.id for h in book_.load(config).homes] == [homes[1], homes[2], homes[0]]
+    book_.typed(config, "Attic", net=OFFICE)               # to speak of another home is not to be there
+    assert book_.load(config).homes[-1].id == homes[0]
+
+
+def test_twenty_other_networks_in_between_and_the_own_one_is_still_there(config):
+    ids = [book_.add(config, n).id for n in ("Kitchen", "Study")]
+    book_.delete(config, ids[1])
+    for n in range(20):
+        book_.enter(config, f"02:00:00:00:01:{n:02x}")
+        book_.add(config, "Desk")
+        book_.enter(config, HOME)
+        assert [r.id for r in book_.load(config).shown()] == ids[:1]
+        assert [r.id for r in book_.load(config).deleted()] == ids[1:]
+
+
+def test_a_home_with_rooms_never_goes_by_itself(config):
+    """Above 24 the one without a room goes that was used longest ago; when all have rooms the owner is asked."""
+    first = book_.home_for(config, own=True)
+    assert first.own and first.nets == (HOME,)
+    for n in range(book_.HOMES_MOST - 1):
+        book_.enter(config, f"02:00:00:00:01:{n:02x}")
+        book_.add(config, "Desk")
+    assert len(book_.load(config).homes) == book_.HOMES_MOST and book_.load(config).homes[0] == first
+    book_.enter(config, OFFICE)
+    room = book_.add(config, "Desk")
+    book = book_.load(config)
+    assert len(book.homes) == book_.HOMES_MOST and book.home_of(HOME) is None and book.here == room.home
+    book_.delete(config, room.id)                          # also a home whose rooms are all deleted stays
+    book_.enter(config, HOME)
+    before = book_.path(config).read_bytes()
+    with pytest.raises(NotDone, match="24 places are the most. Forget the one used longest ago"):
+        book_.add(config, "Kitchen")
+    assert book_.path(config).read_bytes() == before
+
+
+# --------------------------------------------------------------------------- the file
+def test_before_each_write_the_present_list_is_kept(config):
     book_.add(config, "Kitchen")
-    book_.enter(config, HOME)
-    assert names(config) == ["Kitchen"] and len(book_.load(config).homes) == 1
-
-
-def test_what_other_files_say_makes_the_list_and_makes_it_again_when_it_is_lost(config):
-    said = [("", "Kitchen"), ("", "kitchen"), ("", "Under the roof"), ("", "")]
-    ids = book_.gather(config, said)
-    assert names(config) == ["Kitchen", "Under the roof"]
-    assert book_.gather(config, said) == ids               # may be done again and again
+    before = book_.load(config)
+    book_.add(config, "Hall")
     book_.path(config).write_text('{"rooms": [{"id')       # the card has failed
-    assert book_.load(config) == book_.Book()
-    copies = [(id_, name) for name, id_ in ids.items()]    # every other file has the id and the name
-    book_.gather(config, copies)
-    assert {r.id for r in book_.load(config).shown()} == set(ids.values())
-    assert book_.path(config).with_suffix(".damaged").exists()
+    assert book_.load(config) == before and not book_.lost(config)
+    book_.add(config, "Attic")
+    assert names(config) == ["Kitchen", "Attic"]
+    assert book_.path(config).with_name("rooms.damaged").read_text() == '{"rooms": [{"id'
+    book_.path(config).unlink()                            # or somebody has deleted it
+    assert names(config) == ["Kitchen"]
+    book_.last_path(config).write_text("")
+    assert book_.load(config) == book_.Book() and book_.lost(config)
+
+
+def test_the_list_of_a_later_program_is_neither_read_nor_written_over(config):
+    book_.add(config, "Kitchen")
+    later = json.dumps({"v": 2, "net": HOME, "homes": {"other": "form"}})
+    book_.path(config).write_text(later)
+    assert names(config) == []                             # as it was before the kitchen
+    book_.add(config, "Hall")
+    assert book_.path(config).with_name("rooms.damaged").read_text() == later
 
 
 def test_nothing_changes_when_the_card_is_full(config, monkeypatch):
@@ -130,12 +234,12 @@ def test_nothing_changes_when_the_card_is_full(config, monkeypatch):
 
 
 @pytest.mark.parametrize("said", [
-    None, [], 7, {"rooms": 3, "homes": {}}, {"homes": [{"id": "h1"}], "rooms": [{"id": "r1"}]},
+    None, [], 7, {"rooms": 3, "homes": {}, "net": 5, "took": "x"}, {"homes": [{"id": "h1"}], "rooms": [{"id": "r1"}]},
     {"homes": [{"id": "h000001"}], "rooms": [
         {"id": "r000001", "name": "\n", "home": "h000001"}, {"id": "../x", "name": "A", "home": "h000001"},
         {"id": "r000002", "name": "A", "home": "h000009"}, "x"]}])
 def test_whatever_the_file_holds_it_can_be_read(said):
-    assert book_.book_of(said).rooms == ()
+    assert book_.book_of(said).rooms == () and book_.book_of(said).net == ""
 
 
 def test_too_many_rooms_are_refused_and_the_deleted_ones_do_not_pile_up(config):
@@ -145,14 +249,22 @@ def test_too_many_rooms_are_refused_and_the_deleted_ones_do_not_pile_up(config):
         book_.add(config, "One more")
     for room in book_.load(config).shown():
         book_.delete(config, room.id, now=1.0)
-    for i in range(10):
+    kept = book_.add(config, "Later 0")
+    book_.join(config, book_.add(config, "Corner").id, kept.id)        # its id is needed as long as the corner
+    book_.delete(config, kept.id, now=0.5)
+    for i in range(1, 10):
         book_.delete(config, book_.add(config, f"Later {i}").id, now=2.0 + i)
     book = book_.load(config)
-    assert len(book.deleted()) == book_.GONE_MOST and book.deleted()[0].name == "Later 9"
+    assert len(book.deleted()) == book_.GONE_MOST + 1 and book.deleted()[1].name == "Later 9" and book.knows(kept.id)
 
 
 def test_what_is_written_can_be_read_again(config):
     a, b = book_.add(config, "Kitchen"), book_.add(config, "Hall")
     book_.join(config, b.id, a.id)
+    book_.rename(config, a.id, "Galley")
+    book_.took(config, "w1a2b3c")
+    book_.took(config, "w1a2b3c")
+    book_.home_for(config, own=True)
     book = book_.load(config)
+    assert book.took == ("w1a2b3c",) and book.homes[0].own
     assert book_.book_of(json.loads(json.dumps(book_.written(book)))) == book

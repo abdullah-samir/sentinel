@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-from core.radio import motion_rooms, places, room_book
+from core.radio import motion_rooms, places, room_book, room_first
 from core.radio.motion_rooms import Rooms
 from tests.radio.test_motion_rooms import FLAT, HOMES, Home
 
@@ -103,10 +103,14 @@ def test_the_table_of_the_examination_adds_up(taught):
 
 
 # --- the places of the devices -------------------------------------------------------------------
+NET = "02:00:00:00:00:01"                  # without a network a room is only a word: test_places.py
+
+
 @pytest.fixture
 def config(tmp_path):
-    room_book._read.clear()
-    return types.SimpleNamespace(root=tmp_path)
+    config = types.SimpleNamespace(root=tmp_path)
+    room_book.enter(config, NET)
+    return config
 
 
 LAMP, PLUG = "02:00:00:00:01:01", "02:00:00:00:01:02"
@@ -150,8 +154,8 @@ def test_places_from_before_the_list_are_taken_over_without_a_loss(config):
            "192.0.2.7": {"place": "cupboard, room 2", "at": 7.0}}
     places.files.write_json(places.path(config), old, durable=True)
     assert said(config) == {k: v["place"] for k, v in old.items()}       # also before anything was taken over
-    places.take_over(config)
-    places.take_over(config)
+    for _ in range(2):
+        room_first.take_over(config, NET, old)             # all three are behind the router of now
     assert said(config) == {k: v["place"] for k, v in old.items()}
     assert {r.name for r in room_book.load(config).shown()} == {"Kitchen", "Room 2"}
     assert {k: v["at"] for k, v in places.places(config).items()} == {k: v["at"] for k, v in old.items()}

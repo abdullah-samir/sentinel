@@ -233,7 +233,7 @@ def test_a_scan_of_one_address_is_no_census_whatever_it_was_allowed_to_ask(tmp_p
     config = Config(root=tmp_path)
     whole = _save(config, 1, [ROUTER_HOST])
     _save(config, 2, [ROUTER_HOST], target="192.0.2.1", stats={"scope": ["192.0.2.0/24"]})
-    assert known.known(config).census["id"] == whole
+    assert known.known(config, ROUTER).census["id"] == whole             # and not behind the router of this Pi
 
 
 def test_a_scan_of_one_address_is_no_census(tmp_path):
