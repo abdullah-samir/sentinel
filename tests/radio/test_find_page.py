@@ -58,7 +58,7 @@ def _ended(said: str = "Stopped after 10 minutes.", by: str = "", again: bool = 
 
 
 def _place(key: str, name: str, place: str, days: float = 2) -> dict:
-    return {"key": key, "name": name, "place": place, "at": NOW - days * 86400}
+    return {"key": key, "name": name, "place": place, "at": NOW - days * 86400, "room": "r0c4d1e"}
 
 
 def _pulse(word: str, step, say: str = "", hint: str = "", mood: str = "", **more) -> dict:

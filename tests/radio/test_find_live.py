@@ -1009,8 +1009,9 @@ def test_a_place_is_written_down_and_shown_at_once(make):
         "place": "Kitchen, in a cupboard"}
     view = lab.view("find")
     assert not view["active"] and view["ended"] is None and nothing_left(lab)
-    assert view["places"] == [{"key": LAMP, "name": "lamp", "place": "Kitchen, in a cupboard",
-                               "at": lab.time - 3}]
+    assert [{k: v for k, v in p.items() if k != "room"} for p in view["places"]] == [
+        {"key": LAMP, "name": "lamp", "place": "Kitchen, in a cupboard", "at": lab.time - 3}]
+    assert view["places"][0]["room"]                       # the id of the kitchen: another one every time
     assert view["headline"] == "1 device has a place" and view["used"] == [
         "Kitchen, in a cupboard"]
     assert [r["place"] for r in view["candidates"] if r["key"] == LAMP] == [
