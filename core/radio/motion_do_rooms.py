@@ -324,8 +324,8 @@ class RoomOrders(HomeOrders):
         if "was" in args and args["was"] not in (now, self._rooms_book.name(now) if now else ""):
             return Answer(False, room_book.CHANGED)
         room, how, word = self._room_asked(args), "", device_names.clean(word if id_ is None else "")
-        if id_ and room is None:
-            return Answer(False, room_book.NOT_THERE)
+        if id_ and room is None or not id_ and not word and args.get("room"):
+            return Answer(False, room_book.NOT_THERE if id_ else room_book.NO_NAME)
         if word:                                       # "Kitchen, On a shelf" is in the kitchen
             made, refused = self._write_rooms(room_book.typed, places.room_of(word) or word, "", self.places.net)
             if refused:

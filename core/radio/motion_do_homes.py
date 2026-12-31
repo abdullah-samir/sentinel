@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from core.radio import floor_plan, motion_room_words as words, outpost_book, places, room_book, room_first
 from core.radio.motion_run import RANKS, Orders, Question, Run
@@ -90,7 +90,7 @@ class HomeOrders(Orders):
     def _one_home(self, id_: str) -> Answer:
         """The network of now is one of this home. After the first write it is so; the rest are choices that were
         made at one of the two."""
-        book, net = self._rooms_book, self.places.net
+        book = self._rooms_book
         made, nets = book.here, next((h.nets for h in book.homes if h.id == id_), ())
         try:
             room_book.same(self.box.config, id_, self.box.now())
@@ -100,15 +100,26 @@ class HomeOrders(Orders):
             mine, theirs = self.kept.watched(made), self.kept.watched(id_)
             self.kept.watch(id_, (*theirs.rooms, *mine.rooms), theirs.likely or mine.likely)
             self.kept.watch(made, (), False)
-        last = next((n for n in reversed(nets) if n != net), "")
-        if last:
-            self.kept.copy(last, net)
-            self.watch.copy(last, net)
-            self.box.store(CHOSEN, self.watch.written())
+        self._same_choices(nets)
         plan = self._plan_goes(made, id_) if made != id_ else ""
         self._another_home()
         return Answer(True, f"{words.JOINED} {plan or words.ALL_BACK}",
                       {"home": id_, "rooms": [r.name for r in self._rooms_book.shown()]})
+
+    def _same_choices(self, nets: Sequence[str]) -> None:
+        """Which lines count and whom the radar asks more often is chosen for each network. A new one of the home
+        begins with what was chosen in that of these ``nets`` in which the box was last."""
+        net = self.places.net
+        last = next((n for n in reversed(list(self.places.written()["nets"])) if n in nets and n != net), "")
+        if not last:
+            return
+        before = self.watch.now
+        self.kept.copy(last, net)
+        self.watch.copy(last, net)
+        self.box.store(CHOSEN, self.watch.written())
+        if self.run and self.watch.now is not before:
+            self.run.lines.choose(self.watch.now.takes, self.watch.now.off)
+            self._other_lines(self.run)
 
     # --- another place -------------------------------------------------------------------------------
     def _do_home_new(self, _args: dict) -> Answer:
@@ -196,9 +207,6 @@ class HomeOrders(Orders):
     def _another_home(self) -> None:
         """The network is the same, but another home is behind it now: everybody enters it."""
         self._rooms_changed()
-        if self.run:                                   # it may have the choice of lines of that home now
-            self.run.lines.choose(self.watch.now.takes, self.watch.now.off)
-            self._other_lines(self.run)
         self._each("enter", self.run, self.places.net)
 
     def _take_words(self, run: Optional[Run]) -> None:
