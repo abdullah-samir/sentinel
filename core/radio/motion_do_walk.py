@@ -24,7 +24,7 @@ from core.radio import motion_walk_words as walk_words, motion_words as words, r
 from core.radio.motion_one import Row
 from core.radio.motion_rooms import BOX, FEW_ROOMS, MANY_ROOMS, ROOMS_MAX, ROOMS_MIN, plain
 from core.radio.motion_run import LATER, RANKS, Orders, Question, Run
-from core.radio.motion_stands import SOON_S, Stand, which
+from core.radio.motion_stands import Stand, which
 from core.radio.motion_walk import YOUNG_S, About, Ears, Going, RoomWalk, finished, read, seconds_ago
 from core.radio.motion_walks import AGAIN_S, DRAFT, Desk, Head, Walks, head, new_id, too_many
 from core.radio.parts import Answer
@@ -70,8 +70,7 @@ class WalkOrders(Orders):
         """Also in every second of a day in which nobody uses the radar. So nothing here looks at a file, and what is as it
         was a second ago costs one comparison."""
         self._desk.turn()
-        if (self.things.stamp, id(self.extra.book)) != self._heeded:
-            self._heed_rooms()
+        self._heed_rooms()
         self._whose_walk()
         mono = self.box.mono()
         if self._over and self._over.kept and mono >= self._again_due:
@@ -106,6 +105,7 @@ class WalkOrders(Orders):
         pass
 
     def _view_walk(self, run: Optional[Run]) -> Dict[str, Any]:
+        self._heed_rooms()
         shown = self.walk.shown(self._walk_by(run) if run else None, bool(run and self._pause()))
         return {"rooms": {**shown, "say": shown["say"] or self._no_walk_here(run), "draft": self._draft_shown(run)}}
 
@@ -173,15 +173,17 @@ class WalkOrders(Orders):
             self.walk.take(*(made or (About(id_),)))
 
     def _heed_rooms(self) -> None:
-        """The list of rooms is another one, or an extra ear came, went or was put into another room."""
-        self._heeded = self.things.stamp, id(self.extra.book)
-        self.walk.heed(room_book.load(self.box.config))
-        self.walk.follow({k: (str(e.id), e.room_id) for k, e in self.extra.book.items()})
+        """Is the list of rooms another one, or has an extra ear come, gone, or been put into another room?"""
+        now = self._book(), self.extra.book
+        if self._heeded is None or now[0] is not self._heeded[0] or now[1] is not self._heeded[1]:
+            self._heeded = now
+            self.walk.heed(now[0])
+            self.walk.follow({k: (str(e.id), e.room_id) for k, e in now[1].items()})
 
     def _finds_its_place(self, run: Optional[Run]) -> bool:
         """In the first two minutes the box may still find out that it stands at a place that it knows. Until then nobody is
         told that it stands somewhere else, nor asked for another walk."""
-        return (run.at - self._since < SOON_S if run else self.wish.on) and bool(self._known_here(self.stand))
+        return self._soon(run) and bool(self._known_here(self.stand))
 
     def _no_walk_here(self, run: Optional[Run]) -> str:
         """Why nothing is known of the rooms, although somebody has walked."""
@@ -231,7 +233,7 @@ class WalkOrders(Orders):
         self._write_draft(going)
 
     def _write_draft(self, going: Going) -> None:
-        copy, name = going.copy(), self.walk.list.name
+        copy, name = going.copy(), self._book().name
         self._write("draft", DRAFT, lambda: copy.written(name))
 
     def _write(self, what: str, name: str, said: Callable[[], Dict[str, Any]],
@@ -272,7 +274,7 @@ class WalkOrders(Orders):
         adds = self.walk.adds_to(going.about.by) if here else going.adds
         adds = adds if adds in self._heads else ""
         self._over = over = Over(replace(going, adds=adds), adds or going.about.id, stand.walk if stand else "")
-        older, book = self.walk.older(over.going), self.walk.list
+        older, book = self.walk.older(over.going), self._book()
         if here:
             self.walk.loads = over.id
 
@@ -341,8 +343,7 @@ class WalkOrders(Orders):
 
     def _home_of_walk(self, net: str) -> str:
         """A network that has no home is one by itself."""
-        home = self.walk.list.home_of(net)
-        return home.id if home else net
+        return self._home(net) or net
 
     def _walks_free(self) -> List[Head]:
         """Those that no place names."""
@@ -390,6 +391,11 @@ class WalkOrders(Orders):
             walk_words.SOON if self.walk.busy or self._why_not_walk() else ""
         return not why, why
 
+    def _hopeless(self, why: str) -> bool:
+        """The walk that waits is too short to be finished and will not go on either. It waits without a word until the next
+        one takes its place."""
+        return why not in ("", walk_words.SOON, walk_words.IS_OFF) and self.walk.draft.twice < ROOMS_MIN
+
     def _draft_shown(self, run: Optional[Run]) -> Optional[Dict[str, Any]]:
         draft = self.walk.draft
         if draft is None or self.walk.walking:
@@ -398,10 +404,9 @@ class WalkOrders(Orders):
         return {"say": walk_words.interrupted(draft.twice, why), "on": on, "rooms": self.walk.visits(draft)}
 
     def _ask_draft(self, run: Optional[Run]) -> List[Tuple[int, Question]]:
-        """Only what can be answered now, and what is worth it: a walk that is too short to be finished and cannot go on
-        waits without a word until the next one takes its place."""
+        """Only what can be answered now, and what is worth it."""
         (on, why), draft = self._can_go_on(run), self.walk.draft
-        if not on and (why in (walk_words.SOON, walk_words.IS_OFF) or draft.twice < ROOMS_MIN):
+        if why in (walk_words.SOON, walk_words.IS_OFF) or self._hopeless(why):
             return []
         yes, no = (walk_words.GO_ON, walk_words.FINISH) if on else (walk_words.FINISH, walk_words.DROP)
 
@@ -439,11 +444,11 @@ class WalkOrders(Orders):
     # --- asked by a person ----------------------------------------------------------------------
     def _wants_walk(self, run: Run) -> bool:
         """Is it worth asking for a walk? Only in a home with several rooms, and as long as none counts here."""
-        if self.walk.walking or self.walk.busy or self._over or self._pause() or not self._can_walk(run) \
-                or self._finds_its_place(run) or len(self.walk.list.shown()) < ROOMS_MIN:
+        result = self.walk.result if self.walk.here else None
+        if result is not None and len(result.by_room) >= ROOMS_MIN or self.walk.walking or self.walk.busy or self._over:
             return False
-        result = self.walk.result
-        return not self.walk.here or result is None or len(result.by_room) < ROOMS_MIN
+        return not self._pause() and self._can_walk(run) and len(self._book().shown()) >= ROOMS_MIN \
+            and not self._finds_its_place(run)
 
     def _why_not_walk(self) -> str:
         run = self.run
@@ -463,7 +468,7 @@ class WalkOrders(Orders):
         if why:
             return Answer(False, why)
         run, draft = self.run, self._draft_shown(self.run)
-        if draft and (draft["on"] or self.walk.draft.twice >= ROOMS_MIN):
+        if draft and not self._hopeless(self._can_go_on(run)[1]):
             return Answer(False, draft["say"], {"ask": draft["say"], "on": draft["on"]})
         try:
             rooms = self._rooms_meant(args.get("rooms"))
@@ -487,15 +492,17 @@ class WalkOrders(Orders):
         many = len({book.now(x) if room_book.is_id(x) else same_room(room_book.name_of(x)) for x in said})
         if not ROOMS_MIN <= many <= ROOMS_MAX:
             raise room_book.NotDone(FEW_ROOMS if many < ROOMS_MIN else MANY_ROOMS)
-        there = {r.id for r in book.shown()}
+        there, spots = {r.id for r in book.shown()}, set(map(same_room, room_book.SPOTS))
         if any(room_book.is_id(x) and book.now(x) not in there for x in said):
             raise room_book.NotDone(room_book.NOT_THERE)
+        if any(same_room(room_book.name_of(x)) in spots for x in said):
+            raise room_book.NotDone(room_book.A_SPOT)
         return list(dict.fromkeys(book.now(x) if room_book.is_id(x) else
                                   room_book.typed(config, x, net=self.places.net)[0].id for x in said))
 
     def _asked_room(self, said: Any) -> str:
         """Which room of the walk that goes on is meant, by its id or its name; "" for none."""
-        book = self.walk.list
+        book = self._book()
         if not isinstance(said, str) or not self.walk.going:
             return ""
         word = same_room(room_book.name_of(said))

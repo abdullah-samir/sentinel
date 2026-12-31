@@ -14,10 +14,10 @@ from core.radio.motion_run import RANKS
 from core.radio.motion_stands import FILE as STANDS
 from core.radio.motion_walk import YOUNG_S
 from tests.radio.simrooms import ROOMS, Home
-from tests.radio.simstands import HOME, HOME_2, LATE, MINUTE, OFFICE, Carried, quick
+from tests.radio.simstands import HOME, HOME_2, LATE, MINUTE, OFFICE, SOON, Carried, quick
 from tests.radio.test_motion_carried import MOVED, joins
 
-KNOWN = MINUTE + 6
+KNOWN = MINUTE + 14                        # by then the box has found out that it stands at a place that it knows
 
 
 class Walker(Carried):
@@ -109,6 +109,11 @@ def box(walked_home, tmp_path, monkeypatch):
     return box
 
 
+def asked(box):
+    """What the walk would like to ask now."""
+    return {x[1].id: x[1] for x in box.part._question_walk(box.part.run)}
+
+
 def counts(box):
     """The walk is there and counts, on the card there is just this one, and the place names it."""
     kept = {s["id"]: s["walk"] for s in box.card(STANDS)["list"]}[box.stand.id]
@@ -130,15 +135,17 @@ def off_and_on(box):
 
 
 def another_network(box):
-    box.behind(OFFICE)
+    box.run(MINUTE).behind(OFFICE)
     assert box.walk["proof"] is None and box.walk["say"] == "" and not box.part.walk.here
-    box.behind(HOME).run(KNOWN)
+    box.behind(HOME)
+    assert box.walk["say"] == "", "it may still find its place, so nobody says that it stands elsewhere"
+    box.run(KNOWN)
 
 
 def carried_away(box):
-    box.to("Kitchen").run(MOVED)
+    box.run(MINUTE).to("Kitchen").run(MOVED + SOON)
     assert box.walk["proof"] is None and box.walk["say"] == walk_words.WAITS and box.files == [f"{box.id}.json"]
-    box.to("Study").run(MOVED + 10)
+    box.to("Study").run(MOVED + KNOWN)
 
 
 def new_router(box):
@@ -186,12 +193,12 @@ def test_a_restart_of_the_board_only_ends_the_visit(make):
 @pytest.mark.parametrize("happens", ["off", "restart", "power", "network", "carried", "router"])
 def test_a_walk_that_is_interrupted_waits_and_can_go_on(make, happens):
     """The visit that was going on is missing, nothing else (SPEC 5.2)."""
-    box = make()
+    box = make().run(MINUTE)
     place = box.stand.id
     box.begins().goes("Kitchen", "Lab", "Hall", "Kitchen", "Lab", seconds=6)
     if happens == "off":
         box.ask("off")
-        assert not box.walk["draft"]["on"] and box.question is None, "what cannot be answered now is not asked"
+        assert not box.walk["draft"]["on"] and "draft" not in asked(box), "what cannot be answered now is not asked"
         box.ask("on")
     elif happens in ("restart", "power"):
         box.restart(power=happens == "power")
@@ -199,13 +206,15 @@ def test_a_walk_that_is_interrupted_waits_and_can_go_on(make, happens):
         box.behind(OFFICE)
         assert not box.walk["draft"]["on"] and walk_words.ELSEWHERE in box.walk["draft"]["say"]
         box.behind(HOME)
+        assert walk_words.SOON in box.walk["draft"]["say"]
+        box.run(KNOWN)
     elif happens == "carried":
         box.to("Kitchen").run(MOVED)
         assert walk_words.ELSEWHERE in box.walk["draft"]["say"] and box.question["id"] == "moved"
         assert box.answer("moved", False).ok, "it was not carried"
     elif happens == "router":
         new_router(box)
-    box.run(3)
+    box.run(MINUTE)
     id_ = {r: box.room(r) for r in ROOMS}
     assert box.stand.id == place and box.walk["walk"] is None and box.files == ["draft.json"]
     assert box.walk["draft"] == {"say": "Your walk was interrupted. You have been in 1 room twice.", "on": True, "rooms": [
@@ -214,7 +223,7 @@ def test_a_walk_that_is_interrupted_waits_and_can_go_on(make, happens):
     assert not box.ask("walk", rooms=list(ROOMS)).ok
     assert box.ask("walk", rooms=list(ROOMS)).data == {"ask": box.walk["draft"]["say"], "on": True}
     box.listens()
-    assert box.answer("draft").ok
+    assert "draft" in asked(box) and box.ask("walk_more", do="on").ok
     assert [x["n"] for x in box.walk["walk"]["rooms"]] == [2, 1, 1] and box.walk["draft"] is None
     box.goes("Lab", "Hall")
     assert box.ask("walk_done").ok
@@ -230,6 +239,7 @@ def test_what_an_interrupted_walk_can_become(make):
     box.restart()
     draft = json.loads((files.folder(box.lab.config) / "walks" / "draft.json").read_text())
     assert draft["asked"] == [box.room(r) for r in ROOMS] and draft["stand"] == box.stand.id and draft["adds"] == ""
+    box.run(MINUTE)
     assert box.question == {"id": "draft", "say": "Your walk was interrupted. You have been in 3 rooms twice.",
                             "yes": "Go on", "no": "Finish with what there is", "opens": ""}
     assert not box.ask("walk_more", do="dance").ok and not box.ask("walk_more").ok
@@ -276,7 +286,7 @@ def test_the_second_button_never_means_drop_it_for_whoever_saw_finish(make):
     box.begins().goes(*ROOMS, *ROOMS, "Kitchen", seconds=6)
     box.ask("off")
     box.ask("on")
-    box.run(1)
+    box.run(MINUTE)
     assert box.question["no"] == "Finish with what there is"
     box.lab.time += YOUNG_S
     assert box.ask("answer", id="draft", yes=False).ok
@@ -291,11 +301,11 @@ def test_before_the_clock_is_set_nobody_knows_how_old_it_is(make):
     box.lab.time -= 60                                         # so long before it was switched off
     box.restart(power=True, run=0)
     box.lab.engine.clock_set, box.lab.engine._clock_ok = box.lab.config.root / "none", False
-    box.run(1)
-    assert box.walk["draft"]["on"] is False and box.question is None
+    box.run(MINUTE)
+    assert box.walk["draft"]["on"] is False and not asked(box)
     box.lab.set_clock(120)
     box.run(1)
-    assert box.walk["draft"]["on"] is True and box.question["yes"] == "Go on"
+    assert box.walk["draft"]["on"] is True and asked(box)["draft"].yes == "Go on"
 
 
 def test_with_other_lines_a_walk_waits_until_the_same_ones_are_watched(make):
@@ -315,13 +325,13 @@ def test_a_draft_belongs_to_the_place_where_it_was_made(make):
     assert box.ask("box_room", id=box.room("Hall")).ok
     study = box.stand
     box.begins().goes(*ROOMS, *ROOMS, "Kitchen", seconds=6)
-    box.to("Kitchen").run(MOVED)
+    box.to("Kitchen").run(MOVED + SOON)
     assert box.stand is not study and box.answer("moved").ok
     assert box.ask("walk_more", do="finish").ok
     box.run(3)
     assert study.walk and box.files == [f"{study.walk}.json"] and box.stand.walk == ""
     assert box.walk["proof"] is None and box.walk["say"] == walk_words.WAITS
-    box.to("Study").run(MOVED + 10)
+    box.to("Study").run(MOVED + KNOWN)
     assert box.stand is study and box.walk["proof"]["ok"] and box.names("Lab")
 
 
@@ -405,26 +415,28 @@ def test_a_walk_that_cannot_be_written_counts_all_the_same_and_the_owner_is_told
     assert box.walk["proof"] == proof
 
 
-@pytest.mark.parametrize("after", range(9))
+@pytest.mark.parametrize("after", range(5))
 def test_whenever_the_power_goes_the_walk_or_its_draft_is_there(make, monkeypatch, after):
-    """Of all that is done on the card from "Done" on only the first ``after`` things happen."""
+    """Of all that is done on the card from "Done" on only the first ``after`` things happen: the walk, the two files of
+    the places, and only then the draft goes."""
     box = make()
     assert box.ask("box_room", id=box.room("Hall")).ok
     box.begins().goes(*ROOMS, *ROOMS, "Kitchen", seconds=6)
-    left, real_write, real_unlink = [after], files.write_raw, files.unlink
+    did, real_write, real_unlink = [], files.write_raw, files.unlink
 
-    def once(real):
-        def do(*a, **k):
-            left[0] -= 1
-            return real(*a, **k) if left[0] >= 0 else True
+    def once(real, counts):
+        def do(path, *a, **k):
+            did.extend([path.name] * counts(k))
+            return real(path, *a, **k) if len(did) <= after else True
         return do
-    monkeypatch.setattr(files, "write_raw", once(real_write))
-    monkeypatch.setattr(files, "unlink", once(real_unlink))
+    monkeypatch.setattr(files, "write_raw", once(real_write, lambda k: k.get("durable", False)))
+    monkeypatch.setattr(files, "unlink", once(real_unlink, lambda k: True))
     assert box.ask("walk_done").ok
     box.home.he("")
     box.run(4)
     monkeypatch.setattr(files, "write_raw", real_write)
     monkeypatch.setattr(files, "unlink", real_unlink)
+    assert [x if x[0] != "w" else "the walk" for x in did[:4]] == ["the walk", "motion-stands.json", "motion-place.json", "draft.json"]
     box.restart(power=True, run=4)
     if box.walk["draft"]:
         assert box.walk["proof"] is None and [x["n"] for x in box.walk["draft"]["rooms"]] == [2, 2, 2]
