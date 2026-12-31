@@ -218,6 +218,10 @@ Copy that one to another computer.
 - In a small one also: what the [radio features](RADIO.md) noted by themselves (which device was new
   when, attacks, walks through the rooms, hours). The switches, the places of your devices, which
   lines the radar watches, and what you taught the radar and the live picture are in it.
+- The extra ears of the radar need nothing: which ear stands where, and its key, is in every backup,
+  so the ears find the new Pi and go on. That key is as secret as the saved Wi-Fi passwords, which are
+  in the backup as well. When you give away or publish a backup, change the Wi-Fi password, and set up
+  the ears again.
 - The folder `~/sentinel-board`: the copy of your radio board, and the way back from the radio
   addition. Copy it to your own computer yourself.
 - Logs of the system, and changes in other working copies that were in no commit.
@@ -299,6 +303,8 @@ sudo apt install -y suricata suricata-update zeek-8.0-core kismet
 sudo apt install -y libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
 # front panel (screen and buttons): the libraries it drives the pins with
 sudo apt install -y python3-pil python3-spidev python3-gpiozero python3-lgpio
+# to write an extra ear of the radar
+sudo apt install -y esptool
 # tshark: allow non-root capture
 sudo dpkg-reconfigure wireshark-common    # answer "Yes"
 # the groups of the old user: wireshark, kismet, spi and gpio exist only now
@@ -448,6 +454,9 @@ sudo systemctl enable --now sentinel-panel.service     # the screen and the butt
 sudo install -m 0644 deploy/polkit/50-sentinel-panel.rules /etc/polkit-1/rules.d/     # its page System > Power
 sudo systemctl enable --now sentinel-feeds.timer       # keeps the downloaded data fresh
 ```
+To set up an [extra ear](README.md#an-extra-ear-of-the-radar) of the radar, a program of root's is
+needed as well. Ears that you had go on without it.
+
 The buttons "Update" on the Health page and "Restart network" on the panel each need a program
 of root's, a unit and a rule. [`README.md`](README.md) has the commands, under "Updating the
 tools" and "Restart network on the panel".

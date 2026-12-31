@@ -175,7 +175,7 @@ class MotionPanel(RadioPart):
                       sure=_sure(pulse, "word") if moves else ""),
                 picture, parts.text("note", note),
                 _where(disturbed or where or _helping(v)),
-                *_rows(m, self._lines(m, watch), *self._bands(m, v), self._row(m, "look", busy=busy),
+                *_rows(m, self._lines(m, watch), *self._bands(m, v), *_ears(v), self._row(m, "look", busy=busy),
                        self._row(m, "test", busy=busy, sub=_next(v)),
                        self._row(m, "anew", busy=busy), self._row(m, "off")),
                 *([parts.text("tested", said)] if said else []),
@@ -280,6 +280,18 @@ class MotionSheet(RadioSheet):
 # --------------------------------------------------------------------------- #
 def _rows(m: Model, *rows: Block) -> List[Block]:
     return [parts.text("readonly", READONLY)] if m.readonly else list(rows)
+
+
+def _ears(v: dict) -> List[Block]:
+    """The extra ears in other rooms, only where there are some. They are set up on the page."""
+    said = v["ears"].get("all") if isinstance(v.get("ears"), dict) else None
+    ears = [e for e in said if isinstance(e, dict)] if isinstance(said, list) else []
+    if not ears:
+        return []
+    out = [str(e.get("room") or "") for e in ears if e.get("state") not in ("on", "updates")]
+    return [parts.row("ears", "Ears", value=f"{len(ears) - len(out)} of {len(ears)}",
+                      sub=f"Not heard: {', '.join(out)}" if out else
+                      ", ".join(str(e.get("room") or "") for e in ears))]
 
 
 def _small_print() -> List[Block]:

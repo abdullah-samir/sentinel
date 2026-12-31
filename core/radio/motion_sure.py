@@ -104,23 +104,26 @@ class Sure:
         self._most, self._sees = max(self._most, evidence or 0.0), self._sees or moving
 
     def second(self, now: str, lines: Sequence[Sequence[float]], breaths: int, least: int,
-               trials: Trials, five: bool = False) -> None:
+               trials: Trials, five: bool = False, instead: str = "") -> None:
         """One second is over. ``now``: "moving", "still", or anything else: nothing is said.
         ``five``: only lines of 5 GHz say something. No recording tells how often they are right, so
-        there is no percentage; ``lines`` and ``breaths`` are without them."""
+        there is no percentage; ``lines`` and ``breaths`` are without them. ``instead``: only extra
+        ears say something, and for the same reason this sentence stands where the percentage would
+        be."""
         self._last.append((self._most, self._sees))
         self._most, self._sees = 0.0, False
         begins, self.now = now != self.now, now
         word, still, say = None, None, []
         if now == "moving":
             word = self._moves(begins, trials)
-            say.append(f"About {word} % for movement, estimated." if word else NO_FIVE if five else NO_PERCENT)
+            say.append(f"About {word} % for movement, estimated." if word else
+                       instead or (NO_FIVE if five else NO_PERCENT))
         elif now == "still":
             percent, many = of_walks(lines)
             word = self._quiet(begins, with_own(percent, trials, "still")) if many else None
             these = f"these {many} lines" if many > 1 else "this one line"
             say.append(f"A walk near {these} would show in about {word // 10} of 10 cases, "
-                       "estimated." if word else FIVE_ALONE if five else NO_LINE)
+                       "estimated." if word else instead or (FIVE_ALONE if five else NO_LINE))
             if breaths:                    # beside a movement it was only tried in invented rooms
                 still = with_own(BREATH, trials, "breath")
                 say.append(f"That somebody keeps still: about {still} %.")

@@ -32,7 +32,7 @@ ARGS_MAX = 8000                            # bytes of a request's arguments
 QUICK = 0.1                                # seconds between two looks while a picture moves
 # The scripts of the page /radar, in the order in which they are loaded.
 RADAR = ("draw", "scene", "ground", "round", "disc", "waves", "log", "show", "time", "strip", "span",
-         "happened", "inside", "list", "choose", "guide", "rooms", "phone", "records", "radar")
+         "happened", "inside", "list", "choose", "guide", "rooms", "ears", "phone", "records", "radar")
 NOT_RUNNING = "The radio features are switched off (SENTINEL_RADIO=0)."
 
 
@@ -74,10 +74,16 @@ def snapshot(engine: Optional[Engine], readonly: bool = False) -> dict:
         on = v.get("now") not in (None, "off")
         parts = {**parts, "motion": {"state": v["state"], "why": "", "at": v["at"],
                                      "level": "none", "now": "on" if on else "off",
-                                     "headline": "Switched on" if on else "Switched off"}}
+                                     "headline": "Switched on" if on else "Switched off",
+                                     "ears": _only_said(v.get("ears"))}}
     return {"running": True, "why": "", "parts": parts,
             "far": live.get("far", {}),
             **{k: live[k] for k in ("at", "board", "slot", "titles")}}
+
+
+def _only_said(ears: Any) -> dict:
+    """The radar's extra ears for a read-only dashboard: where they are, and whether they work."""
+    return {"all": [{k: e[k] for k in ("room", "state", "say")} for e in (ears or {}).get("all", ())]}
 
 
 def view_of(live: dict, key: str) -> dict:

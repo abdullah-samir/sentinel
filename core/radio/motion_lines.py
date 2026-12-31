@@ -18,6 +18,10 @@ who keeps it stands somewhere, who does not is carried.
 On 5 GHz the Pi's own chip is the ear (``measure.py``). It knows addresses, no numbers, and has no
 score: only the signal chain says something of these lines. A device is one line, on the band on
 which it was heard last; an access point has an address, and so a line, for each band.
+
+An extra ear in another room (``motion_ears.py``) hears the same devices. What it hears belongs to the
+same line, and whom only an ear hears becomes a line, too: of its strength at the box nothing is
+known, so it lies far off.
 """
 from __future__ import annotations
 
@@ -325,6 +329,8 @@ class Lines:
         self._rows_of: Dict[int, protocol.Sender] = {}         # what the board said of it
         self._count = {"d": 0, "p": 0, "n": 0}                 # keys that were given out
         self._by_mac: Dict[str, Tuple[str, float]] = {}        # on 5 GHz: key, when it was asked
+        self._by_ear: Dict[str, Tuple[str, float]] = {}        # the same for the extra ears
+        self.named: Mapping[str, str] = {}     # address -> name: of the extra ears themselves
 
     # --- who counts ---------------------------------------------------------------
     def choose(self, takes: Takes, off: set) -> None:
@@ -434,7 +440,7 @@ class Lines:
         ident = d.key if d else row.mac.lower()
         line = next((x for x in self.all.values() if x.ident == ident), None)
         if line is None:
-            phone = not row.ap and self._carried(d, row.mac, None)
+            phone = not row.ap and row.mac not in self.named and self._carried(d, row.mac, None)
             line = self._new("p" if phone else "d", ident, at)
             line.kind, line.band = "phone" if phone else "fixed", band
             line.on = ident not in self.off
@@ -442,9 +448,10 @@ class Lines:
             line.name = self._name(row, d, names, phone, int(line.key[1:]))
         elif d is not None and not (d.kind == "phone" and not d.named):
             line.name = d.name
-        line.point = row.ap
+        line.point, line.name = row.ap, self.named.get(row.mac, line.name)
         if not row.ap:
-            line.kind = "phone" if self._carried(d, row.mac, line.steady()) else "fixed"
+            phone = row.mac not in self.named and self._carried(d, row.mac, line.steady())
+            line.kind = "phone" if phone else "fixed"
             line.room, line.laptop = (d.place, d.kind == "computer") if d else ("", False)
             if d is not None and d.ip and d.here is not False:
                 line.ip = d.ip
@@ -592,6 +599,29 @@ class Lines:
             before = self.all.get(self._by_mac.get(row.mac, ("", 0.0))[0])
             return self._light(before, sender, names, at, "5")
         return self._own(sender, d, names, at, "5")
+
+    # --- what the extra ears hear ---------------------------------------------------
+    def ears(self, heard: Mapping[str, bool], book: Known, names: Mapping[str, str], at: float
+             ) -> Dict[str, str]:
+        """These addresses (is it an access point?) were heard in another room just now. Gives the
+        keys of their lines. The ears listen to nobody but the own network, so none is a light."""
+        out = {}
+        for mac, point in heard.items():
+            key, asked = self._by_ear.get(mac, ("", -1e9))
+            if key not in self.all or not 0 <= at - asked < AGAIN_S:
+                key = (self.all.get(ROUTER) or self._router(at)).key if mac == self.bssid else \
+                    self._own(protocol.Sender(-1, mac, -1 if point else None),
+                              None if point else book.exact(mac), names, at)
+                self._by_ear[mac] = key, at
+            line = self.all[key]
+            line._on("2.4", at)
+            if line.band == "2.4":
+                line.heard = at
+                if line.ring is None and at - line.since >= FIRM_S:        # the box is deaf to it
+                    line.ring = line.lies = 3
+                    self._take(line)
+                out[mac] = key
+        return out
 
     # --- what the board says ------------------------------------------------------
     def waves(self, said: protocol.Waves, at: float) -> List[Tuple[Line, int, Optional[float]]]:

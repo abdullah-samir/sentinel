@@ -1,0 +1,36 @@
+{
+ "version": 1,
+ "chip": "esp32s3",
+ "flash": 4194304,
+ "files": [
+  {
+   "name": "boot.bin",
+   "at": 0,
+   "size": 18720,
+   "sha256": "cacaf553a169634fed975073648158426db68668f6155d3264414649497c9114"
+  },
+  {
+   "name": "table.bin",
+   "at": 32768,
+   "size": 3072,
+   "sha256": "4c5674153c4dc03119d6ef4cfb45334f447061fc8be12b5fdee49b67cd28bd8b"
+  },
+  {
+   "name": "start.bin",
+   "at": 36864,
+   "size": 28672,
+   "sha256": "cc47ed751c0cc8cb48975b52a89feef28d65d4546d696af7b31036e2b9e77697"
+  },
+  {
+   "name": "ear.bin",
+   "at": 65536,
+   "size": 777744,
+   "sha256": "486301ddcf3e505a49ccc6022cc072e717404999ba93f01cf18c6fe6b68ea2f3"
+  }
+ ],
+ "settings": {
+  "at": 3211264,
+  "size": 4096
+ },
+ "source": "aea8e6d9a3711732dbb6eedffcb1ded732f6dcdbf0373bea07f83f2faaa7a66a"
+}

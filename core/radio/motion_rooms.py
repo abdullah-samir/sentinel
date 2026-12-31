@@ -21,16 +21,24 @@ more often than somebody who always names the same room, is a room ever named, a
 model is as sure as it was then. Without a walk, or when the examination fails, the answer is None:
 not sure. One ear alone often fails; that is what the examination is for.
 
+**More ears.** Extra ears in other rooms (``outposts.py``) hear the same devices, and each of these
+ways is a line of its own here. The same looks of the walk are then judged twice, with all lines and
+with those of the box alone (``Proof.alone``), so that anybody can see what the ears are good for.
+An ear may fall silent: then the walk is judged once more by the lines that are left, and only what
+they have shown is believed. An ear that came after the walk says nothing until the next one.
+
 Pure arithmetic: no files, no clock of its own, and no numpy, because the dashboard's process loads
 this. Only devices that stand somewhere may be handed in: a phone would teach where the phone is.
 """
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import (Any, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence,
+                    Set, Tuple)
 
 from core import device_names
 from core.radio import files
@@ -66,6 +74,18 @@ CLEARLY, VISITS_OF = 1.645, 5              # sigmas (one side), in so many visit
 #                                            10. With lines that say nothing 1 walk of 8 still passed
 #                                            (invented, 2 rooms; 1 of 11 with 3), before 1 of 5
 DB_MIN, DB_MAX = -120.0, 60.0              # what a stored number may be
+_AT_EAR = re.compile(r"^e\S+ ")            # no ident has a space
+
+
+def at_ear(ear: str, ident: str) -> str:
+    """What the line of this device to an extra ear is called. ``ear``: its name in the book of the
+    ears, because its letter can be given to another one."""
+    return f"e{str(ear).replace(' ', '')} {ident}"
+
+
+def plain(line: str) -> str:
+    """The ident of the device, whoever hears it on whichever band."""
+    return _AT_EAR.sub("", line.removeprefix(FIVE), count=1)
 
 
 @dataclass(frozen=True)
@@ -107,6 +127,8 @@ class Proof:
     when: float = 0.0                      # epoch, 0: not told
     limits: Tuple[Tuple[float, int, int], ...] = ()                # each limit: spoke, was right
     visits: int = 0                        # stays in a room, of all walks
+    alone: Optional["Proof"] = None        # the same looks with the lines of the box only; None: no
+    #                                        extra ear took part
 
     @property
     def passed(self) -> bool:
@@ -268,6 +290,13 @@ def examine(looks: Sequence[Look], places: Places, rooms: Iterable[str], when: f
                   for room, n in sorted(count.items())}, when, limits, len({x.visit for x in looks}))
 
 
+def only(looks: Sequence[Look], hears: Mapping[str, str], ears: Iterable[str]) -> List[Look]:
+    """The same looks, with the lines of these ears only."""
+    ears = set(ears)
+    keep = {k for x in looks for k in x.much if hears.get(k, BOX) in ears}
+    return [x._replace(much={k: v for k, v in x.much.items() if k in keep}) for x in looks]
+
+
 def _better(judged: Sequence[Tuple[int, str, float, bool]], limit: float, always: float) -> bool:
     """Is it clearly more often right than somebody who always names the same room? The looks of one
     visit are right or wrong together, so the visits are what is counted, not the looks. A few
@@ -383,8 +412,12 @@ class Rooms:
         self.proof: Optional[Proof] = None
         self._model = Model((), Places({}, {}, {}), ())
         self._track, self._last = Track(0), None
+        self._past: List[Tuple[float, Track]] = []                 # the last seconds of it
         self._made: Any = None             # what the model was made of, and the examination
         self._judged: Any = None
+        self._took: FrozenSet[str] = frozenset()                   # the ears of the walk
+        self._known = Places({}, {}, {})                           # what the examination may know
+        self._proofs: Dict[FrozenSet[str], Optional[Proof]] = {}   # by the ears that are there
         self._renew()
 
     def written(self) -> Dict[str, Any]:
@@ -406,9 +439,9 @@ class Rooms:
                ) -> None:
         """``moves``: does the radar say movement now? ``lines``: every fixed device and the router
         that counts, by ``Line.ident``; ``rooms``: where they stand, "" or left out: not given."""
-        lines = {k: x for k, x in lines.items() if k and not is_stranger(k.removeprefix(FIVE))}
+        lines = {k: x for k, x in lines.items() if k and not is_stranger(plain(k))}
         for k, x in lines.items():
-            room = rooms.get(k) or rooms.get(k.removeprefix(FIVE)) or ""
+            room = rooms.get(k) or rooms.get(plain(k)) or ""
             self._homes[k], self._hears[k] = self._name(room), x.ear
         self._renew()
         much = {k: v for k, x in lines.items() if files.number(v := x.much) is not None}
@@ -416,9 +449,14 @@ class Rooms:
             self._teach(at, much)
         passed = None if self._last is None else at - self._last
         if passed is None or not 0 <= passed < HOLE_S:
-            self._track, passed = Track(len(self._model.rooms)), 0.0
+            self._track, passed, self._past = Track(len(self._model.rooms)), 0.0, []
         self._last = at
+        if any(self._hears[k] != BOX for k in much):
+            passed = self._go_back(at, passed)
+        else:
+            self._past = []
         self._track.go(passed)
+        self._past.append((at, self._track))
         self.now, self.chances = None, {}
         if not moves or len(self._model.rooms) < ROOMS_MIN:
             return
@@ -429,9 +467,34 @@ class Rooms:
         best = sorted(zip(self._track.p, self._model.rooms), key=lambda x: (-x[0], x[1]))
         self.chances = {room: p for p, room in best}
         (sure, room), (less, second) = best[:2]
-        if self.proof is not None and self.proof.limit is not None and sure >= self.proof.limit \
-                and room in self.proof.by_room:            # of the others nobody knows how it does
+        proof = self._proof_of({self._hears[k] for k in much})
+        if proof is not None and proof.limit is not None and sure >= proof.limit \
+                and room in proof.by_room:                 # of the others nobody knows how it does
             self.now = Guess(room, sure, second, less)
+
+    def _go_back(self, at: float, passed: float) -> float:
+        """With extra ears each second goes on from the chances of LOOK_S before, so a look counts
+        whole and shares no waves with the one before it, as in the examination. That is quicker
+        than half of the weight each second: right in 3 to 4 of 100 seconds more (invented flats).
+        Returns how long ago that was, ``passed``: as long as the last look."""
+        if not self._past:
+            return passed
+        old = [x for x in self._past if x[0] <= at - LOOK_S + EARLY_S]
+        then, track = old[-1] if old else self._past[0]
+        self._past = [x for x in self._past if x[0] >= then]
+        self._track = Track(0)
+        self._track.p = list(track.p)
+        return at - then
+
+    def _proof_of(self, ears: Set[str]) -> Optional[Proof]:
+        """The examination by the lines of those ears of the walk that are there now."""
+        there = self._took & ears
+        if not there or there == self._took:
+            return self.proof
+        if there not in self._proofs:
+            self._proofs[there] = examine(only(self._looks, self._hears, there), self._known,
+                                          self._model.rooms, self._when)
+        return self._proofs[there]
 
     def _name(self, room: Any) -> str:
         """"kitchen" and "Kitchen" are one room."""
@@ -448,15 +511,22 @@ class Rooms:
         self._made = made
         rooms = places.rooms() | {x.room for x in self._looks}
         used = {k for x in self._looks for k in x.much}
-        self._model = Model(self._looks, places, rooms)
+        self._took = frozenset(self._hears.get(k, BOX) for k in used)
+        homes = self._homes if not used else {
+            k: v for k, v in self._homes.items() if self._hears.get(k, BOX) in self._took | {BOX}}
+        self._model = Model(self._looks, places._replace(homes=homes), rooms)
         if len(self._track.p) != len(rooms):
-            self._track = Track(len(rooms))
+            self._track, self._past = Track(len(rooms)), []
         judged = ({k: self._homes.get(k) for k in used}, {k: self._hears.get(k, BOX) for k in used},
                   places.ears, rooms, id(self._looks))
         if judged != self._judged:
             self._judged = judged
             known = Places({k: v for k, v in self._homes.items() if k in used}, *places[1:])
+            self._known, self._proofs = known, {}
             self.proof = examine(self._looks, known, rooms, self._when)
+            if self.proof is not None and self._took - {BOX}:
+                self.proof = replace(self.proof, alone=examine(
+                    only(self._looks, self._hears, (BOX,)), known, rooms, self._when))
 
     # --- the walk -----------------------------------------------------------------------
     def walk(self, rooms: Sequence[str], at: float) -> str:
@@ -501,8 +571,9 @@ class Rooms:
         """These are carried about now. What a line has taught on this walk before that was seen
         teaches where the phone was, so nothing of it counts."""
         if self._walk is not None:
-            taught = {k for x in self._walk.taps for _, much in x.looks for k in much}
-            self._walk.carried |= taught & {y for x in idents for y in (x, FIVE + x)}
+            taught, idents = {k for x in self._walk.taps for _, much in x.looks for k in much}, \
+                set(idents)
+            self._walk.carried |= {k for k in taught if plain(k) in idents}
 
     def enter(self, room: str, at: float) -> bool:
         """He has tapped this room on going in. False: it is none of this walk."""
@@ -562,6 +633,24 @@ class Rooms:
         """The walk is given up; what was known before it stays."""
         self._walk = None
 
+    def ear_moved(self, letter: str) -> None:
+        """This extra ear stands in another room now, or it is none any more: what the walk has
+        shown of its lines counts no more. Those of the box stay as they are."""
+        gone = {k for k, ear in self._hears.items() if ear == letter != BOX}
+        if not gone:
+            return
+
+        def left(much: Dict[str, float]) -> Dict[str, float]:
+            return {k: v for k, v in much.items() if k not in gone}
+        looks = [x._replace(much=left(x.much)) for x in self._looks]
+        self._looks = [x for x in looks if len(x.much) > 1]
+        for piece in self._walk.taps if self._walk else ():
+            piece.looks = [(at, left(much)) for at, much in piece.looks if len(left(much)) > 1]
+        for k in gone:
+            self._hears.pop(k)
+            self._homes.pop(k, None)
+        self._renew()
+
     def forget(self) -> None:
         """The box stands somewhere else now, or somebody wants it: only the places that the owner
         gave stay."""
@@ -603,7 +692,7 @@ def _read(rows: Any) -> List[Look]:
                 and clean(row[2]) and isinstance(row[3], dict) and len(row[3]) <= LINES_MAX):
             continue
         much = {k: float(v) for k, v in row[3].items()
-                if 0 < len(k) <= 64 and not is_stranger(k.removeprefix(FIVE))
+                if 0 < len(k) <= 64 and not is_stranger(plain(k))
                 and files.number(v) is not None and DB_MIN <= v <= DB_MAX}
         if len(much) > 1:
             out.append(Look(row[0], row[1], clean(row[2]), much))
@@ -612,4 +701,4 @@ def _read(rows: Any) -> List[Look]:
 
 
 __all__ = ["BOX", "FIVE", "Guess", "Level", "Look", "Model", "Places", "Proof", "Rooms", "VISITS",
-           "VISITS_MIN", "examine"]
+           "VISITS_MIN", "at_ear", "examine", "only", "plain"]

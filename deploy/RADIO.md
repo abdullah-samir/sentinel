@@ -165,11 +165,11 @@ everybody on its channel: every device is a line from the box, and where lines t
 Switch it on, on the page **Radar**, and walk about: within seconds it says *Movement now*, and over whose
 lines. It stays on until you switch it off, also after a restart; a scan pauses it. With the newest addition
 it also finds who keeps still, by their breath. You choose which lines count. With the
-[ear for 5 GHz](measure/README.md) the built-in Wi-Fi measures, too, and when one of the two fails the
-other goes on. The page looks back up to seven days, saves the time span that you choose, and plays it again.
+[ear for 5 GHz](measure/README.md) the built-in Wi-Fi measures, too, and with an
+[extra ear](MOVEMENT-RADAR.md#extra-ears) a board in another room; when one fails the others go on. The page
+looks back up to seven days, saves the time span that you choose, and plays it again.
 
-It is no alarm system. A cloud is where waves change, not a person: two who walk look like one, a pet counts
-too, who keeps still is found only now and then. Tell people. [More](MOVEMENT-RADAR.md).
+No alarm system: a pet counts, and who keeps still is rarely found. Tell people. [More](MOVEMENT-RADAR.md).
 
 ## How warm the board is
 
@@ -227,7 +227,7 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 | File | What is in it | Small backup |
 |---|---|---|
 | `settings.json` | the switches, which access points are yours, whom the radar never pings | yes |
-| `places.json` | where your devices stand | yes |
+| `places.json`, `outposts.json` | where your devices stand; the extra ears of the radar, and the key of each | yes |
 | `air/` | the examples you saved for the live picture: numbers only | yes |
 | `air/recordings/` | recordings of the live picture and what they showed | no, nor in the full one |
 | `guard.json`, `ear5.json` | devices it has met, new ones, gaps; how long the stick has listened, and its gaps | no |

@@ -58,6 +58,10 @@ def old(pi):                                                             # noqa:
             "deploy/sentinel-stick": "it loads a driver\n",
             "deploy/stick/modprobe.d/sentinel-stick.conf": "blacklist some_driver\n",
             "deploy/stick/udev/rules.d/90-sentinel-stick.rules": "a rule\n",
+            "deploy/systemd/sentinel-ear-kit.socket": "[Socket]\n",
+            "deploy/systemd/sentinel-ear-kit@.service":
+                "[Service]\nExecStart=/usr/local/libexec/sentinel-ear-kit\n",
+            "deploy/sentinel-ear-kit": "it writes an ear\n",
             "deploy/sysctl/60-sentinel-lan.conf": "port 80\n",
             "deploy/polkit/50-panel.rules": "may restart\n"}
     for name, text in ours.items():
@@ -159,7 +163,7 @@ def test_the_small_backup_has_what_nobody_can_download(old):
         assert name in said.split("Left out on purpose:")[1], name
 
 
-MADE = ("settings.json", "places.json", "motion-watch.json", "motion-teach.json",
+MADE = ("settings.json", "places.json", "outposts.json", "motion-watch.json", "motion-teach.json",
         "motion-place.json", "motion-records.json", "air/oven-20260101-a1b2c3.json")    # by a person
 NOTED = ("guard.json", "proof.json", "jam.json", "reach.json", "notices.json", "events.jsonl",
          "diary.jsonl.1", "radar/day-2027-01-15.jsonl", "radar/saved/20270115-080000-4f3a.json.gz",
@@ -240,6 +244,9 @@ def test_the_places_of_the_devices_come_back(old, new):
     assert "Kitchen" in (radio / "places.json").read_text()
     assert stat.S_IMODE(radio.stat().st_mode) == 0o700
     assert stat.S_IMODE((radio / "places.json").stat().st_mode) == 0o600
+    # The extra ears of the radar go on with the new Pi. Their keys are for nobody else to read.
+    assert (radio / "outposts.json").exists()
+    assert stat.S_IMODE((radio / "outposts.json").stat().st_mode) == 0o600
 
 
 def test_a_token_in_unfinished_work_stays_here(old):
@@ -484,7 +491,8 @@ def test_every_program_and_rule_of_root_is_known_to_the_installer():
     assert started.pop("sentinel-stick.service") == ["/usr/local/libexec/sentinel-stick"]
     sockets = {p.stem for p in (REPO / "deploy" / "systemd").glob("*.socket")}
     knocked = {name for name, got in started.items() if got and name.split("@")[0] in sockets}
-    assert knocked == {"sentinel-measure@.service", "sentinel-witness@.service"}
+    assert knocked == {"sentinel-measure@.service", "sentinel-witness@.service",
+                       "sentinel-ear-kit@.service"}
     assert set(rules) == {"50", *waits} and len(waits) == 2
     assert {name for name, got in started.items() if got} == {*waits.values(), *knocked}
     for number, unit in waits.items():
@@ -783,7 +791,8 @@ def test_a_new_appliance_without_a_backup(old, new):
     units = {p.name for p in (new.etc / "systemd" / "system").iterdir()}
     assert units == {"sentinel-dashboard.service", "sentinel-tripwire.service",
                      "sentinel-witness.socket", "sentinel-witness@.service",
-                     "sentinel-stick.service"}
+                     "sentinel-stick.service",
+                     "sentinel-ear-kit.socket", "sentinel-ear-kit@.service"}
     assert "enable sentinel-tripwire.service" in new.called         # the others are a decision
     assert "enable sentinel-witness.socket" in new.called \
         and "enable sentinel-witness@" not in new.called
@@ -793,6 +802,13 @@ def test_a_new_appliance_without_a_backup(old, new):
     assert (new.etc / "modprobe.d" / "sentinel-stick.conf").read_text() == "blacklist some_driver\n"
     assert (new.etc / "udev" / "rules.d" / "90-sentinel-stick.rules").read_text() == "a rule\n"
     assert "enable sentinel-stick" not in new.called                # a stick starts it
+    # The way to set up an extra ear of the radar: it waits, and runs only when somebody knocks.
+    assert re.search(r"(?m)^apt-get .*\besptool\b", new.called)
+    assert "enable sentinel-ear-kit.socket" in new.called \
+        and "enable sentinel-ear-kit@" not in new.called
+    program = program.with_name("sentinel-ear-kit")
+    assert program.read_text() == "it writes an ear\n"
+    assert program.stat().st_mode & 0o777 == 0o755
     port = new.etc / "sysctl.d" / "60-sentinel-lan.conf"
     assert port.read_text() == "port 80\n" and f"sysctl -p {port}" in new.called
     assert "http://127.0.0.1:8000 on the Pi itself" in said and ".local on every" not in said

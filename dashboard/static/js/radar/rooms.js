@@ -22,7 +22,7 @@
   function points() { return list(v.map && v.map.points).filter(function (p) { return p && typeof p === "object"; }); }
   function same(a, b) { return a.toLowerCase() === b.toLowerCase(); }
   function offer() {
-    return added.concat(list(rooms().offer).filter(word)).filter(function (name, i, all) { return all.findIndex(function (x) { return same(x, name); }) === i; });
+    return added.concat(list(rooms().offer || v.ears && v.ears.offer).filter(word)).filter(function (name, i, all) { return all.findIndex(function (x) { return same(x, name); }) === i; });
   }
   function stage() { return walk() ? "run" : wants !== "choose" && proof() ? "result" : "choose"; }
 
@@ -52,12 +52,13 @@
     });
   }
 
-  /* --- in which room a device stands, or the box ------------------------------------------------------------ */
-  function where(key, name) {
-    whose = { key: key, name: name }; show(f.roomer, true); drawRoomer();
+  /* --- in which room a device stands, or the box, or an extra ear (`ear`: its letter) ------------------------- */
+  function where(key, name, ear) {
+    whose = { key: key, name: name, ear: ear || "" }; show(f.roomer, true); drawRoomer();
     f.roomer.focus({ preventScroll: true });
   }
   function roomOf(key) {
+    if (whose.ear) return word((list(v.ears && v.ears.all).filter(function (e) { return e && e.letter === whose.ear; })[0] || {}).room);
     if (key === "box") return word(rooms().box);
     var p = points().filter(function (p) { return String(p.key) === key; })[0];
     return p ? word(p.room) : "";
@@ -65,16 +66,16 @@
   function drawRoomer() {
     if (!whose) return;
     var now = roomOf(whose.key);
-    R.text(f["roomer-title"], fill(whose.key === "box" ? words.where_box : words.where, { name: whose.name }));
+    R.text(f["roomer-title"], whose.ear ? whose.name : fill(whose.key === "box" ? words.where_box : words.where, { name: whose.name }));
     chips(f["roomer-chips"], offer(), function (name) { return same(name, now); }, stands);
-    show(f["roomer-none"], now);
+    show(f["roomer-none"], now && !whose.ear);
   }
   function leave() { whose = null; show(f.roomer, false); }
   function stands(room) {
-    var key = whose && whose.key;
-    if (!key) return;
+    var it = whose;
+    if (!it) return;
     leave();
-    R.ask("motion", "room", { key: key, room: room });
+    if (it.ear) R.ask("motion", "ears_place", { letter: it.ear, room: room }); else R.ask("motion", "room", { key: it.key, room: room });
   }
 
   /* --- 1: which rooms --------------------------------------------------------------------------------------- */
@@ -215,6 +216,8 @@
     });
   }
 
+  window.RadarRooms = { chips: chips, typed: typed };                     /* also for the room of an extra ear (ears.js) */
+
   R.part("motion", {
     init: function (section) {
       el = section;
@@ -240,7 +243,7 @@
       typed(f["roomer-own"], f["roomer-name"], stands);
       f.roomer.addEventListener("keydown", function (e) { if (e.key === "Escape") leave(); });
       el.addEventListener("walk-open", function () { set(true); });
-      el.addEventListener("room", function (e) { where(String(e.detail.key), e.detail.name); });
+      el.addEventListener("room", function (e) { where(String(e.detail.key), e.detail.name, e.detail.ear); });
       el.addEventListener("guide", function () { if (el.dataset.guide && el.dataset.guide !== "walk" && open) { open = false; draw(); } });
       document.addEventListener("visibilitychange", draw);
     },
@@ -248,7 +251,7 @@
       if (!el) return;
       v = view;
       if (!walk()) { closed = false; if (!busy) tap = mine = null; }
-      if (!runs()) { leave(); if (open) set(false); }
+      if (!runs()) { if (!whose || !whose.ear) leave(); if (open) set(false); }
       else if (walk() && !open && !closed) set(true);                    /* begun on another phone, or the page was reloaded */
       draw();
     },

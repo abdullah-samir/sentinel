@@ -61,6 +61,7 @@ window.RadarScene = (function () {
         q.name = String(p.name || "");
         q.known = p.known === true || p.known === undefined && (p.how === "round" || p.how === "hand");
         q.kind = KINDS.indexOf(p.kind) < 0 ? "fixed" : p.kind;
+        q.sign = q.kind === "fixed" && typeof p.ear === "string" ? "ear" : q.kind;       /* an extra ear is a device that stands still */
         q.five = p.band === "5"; q.ring = ringOf(p); q.used = p.used !== false; q.hand = p.on === false; q.on = !q.hand && p.watched !== false;
         q.carried = p.carried === true; q.near = String(p.near || ""); q.room = typeof p.room === "string" ? p.room : null;
         q.home = list(room.keys).indexOf(p.key) >= 0;                /* it stands in the room that is named now */

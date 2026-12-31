@@ -599,10 +599,13 @@ class Point:
 
 
 class Whose:
-    """Rows in, rows with an owner out."""
+    """Rows in, rows with an owner out. ``moments``: this is an extra ear, and they are what all the
+    ears know of the same receipts (``ears.py``). It stands in another room than the Pi, and who has
+    no name there is no line."""
 
-    def __init__(self, ident: Callable[[str], str] = lambda key: "") -> None:
+    def __init__(self, ident: Callable[[str], str] = lambda key: "", moments: Any = None) -> None:
         self.shelf, self.ident = Shelf(), ident                    # as in front.py
+        self.moments = moments
         self.news = False                  # somebody has come, or the shelf: see recall()
         self._recalled: Set[Tuple[str, str]] = set()
         self.names = Names()
@@ -629,8 +632,10 @@ class Whose:
         return (self.who.get(key) or {}).get("at") or ""
 
     # --- rows --------------------------------------------------------------------------------
-    def sort(self, rows: Iterable[Row], now: float, believed: bool = True) -> List[Row]:
-        """``believed``: do the gains go with the strength in dBm?"""
+    def sort(self, rows: Iterable[Row], now: float, believed: bool = True, tidies: bool = True
+             ) -> List[Row]:
+        """``believed``: do the gains go with the strength in dBm? ``tidies``: names, new pictures
+        and rates are looked after, too; twice a second, and once for an extra ear."""
         out, mine = [], []
         for r in rows:
             if r.how == NAMELESS:
@@ -649,7 +654,8 @@ class Whose:
                 and r.iq.count(0) < len(r.iq)]
         if mine:
             out += self._owners(mine, now, believed)
-        self._look_after(now)
+        if tidies:
+            self._look_after(now)
         out += self._shown(now)
         return sorted(out, key=lambda r: r.t)
 
@@ -671,11 +677,17 @@ class Whose:
 
     def _owners(self, rows: List[Row], now: float, believed: bool) -> List[Row]:
         y, out = self._true(rows, believed), []
+        if self.moments is not None:
+            for r in rows:                 # only names that were read, none by the picture
+                if r.how == "d":
+                    self.moments.add(r.t, r.line)
+            rows = [self._elsewhere(r) for r in rows]
         if self.news:
             self._recall(now)
+        lies = {} if self.moments is None else self._beside(rows, y)
         for i, r in enumerate(rows):
             if r.how != NAMELESS:
-                self._learn(r, y[i])
+                self._learn(r, y[i], lies.get(i))
                 if r.line != PI:
                     out.append(r)
         self.names.heard([r.t for r in rows if r.line != PI])
@@ -699,6 +711,24 @@ class Whose:
                 else:
                     look.waits.append(r)
         return out
+
+    def _beside(self, rows: Sequence[Row], y: np.ndarray) -> Dict[int, Tuple[float, float]]:
+        """What :meth:`_learn` asks of each wave whose sender is told and has a picture, for all of
+        them at once: with several ears that is a tenth of a core."""
+        known = [(i, look.still) for i, r in enumerate(rows) if r.how != NAMELESS
+                 and (look := self.known.get(r.line)) is not None and look.born < 0]
+        if not known:
+            return {}
+        rest, _, more = beside(y[[i for i, _ in known]], np.stack([still for _, still in known]))
+        return {i: (float(a), float(b)) for (i, _), a, b in zip(known, rest, more)}
+
+    def _elsewhere(self, r: Row) -> Row:
+        """A receipt whose sender another ear knows: this one learns his picture from it."""
+        who = self.moments.who(r.t) if r.how == NAMELESS else ""
+        if not who or who not in self.who or not self.may_be(who, r.line):
+            return r
+        self.moments.helped += 1
+        return r._replace(line=who, how="d")
 
     # --- what outlasts the run -----------------------------------------------------------------
     def load(self, shelf: Shelf) -> None:
@@ -749,19 +779,22 @@ class Whose:
             self.shelf.put(PI if key == PI else self.ident(key), "look",
                            None if thing is None else {**thing, "told": self._told})
 
-    def _learn(self, r: Row, y: np.ndarray) -> None:
-        """A receipt that the board has named itself."""
+    def _learn(self, r: Row, y: np.ndarray, lies: Optional[Tuple[float, float]] = None) -> None:
+        """A receipt that the board has named itself. ``lies``: how it lies beside the picture."""
         look = self.known.get(r.line)
         if look is None:
             look = self.known[r.line] = Look("=" + r.line, r.line, upright(y),
                                              2 * float(rough(fit(y[None], _ONES))[0]) + 1e-30, 1.0,
                                              named=True, how="r" if r.how == "r" else "d",
                                              exact=self.exact)
-        rest, _, more = beside(y[None], look.still[None])
+        if lies is None:
+            rest, _, more = (float(x[0]) for x in beside(y[None], look.still[None]))
+        else:
+            rest, more = lies
         look.count, look.others = look.count + 1, look.others + 1
         if r.rssi is not None:
             look.dbm.append(r.rssi)
-        look.add(r, y, float(rest[0]), float(more[0]), None)
+        look.add(r, y, rest, more, None)
         if look.born > 0 and len(look.y) >= BORN:                  # below 0: it can be used
             look.learn(r.t)
             look.born = -1.0
@@ -771,7 +804,7 @@ class Whose:
         self.names.told(pings, lag, to)
 
     def _look_after(self, now: float) -> None:
-        """Names, new pictures, rates: twice a second."""
+        """Names, new pictures, rates."""
         passed, self._last = min(5.0, max(.01, now - self._last)), now
         every = [k for p in self.points.values() for k in p.looks] + list(self.known.values())
         for k in every:
@@ -788,7 +821,7 @@ class Whose:
             names.count(done, np.array([t for t, _ in self.seen]), [k for _, k in self.seen])
             self._counted = end
         if now >= self._due:
-            self._due = now + NAMES_S
+            self._due = now + (NAMES_S if self.moments is None else NAMES_S / 2)
             names.spread(end)
             for p in self.points.values():
                 self._name(p)
@@ -802,8 +835,10 @@ class Whose:
         """Who is who among the pictures of this access point?"""
         names, taken = self.names, []
         strongest = max(p.looks, key=lambda x: x.power, default=None)
-        if strongest is not None and strongest.key != PI and names.always(strongest.key):
-            self._call(strongest, PI)                              # nobody is nearer than the Pi
+        # Nobody is nearer to the box's board than the Pi. An extra ear hears it as one of many.
+        for k in [strongest] * (strongest is not None) if self.moments is None else list(p.looks):
+            if k.key != PI and names.always(k.key):
+                self._call(k, PI)
         for k in list(p.looks):
             if k.key == PI:
                 continue
@@ -901,7 +936,8 @@ class Whose:
         for p in self.points.values():
             for k in p.looks:
                 if not (k.named or k.shown):
-                    k.shown = now - k.born > NAME_S and k.rate >= 1.0 and not k.mixed
+                    k.shown = now - k.born > NAME_S and k.rate >= 1.0 and not k.mixed \
+                        and self.moments is None
                     k.waits = [r for r in k.waits if now - r.t < 2 * NAME_S]
                 if (k.named or k.shown) and k.waits:
                     if self.is_line(k):

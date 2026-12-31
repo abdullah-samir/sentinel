@@ -53,7 +53,7 @@
     var n = turning() ? "round" : tab, shapes = !!(n === "waves" && live && live.shape), now = [n, shapes, fives(), runs(), live && live.now, f.word.textContent, made.disc && made.disc.hot].join();
     if (now === stood) return;                   /* a pulse comes ten times a second */
     stood = now;
-    show(f.key, runs() && (n === "sonar" || n === "room")); show(f.caption, runs()); show(f.hot, n === "sonar" || n === "room"); show(f["key-hot"], made.disc && made.disc.hot); show(f["key-room"], live && scene.points.some(function (p) { return p.home; })); show(f["key-five"], fives());
+    show(f.key, runs() && (n === "sonar" || n === "room")); show(f.caption, runs()); show(f.hot, n === "sonar" || n === "room"); show(f["key-hot"], made.disc && made.disc.hot); show(f["key-ear"], live && scene.points.some(function (p) { return p.sign === "ear"; })); show(f["key-room"], live && scene.points.some(function (p) { return p.home; })); show(f["key-five"], fives());
     R.text(f.caption, words.caption[n === "waves" && !shapes ? "lanes" : n]);
     f.stage.classList.toggle("is-old", runs() && (!live || paused()));
     var wait = !runs() || v.watch && v.watch.none ? "" : !live ? words.stage.reading : paused() ? halted() : live.now === "begins" ? words.stage.begins : "";
@@ -66,7 +66,7 @@
   }
 
   /* --- a device under the finger -------------------------------------------------------------------- */
-  function kindOf(p) { return p.kind === "light" ? words.kind.light : (words.kind[p.kind] || "") + (p.ring ? ", " + words.ring[p.ring] : ""); }
+  function kindOf(p) { return p.kind === "light" ? words.kind.light : (words.kind[p.sign] || "") + (p.ring ? ", " + words.ring[p.ring] : ""); }
   function pick(p) {
     picked = p;
     Object.keys(made).forEach(function (n) { made[n].pick(p); });
@@ -85,7 +85,7 @@
     show(f["card-off"], p.kind !== "router"); show(f["card-calc"], p.used && !!p.print);
     if (!p.print || c.dataset.print === p.print) return;
     c.dataset.print = p.print; c.width = c.height = 208; g = c.getContext("2d"); w = D.wreath(p.print, D.rgbOf(p.kind), 50, 2);
-    g.clearRect(0, 0, 208, 208); g.drawImage(w, 0, 0); g.setTransform(2, 0, 0, 2, 0, 0); g.fillStyle = D.css(D.rgbOf(p.kind)); D.sign(g, p.kind, 52, 52, 9); g.fill();
+    g.clearRect(0, 0, 208, 208); g.drawImage(w, 0, 0); g.setTransform(2, 0, 0, 2, 0, 0); g.fillStyle = D.css(D.rgbOf(p.kind)); D.sign(g, p.sign, 52, 52, 9); g.fill();
   }
   function spot(e) { var r = f.canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
   function down(e) {

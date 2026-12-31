@@ -13,7 +13,7 @@ import math
 from typing import Any, Dict, List, Optional
 
 from core.radio.motion_past import LETTERS
-from core.radio.signals.pipe import Row
+from core.radio.signals.pipe import Row, parted
 
 FULL_S = 40.0                              # so long until invented lines know their noise
 
@@ -81,10 +81,12 @@ class SimWorker:
     def more(self, what) -> None:
         self.wanted = set(what)
 
-    def answered(self, pings, lag: float, to: float) -> None:
+    def answered(self, pings, lag: Optional[float], to: float,
+                 ears: Optional[float] = None) -> None:
         self.pings += pings
         if self.chain is not None:
-            self.chain.pings({"asked": [list(p) for p in pings], "lag": lag, "to": to})
+            self.chain.pings({"asked": [list(p) for p in pings], "lag": lag, "to": to,
+                              **({} if ears is None else {"ears": ears})})
 
     def inside(self, line: str) -> None:
         self.asked = line
@@ -126,30 +128,34 @@ def answer(lines: Dict[str, dict], still=(), least: Optional[int] = None, ask=()
 
 def invented(lab) -> Optional[dict]:
     """The truth about the people of ``lab.air.place``: who rests keeps still and breathes. A device
-    in ``place.fans`` (addresses) has a fan beside it."""
+    in ``place.fans`` (addresses) has a fan beside it, and an extra ear stands at ``place.ears``
+    (letter -> metres from the box), or 3 m to its right."""
     run, place = lab.engine.parts["motion"].run, lab.air.place
     if run is None:
         return None
     known, lines, near = min(1.0, (lab.steady - lab.signals.since) / FULL_S), {}, {}
-    for key in (k for k in lab.signals.told if k not in lab.signals.out):
+    for name in (k for k in lab.signals.told if k not in lab.signals.out):
+        ear, key = parted(name)
+        ex, ey = getattr(place, "ears", {}).get(ear, (3.0, 0.0)) if ear else (0.0, 0.0)
         x = run.lines.all.get(key)
         mac = next((r for r in lab.air.radios if r.lower() == (x.ident if x else "").lower()), "")
         mac = mac or next((d.mac for d in lab.known.devices if x and d.key == x.ident), "")
         if not mac:
             continue
         d, moved = place.spot(mac), 0.0
-        far = max(.3, math.hypot(*d))
+        far = max(.3, math.dist((ex, ey), d))
         for i, p in enumerate(place.people):
-            longer = math.hypot(p.x, p.y) + math.dist((p.x, p.y), d) - far
+            here = math.dist((ex, ey), (p.x, p.y))
+            longer = here + math.dist((p.x, p.y), d) - far
             if p.moving:
-                moved = math.hypot(moved, 85 * math.exp(-longer / .45) + 14 * math.exp(-min(
-                    math.hypot(p.x, p.y), math.dist((p.x, p.y), d)) / 2.5))
+                moved = math.hypot(moved, 85 * math.exp(-longer / .45) + 14 * math.exp(
+                    -min(here, math.dist((p.x, p.y), d)) / 2.5))
             elif longer < near.get(i, (9e9, ""))[0]:
-                near[i] = longer, key
+                near[i] = longer, name
         fan = mac in getattr(place, "fans", ())
         sure = moved > 12 and not fan
         db = 20 * math.log10(max(moved, .1) / 1000)
-        lines[key] = line(max(0, min(99, round(99 * (db + 60) / 50))) if sure else 0,
+        lines[name] = line(max(0, min(99, round(99 * (db + 60) / 50))) if sure else 0,
                           .99 if sure else .01, speed="walk" if moved > 40 and sure else None,
                           machine=fan, learned=round(known, 2),
                           heard=int(28 * (lab.steady - lab.signals.since)))
