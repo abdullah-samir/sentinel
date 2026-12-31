@@ -342,6 +342,12 @@ def test_the_page_hears_when_the_answer_would_be_another_one(flat):
     changes()
     flat.ask("motion", "off")
     changes()
+    # who draws knows his own `rev`, but not that there is an older plan now, or that one is gone
+    flat.run(floor_plan.SITTING_S + 60)
+    assert ask(flat, "plan_put", rev=1, floors=[["f1", "My flat"]]).data == {"rev": 2}
+    changes()
+    assert ask(flat, "plan_back", rev=2).ok
+    changes()
 
 
 # --------------------------------------------------------------------------- what has no line now
