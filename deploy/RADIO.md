@@ -165,11 +165,11 @@ everybody on its channel: every device is a line from the box, and where lines t
 Switch it on, on the page **Radar**, and walk about: within seconds it says *Movement now*, and over whose
 lines. It stays on until you switch it off, also after a restart; a scan pauses it. With the newest addition
 it also finds who keeps still, by their breath. You choose which lines count. With the
-[ear for 5 GHz](measure/README.md) the built-in Wi-Fi measures, too, and when one of the two fails the
-other goes on. The page looks back up to seven days, saves the time span that you choose, and plays it again.
+[ear for 5 GHz](measure/README.md) the built-in Wi-Fi measures, too, and with an
+[extra ear](MOVEMENT-RADAR.md#extra-ears) a board in another room; when one fails the others go on. The page
+looks back up to seven days, saves the time span that you choose, and plays it again.
 
-It is no alarm system. A cloud is where waves change, not a person: two who walk look like one, a pet counts
-too, who keeps still is found only now and then. Tell people. [More](MOVEMENT-RADAR.md).
+No alarm system: pets count, who keeps still is found only now and then. Tell people. [More](MOVEMENT-RADAR.md).
 
 ## How warm the board is
 

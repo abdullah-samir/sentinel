@@ -473,6 +473,18 @@ def test_the_row_for_the_bands_is_only_there_with_an_ear_for_5_ghz(panel):
     assert panel.asked == [("motion", "bands", {"next": True}, "panel")]
 
 
+def test_the_row_for_the_ears_is_only_there_with_an_ear():
+    def row(ears):
+        m = model(fakes.MODEL, running("still", ears=ears), pulse("still", 9))
+        assert not [x for b in blocks(m) for x in wrong(b)]
+        return [texts(b) for b in blocks(m) if b.name == "ears"]
+    kitchen, office = {"room": "Kitchen", "state": "on"}, {"room": "Office", "state": "silent"}
+    assert row({"all": [kitchen, office]}) == ["Ears 1 of 2 Not heard: Office"]
+    assert row({"all": [kitchen]}) == ["Ears 1 of 1 Kitchen"]
+    assert row({"all": []}) == row(None) == row(7) == row({"all": [7]}) == []
+    assert row({"all": [{}]}) == ["Ears 0 of 1 Not heard:"]
+
+
 def test_who_is_not_watched_is_not_on_the_small_sonar():
     view = running("still", map={"points": [
         {"key": k, "kind": "fixed", "x": .4, "y": .4, "on": True, **more}

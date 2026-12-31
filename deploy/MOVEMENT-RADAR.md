@@ -214,6 +214,50 @@ and the page says so in one sentence.
 - A percentage beside the word comes from lines on 2.4 GHz only. When only lines on 5 GHz show something, the
   page says that instead.
 
+## Extra ears
+
+One box hears the home from one place only. A second small board in another room, an *ear*, hears the same
+devices from there and tells the box how their waves arrive. Up to eight are possible, and none is needed:
+who has none sees one line about it on the page.
+
+**Not tried on a real board yet.** All that is said here was tried with the board's own program and with
+invented boards, in invented flats: after one walk with taps, the box with one ear named the right room in
+55 of 100 looks, with two ears in 71, with three in 73. Always saying the largest room was right in 36. On
+another day it is right less often than in your walk.
+
+**What you need.** An ESP32-S3 board with the module WROOM-1, best the one called N16R8, with 4 MB of flash
+or more. Not one with the module WROOM-2: the program does not start there. A USB cable that carries data, a
+phone charger for the room, and your Wi-Fi on 2.4 GHz there. Root's helper has to be installed once on the box:
+[An extra ear](README.md#an-extra-ear-of-the-radar).
+
+**How it goes**, once for each board, on the page *Radar*, card *Ears*:
+1. Press *Add an ear*. The sensor board stays plugged in where it is: the box makes sure that it never
+   writes on that one.
+2. Plug the new board into a free USB socket of the box. When it does not answer, the page says what to try.
+3. Choose its room. It gets the name and the password of the box's own Wi-Fi. When that one does not suit,
+   because it is on 5 GHz only for example, the page says why and offers the others that the box knows.
+4. Wait while the board is written. Then pull it out, and plug it into the charger in its room.
+5. The page says when the box hears it from there, and after a minute whether the place is good: it is when
+   the ear hears at least half of the devices that keep their place, three times a second. Else move it higher,
+   away from televisions and cupboards, nearer to the middle of the home.
+6. Walk through the rooms once more. The result says how often it was right with the ears, and beside it how
+   often the box alone would have been. If the ears do not help, it says that, too.
+
+**What it does.** An ear listens to the devices of your own network that keep their place, to your access points
+and to the other ears. Never to phones, never to other networks, and it keeps nothing of what is said. It rests
+when the radar is off or paused, also during a scan. Its packets are signed, so nobody else can speak for it.
+In the picture it is a device with a sign of its own. A device has one line, whoever hears it: the ear that is
+surest stands for it, and *How it calculates* lets you choose another one. When the sensor board restarts, the
+ears go on. When only an ear shows a movement, the page says which one and gives no percentage: how often that
+is right was never measured.
+
+**Another room, or none.** *Room* tells the box where an ear stands now, *Forget* ends it. In both cases what it
+heard on your walk counts no more, and a new walk is worth it. One that comes after the walk counts for the
+rooms from the next walk on. When you forget an ear it is told to delete the password of the Wi-Fi. If the box
+cannot reach it, the page says so until it is plugged in once more. When an ear was stolen or is lost, give your
+Wi-Fi a new password. A new program for the ears comes with an update of Sentinel: the box gives it to one after
+the other, and an ear on which it does not work goes back to the old one.
+
 ## Privacy
 
 The box notes on its card what the radar noticed, so that a restart loses nothing and you can look back:
@@ -316,7 +360,8 @@ your side in more than half of the seconds, and stay away for an hour when nobod
 ## For developers
 
 `core/radio/part_motion.py` holds it together, `motion_five.py` has the ear for 5 GHz and `measure.py`
-reads what root's helper sends; the files `motion_*.py` beside it each do one thing and say
+reads what root's helper sends; `motion_ears.py` has the extra ears, `outposts.py` talks to them,
+`outpost_kit.py` sets one up, and `ear/README.md` describes the board's side; the files `motion_*.py` beside it each do one thing and say
 it in their first lines. `tests/radio/simworlds.py` has whole invented places to try it in,
 `tests/radio/simrooms.py` somebody who goes from room to room, `tests/radio/simwaves.py` rooms by physics, `simfive.py` the second ear, and `tests/radio/simsignals.py` puts the two together. The
 board's lines are `guard_motion` (the router, every addition), `guard_who`, `guard_lines` and
