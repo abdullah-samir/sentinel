@@ -209,7 +209,7 @@
 .rd-view:fullscreen .rd-play .btn{display:inline-flex!important} .rd-replay .rd-view:fullscreen .rd-time{display:block!important}
 @media (max-width:700px){.rd-way a{padding:10px 24px 8px 0} .rd-play{gap:8px} .rd-play .btn{flex:1 1 84px;min-width:84px} .rd-play .rd-tab{min-height:38px;padding:4px 10px} .rd-play>b{font-size:17px}}
 /* --- extra ears in other rooms: the card, and the steps to set one up (on a phone over the whole screen, as the walk) --- */
-.rd-ears{margin:0 0 20px} .rd-ears h2{margin-bottom:8px} .rd-ears>.mo-guide{margin-top:12px} .rd-ear-list{list-style:none;margin:0;padding:0}
+.rd-ears{margin:20px 0} .rd-ears h2{margin-bottom:8px} .rd-ears>.mo-guide{margin-top:12px} .rd-ear-list{list-style:none;margin:0;padding:0}
 .rd-ear{display:grid;grid-template-columns:22px minmax(110px,170px) minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:10px 0;border-top:1px solid var(--hairline);font-size:14px} .rd-ear:last-child{border-bottom:1px solid var(--hairline)}
 .rd-ear b{overflow-wrap:anywhere;font-size:15px} .rd-ear-say{color:var(--ink-dim)} .rd-ear-acts{display:flex;gap:8px} .rd-ear.is-poor .rd-ear-say,.rd-ear.is-silent .rd-ear-say{color:var(--ink)}
 .rd-ear::before,.mo-key .k-ear,.mo-dev.k-ear::before{content:"";justify-self:center;width:15px;height:15px;border-radius:50%;box-sizing:border-box;border:2px solid var(--ink-dim);background:radial-gradient(circle,var(--ink-dim) 32%,transparent 38%)}

@@ -74,6 +74,8 @@ def test_ears_that_do_not_help_are_told_so():
 def test_an_ear_that_is_gone_or_elsewhere_takes_only_its_own_examples_along(now):
     walker = Walker(ear=12.0).whole()
     stored = json.loads(json.dumps(walker.walk.written()))
+    spelt = {k: (id_, room.upper()) for k, (id_, room) in BOTH.items()}
+    assert not walker.walk.follow(spelt), "it is the same room"
     assert not walker.walk.follow(BOTH) and stored["ears"] == {k: list(v) for k, v in BOTH.items()}
     # Now, or after a new start of the program: it is found out from what is on the card.
     for walk in (walker.walk, RoomWalk(stored)):
