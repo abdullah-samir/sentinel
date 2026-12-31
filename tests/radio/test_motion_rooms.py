@@ -431,9 +431,11 @@ def test_what_is_sound_in_a_damaged_file_is_kept(taught):
 def test_a_clock_that_jumps_begins_anew(taught, at):
     home = Home(taught)
     home.stay("Kitchen", 20)
+    home.stay("Kitchen", 1)
+    sure = home.rooms.chances["Kitchen"]
     home.at = at
     home.stay("Bedroom", 1)
-    assert max(home.rooms.chances.values()) < .9
+    assert home.rooms.chances["Bedroom"] < sure                    # one look, not twenty
 
 
 def test_a_device_that_goes_to_5_ghz_keeps_its_room_but_teaches_another_pattern(taught):

@@ -136,14 +136,13 @@ def test_only_seconds_in_which_some_line_shows_something_count():
     assert shifts.told("b")["usual"] == pytest.approx(shifts.told("b")["floor"], abs=2)
 
 
-def test_it_reckons_once_a_second_and_forgets_at_once_who_is_not_there_any_more():
+def test_the_newest_is_told_at_every_look_and_who_is_not_there_any_more_is_forgotten_at_once():
     shifts = Shift()
     shifts.look(5.0, lines(5, a=-20, b=-20), {})
-    before = shifts.now["a"]
-    shifts.look(5.5, lines(5.5, a=-10), {})
-    assert shifts.now == {"a": before}
-    shifts.look(6.0, lines(6, a=-10), {})
-    assert shifts.now["a"].shift > before.shift + 8
+    before = shifts.now["a"].shift
+    shifts.look(5.5, lines(5.5, a=-10), {})                        # the same second
+    assert set(shifts.now) == {"a"} and shifts.now["a"].shift > before + 8
+    assert shifts._lines["a"].usual.seconds == 1                   # but it teaches once a second
 
 
 def test_a_machine_teaches_nothing_and_nothing_is_learned_while_it_shall_not():
