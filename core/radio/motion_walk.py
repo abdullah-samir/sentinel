@@ -9,7 +9,9 @@ not go on teaching for hours.
 It also keeps what a walk was worth. The examples count for the place in which they were made, and
 for the lines that were watched then. After a new start they wait until the devices arrive as strong
 as they did on the walk; when they do not, the box was moved, and the examples go. In another network
-nobody uses them. A walk that is given up leaves everything as it was before.
+nobody uses them. A walk that is given up leaves everything as it was before. An extra ear that was
+moved or forgotten since then takes only its own examples along; one that came later waits for the
+next walk.
 
 Nobody needs any of this: without a walk no room is ever named, and the radar says what it always said.
 """
@@ -17,7 +19,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from core.radio import motion_words as words, places
+from core.radio import motion_ear_words as ear_words, motion_words as words, places
 from core.radio.files import number
 from core.radio.motion_map import MOVED_DB
 from core.radio.motion_rooms import BOX, VISITS_MIN, Guess, Level, Proof, Rooms
@@ -29,6 +31,7 @@ QUIET_S, FORGOTTEN_S = 300.0, 1800.0       # no tap for so long: the visit ends,
 STAYS_S = 120.0                            # ... and of that visit only so much counts
 SHORT_S = 8.0                              # who was so long in a room expects that it counted
 OFFER = 30                                 # names that are offered
+Ears = Dict[str, Tuple[str, str]]          # letter -> (id, room), as ``motion_ears.Ears.rooms``
 
 
 class RoomWalk:
@@ -47,13 +50,18 @@ class RoomWalk:
         self.moved = False                 # it does not, and nobody has walked since
         self.missed = ""                   # the room of the last visit in which too little moved
         self.gave_up = False               # the last walk ended by itself, without a result
-        self._before: Optional[Tuple[Rooms, str, Dict[str, int]]] = None     # what a new walk replaces
+        self.ears = _ears(said.get("ears"))            # the extra ears that took part
+        self.lost = said.get("lost") is True           # one of them is gone, or stands elsewhere
+        self._now: Ears = {}                           # those that there are now
+        self._before: Optional[tuple] = None           # what a new walk replaces
         self._tapped = 0.0                 # when something was tapped last
         self._waits = False                # paused since then
 
     def written(self) -> Dict[str, Any]:
         said = self.rooms.written()
-        return {"net": self.net, "by": self.by, "strengths": self.strengths, "rooms": said} \
+        ears = {"ears": {k: list(v) for k, v in self.ears.items()}, "lost": self.lost} \
+            if self.ears or self.lost else {}
+        return {"net": self.net, "by": self.by, "strengths": self.strengths, "rooms": said, **ears} \
             if said else {}
 
     # --- does it still count here? ------------------------------------------------------
@@ -98,7 +106,19 @@ class RoomWalk:
         self._before = None
         self.rooms.forget()
         self.strengths, self.here = {}, None
+        self.ears, self.lost = {}, False
         self.missed, self.gave_up = "", False
+
+    def follow(self, now: Ears) -> bool:
+        """Which extra ears there are now. An ear is itself only in the room of the walk: when it
+        is gone or was moved, its examples count no more. True when that has just turned out."""
+        self._now = now
+        gone = [k for k, was in self.ears.items() if now.get(k) != was]
+        for letter in gone:
+            del self.ears[letter]
+            self.rooms.ear_moved(letter)
+        self.lost = self.lost or bool(gone)
+        return bool(gone)
 
     # --- once a second --------------------------------------------------------------------
     def second(self, at: float, moves: bool, lines: Mapping[str, Level], rooms: Mapping[str, str],
@@ -106,7 +126,9 @@ class RoomWalk:
         """``rooms``: line -> room of its device; ``box``: the room of the box."""
         if self.taught and not self.walking and not self.here:
             return                         # what it knows is of another place, perhaps
-        self.rooms.ears = {BOX: box} if box else {}
+        self.rooms.ears = {**({BOX: box} if box else {}), **{k: r for k, (_, r) in self._now.items()}}
+        if self.walking:
+            self.ears.update({x.ear: self._now[x.ear] for x in lines.values() if x.ear in self._now})
         if self.walking and not self._waits and at - self._tapped > QUIET_S:
             self.pause(self._tapped + STAYS_S)
         self.rooms.second(at, moves, lines, rooms)
@@ -135,8 +157,10 @@ class RoomWalk:
         why = rooms.walk([n for n in names if isinstance(n, str)], at)
         if why:
             return why
-        self._before = self.rooms, self.by, self.strengths
-        self.rooms, self.by = rooms, by
+        self._before = self.rooms, self.by, self.strengths, dict(self.ears), self.lost
+        if rooms is not self.rooms:
+            self.ears = {}
+        self.rooms, self.by, self.lost = rooms, by, False
         self._tapped, self._waits = at, False
         self.missed, self.gave_up = "", False
         return ""
@@ -180,7 +204,7 @@ class RoomWalk:
             return
         self.rooms.cancel()
         if self._before is not None:
-            self.rooms, self.by, self.strengths = self._before
+            self.rooms, self.by, self.strengths, self.ears, self.lost = self._before
         self._before, self.missed, self.gave_up = None, "", gave_up
 
     @property
@@ -218,10 +242,14 @@ class RoomWalk:
         if self.walking:
             return ""
         if self.taught and self.here:
-            return words.WALK_OTHER_LINES if by != self.by else ""
+            return words.WALK_OTHER_LINES if by != self.by else self._say_ears()
         if self.taught and not self._other(net):
             return ""                      # it finds out by itself whether the box stands there
         return words.WALK_MOVED if self.moved else words.WALK_INVITE if can else ""
+
+    def _say_ears(self) -> str:
+        new = [room for k, (_, room) in self._now.items() if k not in self.ears]
+        return ear_words.EAR_GONE if self.lost else ear_words.new_since_walk(new) if new else ""
 
     def _walk(self, paused: bool) -> Optional[Dict[str, Any]]:
         if not self.walking:
@@ -236,8 +264,13 @@ def _proof(proof: Optional[Proof]) -> Optional[Dict[str, Any]]:
     if proof is None:
         return None
     said, follows = words.proved(proof)
+    alone = getattr(proof, "alone", None)
+    if alone is not None:                  # ears took part: were they worth it?
+        said += " " + ear_words.without(alone.right, alone.of, proof.right)
+        follows = follows if proof.limit is not None else ear_words.NOT_WITH_THEM
     return {"ok": proof.limit is not None, "say": said, "then": follows,
-            "sure": words.when_sure(proof), "short": words.proved_short(proof),
+            "sure": words.when_sure(proof), "short": words.proved_short(proof) + (
+                "" if alone is None else ear_words.short_without(alone.right, alone.of)),
             "rooms": [[room, right, of] for room, (right, of) in proof.by_room.items()]}
 
 
@@ -251,6 +284,11 @@ def offered(stand: Mapping[str, str], box: str, used: Sequence[str]) -> List[str
         if name:
             out.setdefault(name.casefold(), name)
     return list(out.values())[:OFFER]
+
+
+def _ears(said: Any) -> Ears:
+    return {str(k): (str(v[0]), str(v[1])) for k, v in said.items()
+            if isinstance(v, list) and len(v) == 2} if isinstance(said, dict) else {}
 
 
 def seconds_ago(value: Any) -> float:

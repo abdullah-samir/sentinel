@@ -336,6 +336,12 @@ class Box:
         """Does a scan of Sentinel run now?"""
         return self._e.scan is not None
 
+    def tap(self, tap: Callable[[dict], None]) -> None:
+        """Every line of the board as it comes, at once and on the thread that reads it."""
+        add = getattr(self._e.bridge, "add_tap", None)
+        if add is not None:                            # without a board there is nothing to hear
+            add(tap)
+
     def may_ask(self, ip: str) -> Tuple[bool, str]:
         """May this address get a gentle ping now? (True, "") or (False, why). Only devices
         in the scope, or without one in the own network, and only over the Wi-Fi."""

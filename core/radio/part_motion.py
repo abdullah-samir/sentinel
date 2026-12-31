@@ -11,7 +11,8 @@ What makes it better: ``motion_shape`` the waves themselves, ``motion_round`` di
 ``motion_signals`` what a process of its own hears in the raw waves (who keeps still and breathes,
 how quickly somebody goes, what is only a fan), ``motion_people`` how many people move, where that
 was taught and examined, and ``motion_rooms`` in which room, after somebody has walked through them
-once (``motion_walk``). With ``motion_test`` a person can try how often all this is right,
+once (``motion_walk``). ``motion_ears`` are small boards in other rooms, where somebody has set some
+up. With ``motion_test`` a person can try how often all this is right,
 and with ``motion_watch`` he chooses which lines count.
 
 It needs no preparation and no certain network: a person switches it on, and whatever can be heard
@@ -47,6 +48,7 @@ from core.radio.known import Device
 from core.radio.measure import Measurer
 from core.radio.motion_ask import Asker
 from core.radio.motion_cloud import Ray, Sky
+from core.radio.motion_ears import Ears
 from core.radio.motion_five import FiveEar
 from core.radio.motion_help import EAR_REST_S, PASSES, Disturber, SecondEar
 from core.radio.motion_lines import EDGE, ROUTER, TOP as TOP_SHARE, Line, Lines
@@ -56,10 +58,10 @@ from core.radio.motion_past import MUCH, STATES, Past
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
 from core.radio.motion_place import LASTED_S, PLACE, WISH, Place, Places, Wish
 from core.radio.motion_record import Records
-from core.radio.motion_rooms import FIVE, Guess
+from core.radio.motion_rooms import Guess
 from core.radio.motion_round import SHOWN_S, LookRound
 from core.radio.motion_shape import Shapes
-from core.radio.motion_signals import Signals
+from core.radio.motion_signals import BEAM, Signals
 from core.radio.motion_sure import Sure
 from core.radio.motion_test import STEPS, Said, Trial
 from core.radio.motion_walk import FILE as WALK, Homes, RoomWalk, seconds_ago
@@ -95,6 +97,7 @@ ROUTER_S = 60.0                            # so long after a start it waits for 
 BROKEN_S = 60.0                            # it goes on so long after something went wrong
 FIVE_S = .2                                # what the ear for 5 GHz has is fetched at every turn
 NAMES_S = 5.0                              # ... and what the networks are called is looked up
+BOARD = ("board", "restart")               # pauses in which only the board is missing
 
 
 @dataclass
@@ -121,6 +124,7 @@ class _Run:
     told: float = -1e9                                 # ... and the last one that was measured
     past: Past = field(default_factory=Past)
     sure: Sure = field(default_factory=Sure)
+    sure_say: str = ""                                 # its sentence, or that only an ear shows it
     sky: Sky = field(default_factory=Sky)
     carried_off: Moved = field(default_factory=Moved)
     turns: plan.Turns = field(default_factory=plan.Turns)
@@ -162,6 +166,7 @@ class MotionPart(Part):
     make_asker = staticmethod(Asker)
     make_worker = staticmethod(Worker)
     make_measurer = staticmethod(Measurer)
+    make_ears = staticmethod(Ears)
     neighbours = staticmethod(plan.neighbours)
 
     def start(self) -> None:
@@ -173,6 +178,8 @@ class MotionPart(Part):
         self.asker = self.make_asker(self.box.mono)
         self.signals = Signals(self.make_worker(mono=self.box.mono))
         self.five = FiveEar(self.box, self.make_measurer)
+        self.extra = self.make_ears(self.box)           # they outlive "off", too
+        self._with_ears = False                        # does the signal chain know of any?
         self.trial = Trial()
         self.places = Places(self.box.load(PLACE))     # they outlive "off": the box still stands
         self._written = ""                             # what the card has of them
@@ -198,6 +205,8 @@ class MotionPart(Part):
     def act(self, verb: str, args: dict, by: str) -> Answer:
         if verb.startswith("record_"):
             return self.records.act(verb, args, by)
+        if verb.startswith("ears_"):
+            return self.extra.act(verb, args)
         do = getattr(self, f"_do_{verb}", None)
         return do(args) if do is not None else super().act(verb, args, by)
 
@@ -253,7 +262,7 @@ class MotionPart(Part):
         board, mono = self.box.board, self.box.mono()
         self.place.directions = self.place.directions.without_strangers()
         lines = Lines("", self._maker, self.place.keys)
-        lines.simple = self.box.settings.radar_simple
+        lines.simple, lines.named = self.box.settings.radar_simple, self.extra.names
         self.watch.now.without_strangers()
         lines.choose(self.watch.now.takes, self.watch.now.off)
         self.run = _Run(mono, board.restarts, board.addition, at=mono, since=mono, listens=mono,
@@ -563,7 +572,11 @@ class MotionPart(Part):
         line = self._line(args)
         if line is None or not line.watched:
             return Answer(False, NOT_NOW)
-        self.signals.look_inside(line.key, self.run.at)
+        ear = args.get("ear")
+        if self.extra.there and isinstance(ear, str) and ear in self.extra.book:
+            self.signals.look_inside(line.key, self.run.at, ear)
+        else:
+            self.signals.look_inside(line.key, self.run.at)
         return Answer(True, "")
 
     def _do_past(self, args: dict) -> Answer:
@@ -602,7 +615,8 @@ class MotionPart(Part):
     def _in_the_way(self) -> Optional[dict]:
         """A view that says why it cannot be switched on now, None when it can. The place and the
         network are never in the way: they only decide how much can be heard."""
-        board, alone = self.box.board, self.box.settings.radar_bands != "2.4" and self.five.possible
+        board, bands = self.box.board, self.box.settings.radar_bands
+        alone = bands != "2.4" and self.five.possible or bands != "5" and self.extra.possible
         missing = self.missing(addition=True)
         if missing and not alone:
             return missing
@@ -666,11 +680,16 @@ class MotionPart(Part):
         if self.box.scanning():
             return "scan"
         back, board = self.run is not None and self.run.back, self.box.board
-        if self.five.hears or self.run is not None and self.run.bands == "5":
+        if self._others_hear or self.run is not None and self.run.bands == "5":
             return "carried" if self._carried() else ""        # it does not need the board
         if self.missing(addition=True) or self._fallen() or back and not board.addition.on:
             return "restart" if back and board.talking else "board"
         return "carried" if self._carried() else ""
+
+    @property
+    def _others_hear(self) -> bool:
+        """Does somebody else hear now, so that the radar does not need the board?"""
+        return self.five.hears or self.extra.hears
 
     # --- while it runs ----------------------------------------------------------
     def frame(self, f: dict, at: float) -> None:
@@ -711,9 +730,11 @@ class MotionPart(Part):
 
     def tick(self, now: float) -> None:
         run, mono = self.run, self.box.mono()
+        self.extra.look()
         if run:
             self._time(run, now)
             self._hear_five(run, mono)
+            self._hear_ears(run, mono)
             run.lines.until(run.at)
             self._look_at_board(run)
             self._go_on(run, mono)
@@ -743,6 +764,19 @@ class MotionPart(Part):
                 if line.kind != "phone" and line.on:
                     run.round.hear(key, row.dbm, run.at)
 
+    def _hear_ears(self, run: _Run, mono: float) -> None:
+        """What the extra ears in other rooms have heard since the last turn."""
+        if not (self.extra.there or self._with_ears) or not run.is_due("ears", mono, FIVE_S):
+            return
+        self._with_ears = self.extra.there              # once more when the last one is forgotten
+        listens = self.extra.there and run.bands != "5" and self._pause() in ("", *BOARD)
+        if listens and run.is_due("names", mono, NAMES_S):
+            run.names = self._names()
+        close = {k: self.signals.by_ear.get(k, "") for k, rate in self.signals.wants.items()
+                 if rate >= BEAM} if listens else {}
+        heard = self.extra.turn(run.lines, self._seen_at.values(), run.names, run.at, listens, close)
+        self.signals.hear_ears(heard, self.extra.ids, run.at)
+
     def _go_on(self, run: _Run, mono: float) -> None:
         paused = self._pause()
         self._follow_link(run)
@@ -770,6 +804,7 @@ class MotionPart(Part):
                 run.curve.append(None)
             else:
                 self._second(run)
+            self.extra.second(not paused and not self.walk.walking and not self.trial.now)
         if self.signals.moving and not self._disturbed(run):
             run.judge.sees()                           # before the second is over
         self._picture(run)
@@ -828,7 +863,7 @@ class MotionPart(Part):
             self.teacher.elsewhere()                   # perhaps: the strengths will tell
             self.walk.elsewhere()
         run.link = here if low else ("", None)
-        run.asks = bool(here[0]) or link is not None and self.five.hears
+        run.asks = bool(here[0]) or link is not None and self._others_hear
         net = home.router[1] or here[0]
         if self.watch.net is None or net and net != self.watch.net:
             self.watch.enter(net)
@@ -980,10 +1015,12 @@ class MotionPart(Part):
             self.place.room = self.place.room or self.walk.box_room
         elif found:
             self.box.store(WALK, {})
+        if self.walk.follow(self.extra.rooms) and self.walk.taught and not self.walk.walking:
+            self.box.store(WALK, self.walk.written())
         levels = self.signals.levels(run.lines.all)
         self.walk.second(run.at, moves, levels,
-                         {k: self.homes.of(k.removeprefix(FIVE)) for k in levels},
-                         self.place.room)
+                         {x.ident: self.homes.of(x.ident) for x in run.lines.all.values()
+                          if x.kind in ("router", "fixed")}, self.place.room)
 
     def _room(self, run: _Run) -> Optional[Guess]:
         """Where something moves now, when that may be said."""
@@ -1036,8 +1073,8 @@ class MotionPart(Part):
             run.asked = run.missed = 0
             run.due.pop("waves", None)
             run.lines.numbers_anew()
-            if self.five.hears:
-                pass                                   # the other ear has heard no pause
+            if self._others_hear:
+                pass                                   # these have heard no pause
             elif run.at - run.told <= SHORT_S:
                 run.judge.again()
             else:
@@ -1112,6 +1149,8 @@ class MotionPart(Part):
             five = signals.moving and not signals.shows if now == "moving" else count == {"5"}
             sure.second(now, signals.seen_by(all_), len(low), self._least(run),
                         self.trial.results, five)
+        run.sure_say = sure.say if not self.extra.there else self.extra.only(
+            sure.say, run.now, signals.moving and not signals.shows, all_, signals.by_ear)
 
     def _remember(self, run: _Run) -> None:
         """This second, for who looks back: ten minutes in memory, days on the card. There nothing is
@@ -1158,6 +1197,7 @@ class MotionPart(Part):
         self.asker.end()
         self.box.ping(self.key, "")
         self.five.turn(False)                          # the chip goes back
+        self.extra.rest()
         self._measure(self.box.mono())
 
     # --- the pings ------------------------------------------------------------------
@@ -1308,6 +1348,7 @@ class MotionPart(Part):
 
     def stop(self) -> None:
         self._end("stop")
+        self.extra.stop()
 
     def clock_moved(self, seconds: float) -> None:
         self.records.clock_moved(seconds)
@@ -1346,7 +1387,7 @@ class MotionPart(Part):
                "rooms": self.walk.rest(self.places.net),
                "sure": None, "sure_say": "",
                "simple": self.box.settings.radar_simple, "bands": self._bands(run),
-               "records": self.records.view(now),
+               "records": self.records.view(now), "ears": self._ears(),
                "kept": {"say": ""}, "falls": {"n": 0, "last": None, "measured": None, "say": ""}}
         if run:
             return self._running(run, own, to)
@@ -1412,9 +1453,15 @@ class MotionPart(Part):
                 chain["state"], chain["breath_in"])}, test=self._test(run),
             people=self._people(run), round=run.round.view() if run.round else None,
             teach=self._lessons(run, phones), exam=self._exam(), sure=dict(run.sure.said),
-            sure_say=run.sure.say, falls=self._falls(run), rooms=self._rooms(run),
+            sure_say=run.sure_say, falls=self._falls(run), rooms=self._rooms(run),
             kept={"say": words.kept(**self.signals.kept)})
+        if self.extra.there:
+            own["ears"] = self._ears(lines, self.signals.heard_by())
         return self.short(state, why.format(to=to), headline, level, **own)
+
+    def _ears(self, *more) -> dict:
+        self.homes.look()
+        return self.extra.view(self.place.room, self.homes.used(), *more)
 
     def _bands(self, run: Optional[_Run]) -> dict:
         """Which bands count, how many lines each has, and how the ear for 5 GHz is."""
@@ -1484,6 +1531,9 @@ class MotionPart(Part):
                         "used": x.watched and (x.share is not None or key in run.turns.asked),
                         "carried": x.carried() if x.kind == "phone" else None, "near": x.room,
                         "room": self.homes.of(x.ident) if x.kind in ("router", "fixed") else None})
+            letter = self.extra.letter_of(x.ident)
+            if letter:
+                out[-1]["ear"] = letter                # it has a sign of its own
         return out
 
     def _rooms(self, run: _Run) -> dict:
@@ -1507,6 +1557,7 @@ class MotionPart(Part):
             ("Sensor board", low and not self.missing(addition=True)),
             ("Pi's Wi-Fi", pinging),
             ("Built-in Wi-Fi on 5 GHz", self.five.hears),
+            *((f"Ear in {room}", True) for room in self.extra.helping),
             ("USB adapter", run.ear.helps),
             ("Two small radios", low and run.at - run.air.looked < 90),
             ("Address book", any(book.by_key(x.ident) for x in run.lines.all.values())),
@@ -1605,8 +1656,9 @@ class MotionPart(Part):
                 "chain": signals.shown(), "asks": signals.wants, "inside": signals.inside,
                 "prints": signals.prints, "whose": signals.owners, "rooms": self._heard_in(run),
                 "doubt": signals.doubt,
-                "sure": dict(sure.said), "sure_say": sure.say, "evidence": sure.evidence,
-                "test": {"left": left[0], "of": left[1]} if left else None}
+                "sure": dict(sure.said), "sure_say": run.sure_say, "evidence": sure.evidence,
+                "test": {"left": left[0], "of": left[1]} if left else None,
+                **(self.extra.pulse(signals.by_ear, signals.heard_by()) if self.extra.there else {})}
 
     def _heard_in(self, run: _Run) -> dict:
         """How loud every line is beside what is usual on it, in dB, and what follows for the rooms."""
