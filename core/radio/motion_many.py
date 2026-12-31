@@ -30,6 +30,7 @@ MORE = 10                                  # another ear takes over when it is a
 #                                            much more of 99: 5 dB
 NEAR_S, OLD_S, FOLLOW_S = .05, 60.0, 30.0           # see RouterClock
 CLOCKS = 8                                 # access points at once
+APART_S, APART_MAX = .03, .1               # see Enough
 
 
 def name(ear: str, key: str) -> str:
@@ -64,6 +65,25 @@ class RouterClock:
         self._known = [x for x in self._known if at - x[1] < OLD_S][1 - CLOCKS:]
         self._known.append([at - there, at, 1])
         return at
+
+
+class Enough:
+    """Which waves of the ears the chain gets. Three ears that hear a device which is asked 90 times
+    a second would need one and a half cores, and say no more than with some of them. So with
+    several ears a line of an ear brings one wave in each ``APART_S`` for every ear, and never less
+    than ten a second. The moments are the same for all of them, so all keep the same receipts."""
+
+    def __init__(self) -> None:
+        self._last: Dict[str, int] = {}
+
+    def takes(self, line: str, at: float, ears: int) -> bool:
+        if ears < 2:
+            return True
+        part = int(at / min(APART_MAX, APART_S * ears))
+        if self._last.get(line) == part:
+            return False
+        self._last[line] = part
+        return True
 
 
 # --- one line for each device ---------------------------------------------------------------

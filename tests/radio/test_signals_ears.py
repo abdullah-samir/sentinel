@@ -10,6 +10,7 @@ import pytest
 from core.radio.signals import mind as M
 from core.radio.signals.ears import Ear, Moments
 from core.radio.signals.pipe import EARS, KEY_MAX, Reader, Row, pack, parted
+from core.radio.signals.whose import Whose, beside
 from tests.radio import simwaves
 from tests.radio.simears import NUMBER, Many, looks
 
@@ -188,3 +189,28 @@ def test_without_an_ear_the_answer_has_no_word_of_them():
     c = chain(many, "")
     last = [s for _t, s in looks(c, many.rows(10, only=("",)), 10)][-1]
     assert "ears" not in last and "board" not in last["movers"] and not c.ears
+
+
+def test_what_is_reckoned_at_once_for_an_ear_is_what_the_box_reckons_wave_by_wave():
+    rows = [r for r in home().rows(20, only=("",)) if r.how == "d"]
+    whose = Whose(moments=Moments())
+    whose.who = {r.line: {"at": "router"} for r in rows}
+    y = whose._true(rows, True)
+    whose._owners(rows, 20.0, True)
+    lies = whose._beside(rows, y)
+    assert len(lies) == len(rows) > 200 and len(whose.known) > 3
+    for i, r in enumerate(rows):
+        rest, _, more = beside(y[i][None], whose.known[r.line].still[None])
+        assert lies[i] == pytest.approx((float(rest[0]), float(more[0])), rel=1e-3, abs=1e-5)
+
+
+def test_an_ear_looks_after_its_names_once_a_second_and_not_all_ears_at_the_same_look(monkeypatch):
+    when = []
+    monkeypatch.setattr(Whose, "_look_after", lambda self, now: when.append((self, now)))
+    ears = [Ear(k, NUMBER[k], lambda key: key, lambda key: .12, Moments()) for k in "bc"]
+    for ear in ears:
+        ear.whose.works = lambda now: True
+        for n in range(8):
+            ear.hear([], n / 2, {}, ())
+    b, c = ([at for whose, at in when if whose is ear.whose] for ear in ears)
+    assert len(b) == len(c) == 4 and not set(b) & set(c)
