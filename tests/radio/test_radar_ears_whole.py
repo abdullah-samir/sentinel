@@ -1,9 +1,9 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""An extra ear, from one end to the other: somebody walks through an invented flat, the waves are made by
-physics, once as they arrive at the box and once in the far room. The ear there sends its waves in signed
-packets, the receiver opens them, the radar gives each to the line of its device, the real arithmetic
-hears them, he taps on the page, and the page names the room. It shows that all the pieces fit together,
-and nothing about a real home; the numbers of invented flats come from other programs."""
+"""An extra ear, from one end to the other: somebody walks through an invented flat, the waves are
+made by physics, once as they arrive at the box and once in the far room. The ear there sends its
+waves in signed packets, the receiver opens them, the radar gives each to the line of its device,
+the real arithmetic hears them, he taps on the page, and the page names the room. It shows that all
+the pieces fit together, and nothing about a real home."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -16,8 +16,8 @@ from tests.radio.simears import Own
 from tests.radio.simsignals import real
 from tests.radio.test_radar_page import find, section, site, text  # noqa: F401 - two are fixtures
 
-# In which part of the flat somebody walks about when he is in this room. The box stands in the living
-# room, the ear in the study, and what stands in the study is too far away for the box.
+# In which part of the flat somebody walks about when he is in this room. The box stands in the
+# living room, the ear in the study, and what stands in the study is too far away for the box.
 ROOMS = {"Living room": ((.8, 1.0), (3.0, 4.8)), "Study": ((7.4, 1.0), (9.4, 4.8))}
 BOX, EAR = (1.8, 3.0, .8), (8.6, 3.0, 1.4)
 LAMP = simwaves.Device((9.4, 5.2, 1.0), 6.0)
