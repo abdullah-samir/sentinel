@@ -732,6 +732,7 @@ class Rooms:
         self._used: FrozenSet[str] = frozenset()                   # the lines of the looks
         self._edition = 0                  # another number for other looks
         self._news: Set[str] = set()       # lines of which something else is said than at the last look
+        self._told: Mapping[str, str] = {}                     # where the devices stand, as it was said last
         self._seen: Any = None             # ... and what was said of the ears then
         self._wants: Any = None            # what is being made anew now, by what it is made of
         self._proves = False               # is an examination being made?
@@ -759,7 +760,7 @@ class Rooms:
 
     def _written(self, looks: Sequence[Look]) -> Dict[str, Any]:
         used = {k for x in looks for k in x.much}
-        return {"homes": {k: v for k, v in self._homes.items() if v},
+        return {"homes": dict(self._homes),
                 "hears": {k: v for k, v in self._hears.items() if v != BOX and k in used},
                 "ears": {k: v for k, v in self.ears.items() if v}, "when": self._when,
                 "looks": [[x.round, x.visit, x.room, x.much] for x in looks]}
@@ -767,6 +768,11 @@ class Rooms:
     @property
     def taught(self) -> bool:
         return bool(self._looks)
+
+    @property
+    def devices(self) -> FrozenSet[str]:
+        """Whose lines have taught something."""
+        return self._devices
 
     # --- what was learned ---------------------------------------------------------------
     @property
@@ -829,6 +835,7 @@ class Rooms:
     def _take_looks(self, looks: List[Look]) -> None:
         self._looks, self._edition = looks, self._edition + 1
         self._used = frozenset(k for x in looks for k in x.much)
+        self._devices = frozenset(map(plain, self._used))
         there = {x.visit for x in looks}
         self.spent = [x for x in self.spent if not x.visit or x.visit in there]
 
@@ -885,10 +892,17 @@ class Rooms:
         that counts, by ``Line.ident``; ``rooms``: where they stand, "" or left out: not given."""
         lines = {k: x for k, x in lines.items() if _stands(k)}
         for k, x in lines.items():
-            room = self._name(rooms.get(k) or rooms.get(plain(k)) or "")
-            if self._homes.get(k) != room or self._hears.get(k) != x.ear:
-                self._homes[k], self._hears[k] = room, x.ear
+            if self._hears.get(k) != x.ear or k not in self._homes:
+                self._hears[k] = x.ear
+                self._homes.setdefault(k, "")
                 self._news.add(k)
+        if self._news or rooms != self._told:                  # all lines of a device at once, also the silent ones
+            self._told = rooms
+            for k, before in self._homes.items():
+                said = rooms.get(k, rooms.get(plain(k)))
+                if said is not None and self._name(said) != before:
+                    self._homes[k] = self._name(said)
+                    self._news.add(k)
         much = {k: v for k, x in lines.items() if files.number(v := x.much) is not None}
         self.now, self.chances, self.all_chances = None, {}, {}
         if self._walk is not None:         # as long as somebody walks no room is named

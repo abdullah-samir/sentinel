@@ -105,16 +105,21 @@ class Walks:
 
     def read(self, name: str) -> Optional[Dict[str, Any]]:
         """The whole walk, None when it is not there or cannot be read."""
-        said = files.read_json(self._path(name))
+        try:
+            with open(self._path(name), "rb") as fh:
+                said = said_by(fh.read(files.READ_MAX + 1))
+        except (OSError, ValueError, RecursionError):
+            return None
         return said if head(name, said).sound else None
 
-    def write(self, name: str, said: Mapping[str, Any], turn: int) -> None:
-        """``OSError`` when it could not be written; then the old one is still there."""
+    def write(self, name: str, said: Mapping[str, Any], turn: int) -> bool:
+        """True: it is on the card. ``OSError`` when it could not be written; then the old one is still there."""
         raw = text(said)
         with self._lock:
             if turn > self._done.get(name, -1):
                 files.keep(self._path(name), said, raw)
                 self._done[name] = turn
+        return True
 
     def delete(self, name: str, turn: int) -> None:
         with self._lock:
@@ -175,13 +180,35 @@ def text(said: Mapping[str, Any]) -> bytes:
         {k: v for k, v in rooms.items() if k != "looks"})[:-1] + b',"looks":[' + looks + b"]}}"
 
 
+def said_by(raw: bytes) -> Any:
+    """The way back, look by look as well. What somebody else has written is read in one go. ``ValueError`` when it makes no
+    sense."""
+    at = raw.find(b',"looks":[')
+    try:
+        said, rest = json.loads(raw[:at] + b"}}"), raw[at + 10:].decode()
+        looks, read, i = [], json.JSONDecoder().raw_decode, 0
+        while rest[i] != "]":
+            look, i = read(rest, i)
+            looks.append(look)
+            i += rest[i] == ","
+        if rest[i:] != "]}}":
+            raise ValueError("not as we write it")
+        said["rooms"]["looks"] = looks
+        return said
+    except (ValueError, LookupError, TypeError):
+        return json.loads(raw)
+
+
 # --- the walk of an older program -----------------------------------------------------------------------
 def id_of_old(said: Any) -> str:
     """Made from what it has taught, so it is the same at every start. "" when there is nothing in it."""
     rooms = said.get("rooms") if isinstance(said, dict) else None
     if not isinstance(rooms, dict) or not isinstance(rooms.get("looks"), list) or not rooms["looks"]:
         return ""
-    return "w" + hashlib.sha256(json.dumps(rooms, sort_keys=True).encode()).hexdigest()[:6]
+    of = hashlib.sha256()
+    for x in ({k: v for k, v in rooms.items() if k != "looks"}, *rooms["looks"]):
+        of.update(json.dumps(x, sort_keys=True).encode())
+    return "w" + of.hexdigest()[:6]
 
 
 def old_words(said: Mapping[str, Any]) -> Collection[str]:
@@ -317,4 +344,4 @@ class Desk:
 
 
 __all__ = ["AGAIN_S", "DRAFT", "Desk", "Head", "MOST", "OLD", "VERSION", "Walks", "head", "id_of_old", "is_id", "new_id",
-           "of_old", "old_words", "strengths", "text", "too_many"]
+           "of_old", "old_words", "said_by", "strengths", "text", "too_many"]

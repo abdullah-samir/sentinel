@@ -21,10 +21,10 @@ from functools import partial
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.radio import motion_walk_words as walk_words, motion_words as words, room_book
-from core.radio.motion_map import MOVED_DB
 from core.radio.motion_one import Row
 from core.radio.motion_rooms import BOX, FEW_ROOMS, MANY_ROOMS, ROOMS_MAX, ROOMS_MIN, plain
 from core.radio.motion_run import LATER, RANKS, Orders, Question, Run
+from core.radio.motion_stands import Stand, which
 from core.radio.motion_walk import YOUNG_S, About, Ears, Going, RoomWalk, finished, read, seconds_ago
 from core.radio.motion_walks import AGAIN_S, DRAFT, Desk, Head, Walks, head, new_id, too_many
 from core.radio.parts import Answer
@@ -33,7 +33,7 @@ from core.radio.room_book import same_room
 log = logging.getLogger("sentinel.radio")
 
 OWNERS_S = 60.0                            # between two looks whether a walk without a place belongs here
-ENOUGH, SAME_DB = 3, 5.0                   # so many devices tell it, and so near they are in the mean
+JUST_S = 5.0                               # who answers so soon after the buttons were others means the ones before
 
 
 @dataclass
@@ -41,7 +41,9 @@ class Over:
     """A walk that is over, until the place of the box names it and nothing is left to be cleared away."""
     going: Going
     id: str
+    replaces: str = ""                     # the walk that the place had when this one ended
     said: Optional[Dict[str, Any]] = None  # its file, as soon as it is made
+    kept: bool = False                     # it is on the card
 
 
 class WalkOrders(Orders):
@@ -53,7 +55,10 @@ class WalkOrders(Orders):
         self._over: Optional[Over] = None
         self._drafted: Any = None          # what the card has of the walk that goes on, or gets just now
         self._turns = 0                    # decisions about files so far
+        self._stood_at = ""                # the place of the box, when it was another one last
         self._again_due = self._owners_due = 0.0
+        self._draft_can: Tuple[bool, str] = False, ""          # can the walk that waits go on, else why not ...
+        self._draft_could = -1e9                               # ... and when it could for the last time
         now = self.box.now()
         self._desk.ask("old", partial(self._walks.take_over, now), self._walk_of_before, keeps=True)
         self._desk.ask("look", self._look_at_walks, self._walks_are)
@@ -66,17 +71,29 @@ class WalkOrders(Orders):
         self.walk.follow(self._ears_of_walk())
         self.walk.heed(room_book.load(self.box.config))
         self._whose_walk()
-        if self._over and self._over.said and "keep" not in self._desk and self.box.mono() >= self._again_due:
+        if self._over and self._over.kept and self.box.mono() >= self._again_due:
             self._name_walk()
         elif self.box.mono() >= self._owners_due:
             self._nobodys_walk(run)
         self.walk.look()
         self._keep_draft(run)
+        self._draft_can = self._can_go_on(run)
+        if self._draft_can[0]:
+            self._draft_could = self.box.mono()
 
     def _second_walk(self, run: Run, moves: bool) -> None:
         pass
 
     def _moved_walk(self, run: Optional[Run]) -> None:
+        """A place that was only taken for another one is gone from the list. A walk that was made there belongs to the
+        one that it is."""
+        was, self._stood_at = self._stood_at, self.stand.id
+        if self.stand.id and self.stands.of(was) is None:
+            for x in filter(None, (self.walk.draft, self._over and self._over.going)):
+                if x.about.stand == was:
+                    x.about = replace(x.about, stand=self.stand.id)
+                    if x is self.walk.draft:
+                        self._write_draft(x)
         self._whose_walk()
 
     def _fell_walk(self, run: Run) -> None:
@@ -129,7 +146,7 @@ class WalkOrders(Orders):
         walk.loads = id_
         if over and over.said:
             self._walk_came(id_, over.said)
-        elif id_ and not over:             # else it is just being made
+        elif id_ and (over is None or over.kept):              # else it is just being made
             self._desk.ask("load", partial(self._walks.read, id_), partial(self._walk_came, id_))
 
     def _walk_came(self, id_: str, said: Optional[Dict[str, Any]]) -> None:
@@ -142,20 +159,16 @@ class WalkOrders(Orders):
             self._heads[id_] = Head(id_, sound=False)
             self.walk.take(About())
             return
-        rooms = said.get("rooms") if isinstance(said.get("rooms"), dict) else {}
-        homes, ears = ({k: v for k, v in t.items() if isinstance(v, str)} if isinstance(t := rooms.get(name), dict) else {}
-                       for name in ("homes", "ears"))
+        rooms = said["rooms"] if isinstance(said.get("rooms"), dict) else {}
+        homes, ears = (rooms[k] if isinstance(rooms.get(k), dict) else {} for k in ("homes", "ears"))
         rooms = {**rooms, "homes": {k: self.things.written(plain(k)) for k in homes},
-                 "ears": {**ears, BOX: self._room_of_box()}}
+                 "ears": {**ears, BOX: self.stand.in_}}
         self._desk.ask("load", partial(read, {**said, "rooms": rooms}, id_), partial(self._walk_is_read, id_))
 
     def _walk_is_read(self, id_: str, made: Any) -> None:
         if id_ == self.walk.loads:
             self.walk.heed(room_book.load(self.box.config))
             self.walk.take(*(made or (About(id_),)))
-
-    def _room_of_box(self) -> str:
-        return self.stand.in_
 
     def _ears_of_walk(self) -> Ears:
         """The extra ears that there are, with the ids of their rooms as they were written down."""
@@ -177,12 +190,14 @@ class WalkOrders(Orders):
         return self._walks.heads(), Going.read(self._walks.read(DRAFT))
 
     def _walks_are(self, found: Optional[Tuple[Dict[str, Head], Optional[Going]]]) -> None:
-        heads, draft = found or ({}, None)
-        self._heads = {**heads, **(self._heads or {})}
-        if draft and (draft.about.id in heads or any(draft.about.id in x.added for x in heads.values())):
-            self._clear_draft(draft.about.id)          # it was finished, and the power went before it was cleared away
-        elif draft and not self.walk.walking and not self.walk.draft:
-            self.walk.draft, self._drafted = draft, (draft.about.id, draft.rooms.ended)
+        self._heads, draft = found or ({}, None)
+        if draft:
+            self._drafted = draft.about.id, draft.rooms.ended
+            done = next((x.id for x in self._heads.values() if draft.about.id in (x.id, *x.added)), "")
+            if done:                       # it was finished, and then the power went before all was cleared away
+                self._over = Over(draft, done, kept=True)
+            else:
+                self.walk.draft = draft
         self._whose_walk()
 
     def _walk_of_before(self, found: Optional[Head]) -> None:
@@ -204,6 +219,9 @@ class WalkOrders(Orders):
         self._drafted = going.about.id, going.rooms.ended
         going.about = replace(going.about, at=self.box.now(), stood={
             **going.about.stood, **(self._strengths(run) if run else {})})
+        self._write_draft(going)
+
+    def _write_draft(self, going: Going) -> None:
         copy, name = going.copy(), room_book.load(self.box.config).name
         self._write("draft", DRAFT, lambda: copy.written(name))
 
@@ -240,14 +258,17 @@ class WalkOrders(Orders):
         """Beside the engine it joins what was learned there before. Then it is written, and only when it is on the card the
         place of the box names it, and what it replaces goes."""
         self.walk.draft = None
-        adds = going.adds if self._heads and going.adds in self._heads else ""
-        self._over = over = Over(replace(going, adds=adds), adds or going.about.id)
-        older, book, now = self.walk.older(over.going), room_book.load(self.box.config), None
-        if self._is_here(over):
+        here = going.about.stand == self.stand.id
+        stand = self.stand if here else self.stands.of(going.about.stand)
+        adds = self.walk.adds_to(going.about.by) if here else going.adds
+        adds = adds if adds in self._heads else ""
+        self._over = over = Over(replace(going, adds=adds), adds or going.about.id, stand.walk if stand else "")
+        older, book = self.walk.older(over.going), room_book.load(self.box.config)
+        if here:
             self.walk.loads = over.id
 
-        def work() -> Optional[Dict[str, Any]]:
-            before = older or (read(self._walks.read(adds), adds) if adds else None)
+        def work() -> Optional[Dict[str, Any]]:                # may be done twice, when the program ends meanwhile
+            before = (older[0], older[1].copy()) if older else read(self._walks.read(adds), adds) if adds else None
             return finished(over.going, before, book.name, lambda id_: book.now(id_) or id_)
         self._desk.ask("finish", work, partial(self._is_over, over), keeps=True)
 
@@ -255,22 +276,32 @@ class WalkOrders(Orders):
         return over.going.about.stand == self.stand.id
 
     def _is_over(self, over: Over, said: Optional[Dict[str, Any]]) -> None:
-        if said is None:                   # too little is left of it, when what was carried about does not count
-            self._over, self.walk.draft = None, over.going
-            self.walk.loads = ""
+        if said is None:
+            self._not_over(over)
             return
         over.said = said
-        self._write("keep", over.id, lambda: said, lambda made: self._name_walk())
+        self._write("keep", over.id, lambda: said, partial(self._walk_is_kept, over))
         if self._is_here(over):
             self.walk.loads = over.id
             self._walk_came(over.id, said)
 
+    def _not_over(self, over: Over) -> None:
+        """Too little is left of it, because what was carried about does not count. Or something went wrong. Then it
+        waits as before."""
+        self._over, self.walk.draft = None, over.going
+        if self.walk.loads == over.id:
+            self.walk.loads = ""
+
+    def _walk_is_kept(self, over: Over, done: Any) -> None:
+        if not done:
+            self._not_over(over)
+            return
+        over.kept, self._heads[over.id] = True, head(over.id, over.said)
+        self._name_walk()
+
     def _name_walk(self) -> None:
         """The walk is on the card. From now on its place names it, and then what it replaces can go."""
         over = self._over
-        if over is None or over.said is None:
-            return
-        self._heads = {**(self._heads or {}), over.id: head(over.id, over.said)}
         stand = self.stand if self._is_here(over) else self.stands.of(over.going.about.stand)
         before = stand.walk if stand else ""
         if stand and before != over.id:
@@ -279,8 +310,8 @@ class WalkOrders(Orders):
                 stand.walk, self._again_due = before, self.box.mono() + AGAIN_S
                 return
         self._over = None
-        if stand and before and before != over.id and not self._named(before):
-            self._delete_walk(before)
+        if over.replaces and over.replaces != over.id and not self._named(over.replaces):
+            self._delete_walk(over.replaces)
         self._clear_draft(over.going.about.id)
         self._no_more_than_enough(over.id)
 
@@ -308,19 +339,18 @@ class WalkOrders(Orders):
         """A walk that no place names: an older program has made it, the list of places was lost, or a place was given up
         before its walk was finished. It belongs to the place where everybody arrives as strong as on that day; that of the
         older program to the one in which the box is, because that program knows only one."""
-        self._owners_due = self.box.mono() + OWNERS_S
         stand = self.stand
-        if not self._heads or not stand.id or self._over or self.walk.walking:
+        if self._heads is None or not stand.id or self._over or self.walk.walking:
             return
+        self._owners_due = self.box.mono() + OWNERS_S
         free = [x for x in self._heads.values() if x.sound and not self._named(x.id)]
         has = self._heads.get(stand.walk)
         found = max((x for x in free if x.old and x.net == stand.net and (has is None or has.at < x.at)),
                     key=lambda x: x.at, default=None)
         if found is None and has is None and run:
-            home, now = self._home_of_walk(stand.net), self._strengths(run)
-            near = [(off, x.id, x) for x in free if self._home_of_walk(x.net) == home
-                    and (off := _apart(x.stood, now)) is not None]
-            found = min(near)[2] if near else None
+            home = self._home_of_walk(stand.net)
+            found, _how = which([Stand(x.id, stood=dict(x.stood)) for x in free if self._home_of_walk(x.net) == home],
+                                self._strengths(run), 0.0, self.things.lead)
         if found is None:
             return
         before, stand.walk = stand.walk, found.id
@@ -335,36 +365,37 @@ class WalkOrders(Orders):
         return RANKS["unsaved"], Question("unsaved", walk_words.UNSAVED, walk_words.AGAIN, answer=again)
 
     # --- a walk that was interrupted -------------------------------------------------------------
-    def _why_not_on(self, run: Optional[Run]) -> str:
-        """Why the walk that waits cannot go on, "" when it can. " ": nobody can tell yet."""
+    def _can_go_on(self, run: Optional[Run]) -> Tuple[bool, str]:
+        """Can the walk that waits go on, and if not, why? No reason: nobody can tell yet."""
+        if self.walk.draft is None or not self.stand.id or not self.box.clock_ok():
+            return False, ""               # nothing from the card has an age before the clock is set
         about = self.walk.draft.about
-        if not self.stand.id or not self.box.clock_ok():
-            return " "                     # nothing from the card has an age before the clock is set
-        if about.stand != self.stand.id:
-            return walk_words.ELSEWHERE
-        if not 0 <= self.box.now() - about.at < YOUNG_S:
-            return walk_words.OLD
-        if run is None:
-            return walk_words.IS_OFF
-        return "" if about.by == self._walk_by(run) else walk_words.OTHER_LINES
+        why = walk_words.ELSEWHERE if about.stand != self.stand.id else \
+            walk_words.OLD if not 0 <= self.box.now() - about.at < YOUNG_S else \
+            walk_words.IS_OFF if run is None else \
+            walk_words.OTHER_LINES if about.by != self._walk_by(run) else ""
+        return not why, why
 
     def _draft_shown(self, run: Optional[Run]) -> Optional[Dict[str, Any]]:
         draft = self.walk.draft
         if draft is None or self.walk.walking:
             return None
-        why = self._why_not_on(run)
-        return {"say": walk_words.interrupted(draft.twice, why.strip()), "on": not why, "rooms": self.walk.visits(draft)}
+        on, why = self._can_go_on(run)
+        return {"say": walk_words.interrupted(draft.twice, why), "on": on, "rooms": self.walk.visits(draft)}
 
     def _ask_draft(self, run: Optional[Run]) -> List[Tuple[int, Question]]:
-        """Only what can be answered now, and what is worth it: a walk that is too short to be finished and cannot go on waits
-        without a word until the next one takes its place."""
-        why, enough = self._why_not_on(run), self.walk.draft.twice >= ROOMS_MIN
-        if why in (" ", walk_words.IS_OFF) or why and not enough:
+        """Only what can be answered now, and what is worth it: a walk that is too short to be finished and cannot go on
+        waits without a word until the next one takes its place."""
+        (on, why), draft = self._can_go_on(run), self.walk.draft
+        if not on and (why in ("", walk_words.IS_OFF) or draft.twice < ROOMS_MIN):
             return []
-        say = walk_words.interrupted(self.walk.draft.twice, why)
-        yes, no = (walk_words.FINISH, walk_words.DROP) if why else (walk_words.GO_ON, walk_words.FINISH)
-        does = {True: "finish", False: "drop"} if why else {True: "on", False: "finish"}
-        return [(RANKS["draft"], Question("draft", say, yes, no, answer=lambda yes: self._do_walk_more({"do": does[yes]})))]
+        yes, no = (walk_words.GO_ON, walk_words.FINISH) if on else (walk_words.FINISH, walk_words.DROP)
+
+        def answer(yes_: bool) -> Answer:
+            # A moment ago the second button may have been "Finish": nobody drops a walk because of that.
+            before = on or self.box.mono() - self._draft_could < JUST_S
+            return self._do_walk_more({"do": ("on" if yes_ else "finish") if before else "finish" if yes_ else "drop"})
+        return [(RANKS["draft"], Question("draft", walk_words.interrupted(draft.twice, why), yes, no, answer=answer))]
 
     def _do_walk_more(self, args: dict) -> Answer:
         """What becomes of the walk that was interrupted: ``do`` "on", "finish" or "drop"."""
@@ -384,9 +415,11 @@ class WalkOrders(Orders):
                 return Answer(False, walk_words.TOO_LITTLE)
             self._finish(draft)
             return Answer(True, "")
-        why = self._why_not_on(run).strip() or self._why_not_walk()
-        if why or not self.walk.go_on(run.at):
-            return Answer(False, why or walk_words.NO_DRAFT)
+        on, why = self._can_go_on(run)
+        why = why or self._why_not_walk() or ("" if on else walk_words.ONE_MOMENT)
+        if why:
+            return Answer(False, why)
+        self.walk.go_on(run.at)
         self._only_the_walk()
         return Answer(True, "")
 
@@ -413,7 +446,7 @@ class WalkOrders(Orders):
         """The walk through these ``rooms`` begins; each by its id, or by a word that somebody has typed."""
         why = self._why_not_walk() or (words.WALK_FIRST if self.walk.walking else "") or (
             "" if self.places.net and self.stand.id else room_book.NO_NET) or (
-            walk_words.ONE_MOMENT if self.walk.busy or self._over else "")
+            walk_words.ONE_MOMENT if self.walk.busy or self._over or self._heads is None else "")
         if why:
             return Answer(False, why)
         run, draft = self.run, self._draft_shown(self.run)
@@ -424,8 +457,9 @@ class WalkOrders(Orders):
         except room_book.NotDone as no:
             return Answer(False, str(no))
         stand = self.stand
-        why = self.walk.begin(rooms, run.at, self._walk_by(run), net=stand.net, stand=stand.id, box=self._room_of_box(),
-                              id=new_id(self._heads or ()), at=self.box.now(), stood=self._strengths(run))
+        why = self.walk.begin(rooms, run.at, self._walk_by(run), About(
+            new_id(self._heads or ()), stand.net, self.box.now(), box=self.stand.in_, stood=self._strengths(run),
+            stand=stand.id))
         if not why:
             self._only_the_walk()
         return Answer(not why, why)
@@ -487,9 +521,9 @@ class WalkOrders(Orders):
 
     def _do_walk_forget(self, _args: dict) -> Answer:
         """What the walk at this place has taught is deleted, for good."""
-        if self._over or self._heads is None:
-            return Answer(False, walk_words.ONE_MOMENT)
         stand, id_ = self.stand, self.stand.walk
+        if self._over or self._heads is None or not stand.id:
+            return Answer(False, walk_words.ONE_MOMENT if stand.id else room_book.NO_NET)
         if id_:
             stand.walk = ""
             if not self._keep_stand():
@@ -513,20 +547,12 @@ class WalkOrders(Orders):
         if not self.walk.walking and not self.walk.taught:
             return                         # nobody has walked, so there is nothing to compare with
         if not self.walk.certain:
-            self.walk.check(self._strengths(run))
+            self.walk.check(self._strengths(run), self.things.lead)
         lines = [x for x in run.lines.all.values() if x.ident]
+        stands = {x.ident for x in lines if x.kind in ("router", "fixed")} | self.walk.devices
         self.walk.second(run.at, moves, self.signals.levels(run.lines.all),
-                         {x.ident: self.things.written(x.ident) for x in lines if x.kind in ("router", "fixed")},
-                         self._room_of_box(), [x.ident for x in lines if x.kind == "phone"])
-
-
-def _apart(then: Dict[str, int], now: Dict[str, int]) -> Optional[float]:
-    """By how many dB the devices arrive differently in the mean, when that is little enough for the same place."""
-    off = [abs(dbm - now[k]) for k, dbm in then.items() if k in now]
-    if len(off) < ENOUGH or 2 * len(off) <= len(then) or 2 * sum(d >= MOVED_DB for d in off) >= len(off):
-        return None
-    mean = sum(off) / len(off)
-    return mean if mean <= SAME_DB else None
+                         {ident: self.things.written(ident) for ident in stands},
+                         self.stand.in_, [x.ident for x in lines if x.kind == "phone"])
 
 
 __all__ = ["WalkOrders"]

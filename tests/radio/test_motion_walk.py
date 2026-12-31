@@ -169,11 +169,11 @@ def test_a_second_walk_adds_to_the_first_one_and_one_with_other_lines_replaces_i
     assert walked.walk.going.adds == "w000001"
     assert walked.done() == "" and len(file_of(walked.walk)["rooms"]["looks"]) > first and walked.walk.id == "w000001"
     looks = len(file_of(walked.walk)["rooms"]["looks"])
-    walked.walk.begin(ROOMS, walked.at, "1 2", id="w000002")
+    walked.walk.begin(ROOMS, walked.at, "1 2", About("w000002"))
     assert walked.walk.going.adds == "" and walked.walk.by == "1 2"
     walked.walk.stop()
     assert walked.walk.taught and walked.walk.by == "" and len(file_of(walked.walk)["rooms"]["looks"]) == looks
-    walked.walk.begin(ROOMS, walked.at, "1 2", id="w000002")
+    walked.walk.begin(ROOMS, walked.at, "1 2", About("w000002"))
     for room in ROOMS * 2:
         walked.goes(room)
     assert walked.done() == "" and (walked.walk.id, walked.walk.by) == ("w000002", "1 2")
@@ -190,7 +190,7 @@ def test_a_walk_that_is_too_short_says_what_is_missing_and_goes_on():
 def test_a_walk_that_is_interrupted_waits_and_goes_on_as_if_nothing_had_been():
     """Only the visit that was going on is missing (SPEC 5.2; before, all of it was lost)."""
     alone = Alone()
-    alone.walk.begin(ROOMS, alone.at, "", id="w000001", at=5000.0, net="02:00:00:00:00:01", stand="s000001")
+    alone.walk.begin(ROOMS, alone.at, "", About("w000001", "02:00:00:00:00:01", 5000.0, stand="s000001"))
     for room in ("Kitchen", "Lab", "Hall", "Kitchen"):
         alone.goes(room)
     alone.walk.stop()
@@ -219,7 +219,7 @@ def test_a_walk_that_is_interrupted_waits_and_goes_on_as_if_nothing_had_been():
 
 def test_a_draft_can_be_finished_with_what_there_is():
     alone = Alone()
-    alone.walk.begin((*ROOMS, "Attic"), alone.at, "", id="w000001")
+    alone.walk.begin((*ROOMS, "Attic"), alone.at, "", About("w000001"))
     for room in ("Kitchen", "Lab", "Kitchen", "Lab", "Hall", "Kitchen"):
         alone.goes(room)
     alone.walk.stop()

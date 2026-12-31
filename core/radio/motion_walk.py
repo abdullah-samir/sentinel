@@ -23,13 +23,13 @@ Nobody needs any of this: without a walk no room is ever named, and the radar sa
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from core.radio import motion_ear_words as ear_words, motion_walk_words as walk_words, motion_words as words, places
 from core.radio.files import number
-from core.radio.motion_map import MOVED_DB
 from core.radio.motion_rooms import (BOX, ROOMS_MIN, SHORT_S, VISITS_MIN, Guess, Level, Proof, Rooms, Spent,
                                      missing)
+from core.radio.motion_stands import apart, carried
 from core.radio.motion_walks import VERSION, is_id, strengths
 from core.radio.places import same_room
 
@@ -39,7 +39,6 @@ QUIET_S, FORGOTTEN_S = 300.0, 1800.0       # no tap for so long: the visit ends,
 STAYS_S = 120.0                            # ... and of that visit only so much counts
 YOUNG_S = 1800.0                           # an interrupted walk that is older cannot go on
 OFFER = 30                                 # names that are offered
-FILE = "motion-rooms"                      # of the older program; as long as part S is not joined
 Ears = Dict[str, Tuple[str, str]]          # letter -> (id, room), as ``motion_ears.Ears.rooms``
 
 
@@ -156,6 +155,10 @@ def finished(going: Going, older: Optional[Tuple[About, Rooms]], name: Callable[
 # --------------------------------------------------------------------------- #
 class Words:
     """Rooms that are meant by their words, as long as nobody has given a list."""
+    here = ""
+
+    def home(self, id_: str) -> str:
+        return ""
 
     def now(self, id_: str) -> str:
         return id_
@@ -211,6 +214,11 @@ class RoomWalk:
         return (self.going or self).about.by
 
     @property
+    def devices(self) -> FrozenSet[str]:
+        """Those whose lines have taught something here, by ``Line.ident``, whether they are heard now or not."""
+        return self._learned.devices
+
+    @property
     def taught(self) -> bool:
         return self._learned.taught
 
@@ -248,18 +256,24 @@ class RoomWalk:
         if list_ is self._list and rooms is self._heeded:
             return
         self._list, self._heeded = list_, rooms
-        into = {} if isinstance(list_, Words) else {id_: list_.now(id_) for id_ in rooms}
+        into = {id_: self._today(id_) for id_ in rooms}
         if into != self._learned.into:
             self._learned.into = into
 
-    def check(self, now: Mapping[str, int]) -> None:
+    def _today(self, room: str) -> str:
+        """Which room of the home of now this is, "" when it was deleted. Rooms of another home are never shown."""
+        now = self._list.now(room)
+        return now if self._list.home(now) == self._list.here else ""
+
+    def check(self, now: Mapping[str, int], lead: Callable[[str], str] = str) -> None:
         """Every second, until it is certain: does everybody arrive (``now``) as strong as on the walk? What does not
-        fit may fit later, when more of them are heard or somebody has put something back."""
-        both = [abs(v - now[k]) for k, v in self.about.stood.items() if k in now]
-        if self._sure or len(both) < min(2, max(1, len(self.about.stood))):
-            return
-        self._fits = 2 * sum(d >= MOVED_DB for d in both) < len(both)
-        self._sure = self._fits and 2 * len(both) >= len(self.about.stood)
+        fit may fit later, when more of them are heard or somebody has put something back. ``lead``: the first entry of
+        a device, because several entries of one are one witness."""
+        stood = self.about.stood
+        elsewhere = None if self._sure else carried(stood, now, lead)
+        if elsewhere is not None:
+            self._fits = not elsewhere
+            self._sure = self._fits and 2 * len(apart(stood, now, lead)) >= len(set(map(lead, stood)))
 
     def follow(self, now: Ears) -> None:
         """Which extra ears there are now. An ear is itself only in the room of the walk: elsewhere what it has heard
@@ -318,16 +332,19 @@ class RoomWalk:
             and proof.limit is not None
 
     # --- the walk --------------------------------------------------------------------------
-    def begin(self, names: Sequence[Any], at: float, by: str, **where: Any) -> str:
-        """"", or why not. What was learned before stays and is added to, when it counts here. ``where``: more for
-        :class:`About`."""
+    def begin(self, names: Sequence[Any], at: float, by: str, about: About = About()) -> str:
+        """"", or why not. What was learned before stays and is added to, when it counts here. ``by``: the lines that are
+        watched now."""
         rooms = Rooms()
         why = rooms.walk([n for n in names if isinstance(n, str)], at)
         if why:
             return why
-        adds = self.id if self.here and by == self.about.by else ""
-        self._goes(Going(About(by=by, **where), rooms, adds), at)
+        self._goes(Going(replace(about, by=by), rooms, self.adds_to(by)), at)
         return ""
+
+    def adds_to(self, by: str) -> str:
+        """The walk to which another one that is made here with these lines will be added, "" when it begins anew."""
+        return self.id if self.taught and self.fits and by == self.about.by else ""
 
     def go_on(self, at: float) -> bool:
         """The walk that was interrupted goes on. False: there is none."""
@@ -472,7 +489,7 @@ class RoomWalk:
         """Every room of a walk and how often he was there; a deleted one is not shown."""
         out: Dict[str, int] = {}
         for id_, n in going.rooms.visits.items():
-            if now := self._list.now(id_):
+            if now := self._today(id_):
                 out[now] = out.get(now, 0) + n
         return [{"id": id_, "name": self._name(id_), "n": n} for id_, n in out.items()]
 
@@ -502,14 +519,7 @@ class RoomWalk:
                 "rooms": [{"id": room, "name": self._name(room), "right": right, "of": of} for room, (right, of) in
                           sorted(proof.by_room.items(), key=lambda x: order.get(x[0], len(order)))]}
 
-    # --- as long as the parts R and S are not joined: what they still ask for ------------------------------
-    def elsewhere(self) -> None:
-        pass
-
-    def box_moved(self) -> bool:
-        self.stop()
-        return False
-
+    # --- as long as part R is not joined: its fields, as they were -------------------------------------
     def rest(self, _net: str) -> Dict[str, Any]:
         return {}
 

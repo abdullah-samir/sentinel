@@ -10,7 +10,7 @@ import pytest
 
 from core.radio import motion_ear_words as words, motion_rooms, motion_walk_words as walk_words
 from core.radio.motion_rooms import BOX
-from core.radio.motion_walk import RoomWalk
+from core.radio.motion_walk import About, RoomWalk
 from tests.radio.test_motion_rooms_ears import EARS, FLAT, HOMES, NUMBER, levels
 from tests.radio.test_motion_walk import file_of
 
@@ -35,7 +35,7 @@ class Walker:
         return self
 
     def whole(self):
-        assert self.walk.begin(ROOMS, self.at, "", id="w000001") == ""
+        assert self.walk.begin(ROOMS, self.at, "", About("w000001")) == ""
         for room in ROOMS * 3:
             assert self.walk.enter(room, self.at)
             self.run(20, room)
