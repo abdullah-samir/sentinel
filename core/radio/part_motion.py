@@ -39,6 +39,7 @@ import hashlib
 import json
 import logging
 import math
+from dataclasses import replace
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.bands import BANDS
@@ -78,7 +79,7 @@ from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, F
 from core.radio.motion_signals import Signals
 from core.radio.motion_test import STEPS, Said, Trial
 from core.radio.motion_things import Things
-from core.radio.motion_walk import FILE as WALK, RoomWalk
+from core.radio.motion_walk import RoomWalk
 from core.radio.motion_watch import FILE as CHOSEN, Watch
 from core.radio import motion_words as words
 from core.radio.motion_words import HINTS, NOT_NOW, PAUSED, RUNNING
@@ -124,7 +125,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         taught = self.box.load(TAUGHT)
         self.teacher = Teacher(taught)
         self._taught_by = taught.get("by", "") if isinstance(taught, dict) else ""     # see _by
-        self.walk = RoomWalk(self.box.load(WALK))
+        self.walk = RoomWalk()                         # what a walk has taught is fetched beside: motion_do_walk
         self.things = Things(self.box, lambda: self.place.keys)
         self._router = ""                              # of the network that the box was on last
         self._seen_at: Dict[str, str] = {}             # address -> who had it, by the kernel
@@ -659,7 +660,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             self.trial.stop()
             self.walk.pause(run.at)
         if self.walk.left_alone(run.at) and self._walked(run):
-            self.walk.stop(gave_up=True)
+            self._interrupt(gave_up=True)
         self.signals.answered(self.asker.told(), mono)
         self.signals.turn(run.lines, run.at, not paused and not self._turning(run),
                           learns=not self._disturbed(run))
@@ -899,7 +900,9 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def _room(self, run: Run) -> Optional[Guess]:
         """Where something moves now, when that may be said."""
-        return self.walk.guess(self._walk_by(run)) if run.now == "moving" else None
+        guess, name = self.walk.guess(self._walk_by(run)) if run.now == "moving" else None, room_book.load(
+            self.box.config).name
+        return guess and replace(guess, room=name(guess.room), second=name(guess.second) if guess.second else "")
 
     def _try_out(self, run: Run) -> None:
         """One more second of "Test it"."""
@@ -1224,6 +1227,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def stop(self) -> None:
         self._end("stop")
+        self._stop_walk()
         self.extra.stop()
 
     def clock_moved(self, seconds: float) -> None:

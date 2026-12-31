@@ -381,13 +381,23 @@ def test_no_time_of_a_look_is_kept(taught):
     assert set(taught) == {"looks", "homes", "hears", "ears", "when"}
 
 
-def test_what_was_learned_goes_when_the_box_is_moved(taught):
-    r = Rooms(taught)
-    r.ears = {"box": "Kitchen"}
-    r.walk(["Kitchen", "Lab"], 0.0)
-    r.forget()
-    assert r.written() == {} and r.proof is None and not r.walking and r.now is None
-    assert r.ears == {"box": "Kitchen"}
+def test_work_beside_the_engine_gets_a_copy_and_the_first_one_notices_nothing(taught):
+    """Nothing that was learned is ever thrown away by itself (before, ``forget`` did that when the box was moved): a
+    walk is finished in a copy, and until that is there all is as it was."""
+    home = Home(taught)
+    first, r = home.rooms.proof, home.rooms
+    r.walk(tuple(FLAT), home.at)
+    for room in tuple(FLAT) * 2:
+        r.enter(room, home.at)
+        home.stay(room, 20)
+    copy = r.copy(home.at)                                     # the visit that goes on ends in the copy
+    assert r.room == "Bedroom" and copy.room == "" and copy.visits["Bedroom"] == 2 > r.visits["Bedroom"]
+    assert r.copy().visits == r.visits, "without a time it is left out"
+    assert copy.finish(home.at) == "" and copy.proof.of > first.of and r.proof is first and r.walking
+    home.stay("Bedroom", 20)
+    r.cancel()
+    assert r.written()["looks"] == taught["looks"] and r.proof is first
+    assert home.stay("Kitchen", 20)[-1].room == "Kitchen"
 
 
 def test_no_more_is_kept_than_there_is_room_for(monkeypatch):
@@ -445,7 +455,7 @@ def test_a_device_that_goes_to_5_ghz_keeps_its_room_but_teaches_another_pattern(
         lines["5 a"] = lines.pop("a")
         r.second(5000.0 + i, True, lines, HOMES)
     assert r.chances and r._homes["5 a"] == "Kitchen" == r._homes["a"]
-    assert "5 a" not in r._model.middle and r.written()["looks"] == taught["looks"]
+    assert "5 a" not in r._learned.model.middle and r.written()["looks"] == taught["looks"]
 
 
 # --- what the examiner tried ------------------------------------------------------------------------
@@ -515,6 +525,7 @@ def test_two_spellings_are_one_room():
     home.rooms.ears = {"box": "living ROOM"}
     assert home.rooms.walk(["Kitchen", "kitchen "], 0.0) != ""         # that is only one
     assert home.walk(("Kitchen", "living room", "BEDROOM") * 3) == ""
+    home.stay("Kitchen", 1)                                    # as long as somebody walks there are no chances
     assert len(home.rooms.chances) == 3 == len(home.rooms.proof.by_room)
     stored = home.rooms.written()
     stored["looks"][0][2] = stored["looks"][0][2].upper()
