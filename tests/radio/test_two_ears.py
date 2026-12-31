@@ -13,6 +13,7 @@ from core.radio.measure import Measured
 from core.radio.motion_lines import AGAIN_S, OTHER_S, SENDERS, Lines
 from core.radio.motion_signals import _keys, _name
 from core.radio.signals import movers as V
+from core.radio.signals.front import Front
 from core.radio.signals.mind import Chain
 from core.radio.signals.rows import WAVE, length
 from tests.radio import simwaves as sim
@@ -135,6 +136,31 @@ def test_the_second_ear_alone_finds_who_comes_in():
     said = said_of(nobody, five, 60, five.devices)
     moving = [bool(x["movers"]["least"]) for x, _ in said]
     assert not any(moving[:89]) and sum(moving[92:]) > .7 * len(moving[92:])
+
+
+@pytest.mark.parametrize("long, apart", [(FIVE, True), (WAVE, False)])
+def test_a_router_that_calls_from_two_antennas_in_turns_is_known_on_five(long, apart):
+    """So it was on the real chip on 30 December 2026: two pictures, .08 of a wave from each other,
+    one as often as the other, and in each of them little noise. Taken for one, the router was
+    never known, and every call looked like a movement. The board's lines are judged as before."""
+    calls = replace(sim.spread(1, seed=5, rate=9.8)["router"], second=.042, turned=.5)
+    calm = sim.Chip(told=False, each=.006, shake=.006, halves=0.0, delay=3.5, level=80.0,
+                    ripple=0.0, seed=5, wave=long)
+    rows = sim.Place({"router": calls}, seed=5, long=long, chip=calm).rows(60)
+    front, i = Front(wave=lambda key: long), 0
+    for now in np.arange(.5, 60, .5):
+        j = i
+        while j < len(rows) and rows[j].t < now:
+            j += 1
+        front.add(rows[i:j])
+        i = j
+        if now == 8:
+            early = front.streams(now)["router"]
+    last = front.streams(60.0)["router"]
+    assert (early.other is not None) == (last.other is not None) == apart
+    if apart:
+        assert last.learned > .9
+        assert .6 < len(last.t) / len(last.other.t) < 1.7
 
 
 def test_a_picture_of_one_band_is_never_taken_for_the_other(tmp_path):

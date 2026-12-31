@@ -71,6 +71,8 @@ HEAPS_N, HEAP_N, APART = 40, 6, 4.5        # two pictures: of so many waves, eac
 OTHER = .2                                 # many, so many sigmas from the middle between them,
 #                                            and so much of a wave another one. Less is just noise
 #                                            in one direction, which the white streams leave out
+OTHER_FIVE = .03                           # ... on 5 GHz: a router's calls came from two antennas in
+#                                            turns, their pictures .08 and 32 sigmas from each other
 JUMPS = 1.5                                # who walks jumps less, he remembers
 HEAPS_S = 1.0                              # it is looked for so often. In recordings people who
 #                                            walk came to 3.9 sigmas, two antennas had 10 to 60
@@ -217,7 +219,7 @@ def picture(a: np.ndarray, weight: np.ndarray, begin: Optional[np.ndarray] = Non
     return still
 
 
-def heaps(a: np.ndarray, still: np.ndarray) -> Optional[np.ndarray]:
+def heaps(a: np.ndarray, still: np.ndarray, least: float = OTHER) -> Optional[np.ndarray]:
     """Do these waves (in the order of time) form two heaps, and do they jump between them without
     memory? Then which one belongs to the second heap. That the gain goes with the heaps says
     nothing against it: one picture is often stronger than the other. What the gain itself does to a
@@ -239,7 +241,7 @@ def heaps(a: np.ndarray, still: np.ndarray) -> Optional[np.ndarray]:
     within = np.concatenate([c[second] - c[second].mean(), c[~second] - c[~second].mean()])
     share = np.mean(second)
     if middle[best] ** 2 < max((2 * APART * np.std(within)) ** 2,
-                               OTHER ** 2 * np.sum(np.abs(still) ** 2)):
+                               least ** 2 * np.sum(np.abs(still) ** 2)):
         return None
     jumps = np.mean(second[1:] != second[:-1])
     if jumps < JUMPS * share * (1 - share):                        # without memory: twice that
@@ -472,6 +474,7 @@ class _Line:
         self.above: Optional[float] = None                         # dB above the dBm, usually
         self.begun = self.next = self.away = self.learned = self.looked = 0.0
         self.split = 0.0                                           # when heaps are looked for again
+        self.least = OTHER                                         # ... so far from each other
         self.heat = self.clear = 0.0
         self.breaks: List[float] = []
         self.good = self.spoilt = 0.0                              # waves, of the last ones
@@ -646,7 +649,7 @@ class _Line:
             i = i[(self.slow.n[i] == 1) & (age < NEWER_S)][-3 * HEAPS_N:]
             if len(i) > len(a):
                 a = fit(self.slow.a[i], self.still)
-        other = heaps(a, self.still)
+        other = heaps(a, self.still, self.least)
         if other is None:
             return False
         self._split([picture(a[mine], np.ones(np.count_nonzero(mine))) for mine in (~other, other)],
@@ -784,6 +787,7 @@ class Front:
         for a, b in zip(begins, begins[1:] + [len(rows)]):
             part = slice(a, b)
             line = self._line(kinds[a], t[part], y[part])
+            line.least = OTHER if self.wave(line.line) == WAVE else OTHER_FIVE
             keep[a] = True
             if len(line.t):
                 keep[part] &= t[part] > line.t[-1] + 1e-5
