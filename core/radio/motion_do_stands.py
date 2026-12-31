@@ -37,8 +37,7 @@ UNDO_S = 10.0                              # so long "I carried it" can be taken
 class StandOrders(Orders):
     # --- hooks: when each is called stands in ``motion_run.py`` ---------------------------
     def _start_stands(self) -> None:
-        self._since = self.box.mono()                  # so long it has been at this place, as far as anybody knows
-        self._place_due = 0.0                           # when it looks again whether it knows the place
+        self._listens_here()
         self._new = ""                                 # the place that has begun since the program started
         self._perhaps = ""                             # the place of which the owner is asked: does it stand there?
         self._in_hand = False                          # does somebody walk about with it ("Find it", Reach test)?
@@ -65,7 +64,7 @@ class StandOrders(Orders):
             run.stood = dict(self.stand.stood)
         if run and mono >= self._place_due and self.places.net and not self._pause() and not self._turning(run):
             self._place_due = mono + (SOON_EACH if mono - self._since < LATE_S else LATE_EACH)
-            self._knows_strengths(run)
+            self._measure_here(run)
             self._look_here(run)
 
     def _second_stands(self, run: Run, moves: bool) -> None:
@@ -186,7 +185,7 @@ class StandOrders(Orders):
         that was only taken for another one, so nothing of it stays. ``must``: somebody has asked for it, so it does
         not count before it is on the card; False: it could not be saved, and all is as it was."""
         back, new = self._to_take_back(), stand not in self.stands.list
-        self._knows_strengths(run, now=True)
+        self._last_strengths(run)
         self._lessons_rest(self.stand)
         self.places.put(stand, instead)
         self.stands.trim(self._home)
@@ -215,10 +214,20 @@ class StandOrders(Orders):
             self.teacher, self._taught_by, self.trial.results = teacher, by, here.tests
         return back
 
-    def _knows_strengths(self, run: Optional[Run], now: bool = False) -> None:
-        """A place without them is never known again: so a new one gets them as soon as they are known, a minute after
-        the box was put there, and at the latest when it is carried away."""
-        if run and not self.stand.stood and not run.stood and (now or not self._just_now(run)):
+    def _measure_here(self, run: Run) -> None:
+        """A place without strengths is never known again. So they are written down as soon as they are known, a minute
+        after the box was put there; and again and again in the first ten minutes, because of a device that says little
+        it takes longer. In that time a move can go unnoticed, as what is usual changes with it: but not here."""
+        if run.stood or self.stand.stood and self.box.mono() - self._since >= LATE_S or self._just_now(run):
+            return
+        if carried(self.stand.stood, self._strengths(run), self.things.lead):
+            self._box_moved(run)
+        else:
+            self._stands_so(run)
+
+    def _last_strengths(self, run: Optional[Run]) -> None:
+        """The box leaves, and this is the last moment for a place that has none."""
+        if run and not run.stood and not self.stand.stood:
             self._stands_so(run)
 
     # --- the lessons of "Teach" and the results of "Test it" go with the place ---------------------------
@@ -236,11 +245,24 @@ class StandOrders(Orders):
         if stand.taught:
             self.teacher, self._taught_by = Teacher(stand.taught), str(stand.taught.get("by") or "")
 
+    def _lessons_of_before(self, last: Stand) -> None:
+        """The program has just started, and the file of the lessons belongs to the place of the ``last`` time. Unless they
+        rest with another one: then the power went before the file was emptied."""
+        now = self.teacher.written()
+        if any(now.items() <= s.taught.items() for s in self.stands.list if s is not last and s.id != last.twin):
+            self.teacher, self._taught_by = Teacher(), ""
+
     # --- does it know the place? ---------------------------------------------------------------------------
+    def _listens_here(self) -> None:
+        """From now on it listens where it stands now. In the first two minutes it may find out by itself what place that
+        is, so what else it would like to know has time."""
+        self._since = self.box.mono()
+        self._place_due = 0.0                          # when it looks again whether it knows the place
+        self._asks_from = self._since + SOON_S
+
     def _soon(self, run: Optional[Run]) -> bool:
-        """In the first two minutes it may find out by itself where it stands, if the radar is on, or goes on in a
-        moment. So nobody is asked."""
-        return (run is not None or self.wish.on) and self.box.mono() - self._since < SOON_S
+        """May it still find out by itself where it stands? Only while the radar is on, or goes on in a moment."""
+        return (run is not None or self.wish.on) and self.box.mono() < self._asks_from
 
     def _known_here(self, here: Stand) -> List[Stand]:
         """The places of this home at which the box may stand instead: when the owner has said in which room it is,
@@ -277,25 +299,24 @@ class StandOrders(Orders):
 
     def _back(self, run: Optional[Run], place: Stand, faces: bool = False, must: bool = False) -> bool:
         """The box stands at this old place, with the strengths of now. ``faces``: nobody has carried it, so it faces
-        the same way as before."""
+        the same way as before. ``must``: the owner says so, and the strengths may be quite others."""
         here, undo = self.stand, self._to_take_back()
         self._lessons_rest(here)
         if not faces:
             place.turned()
         place.takes(here)
-        place.moved, place.stood, place.router = False, *self._stood_now(run, here)
+        now = self._strengths(run) if run else {}
+        if must:                                       # nobody knows them for a minute after the box was carried, nor
+            place.stood = now or here.stood            # while the radar is off: then they are measured when they can be
+        else:
+            place.stood = {**place.stood, **now}
+        place.moved, place.router = False, self._router_line(run) if now else here.router
         if not self._go_to(run, place, None if here.walk else here, must):
             undo()
             return False
         if run:
             run.was_moved = False
         return True
-
-    def _stood_now(self, run: Optional[Run], here: Stand) -> Tuple[Dict[str, int], str]:
-        """How strong all arrive, and which of them is the router's own line. Nobody knows it for a minute after the
-        box was carried, nor while the radar is off; then nothing, and it is measured as soon as it can be."""
-        now = self._strengths(run) if run else {}
-        return (now, self._router_line(run)) if now else (here.stood, here.router)
 
     @staticmethod
     def _router_line(run: Run) -> str:
@@ -382,7 +403,7 @@ class StandOrders(Orders):
 
     def _strengths_anew(self, run: Run) -> None:
         """What is usual now is not what was usual on the way here."""
-        self._since, self._place_due = self.box.mono(), 0.0
+        self._listens_here()
         for x in run.lines.all.values():
             x.fit = maths.Fit()
             x.strengths.clear()
@@ -413,6 +434,7 @@ class StandOrders(Orders):
         if not self._keep_place():
             here.moved = True
             return Answer(False, words.NOT_SAVED)
+        self._asks_from = 0.0                          # he is here and answers: in which room does it stand?
         return Answer(True, say.NEW_PLACE)
 
     def _is_same(self, yes: bool) -> Answer:
