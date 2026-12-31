@@ -456,9 +456,10 @@ def path(config) -> Path:
 
 def load(config) -> Plans:
     """Never raises. The same object until the file is another one: this is asked for every second."""
-    mark, where = files.stamp(path(config)), str(path(config))
+    file = path(config)
+    mark, where = files.stamp(file), str(file)
     if where not in _known or _known[where][0] != mark:
-        _known[where] = mark, Plans(files.read_json(path(config)))
+        _known[where] = mark, Plans(files.read_json(file))
     return _known[where][1]
 
 

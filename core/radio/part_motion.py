@@ -1568,7 +1568,6 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         """How loud every line is beside what is usual on it, in dB, and what follows for the rooms: the chances
         of the model as they are, for "How it calculates". Which rooms are lit is ``self.lit``."""
         rooms, chances = self.walk.rooms, {}
-        self._plan_rooms()
         for room, p in rooms.all_chances.items() if run.now == "moving" and self._lit_walked() \
                 and not self.walk.walking else ():
             id_ = self._plan_room(room)

@@ -52,11 +52,13 @@ class PlanOrders(Orders):
         self._lit_at: Dict[str, float] = {}            # room -> the steady second in which it was named last ...
         self._lit_card: Dict[str, float] = {}          # ... and the same as the card knows it from before
         self._card_waits = False                       # what stands on the card has no age yet
-        # What was made of a file stays until the file is another one:
+        # What was made of the two files stays until one of them is another one (``_plan_look``):
         self._plan_book: Optional[room_book.Book] = None               # the list of rooms ...
-        self._plan_here: Dict[str, room_book.Room] = {}                # ... those of the home of now ...
+        self._plan_here: Dict[str, room_book.Room] = {}                # ... those of the home of now, in its order ...
         self._plan_ids: Dict[str, str] = {}                            # ... and which one each room is now
-        self._plan_seen: Tuple[Any, Any, Optional[Plan]] = (None, None, None)
+        self._plan_of: Optional[Plans] = None                          # the plans of all homes ...
+        self._plan_now: Optional[Plan] = None                          # ... and the owner's one of this home as it is
+        #                                                                shown. None: nobody has drawn one
         self._plan_laid: Tuple[str, Dict[str, tuple]] = ("", {})
         self._plan_sat: Dict[str, float] = {}          # home -> when its plan was changed last. Empty after a start:
         #                                                what was read from the card is of another sitting
@@ -66,11 +68,13 @@ class PlanOrders(Orders):
         self._plan_who: FrozenSet[str] = frozenset()
         self._lit_few: List[str] = []
         self._lit_few_of: Any = None
+        self._plan_look()
 
     def _enter_plan(self, run: Optional[Run], net: str) -> None:
         self._lit_at, self._lit_card = {}, {}          # that was at another place
 
     def _tick_plan(self, run: Optional[Run]) -> None:
+        self._plan_look()
         if run is None:
             return
         if self._card_waits and self.box.clock_ok():
@@ -79,7 +83,6 @@ class PlanOrders(Orders):
             self._lit_look_for_few(run)
 
     def _second_plan(self, run: Run, moves: bool) -> None:
-        self._plan_rooms()
         self.lit = self._lit_now(run) if moves else Lit()
         if self.lit.named:
             self._lit_at[self.lit.named] = run.at
@@ -96,7 +99,8 @@ class PlanOrders(Orders):
             self._plan_who, self._plan_came = who, self._plan_came + 1
 
     def _view_plan(self, run: Optional[Run]) -> Dict[str, Any]:
-        here, plan = self._plan_rooms(), self._plan_now()
+        self._plan_look()
+        here, plan = self._plan_here, self._plan_now
         guess = plan is None and len(here) > 1
         now = self.lit if run and run.now == "moving" else Lit()
         return {"plan": {"rev": plan.rev if plan else 0, "guess": guess,
@@ -113,7 +117,7 @@ class PlanOrders(Orders):
         return {}
 
     def _question_plan(self, run: Optional[Run]) -> List[Tuple[int, Question]]:
-        if not self.places.net or self.walk.walking or self._plan_now() is not None:
+        if not self.places.net or self.walk.walking or self._plan_now is not None:
             return []
         say, yes = (GUESSED, "Edit") if len(self._plan_here) > 1 else (DRAW, "Begin")
         return [(RANKS["plan"], Question("plan", say, yes, LATER, opens="plan"))]
@@ -122,19 +126,22 @@ class PlanOrders(Orders):
         self.lit = Lit()
         self._plan_who, self._plan_came = frozenset(), self._plan_came + 1     # from now on nobody has a line
 
-    # --- the rooms as they are now ----------------------------------------------------------
-    def _plan_rooms(self) -> Dict[str, room_book.Room]:
-        """The rooms of the home of now, in the owner's order, by their ids. Looks whether the list is another
-        one: whoever asks for a room (:meth:`_plan_room`) asks for this first."""
-        book = room_book.load(self.box.config)
+    # --- the rooms and the plan as they are now --------------------------------------------------
+    def _plan_look(self) -> None:
+        """Has somebody written another list of rooms, or another plan? Once a second, and before anything is told
+        or changed: looking at two files takes a quarter of a millisecond."""
+        book, plans = room_book.load(self.box.config), floor_plan.load(self.box.config)
+        if book is self._plan_book and plans is self._plan_of:
+            return
         if book is not self._plan_book:
             self._plan_book, self._plan_ids = book, {}
             self._plan_here = {r.id: r for r in book.shown()}
-        return self._plan_here
+        plan = plans.of(book.here)
+        self._plan_of, self._plan_now = plans, plan and plan.joined(book.now).only(self._plan_here)
 
     def _plan_room(self, room: str) -> str:
-        """Which room this one is now, "" when it was deleted or is one of another home. An older walk knows
-        the rooms by their words, and these are understood, too."""
+        """Which room this one is now, by its id; "" when it was deleted or is one of another home. An older walk
+        knows the rooms by their words, and these are understood, too."""
         if room not in self._plan_ids:
             id_ = self._plan_book.now(room if room_book.is_id(room) else self._room_meant(room))
             self._plan_ids[room] = id_ if id_ in self._plan_here else ""
@@ -177,8 +184,7 @@ class PlanOrders(Orders):
         """Through which rooms do few lines pass? Only on a plan that somebody has drawn: on a guess nobody knows
         what a line passes through. And only as long as no walk has shown how each room is seen. In a job, and
         only when the plan, the rooms or the lines are others than the last time."""
-        self._plan_rooms()
-        plan = self._plan_now()
+        plan = self._plan_now
         if plan is None or self._lit_walked():
             self._lit_few, self._lit_few_of = [], None
             return
@@ -205,21 +211,12 @@ class PlanOrders(Orders):
             self._lit_few_of = of
 
     # --- the plan ---------------------------------------------------------------------------------
-    def _plan_now(self) -> Optional[Plan]:
-        """The owner's plan of this home as it is shown now. None: nobody has drawn one."""
-        here, plans, book = self._plan_rooms(), floor_plan.load(self.box.config), self._plan_book
-        if self._plan_seen[0] is not plans or self._plan_seen[1] is not book:
-            plan = plans.of(book.here)
-            self._plan_seen = plans, book, plan and plan.joined(book.now).only(here)
-        return self._plan_seen[2]
-
     def _plan_guess(self) -> Plan:
         """Two rooms or more, and nobody has drawn a plan: as the box lays them out."""
-        here = self._plan_rooms()
-        if len(here) < 2:
+        if len(self._plan_here) < 2:
             return Plan()
         floor = Plan().floors[0][0]
-        return Plan(rooms={k: Rect(floor, *r) for k, r in self._plan_lay(list(here)).items()})
+        return Plan(rooms={k: Rect(floor, *r) for k, r in self._plan_lay(list(self._plan_here)).items()})
 
     def _plan_lay(self, rooms: Sequence[str]) -> Dict[str, tuple]:
         """These rooms side by side. Those between which somebody went on the walk lie close together."""
@@ -252,10 +249,10 @@ class PlanOrders(Orders):
 
     def _plan_told(self) -> Dict[str, Any]:
         """The answer of the order ``plan``."""
-        drawn = self._plan_now()
-        plan = drawn or self._plan_guess()
+        self._plan_look()
+        plan = self._plan_now or self._plan_guess()
         others, more = self._plan_others(plan)
-        return {**plan.shown(), "guess": drawn is None and len(self._plan_here) > 1,
+        return {**plan.shown(), "guess": self._plan_now is None and len(self._plan_here) > 1,
                 "things": {self.things.key(k): list(s) for k, s in self._plan_things(plan).items()},
                 "others": others, "more": more, "back": len(plan.before), "after": bool(plan.after)}
 
@@ -301,14 +298,16 @@ class PlanOrders(Orders):
         answer = self._plan_change(how)
         if not answer.ok:
             return answer
+        self._plan_look()
         self._plan_sat[self._plan_book.here] = mono
-        plan = self._plan_now()
-        return Answer(True, "", {**self._plan_told(), "other": True} if behind else {"rev": plan.rev if plan else 0})
+        plan = self._plan_now or Plan()
+        return Answer(True, "", {**self._plan_told(), "other": True} if behind else {"rev": plan.rev})
 
     def _do_plan_lay(self, args: dict) -> Answer:
         """The rooms that lie on no floor, side by side on this ``floor``; with ``all`` those that lie on it are laid
         out anew with them. Only proposed: the page puts it."""
-        plan = self._plan_now() or self._plan_guess()
+        self._plan_look()
+        plan = self._plan_now or self._plan_guess()
         floor, all_ = args.get("floor"), args.get("all") is True
         if floor not in [f for f, _ in plan.floors]:
             return Answer(False, floor_plan.NOT_SO)
@@ -356,10 +355,10 @@ class PlanOrders(Orders):
         """The home of now. A network of which nobody has said anything gets one: now something is kept in it."""
         if not self.places.net:
             raise NotDone(room_book.NO_NET)
-        self._plan_rooms()
+        self._plan_look()
         if not self._plan_book.here:
             room_book.home_for(self.box.config, self.places.net, now=self.box.now())
-            self._plan_rooms()
+            self._plan_look()
         return self._plan_book.here
 
     def _plan_entries(self, things: Any) -> Dict[str, Any]:
@@ -386,7 +385,7 @@ class PlanOrders(Orders):
         changes nothing."""
         if not isinstance(was, dict):
             return True
-        plan = self._plan_now() or self._plan_guess()
+        plan = self._plan_now or self._plan_guess()
         seen = Plan(plan.floors, plan.rooms, self._plan_things(plan))
         try:
             said = {**{k: was[k] for k in ("floors", "rooms") if k in was}, "things": self._plan_entries(was.get("things"))}
@@ -412,7 +411,7 @@ class PlanOrders(Orders):
     def _card_past(self, run: Run, events: bool = False) -> Dict[str, Any]:
         """The answer of the order ``past``: rows for devices, not for lines, by what is one device now, and rooms
         by their ids of today. ``names``: what every room in it is called, also one that was deleted since."""
-        self._plan_rooms()
+        self._plan_look()
         book = self._plan_book
 
         def now(room: str) -> str:
