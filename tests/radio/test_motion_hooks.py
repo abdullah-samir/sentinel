@@ -92,7 +92,7 @@ def test_the_hooks_are_called_at_their_places(lab):
     assert [x for x in now if x[0] == "enter"] == [("enter", run, sim.ROUTER)] or ("enter", None, sim.ROUTER) in part.told
     seconds = [x for x in now if x[0] == "second"]
     assert 19 <= len(seconds) <= 21 and all(x[1] is run and x[2] in (True, False) for x in seconds)
-    assert {x[1] for x in now if x[0] == "tick"} == {run}
+    assert all(x[1] is run for x in now if x[0] == "tick") and 19 <= called(lab, seen).count("tick") <= 21
     assert 1 <= called(lab, seen).count("lines") <= 12     # when somebody came, not at every turn
     assert all(x[2].key in run.lines.all for x in now if x[0] == "point")
     seen = len(part.told)
