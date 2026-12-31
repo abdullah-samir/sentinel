@@ -212,9 +212,11 @@ and the page says so in one sentence.
   quarter of an hour at most.
 - A device on 5 GHz gets pings as the others do, and from the same amount.
 - One device can have two lines, when it changes between the bands. Each has its own picture and noise.
-- The waves are half as long (5.6 cm). So a small movement changes them more. But the noise of this chip is
-  not known well: until a line knows its own noise, only a very clear change counts. In the first half minute
-  a line on 5 GHz sees less than one on 2.4 GHz.
+- The waves are half as long (5.6 cm). So a small movement changes them more. But senders there do two
+  things that look like somebody who walks: they send from two antennas, and a device answers sometimes
+  20 MHz wide and sometimes 80. So frames are compared only with frames of the same width, and of an access
+  point only its calls count. Until a line knows its sender well, for a minute or two, only a very clear
+  change counts: in this time it sees less than a line on 2.4 GHz.
 - A percentage beside the word comes from lines on 2.4 GHz only. When only lines on 5 GHz show something, the
   page says that instead.
 
@@ -269,7 +271,7 @@ much as all recordings. Where, how quickly, at least 2 and *something turns stea
 percentage, because they were only tried with invented people. Nor has movement that only the simple
 measure of the board shows, or only lines on 5 GHz.
 
-All figures here are for 2.4 GHz; only your own test counts every line. For 5 GHz there are none yet: there it was only tried in invented rooms, and with one recording of 5 seconds that others made with the same Wi-Fi chip.
+All figures here are for 2.4 GHz; only your own test counts every line. For 5 GHz there are two recordings of this box: in 10 quiet minutes at night it said no movement, but its rules were mended with that same recording. How often it finds somebody there has not been measured yet.
 
 The same table stands on the page, under *How exact is it?*:
 

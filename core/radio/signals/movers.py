@@ -73,6 +73,7 @@ RINGS = .1                                 # a breath has quicker parts, too: ne
 FEW, SLOW_FEW, OF_SLOW = 5, 7, 3           # waves: with fewer nothing can be said; in the longest
 #                                            look; one of so many may go for what is slow
 FIRST_LEVEL, TWO_LEVEL, CHIP_LEVEL = 12.0, 60.0, 150.0     # see unknown()
+SELDOM = 3.0                               # see of_chip()
 CLEARLY, ALIKE_COUNTS = 2.0, 1.7           # see beyond()
 CRASH_EACH = 25                            # one of so many waves is left out, at least one
 ALONE = 4.0                                # times the louder one of its two neighbours: no wave
@@ -113,6 +114,7 @@ class Seen:
     learned: float = 1.0                   # how well its noise is known
     slow: Optional[Tuple[np.ndarray, np.ndarray]] = None   # (z, waves) of 8 slots a second
     first: float = FIRST_LEVEL             # see unknown()
+    known: Optional[float] = None          # see of_chip(); None: a line of the board
     wave: float = WAVE                     # metres
 
 
@@ -287,9 +289,21 @@ def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int,
 def unknown(learned: float, first: float = FIRST_LEVEL) -> float:
     """So much louder than the others may the directions of movement be while the noise is not
     learned yet: what all carriers of a chip do together was up to 7.5 times in 18 recordings of
-    empty rooms by others, and up to 60 times when the sender has two pictures. With the Pi's own
-    chip it was 25 to 37 times, but that is the only recording of one that there is."""
+    empty rooms by others, and up to 60 times when the sender has two pictures."""
     return first ** math.sqrt(max(0.0, 1 - learned))
+
+
+def of_chip(known: float) -> float:
+    """The same for a line of the Pi's own chip. The noise of some senders there lies in a few
+    directions only: one that sends from two antennas and makes the second one a little stronger or
+    weaker from frame to frame came to 121 times. How large the noise is on average does not help
+    then, only to know these directions. A matrix made from ``known`` waves, that begins with
+    ``CHANNELS`` invented ones in which all are alike (see ``Noise.white``), leaves so much of it.
+    What a sender does seldom is in few of these waves: so three times that."""
+    if known >= 2 * CHANNELS:
+        return 1.0
+    return min(CHIP_LEVEL, SELDOM * CHIP_LEVEL * (known + CHANNELS)
+               / (known * CHIP_LEVEL + CHANNELS))
 
 
 def _part(turn: np.ndarray, z: np.ndarray, many: int) -> Tuple[np.ndarray, np.ndarray]:
@@ -369,19 +383,20 @@ class Usual:
         self.on_and_on = _together(last) if goes else 0.0
         self._moves = max(_together(last), _together(order[:(n + 1) // 2]), _together(all_) - 1) > 2
 
-    def level(self, machine: bool, learned: float, first: float = FIRST_LEVEL, slow: bool = False
-              ) -> float:
+    def level(self, machine: bool, learned: float, first: float = FIRST_LEVEL, slow: bool = False,
+              known: Optional[float] = None) -> float:
         """The noise in the directions of movement beside that in the others. ``slow``: a line with
-        so few waves that a breath cannot be told from a movement, but by being there always."""
+        so few waves that a breath cannot be told from a movement, but by being there always.
+        ``known``: see :func:`of_chip`; None: a line of the board."""
         if machine:
             return max(1.0, self._loudest)
-        if self._low is None:
-            return unknown(learned, first)
-        if self._moves:                    # then he may have become a part of the noise
-            return max(LEAST, min(1.0, self._low))
-        most = first if first > FIRST_LEVEL and learned < 1 else FIRST_LEVEL if slow else MOST
         # Of the board's noise more is known than of the chip's: there ten seconds say enough.
-        least = unknown(learned, first if first == CHIP_LEVEL else FIRST_LEVEL)
+        least = unknown(learned) if known is None else of_chip(known)
+        if self._low is None:
+            return unknown(learned, first) if known is None else least
+        if self._moves:                    # then he may have become a part of the noise
+            return max(LEAST if known is None else least, min(1.0, self._low))
+        most = first if first > FIRST_LEVEL and learned < 1 else FIRST_LEVEL if slow else MOST
         return max(least, min(self._low, most))
 
 
@@ -653,10 +668,10 @@ class Movers:
             if line is None or s.how != line.how \
                     or not 0 <= now - line.slow_at < 60:           # another kind of frame, a pause
                 line = self._begin(key, s.how, now)
-            if s.rate:
+            if s.rate and s.asked:
                 seen[key] = line.eye.see(s, now - line.slow_at >= SLOW_EVERY)
                 if s.wave != WAVE:
-                    seen[key].first = CHIP_LEVEL
+                    seen[key].first, seen[key].known = CHIP_LEVEL, s.known
                 elif s.other is not None or key.endswith(TWICE):
                     seen[key].first = TWO_LEVEL
         return self.judge(now, seen)
@@ -731,12 +746,12 @@ class Movers:
         line.usual.add(s.now, middle)
         slow = three[1] is None
         # Only what is clearly more than the noise can be a machine or have a speed.
-        clear = sigmas(middle.ratio / line.usual.level(False, s.learned, s.first, slow), middle.a,
-                       middle.b)
+        clear = sigmas(middle.ratio / line.usual.level(False, s.learned, s.first, slow, s.known),
+                       middle.a, middle.b)
         memory = Memory.of(s) if clear > SPEED_SURE else None
         line.machine.look(s, memory)
         machine = line.machine.runs(s.now)
-        level = line.usual.level(machine, s.learned, s.first, slow)
+        level = line.usual.level(machine, s.learned, s.first, slow, s.known)
         z = [beyond(x, level) if x else None for x in three]
         line.seen = _Seen(middle.ratio, level, list(z), memory)
         if z[1] is not None and z[1] < STILL_THERE:

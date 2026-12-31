@@ -13,9 +13,13 @@ What the chip measures of a frame are 256 numbers (at 80 MHz), one for each carr
 some frames 80 MHz wide and others 20, so only the 52 carriers that every frame has are used: those
 of the network's own 20 MHz channel. They are the same ones that the board measures on 2.4 GHz.
 
-Of an access point only the frames are used that are sent the old way: its calls, ten a second, and
-its receipts. The quick ones it aims at one device ("beamforming"), so their shape changes with
-whom it speaks to, and that would look like somebody who walks.
+Of an access point only its calls are used, ten a second. Its receipts leave it in another way (at
+the first router .18 of a wave apart), and the quick frames it aims at one device ("beamforming"),
+so their shape changes with whom it speaks to: that would look like somebody who walks.
+
+A device answers sometimes 20 MHz wide and sometimes 80, by turns, and each width is sent in its
+own way: the pictures of the first one that was measured were .2 of a wave apart. How wide a frame
+was shows in the frame itself (:func:`fills`); the chain never mixes them.
 
 The times are seconds of CLOCK_MONOTONIC, the clock of the pings; the kernel notes them when a
 frame comes, not when somebody gets round to it.
@@ -52,6 +56,9 @@ CALL, ANSWER = 0x80, 0x50                  # first bytes of frames that only acc
 KEPT = 4000                                # measurements that wait for the radar: ten seconds
 BELIEVED, SENDERS = 5, 400                 # nobody checks a frame's address: a damaged one is not
 #                                            measured five times. So many are counted
+FILLED = 16                                # 12 dB: weaker than that beside the own 20 MHz, others hold
+#                                            nothing of the frame. Measured: 27 to 42 dB when empty,
+#                                            6 at most when the frame was as wide
 CALLS, CALLS_S, WAIT_S = 3, 3.0, .5        # so many calls, each so soon after the one before: an
 #                                            access point has ten a second. So long the next is
 #                                            waited for before the sender counts as a device
@@ -77,6 +84,7 @@ class Measured(NamedTuple):
     rate: int                              # OLD_WAY or NEW_WAY
     point: bool                            # is it an access point that sent it?
     iq: bytes                              # 52 carriers from -26 to 26: imaginary, real part
+    wide: int = 20                         # MHz that the frame filled: 20, 40 or 80
 
 
 class Ear(NamedTuple):
@@ -125,6 +133,24 @@ def wave(numbers: bytes, piece: Tuple[slice, slice]) -> Optional[bytes]:
     out[0::2] = array("b", [round(x * less) for x in own[1::2]])
     out[1::2] = array("b", [round(x * less) for x in own[0::2]])
     return out.tobytes()
+
+
+def fills(numbers: bytes, channel: int, width: int) -> int:
+    """How many MHz the frame filled: 20, 40 or 80. Eight carriers of each 20 MHz tell it."""
+    all_ = array("h", numbers)
+    if struct.pack("=H", 1) != struct.pack("<H", 1):
+        all_.byteswap()
+    many, wide = len(all_) // 2, 20
+    at = round((channel - middle_of(channel, width)) * 5 / CARRIER_MHZ)
+    own = (at + many // 2) // 64                               # which 20 MHz of the whole width
+    much = []
+    for piece in range(width // 20):
+        i = [2 * ((at + 64 * (piece - own) + k) % many) for k in range(-14, 15, 4)]
+        much.append(sum(all_[k] ** 2 + all_[k + 1] ** 2 for k in i))
+    for piece, power in enumerate(much):
+        if piece != own and power * FILLED > much[own]:
+            wide = max(wide, 40 if piece == own ^ 1 else 80)   # two neighbours make up 40 MHz
+    return wide
 
 
 def messages(got: bytearray) -> Iterator[Tuple[bytes, bytes]]:
@@ -360,7 +386,7 @@ class Measurer:
             try:
                 for kind, body in messages(got):
                     if kind == b"M":
-                        self._row(body, piece, senders)
+                        self._row(body, channel, piece, senders)
                         continue
                     said = json.loads(body)
                     if "no" in said:
@@ -385,16 +411,19 @@ class Measurer:
         elif "seen" in said:
             self._tell(channel, ear._replace(a_second=int(said["seen"])))
 
-    def _row(self, body: bytes, piece: Optional[Tuple[slice, slice]], senders: Senders) -> None:
+    def _row(self, body: bytes, channel: int, piece: Optional[Tuple[slice, slice]],
+             senders: Senders) -> None:
         at, dbm, how, first, mac = MEASURED.unpack_from(body)
         point = senders.know(mac, first, at)
-        if piece is None or point is None or how == 0 or point and how != 1:
+        if piece is None or point is None or how == 0 or point and (how != 1 or first != CALL):
             return
-        iq = wave(body[MEASURED.size:], piece)
+        numbers = body[MEASURED.size:]
+        iq = wave(numbers, piece)
         if iq is not None and -110 < dbm < 0:
             self._rows.append(Measured(at, ":".join(f"{x:02X}" for x in mac), dbm,
-                                       OLD_WAY if how == 1 else NEW_WAY, point, iq))
+                                       OLD_WAY if how == 1 else NEW_WAY, point, iq,
+                                       fills(numbers, channel, self._ear.width)))
 
 
-__all__ = ["Chip", "Ear", "Measured", "Measurer", "NOT_THERE", "SILENT", "SOCKET", "middle_of",
-           "own_piece", "wave"]
+__all__ = ["Chip", "Ear", "Measured", "Measurer", "NOT_THERE", "SILENT", "SOCKET", "fills",
+           "middle_of", "own_piece", "wave"]

@@ -34,7 +34,8 @@ class Row(NamedTuple):
     how: str                               # "t" own address, "r" receipt of an access point, "d"
     #                                        receipt of a device: each is sent in its own way.
     #                                        "n" receipt of nobody knows whom, for the access
-    #                                        point ``line``: whose.py finds that out
+    #                                        point ``line``: whose.py finds that out. On 5 GHz "t",
+    #                                        "u" and "w": the frame was 20, 40 or 80 MHz wide
     rssi: Optional[int]                    # dBm
     agc: Optional[int]                     # the two gain bytes of the chip, None: not told
     fft: Optional[int]

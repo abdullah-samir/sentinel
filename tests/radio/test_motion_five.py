@@ -76,6 +76,11 @@ def test_who_is_heard_on_5_ghz_is_asked_and_his_waves_reach_the_chain_with_their
     others = [r for r in lab.signals.rows if r.line == "router"]
     assert abs(mine[-1].t - others[-1].t) < 1, "one clock for both"
     assert sim.CAMERA in lab.air.asked
+    assert {r.how for r in mine} == {"t"}
+    lab.five.radios[sim.CAMERA].wide = 80
+    lab.run(3)
+    assert [r.how for r in lab.signals.rows if r.line == key.upper()][-1] == "w", \
+        "frames of another width are another kind of frame"
 
 
 def test_what_is_said_of_a_line_of_5_ghz_comes_back_to_it(lab):
