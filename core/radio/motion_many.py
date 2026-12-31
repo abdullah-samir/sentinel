@@ -28,7 +28,7 @@ WELL, KNOWS = 1.4, .9                      # waves a second and share of its noi
 #                                            ENOUGH and LEARNED in motion_signals.py
 MORE = 10                                  # another ear takes over when it is as sure and shows so
 #                                            much more of 99: 5 dB
-NEAR_S, OLD_S, FOLLOW = .05, 60.0, 1 / 2000        # see RouterClock
+NEAR_S, OLD_S, FOLLOW_S = .05, 60.0, 30.0           # see RouterClock
 CLOCKS = 8                                 # access points at once
 
 
@@ -43,9 +43,10 @@ class RouterClock:
     """The moment of a wave, by the clock of its access point, on that of the Pi.
 
     How far the two are apart is measured with every wave and followed slowly, so it is the same for
-    waves that come together. Ears on different access points have different clocks, and nobody says
-    which one it is; but two of them that agree to a twentieth of a second are the same one. What an
-    ear claims moves its waves by no more than that."""
+    waves that come together, and still right when one clock is a little quicker than the other.
+    Ears on different access points have different clocks, and nobody says which one it is; but two
+    of them that agree to a twentieth of a second are the same one. What an ear claims moves its
+    waves by no more than that."""
 
     def __init__(self) -> None:
         self._known: List[List[float]] = []        # Pi's less the access point's, when, how many
@@ -56,8 +57,9 @@ class RouterClock:
         there = router / 1e6
         for x in self._known:
             if abs(at - there - x[0]) < NEAR_S:
-                x[1], x[2] = at, x[2] + 1
-                x[0] += (at - there - x[0]) * max(FOLLOW, 1 / x[2])
+                part = max(at - x[1], 0.0) / FOLLOW_S
+                x[1], x[2] = max(at, x[1]), x[2] + 1
+                x[0] += (at - there - x[0]) * min(1.0, max(part, 1 / x[2]))
                 return there + x[0]
         self._known = [x for x in self._known if at - x[1] < OLD_S][1 - CLOCKS:]
         self._known.append([at - there, at, 1])

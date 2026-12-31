@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from core.radio import motion_rooms as rooms
+from core.radio import files, motion_rooms as rooms
 from core.radio.motion_rooms import BOX, FIVE, Level, Look, Places, Rooms, at_ear, examine, plain
 
 FLAT = {"Kitchen": ("aa", "bb"), "Living room": ("cc", "dd"), "Bedroom": ("ee", "ff")}
@@ -190,6 +190,23 @@ def test_a_new_start_knows_which_ear_heard_which_line(taught):
     home, fresh = Home(said), Rooms(said)
     assert fresh.proof == home.rooms.proof and fresh.proof.alone is not None
     assert right(home, "Bedroom") > .8
+
+
+def test_the_file_of_a_long_walk_with_many_ears_can_be_read_again(taught):
+    r = Rooms(json.loads(json.dumps(taught)))
+    names = [f"e4294967295 02:00:00:00:00:{i:02x}" for i in range(100)]
+    r._looks = [Look(i // 100, i // 20, "Kitchen" if i % 40 < 20 else "Bedroom",
+                     {k: -33.3 for k in names if i % 7}) for i in range(rooms.LOOKS_MAX)]
+    r._hears = dict.fromkeys(names, "b")
+    said = json.dumps(r.written())
+    assert len(said) < files.READ_MAX / 2
+    assert Rooms(json.loads(said))._looks == [x for x in r._looks if x.much]
+
+
+@pytest.mark.parametrize("lines", [None, 5, {}, ["aa"], [5, None], [["aa"]], ["aa", "aa"] * 9])
+def test_a_table_of_lines_that_makes_no_sense_teaches_nothing(taught, lines):
+    r = Rooms({**json.loads(json.dumps(taught)), "lines": lines})
+    assert not r.taught and r.written() == {}
 
 
 @pytest.mark.parametrize("hears", [None, 5, {"e4711 aa": 7}, {"e4711 aa": "b" * 999}, ["b"]])

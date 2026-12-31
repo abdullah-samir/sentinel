@@ -675,6 +675,9 @@ class Whose:
     def _owners(self, rows: List[Row], now: float, believed: bool) -> List[Row]:
         y, out = self._true(rows, believed), []
         if self.moments is not None:
+            for r in rows:                 # only names that were read, none by the picture
+                if r.how == "d":
+                    self.moments.add(r.t, r.line)
             rows = [self._elsewhere(r) for r in rows]
         if self.news:
             self._recall(now)
@@ -703,10 +706,6 @@ class Whose:
                     out.append(r._replace(line=look.key, how=look.how))
                 else:
                     look.waits.append(r)
-        if self.moments is not None:
-            for r in out:
-                if r.how == "d":
-                    self.moments.add(r.t, r.line)
         return out
 
     def _elsewhere(self, r: Row) -> Row:

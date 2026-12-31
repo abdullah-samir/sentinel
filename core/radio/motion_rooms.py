@@ -382,7 +382,7 @@ class Rooms:
                                      if (name := clean(v))}
         self._homes: Dict[str, str] = {k: clean(v) for k, v in _pairs(said.get("homes"))}
         self._hears: Dict[str, str] = {k: v for k, v in _pairs(said.get("hears")) if v != BOX}
-        self._looks: List[Look] = _read(said.get("looks"))
+        self._looks: List[Look] = _read(said.get("looks"), said.get("lines"))
         self._when = files.number(said.get("when"), 0.0)
         self._walk: Optional[_Walk] = None
         self.now: Optional[Guess] = None
@@ -402,10 +402,15 @@ class Rooms:
         if not self._looks:
             return {}
         used = {k for x in self._looks for k in x.much}
-        return {"looks": [[x.round, x.visit, x.room, x.much] for x in self._looks],
-                "homes": {k: v for k, v in self._homes.items() if v},
-                "hears": {k: v for k, v in self._hears.items() if v != BOX and k in used},
+        hears = {k: v for k, v in self._hears.items() if v != BOX and k in used}
+        said = {"looks": [[x.round, x.visit, x.room, x.much] for x in self._looks],
+                "homes": {k: v for k, v in self._homes.items() if v}, "hears": hears,
                 "ears": {k: v for k, v in self.ears.items() if v}, "when": self._when}
+        if hears:                          # so many names in every look would fill the file
+            lines = sorted(used)
+            said.update(lines=lines, looks=[[*x[:3], [x.much.get(k) for k in lines]]
+                                            for x in self._looks])
+        return said
 
     @property
     def taught(self) -> bool:
@@ -626,9 +631,12 @@ def _pairs(table: Any) -> List[Tuple[str, str]]:
         if isinstance(table, dict) else []
 
 
-def _read(rows: Any) -> List[Look]:
-    out = []
+def _read(rows: Any, lines: Any = None) -> List[Look]:
+    out, lines = [], lines if isinstance(lines, list) and all(
+        isinstance(k, str) for k in lines) else []
     for row in rows[-LOOKS_MAX:] if isinstance(rows, list) else ():
+        if isinstance(row, list) and len(row) == 4 and isinstance(row[3], list):
+            row = [*row[:3], {k: v for k, v in zip(lines, row[3]) if v is not None}]
         if not (isinstance(row, list) and len(row) == 4 and all(
                 type(n) is int and 0 <= n < 1_000_000 for n in row[:2])
                 and clean(row[2]) and isinstance(row[3], dict) and len(row[3]) <= LINES_MAX):

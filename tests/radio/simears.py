@@ -18,6 +18,7 @@ import numpy as np
 from core.radio.signals.pipe import Row
 from tests.radio.simwaves import Chip, Place, Point
 
+ONE_S = .0003                              # so long at least from one receipt to the next
 NUMBER = {letter: str(100 + i) for i, letter in enumerate("bcdefghi")}     # in the book of the ears
 
 
@@ -57,9 +58,13 @@ class Many:
 
     def rows(self, seconds: float, start: float = 0.0, only: Iterable[str] = ()) -> List[Row]:
         out: List[Row] = []
-        for n, letter in enumerate(only or self.places):
-            luck = np.random.default_rng([self.place.seed, 13, n, int(start * 10)])
+        for letter in only or self.places:
+            luck = np.random.default_rng([self.place.seed, 13, ord(letter or "a"), int(start * 10)])
+            before = -1.0
             for r in self.places[letter].rows(seconds, start):
+                if r.t - before < ONE_S:                           # there is only one air
+                    continue
+                before = r.t
                 if letter and luck.random() < self.lost:
                     continue
                 self.truth[letter, r.t] = r.line

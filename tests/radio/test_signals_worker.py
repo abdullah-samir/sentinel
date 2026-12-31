@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from core.radio.signals.pipe import Row, pack, pack_say
+from core.radio.signals.pipe import Reader, Row, pack, pack_say
 from core.radio.signals.worker import (AGAIN, END_S, HANGS_S, LASTS_S, NO_NUMPY, WAIT_MAX,
                                        Worker)
 
@@ -80,6 +80,31 @@ def test_a_full_pipe_never_makes_it_wait_and_no_wave_is_torn(world):
     os.set_blocking(p.got, False)
     got += os.read(p.got, 1 << 17)
     assert len(got) > WAIT_MAX and (len(got) - len(HELLO)) % len(pack(ROW)) == 0
+
+
+def test_so_many_lines_that_one_message_cannot_hold_them_are_all_told(world):
+    who = {f"{ear}d{i}": {"kind": "fixed", "point": False, "at": "router", "ear": "4294967295",
+                          "id": f"02:00:00:00:00:{i:02x}/4294967295"}
+           for ear in "bcdefghi" for i in range(60)}
+    w = world.worker
+    w.begin()
+    w.who(who)
+    w.end()
+    w.begin()                                               # a new one is told everything at once
+    for p in world.made:
+        os.set_blocking(p.got, False)
+        said = Reader().feed(b"".join(iter(lambda: _some(p.got), b"")))
+        told = {}
+        for x in said:
+            told.update(x["who"])
+        assert told == who and len(said) > 3
+
+
+def _some(pipe):
+    try:
+        return os.read(pipe, 1 << 16)
+    except BlockingIOError:
+        return b""
 
 
 def test_it_is_started_again_later_and_later_and_told_who_is_who(world):
