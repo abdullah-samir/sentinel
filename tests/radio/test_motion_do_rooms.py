@@ -6,10 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.radio import files, motion_kept, outpost_book, places, room_book
-from core.radio.motion_do_rooms import RoomOrders
+from core.radio import files, outpost_book, places, room_book
 from core.radio.motion_lit import Lit
-from core.radio.motion_place import PLACE
 from core.radio.part_motion import MotionPart
 from tests.radio.helpers import Lab, sim
 from tests.radio.simear import key_of
@@ -397,9 +395,14 @@ def fact(seen=(40, 45), apart=(17, 20), told=(17, 19)):
     return SimpleNamespace(seen=seen, apart=apart, told=told)
 
 
+def lights(monkeypatch, lit):
+    """What part L says in each second from now on."""
+    monkeypatch.setattr(MotionPart, "_second_plan", lambda self, run, moves: setattr(self, "lit", lit if moves else Lit()))
+
+
 def moves(box, monkeypatch, lit):
     """From now on something moves, and these rooms are lit."""
-    monkeypatch.setattr(RoomOrders, "lit", lit)
+    lights(monkeypatch, lit)
     box.air.scene("walk_near", sim.CAMERA)
     for _ in range(40):
         box.run(1)
@@ -420,7 +423,7 @@ def test_the_word_is_about_the_watched_room(box, monkeypatch):
     assert (v["headline"], v["rooms"]["tells"], v["level"], v["where"]) == \
         ("Movement in Kitchen", "here", "note", "Kitchen, likely.")
     assert v["rooms"]["now"] == {"room": "Kitchen", "id": kitchen, "second": "", "keys": [box.keys["lamp"]]}
-    monkeypatch.setattr(RoomOrders, "lit", Lit(hall, (box.id("Study"),)))
+    lights(monkeypatch, Lit(hall, (box.id("Study"),)))
     v = box.run(4).view("motion")
     assert (v["headline"], v["rooms"]["tells"], v["level"]) == ("Movement elsewhere", "elsewhere", "none")
     assert v["rooms"]["tells_say"]["small"] == "Hall, likely" and v["where"] == "Hall, likely. Or Study."

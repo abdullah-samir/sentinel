@@ -287,7 +287,7 @@ class MeterSheet(Sheet):
         app.open(sheet)
 
     def _chosen(self, app, sheet: "_Answers", place: str) -> None:
-        if place not in places.ROOMS:       # a whole answer
+        if places.room_of(place) != place:  # a whole answer: "Kitchen, on a shelf"
             self._save(app, place)
             return
 

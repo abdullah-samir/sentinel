@@ -41,8 +41,7 @@ import unicodedata
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import (Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence,
-                    Tuple)
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from core import device_names
 from core.radio import files
@@ -130,11 +129,23 @@ class Home:
     new: bool = False                      # nobody has said yet whether it is one of the others
 
 
-class Book(NamedTuple):
+@dataclass(frozen=True)
+class Book:
+    """The whole list. It never changes: every change makes another one, so what is asked of it several times a
+    second for each device is looked up and not searched."""
     rooms: Tuple[Room, ...] = ()
     homes: Tuple[Home, ...] = ()           # the one used last is the last one
     net: str = ""                          # the router of now, or of the last time
     took: Tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        home = self.home_of(self.net)
+        for name, value in (("_by_id", {r.id: r for r in reversed(self.rooms)}), ("_by_home", {}),
+                            ("_here", home.id if home else "")):
+            object.__setattr__(self, name, value)
+
+    def _replace(self, **changes: Any) -> "Book":
+        return replace(self, **changes)
 
     # --- homes ------------------------------------------------------------------------------
     def home_of(self, net: str) -> Optional[Home]:
@@ -145,8 +156,7 @@ class Book(NamedTuple):
     @property
     def here(self) -> str:
         """The home of now, "" while its network has none."""
-        home = self.home_of(self.net)
-        return home.id if home else ""
+        return self._here
 
     def others(self, net: str = "") -> List[Home]:
         """The homes with rooms to which this router (that of now) does not belong, the one used last at the end."""
@@ -161,7 +171,7 @@ class Book(NamedTuple):
 
     # --- one room, by its id ------------------------------------------------------------------
     def _of(self, id_: str) -> Optional[Room]:
-        return next((r for r in self.rooms if r.id == id_), None)
+        return self._by_id.get(id_)
 
     def knows(self, id_: str) -> bool:
         """Also a deleted one."""
@@ -198,15 +208,19 @@ class Book(NamedTuple):
         return room.name if room else then or (old.name if old else "")
 
     # --- the rooms of a home; None: of the one of now -------------------------------------------
+    def _in(self, home: Optional[str]) -> Tuple[Room, ...]:
+        in_ = self.here if home is None else home
+        if in_ not in self._by_home:
+            self._by_home[in_] = tuple(r for r in self.rooms if r.home == in_)
+        return self._by_home[in_]
+
     def shown(self, home: Optional[str] = None) -> List[Room]:
         """In the owner's order."""
-        in_ = self.here if home is None else home
-        return [r for r in self.rooms if r.home == in_ and not r.gone]
+        return [r for r in self._in(home) if not r.gone]
 
     def deleted(self, home: Optional[str] = None) -> List[Room]:
         """Those that can be brought back, the newest first; also those that were joined to others."""
-        in_ = self.here if home is None else home
-        return sorted((r for r in self.rooms if r.home == in_ and r.gone), key=lambda r: -r.gone)
+        return sorted((r for r in self._in(home) if r.gone), key=lambda r: -r.gone)
 
     def named(self, name: str, home: Optional[str] = None) -> Optional[Room]:
         """The room that is shown under this name."""

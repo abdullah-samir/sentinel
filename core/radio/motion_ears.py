@@ -17,7 +17,8 @@ from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tup
 
 from core import device_names
 from core.oui import mac_key
-from core.radio import motion_ear_words as words, motion_room_words as room_words, outpost_book as book_, places, room_book
+from core.radio import (motion_ear_words as words, motion_room_words as room_words, outpost_book as book_, places,
+                        room_book)
 from core.radio.known import Device
 from core.radio.motion_lines import Line, Lines
 from core.radio.outpost_kit import SOCKET, Kit, Updates, judged

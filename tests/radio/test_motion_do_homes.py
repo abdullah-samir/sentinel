@@ -195,7 +195,6 @@ def test_the_net_begins_with_the_choices_of_the_home(box, on):
     lamp = box.key("lamp")
     assert box.do("device", key=lamp, on=False).ok
     goes(box, NEW, LAMP, CAMERA, PLUG, hears=True)
-    assert not next(p for p in box.view("motion")["map"]["points"] if p["name"] == "lamp")["on"] or True
     box.run(45)
     assert box.names() and box.part.watch.net == NEW and box.part.watch.now.off == {LAMP}
     assert files.read_json(files.folder(box.config) / "motion-watch.json")["nets"][NEW]["off"] == [LAMP]

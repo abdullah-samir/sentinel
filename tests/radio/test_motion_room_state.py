@@ -46,7 +46,7 @@ def test_the_word_is_what_the_walk_has_shown(seen, word):
 @pytest.mark.parametrize("apart, told, grade", [
     ((12, 20), (12, 20), "well"), ((12, 20), (12, 21), "weakly"), ((7, 20), (7, 7), "weakly"),
     ((20, 20), (20, 60), "not"),                           # always naming one room finds it in every look
-    ((6, 20), (6, 6), "not"), ((0, 20), None, "not"), ((12, 20), None, "well"), ((0, 0), None, ""), (None, None, "")])
+    ((6, 20), (6, 6), "not"), ((0, 20), None, "not"), ((12, 20), None, "well")])
 def test_a_room_is_told_apart_as_well_as_the_worse_of_its_two_shares(apart, told, grade):
     s = state(walked=Walked((45, 45), apart, told), walk=True)
     assert s.apart == grade
@@ -56,6 +56,12 @@ def test_a_room_is_told_apart_as_well_as_the_worse_of_its_two_shares(apart, told
 def test_a_room_that_was_not_on_the_walk():
     s = state(near=1, walk=True)
     assert (s.word, s.say, s.help) == ("not walked", "Not on your walk, so it is never named.", "")
+
+
+def test_a_room_in_which_hardly_anything_was_noticed_is_never_named():
+    s = state(walked=Walked((3, 45)), walk=True)
+    assert s.word == "hardly" and s.apart == "" and s.help == "An extra ear in Study would help most."
+    assert s.say == "Noticed in 3 of 45 seconds on your walk. That was too little, so it is never named."
 
 
 def test_an_old_walk_did_not_count_the_seconds():

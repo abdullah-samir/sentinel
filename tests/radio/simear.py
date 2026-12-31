@@ -257,9 +257,9 @@ class Flat:
     def __init__(self, root: Any, rooms: Mapping[str, str], *, start: float = 1000.0,
                  way: Callable[[int], Way] = lambda n: Way(seed=n), plugged: bool = True,
                  places: Mapping[str, Any] = {}, keys: Optional[Mapping[str, str]] = None,
-                 rates: Optional[Mapping[str, float]] = None, **more: Any) -> None:
+                 rates: Optional[Mapping[str, float]] = None, router: str = ROUTER, **more: Any) -> None:
         self.config, self.at = Config(root=root), start
-        self.net: Optional[posts_.Net] = posts_.Net(ROUTER, "lo", LAN, "")
+        self.net: Optional[posts_.Net] = posts_.Net(router, "lo", LAN, "")
         self.ears: Dict[str, SimEar] = {}
         self.to_box: Dict[str, Way] = {}
         self.to_ear: Dict[str, Way] = {}
@@ -267,7 +267,7 @@ class Flat:
         rates = {ROUTER: 10, LAMP: 6, PLUG: 6} if rates is None else rates
         for n, (letter, room) in enumerate(rooms.items(), 1):
             mac = f"02:00:00:00:0B:{n:02X}"
-            made = book_.add(self.config, key_of(n), room, mac=mac, network=ROUTER,
+            made = book_.add(self.config, key_of(n), room, mac=mac, network=router,
                              wifi="Example Wi-Fi", now=1_800_000_000.0 + n)
             assert made.letter == letter, "letters are given away from b on"
             self.to_box[letter], self.to_ear[letter] = way(2 * n), way(2 * n + 1)

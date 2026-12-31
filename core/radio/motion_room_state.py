@@ -68,9 +68,9 @@ def state(room: str, box: bool, things: int, ear: bool, near: Optional[int], wal
             State("not walked", words.NOT_WALKED)
     seen, apart = grade(walked.seen, SEEN), told_apart(walked)
     say = words.noticed(*walked.seen) if seen else words.NOT_COUNTED
-    say += f" {words.HARDLY_APART}" if apart == "not" else ""
+    say += f" {words.HARDLY_APART}" if apart == "not" else f" {words.TOO_LITTLE}" if not apart else ""
     better = ""
-    if seen in ("weakly", "hardly") or apart in ("weakly", "not"):
+    if seen not in ("", "well") or apart != "well":
         better = words.device_helps(room) if not things and not ear else words.ear_helps(room) if not ear else \
             words.ONCE_MORE if visits < MANY_VISITS else ""
     if box:

@@ -36,6 +36,7 @@ OTHER_PLACE = "Not known here. The walk was made from another place."
 NOT_WALKED = "Not on your walk, so it is never named."
 NOT_COUNTED = "It was on your walk. How often movement was noticed was not counted then."
 HARDLY_APART = "It could hardly tell it from the other rooms."
+TOO_LITTLE = "That was too little, so it is never named."
 ONCE_MORE = "Walk through the rooms once more."
 
 
@@ -132,6 +133,7 @@ NEW_PLACE = "This is a new place for the box. At home behind a new router? Then 
 SAME_HOME, ANOTHER = "It is the same home", "Another place"
 JOINED = "New router, same home."
 ALL_BACK = "Rooms, plan and walk are back."
+PLAN_STAYS = "Rooms and walk are back. The plan that was drawn here meanwhile could not be saved."
 OF_ITS_OWN = "This place has rooms of its own now. Those of the other one wait until the box is back there."
 HAS_ITS_OWN = "This place has rooms of its own already."
 NO_OTHER = "There is no other place to forget."

@@ -173,7 +173,8 @@ class HomeOrders(Orders):
             self.places.forget_rooms(old.nets)
             if not self._keep_place() or not self.kept.watch(old.id, (), False):
                 return Answer(False, room_book.NOT_SAVED)
-            self._plan_goes(old.id, "")
+            if hasattr(floor_plan, "home_gone"):       # J
+                floor_plan.home_gone(self.box.config, old.id)
             room_book.forget_home(self.box.config, old.id)
         except room_book.NotDone as why:
             return self._room_refused(why)
@@ -184,9 +185,13 @@ class HomeOrders(Orders):
 
     # --- both ----------------------------------------------------------------------------------------------
     def _plan_goes(self, old: str, new: str) -> str:
-        """The plan of the home ``old`` goes to ``new``. "", or what the page has to say about it."""
-        moved = getattr(floor_plan, "home_moved", None)
-        return moved(self.box.config, old, new) if moved and old else ""
+        """The plan that was drawn in the home ``old`` goes to ``new``. "", or what the page has to say about it."""
+        moved = getattr(floor_plan, "home_moved", None)                        # J: part L has it, and home_gone
+        try:
+            return moved(self.box.config, old, new) if moved and old else ""
+        except OSError as why:
+            log.warning("movement radar: the plan of a home could not be moved: %s", why)
+            return words.PLAN_STAYS
 
     def _another_home(self) -> None:
         """The network is the same, but another home is behind it now: everybody enters it."""

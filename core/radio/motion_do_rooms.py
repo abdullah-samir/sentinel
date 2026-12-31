@@ -251,7 +251,7 @@ class RoomOrders(HomeOrders):
         shown = {r.id for r in book.shown()}
         if why or not isinstance(ids, list) or not all(isinstance(x, str) and x in shown for x in ids):
             return Answer(False, why or room_book.NOT_THERE)
-        if ids and (len(shown) < 2 or walked and not walked.keys() >= set(ids)):
+        if ids and (len(shown) < 2 or walked and not all(x in walked and walked[x].apart for x in ids)):
             return Answer(False, words.ONE_ROOM if len(shown) < 2 else words.WALK_IT)
         likely = likely if isinstance(likely, bool) else self.told.likely
         if book.here and not self.kept.watch(book.here, ids, likely):
@@ -261,7 +261,7 @@ class RoomOrders(HomeOrders):
 
     def _tells_apart(self, run: Run) -> bool:
         """May the radar name rooms here, now, with the lines that count?"""
-        return self.walk.speaks(self._walk_by(run)) and not getattr(self.walk, "busy", False)
+        return self.walk.speaks(self._walk_by(run)) and not getattr(self.walk, "busy", False)          # J: walk.busy
 
     def _tells_say(self, lit: Lit) -> Dict[str, str]:
         told, name = self.told, self._rooms_book.name
@@ -296,7 +296,8 @@ class RoomOrders(HomeOrders):
         elif rooms["tells"] == ALL:
             rooms["tells_say"]["word"] = view["headline"]
         else:
-            return {**view, "headline": rooms["tells_say"]["word"], "level": view["level"] if self.told.aloud else "none"}
+            view["headline"] = rooms["tells_say"]["word"]
+            view["level"] = view["level"] if self.told.aloud else "none"
         return view
 
     def _news_now(self) -> str:
@@ -326,10 +327,16 @@ class RoomOrders(HomeOrders):
             if refused:
                 return refused
             room, how = made
-        done = self._room_was_wrong(room) if entry == BOX else self._ear_stands(entry, room) \
-            if self.extra.letter_of(entry) else self._device_stands(entry, key, room, now)
+        if entry == BOX:
+            done = self._room_was_wrong(room)
+        elif self.extra.letter_of(entry):
+            done = self._ear_stands(entry, room)
+        else:
+            done = self._device_stands(entry, key, room, now)
         self._rooms_changed()
-        return Answer(True, f"{done.words} {room_book.is_back(room.name)}") if done.ok and how == room_book.BACK else done
+        if done.ok and how == room_book.BACK:
+            return Answer(True, f"{done.words} {room_book.is_back(room.name)}")
+        return done
 
     def _may_have_room(self, key: str, entry: str) -> bool:
         """Nobody who is carried about stands in a room, but where its owner has said so."""
@@ -367,6 +374,8 @@ class RoomOrders(HomeOrders):
 
     def _room_was_wrong(self, room: Optional[room_book.Room]) -> Answer:
         """The box stood in this room all the time: the room was wrong, and nothing was carried."""
+        if hasattr(self, "_do_box_room"):              # J: part S has it, and all below goes
+            return self._do_box_room({"id": room.id if room else "", "carried": False})
         before = self.place.room, self.place.room_id
         self.place.room, self.place.room_id = (room.name, room.id) if room else ("", "")
         if not self._keep_place():                     # what is not on the card does not count
@@ -381,7 +390,8 @@ class RoomOrders(HomeOrders):
 
     def _room_of_box(self) -> str:
         """The id of the room of the box, "" when nobody has said one, or it was deleted."""
-        room = self._rooms_book.room(self.place.room_id)
+        stand = getattr(self, "stand", None)           # J: part S has it; until then the place does
+        room = self._rooms_book.room(stand.in_ if stand else self.place.room_id)
         return room.id if room and room.home == self._rooms_book.here else ""
 
     def _ears_in_rooms(self, rooms: Collection[str]) -> List[str]:
@@ -418,14 +428,14 @@ class RoomOrders(HomeOrders):
 
     def _keys_in_room(self, run: Run, room: str) -> List[str]:
         """The devices of this room that are heard now, as the page calls them."""
-        rows = getattr(self, "rows", None)
+        rows = getattr(self, "rows", None)             # J: part O has it
         here = [x.key for x in run.lines.all.values() if x.kind in ("router", "fixed")
                 and self.things.shown(x.ident) == room]
         return list(dict.fromkeys(map(rows.row_of, here) if rows else here))
 
     def _walked_rooms(self) -> Dict[str, Walked]:
         """What the walk that counts here has shown of each of its rooms, {} without one."""
-        facts = self.walk.facts() if hasattr(self.walk, "facts") else {}
+        facts = self.walk.facts() if hasattr(self.walk, "facts") else {}       # J: part W has it
         return {now: Walked(f.seen, f.apart, getattr(f, "told", None)) for r, f in facts.items()
                 if (now := self._room_now(r))}
 
