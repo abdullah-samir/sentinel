@@ -1307,7 +1307,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if (yes == "later" or yes is False) and question.no == LATER:
             kept = self.kept.put_away(question.id)
             return Answer(kept, "" if kept else words.NOT_SAVED)
-        if yes is True or yes is False and question.no:
+        if yes is True and question.yes or yes is False and question.no:
             return question.answer(yes)
         return Answer(False, words.NO_ANSWER)
 
@@ -1447,7 +1447,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                         "used": x.watched and (x.share is not None or key in run.turns.asked),
                         "more": self._asked_more(x, run, how),
                         "carried": x.carried() if x.kind == "phone" else None, "near": x.room,
-                        "room": self.things.of(x.ident) if x.kind in ("router", "fixed") else None})
+                        "room": self.things.word(x.ident) if x.kind in ("router", "fixed") else None})
             letter = self.extra.letter_of(x.ident)
             if letter:
                 out[-1]["ear"] = letter                # it has a sign of its own
@@ -1457,7 +1457,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def _rooms(self, run: Run) -> dict:
         """Where the devices stand, what the walk has shown, and the walk itself."""
-        stand = {x.key: self.things.of(x.ident) for x in run.lines.all.values()
+        stand = {x.key: self.things.word(x.ident) for x in run.lines.all.values()
                  if x.kind in ("router", "fixed")}
         return self.walk.view(self.place.room, stand, self.things.used(), self._walk_by(run),
                               run.now == "moving", bool(self._pause()), self._can_walk(run),

@@ -466,7 +466,7 @@ def test_the_spot_stays_while_the_room_does(lab):
     ident = lab.part.run.lines.all[key].ident
     places.set_place(lab.config, lab.part.things.entry(ident), "Kitchen, On a shelf")
     lab.run(12)
-    assert lab.part.things.of(ident) == "Kitchen"              # somebody has written it on Assets
+    assert lab.part.things.word(ident) == "Kitchen"              # somebody has written it on Assets
     lab.ask("motion", "room", key=key, room="Kitchen")
     assert "Kitchen, On a shelf" in [v["place"] for v in places.places(lab.config).values()]
     lab.ask("motion", "room", key=key, room="Lab")

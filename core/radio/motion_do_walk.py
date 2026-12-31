@@ -123,7 +123,7 @@ class WalkOrders(Orders):
             self.box.store(WALK, self.walk.written())
         levels = self.signals.levels(run.lines.all)
         self.walk.second(run.at, moves, levels,
-                         {x.ident: self.things.of(x.ident) for x in run.lines.all.values()
+                         {x.ident: self.things.word(x.ident) for x in run.lines.all.values()
                           if x.kind in ("router", "fixed")},
                          self.place.room, [x.ident for x in run.lines.all.values()
                                            if x.kind == "phone" and x.ident])

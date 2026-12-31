@@ -135,7 +135,7 @@ class Things:
         """The id of its room as it is now: "" for none, also when the room was deleted."""
         return self._list.now(self.written(ident))
 
-    def of(self, ident: str) -> str:
+    def word(self, ident: str) -> str:
         """What its room is called now, "" for none."""
         return self._room(ident)[1]
 
@@ -144,7 +144,7 @@ class Things:
         written at the lead; who is taken out of his room is it under all his entries, or an old room of
         another one would come up. OSError and ValueError as in ``places.set_place``."""
         config, room = self._box.config, places.room_of(room)
-        if room and same_room(self.of(ident)) == same_room(room):
+        if room and same_room(self.word(ident)) == same_room(room):
             return
         first, *others = self._entries(ident)
         if room and self.bonds.bond(first):
@@ -178,7 +178,7 @@ class Things:
             self.gave = True
         return table[entry]
 
-    def entry_of(self, key: Any) -> str:
+    def of(self, key: Any) -> str:
         """The way back: which device the page means, "" for nobody."""
         if key in (BOX, ROUTER):
             return BOX if key == BOX else self._router()
@@ -193,7 +193,7 @@ class Things:
         home, known = self._box.home(), self._box.known()
         found = [Thing(e, outpost_book.called(room), "ear", True, True) for e, room in self._ears.items()]
         for d in known.devices:
-            stands = d.kind not in CARRIED and not private(d.mac) or bool(self.of(d.key))
+            stands = d.kind not in CARRIED and not private(d.mac) or bool(self.word(d.key))
             if d.here is not False and d.mac not in home.own and d.kind != "appliance" and stands:
                 found.append(Thing(d.key, d.name, "router" if d.mac and d.mac == home.router[1] else "fixed",
                                    d.name != device_kinds.called(d.kind, d.vendor), d.in_last_run))

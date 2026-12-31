@@ -76,22 +76,22 @@ def test_a_room_has_two_ids_and_one_name(box, things):
     room_book.join(box.config, corner, kitchen)
     room_book.rename(box.config, kitchen, "Galley")
     things.look()
-    assert (things.written(PLUG), things.shown(PLUG), things.of(PLUG)) == (corner, kitchen, "Galley")
+    assert (things.written(PLUG), things.shown(PLUG), things.word(PLUG)) == (corner, kitchen, "Galley")
     room_book.delete(box.config, kitchen)
     things.look()
-    assert (things.written(LAMP), things.shown(LAMP), things.of(LAMP)) == (kitchen, "", "")
-    assert things.written(TV) == things.shown(TV) == things.of(TV) == ""
+    assert (things.written(LAMP), things.shown(LAMP), things.word(LAMP)) == (kitchen, "", "")
+    assert things.written(TV) == things.shown(TV) == things.word(TV) == ""
 
 
 def test_an_access_point_stands_where_the_device_beside_its_address_does(box, things):
     """Only the router's address on the cable is in the scans."""
     places.set_place(box.config, NET.lower(), "Hall, On the wall")
     things.look()
-    assert things.of(NEAR.lower()) == "Hall" and things.of(FAR.lower()) == ""
+    assert things.word(NEAR.lower()) == "Hall" and things.word(FAR.lower()) == ""
     things.put(NEAR.lower(), "Study")                      # and there it is written, too
-    assert places.places(box.config)[NET.lower()]["place"] == "Study" and things.of(NET.lower()) == "Study"
+    assert places.places(box.config)[NET.lower()]["place"] == "Study" and things.word(NET.lower()) == "Study"
     things.put(NEAR.lower(), "")
-    assert places.places(box.config) == {} and things.of(NEAR.lower()) == ""
+    assert places.places(box.config) == {} and things.word(NEAR.lower()) == ""
 
 
 def test_the_spot_stays_while_the_room_does(box, things):
@@ -107,7 +107,7 @@ def test_one_spelling_for_one_room_the_newest(box, things):
     places.set_place(box.config, LAMP, "Sewing room", 5.0)
     places.set_place(box.config, PLUG, "sewing ROOM", 9.0)
     things.look()
-    assert things.of(LAMP) == things.of(PLUG) == "sewing ROOM" and things.used() == ["sewing ROOM", "Sewing room"]
+    assert things.word(LAMP) == things.word(PLUG) == "sewing ROOM" and things.used() == ["sewing ROOM", "Sewing room"]
 
 
 # --------------------------------------------------------------------------- several entries, one device
@@ -121,12 +121,12 @@ def test_a_bound_device_has_the_name_and_the_room_of_its_first_entry_that_has_on
     device_names.save(box.config, FAR.lower(), "Old box")
     bind(box, things, FAR, NET, NEAR)
     assert {things.lead(m) for m in (FAR, NEAR, NET)} == {NET.lower()} and things.lead(LAMP) == LAMP.lower()
-    assert {things.of(m) for m in (FAR, NEAR, NET)} == {"Kitchen"} and things.name(NEAR) == "Old box"
+    assert {things.word(m) for m in (FAR, NEAR, NET)} == {"Kitchen"} and things.name(NEAR) == "Old box"
     things.put(NEAR, "Hall")                               # it is written at the lead, and the others keep what they had
     now = {k: v["place"] for k, v in places.places(box.config).items()}
-    assert now == {NET.lower(): "Hall", FAR.lower(): "Kitchen"} and things.of(FAR) == "Hall"
+    assert now == {NET.lower(): "Hall", FAR.lower(): "Kitchen"} and things.word(FAR) == "Hall"
     things.put(FAR, "")                                    # taken away under all entries, or the kitchen would come up
-    assert places.places(box.config) == {} and things.of(NET) == ""
+    assert places.places(box.config) == {} and things.word(NET) == ""
 
 
 def test_the_deleted_room_of_the_lead_does_not_bring_up_an_old_one(box, things):
@@ -135,7 +135,7 @@ def test_the_deleted_room_of_the_lead_does_not_bring_up_an_old_one(box, things):
     bind(box, things, NET, FAR)
     room_book.delete(box.config, things.written(NET))
     things.look()
-    assert things.of(FAR) == things.shown(FAR) == "" != things.written(FAR)
+    assert things.word(FAR) == things.shown(FAR) == "" != things.written(FAR)
 
 
 # --------------------------------------------------------------------------- what the page calls it
@@ -144,8 +144,8 @@ def test_the_keys_of_the_page_lead_both_ways(box, things, table):
     assert not things.gave
     assert things.key(PLUG) == "d2" and things.key("192.0.2.9") == "d3" and things.key(LAPTOP) == "p2" and things.gave
     for entry in (*low(LAMP, PLUG, LAPTOP, PHONE, NEAR), "192.0.2.9", BOX):
-        assert things.entry_of(things.key(entry)) == entry
-    assert things.entry_of("d99") == things.entry_of(None) == things.entry_of(["d1"]) == ""
+        assert things.of(things.key(entry)) == entry
+    assert things.of("d99") == things.of(None) == things.of(["d1"]) == ""
 
 
 def test_a_device_keeps_its_key_when_it_gets_a_line(box, things, table):
@@ -182,7 +182,7 @@ def test_an_extra_ear_is_there_before_any_scan_has_met_it(box, things):
     things.look()
     ear = next(t for t in things.without_line() if t.kind == "ear")
     assert (ear.entry, ear.name, ear.named) == (EAR.lower(), "Radar ear, Attic", True)
-    assert things.of(EAR) == "Attic" and things.key(EAR) == "d2" and EAR.lower() not in {
+    assert things.word(EAR) == "Attic" and things.key(EAR) == "d2" and EAR.lower() not in {
         t.entry for t in things.without_line([EAR])}
 
 

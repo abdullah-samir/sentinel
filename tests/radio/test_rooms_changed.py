@@ -54,9 +54,10 @@ def test_the_scoring_and_the_ids_live_together(taught):
     for room in ("Kitchen", "Bedroom", "Living room") * 4:
         for home in (word, id_, gone):
             home.stay(room, 3)
-        assert {IDS[r]: p for r, p in word.rooms.chances.items()} == id_.rooms.chances == id_.rooms.raw == gone.rooms.raw
+        assert {IDS[r]: p for r, p in word.rooms.chances.items()} == id_.rooms.chances
+        assert id_.rooms.chances == id_.rooms.all_chances == gone.rooms.all_chances
         assert gone.rooms.chances == {r: p for r, p in id_.rooms.chances.items() if r != BEDROOM}
-        assert sum(gone.rooms.chances.values()) + gone.rooms.raw[BEDROOM] == pytest.approx(1)
+        assert sum(gone.rooms.chances.values()) + gone.rooms.all_chances[BEDROOM] == pytest.approx(1)
 
 
 def test_a_new_name_is_not_examined_anew(taught, monkeypatch):

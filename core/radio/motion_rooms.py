@@ -498,7 +498,7 @@ class Rooms:
         self._walk: Optional[_Walk] = None
         self.now: Optional[Guess] = None
         self.chances: Dict[str, float] = {}
-        self.raw: Dict[str, float] = {}    # the same of all rooms of the model, before ``into``
+        self.all_chances: Dict[str, float] = {}                    # ... of all rooms of the model, before ``into``
         self.into: Dict[str, str] = {}     # rooms that were joined to another since, or deleted: ""
         self.proof: Optional[Proof] = None
         self._model = Model((), Places({}, {}, {}), ())
@@ -548,15 +548,15 @@ class Rooms:
             self._past = []
         self._track.go(passed)
         self._past.append((at, self._track))
-        self.now, self.chances, self.raw = None, {}, {}
+        self.now, self.chances, self.all_chances = None, {}, {}
         if not moves or len(self._model.rooms) < ROOMS_MIN:
             return
         # Looks lie LOOK_S apart where the numbers were found; closer ones share their waves.
         part = min(1.0, passed / LOOK_S) if passed else .5
         self._track.see(self._model.scores({k: self._model.beside(k, v, lines[k])
                                             for k, v in much.items()}), part * self._model.trust)
-        self.raw = dict(zip(self._model.rooms, self._track.p))
-        said = merged(self.raw, self.into)
+        self.all_chances = dict(zip(self._model.rooms, self._track.p))
+        said = merged(self.all_chances, self.into)
         best = sorted(((p, room) for room, p in said.items()), key=lambda x: (-x[0], x[1]))
         self.chances = {room: p for p, room in best if room}
         (sure, room), (less, second) = (*best, (0.0, ""))[:2]
@@ -749,7 +749,7 @@ class Rooms:
         """The box stands somewhere else now, or somebody wants it: only the places that the owner
         gave stay."""
         self._walk, self._looks, self._when = None, [], 0.0
-        self.now, self.chances, self.raw = None, {}, {}
+        self.now, self.chances, self.all_chances = None, {}, {}
         self._renew()
 
 
