@@ -92,6 +92,12 @@ def answers(ip, port) -> bool:
         return False
 
 
+def quiet(ip, now):
+    """For ``lan_name.Name``, which would join the groups of the real network."""
+    return SimpleNamespace(ip=ip, others=[], silent=lambda now: 0.0, listen=lambda now: None,
+                           close=lambda: None)
+
+
 @pytest.fixture
 def box(tmp_path, monkeypatch):
     """The dashboard's server as the service runs it, and a box whose addresses the test sets."""
@@ -100,6 +106,7 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(lan, "LOOK_EVERY", 0.02)
     monkeypatch.setattr(lan, "addresses", lambda config=None: list(here))
     monkeypatch.setattr(lan, "name", lambda: NAMED)
+    monkeypatch.setattr(lan, "Name", quiet)
     with socket.socket() as s:
         s.bind(("127.0.0.2", 0))
         port = s.getsockname()[1]
