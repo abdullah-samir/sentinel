@@ -96,7 +96,7 @@ class Places:
         if net == former:
             self.put(here or self.stands.new())
         elif here and home(net) and home(net) == home(former):
-            self.put(here)
+            self.put(self.stands.along(here, net))
         else:
             self.put(self.stands.new(before=here.id if here and here.worth else ""))
         if shown is not None:

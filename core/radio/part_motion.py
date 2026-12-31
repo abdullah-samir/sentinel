@@ -69,7 +69,6 @@ from core.radio.motion_one import Row
 from core.radio.motion_past import MUCH, STATES
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
 from core.radio.motion_place import LASTED_S, PLACE, WISH, Place, Places, Wish
-from core.radio.motion_stands import FILE as STANDS, Stands
 from core.radio.motion_record import Records
 from core.radio.motion_rooms import Guess
 from core.radio.motion_round import SHOWN_S
@@ -78,6 +77,7 @@ from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, F
                                    REPAIR_S, ROUTER_S, SCENE, SHORT_S, SKIPS, SLOWLY_S, SURELY, TAUGHT,
                                    TOP, TRIES, TURN_RATE, CALLED, LATER, Question, Run, join)
 from core.radio.motion_signals import Signals
+from core.radio.motion_stands import FILE as STANDS, Stands
 from core.radio.motion_test import STEPS, Said, Trial
 from core.radio.motion_things import Things
 from core.radio.motion_walk import FILE as WALK, RoomWalk

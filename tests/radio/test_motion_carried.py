@@ -438,13 +438,16 @@ def test_behind_a_new_router_everything_goes_along(box, on):
     assert empty(box)                                      # nobody knows yet that it is the same home
     joins(box)
     assert box.stand is study and box.stand.net == HOME_2 and box.has() == box.learned
-    assert box.card(STANDS)["now"] == {HOME_2: study.id}
+    assert box.card(STANDS)["now"][HOME_2] == study.id
     if on:
         assert {k: v for k, v in box.part.place.keys.items() if k in keys} == keys
         box.run(KNOWN)
         assert box.stand is study and box.question is None
-    box.restart()
-    assert whole(box)
+        box.restart()
+        assert whole(box)
+    else:
+        box.restart()
+        assert box.has() == box.learned
 
 
 def test_a_new_router_while_the_box_had_no_power(box):
@@ -460,7 +463,55 @@ def test_a_new_router_and_the_box_was_carried_as_well(box):
     joins(box)
     assert box.stand is study                              # as after a start
     box.run(KNOWN)
-    assert box.stand is not study and box.question["id"] == "moved" and box.rooms() == ["Study"]
+    assert box.stand is not study and box.question["id"] == "moved" and set(box.rooms()) == {"Study"}
+
+
+def test_as_soon_as_the_strengths_say_so_it_is_one_place_only(box):
+    box.behind(HOME_2)
+    joins(box)
+    assert box.rooms() == ["Study"] and box.stand.twin     # as it was behind the old router, in case that it was a wrong tap
+    box.run(KNOWN)
+    assert box.rooms() == [] and not box.stand.twin and whole(box)
+
+
+@pytest.mark.parametrize("on", [True, False], ids=["radar on", "radar off"])
+def test_a_wrong_tap_on_the_same_home_and_then_another_place(box, on):
+    """At a friend's: "It is the same home", some things are done there, and then "This is another place"."""
+    study, config = box.stand.id, box.lab.config
+    if not on:
+        box.ask("off")
+    for lamp in box.macs:
+        box.lab.air.radios[lamp].on = False                # none of them is there
+    box.behind(OFFICE)
+    joins(box, OFFICE)
+    assert box.stand.id == study and box.has() == box.learned
+    assert box.ask("box_room", id=box.room("Attic")).ok
+    box.part.stand.directions.hand["00:00:5e:00:54:77"] = (.1, .9)
+    home = room_book.load(config).home_of(HOME)
+
+    def change(book):                                      # as part R does it: the network leaves, and one room is made there
+        homes = [room_book.replace(h, nets=(HOME,)) if h.id == home.id else h for h in book.homes]
+        made = room_book.Home("h0000aa", (OFFICE,), own=True)
+        return book._replace(homes=(*homes, made), rooms=(*book.rooms, room_book.Room("r0000aa", "Desk", "h0000aa")))
+    room_book._change(config, change)
+    box.part.things.look()
+    assert box.ask("box_room", id="r0000aa").ok
+    box.part._each("enter", box.part.run, OFFICE)
+    assert box.stand.id != study and (box.stand.room, box.stand.in_) == ("Desk", "r0000aa")
+    assert box.has() == {**box.learned, "room": "Desk", "angles": {}, "hand": {"00:00:5e:00:54:77": (.1, .9)}, "north": None,
+                         "walk": "", "tests": {}, "taught": False, "beside": False}
+    for lamp in box.macs:
+        box.lab.air.radios[lamp].on = True
+    box.behind(HOME)
+    if on:
+        box.run(KNOWN)
+    else:
+        assert box.answer("same").ok
+    assert box.stand.id == study and box.run(1).answer("faces").ok and whole_but_office(box)
+
+
+def whole_but_office(box):
+    return box.has() == box.learned and box.rooms() == ["Desk"]
 
 
 def test_neighbours_keep_their_devices_when_these_get_other_keys(box):
