@@ -355,6 +355,25 @@ def test_five_devices_are_the_most_and_one_of_two_entries_is_one(lab):
     assert "5 devices" in more_of(lab, others[5])["cannot"] and more_of(lab, row)["cannot"] == ""
 
 
+def test_a_scan_and_a_restart_let_the_way_up_begin_anew_and_the_wish_stays(lab, tmp_path):
+    key, part = some(lab), lab.engine.parts["motion"]
+    ident = lines(lab)[key].ident
+    assert lab.ask("motion", "more", key=key, on=True).ok
+    lab.run(25)
+    lead = part.rows.of(key).lead
+    assert part.more._all[lead].step == STEPS
+    lab.scan = {"id": "run-9", "at": lab.time}
+    lab.run(15)
+    assert part.asker.rates() == {} and more_of(lab, key)["on"], "nobody is asked anything beside a scan"
+    lab.scan = None
+    lab.run(2)
+    assert part.more._all[lead].step < STEPS
+    lab.engine.close()
+    again = begun(tmp_path)
+    key = next(k for k, x in lines(again).items() if x.ident == ident)
+    assert more_of(again, key)["on"] and rate(again, key) > 0
+
+
 def test_odd_wishes_and_who_is_left_alone(lab):
     key = some(lab)
     for args in ({}, {"key": key}, {"key": key, "on": 1}, {"key": "nobody", "on": True}):

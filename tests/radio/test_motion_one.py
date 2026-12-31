@@ -103,7 +103,7 @@ def test_rows_are_only_made_anew_when_something_is_another_one(monkeypatch):
     assert made == [1] and all(x is first[0] for x in first)
     del here.all["d3"]
     assert len(rows.rows(here)) == 2 and len(made) == 2
-    here.all["d4"].ident = LAMP                            # it is somebody else now
+    here.all["d4"] = Line("d4", LAMP, 2.0)                 # it is somebody else now
     assert [r.lines for r in rows.rows(here)] == [(ROUTER,), ("d4",), ("n1",)]
 
 
@@ -183,7 +183,7 @@ def test_a_device_stands_where_the_first_of_its_entries_does():
 # --------------------------------------------------------------------------- does it count?
 def test_a_device_is_as_near_as_the_nearest_of_its_lines_and_chosen_when_one_of_them_was():
     here = lines(*HERE)
-    here.of = BOUND.of
+    here.bonds = lambda: BOUND
     near, far, lamp = here.all[ROUTER], here.all["d4"], here.all["d3"]
     near.ring, far.ring, lamp.ring = 1, 3, 3
 
@@ -203,7 +203,7 @@ def test_a_device_is_as_near_as_the_nearest_of_its_lines_and_chosen_when_one_of_
 
 def test_a_device_is_left_out_only_when_all_of_its_lines_are():
     here = lines(*HERE)
-    here.of = BOUND.of
+    here.bonds = lambda: BOUND
     for off, out in (({LOW}, False), ({HIGH}, False), ({LOW, HIGH}, True), ({CABLE, LOW, HIGH}, True), (set(), False)):
         here.choose(Choice().takes, off)
         assert (here.all[ROUTER].on, here.all["d4"].on) == (not out, not out), off

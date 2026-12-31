@@ -16,6 +16,7 @@ Nothing here knows the clock, a file or the page.
 """
 from __future__ import annotations
 
+import operator
 from itertools import zip_longest
 from typing import (Any, Callable, Dict, Iterable, List, Mapping, MutableMapping, NamedTuple, Optional, Sequence,
                     Tuple)
@@ -53,7 +54,7 @@ class Rows:
         own: Dict[str, str] = {}
         self._bonds, self._kept, self._gone = bonds, kept or (lambda: own), gone
         self._run: Optional[Lines] = None              # those of the run that is on
-        self._who: Optional[list] = None               # the lines as they were when this was worked out
+        self._who: Tuple[Line, ...] = ()               # the lines for which this was worked out
         self._with: Optional[Bonds] = None
         self._rows: Tuple[Row, ...] = ()
         self._of: Dict[str, Row] = {}                  # key of a line -> its row
@@ -65,8 +66,8 @@ class Rows:
         if lines is not self._run:
             self.forget()                              # another run: they come one after the other again
             self._run = lines
-        who, bonds = [(k, x.ident, x.since) for k, x in lines.all.items()], self._bonds()
-        if who != self._who or bonds is not self._with:
+        who, bonds = tuple(lines.all.values()), self._bonds()
+        if bonds is not self._with or len(who) != len(self._who) or any(map(operator.is_not, who, self._who)):
             self._make(lines, bonds)
             self._who, self._with = who, bonds
         return self._rows
@@ -139,7 +140,7 @@ class Rows:
 
     def forget(self) -> None:
         """The run is over."""
-        self._run, self._who, self._with, self._rows = None, None, None, ()
+        self._run, self._who, self._with, self._rows = None, (), None, ()
         self._of, self._leads, self._past = {}, {}, {}
 
 

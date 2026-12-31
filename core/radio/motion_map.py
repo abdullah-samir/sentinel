@@ -62,6 +62,8 @@ class Directions:
 
     def of(self, x: Union[Line, "Whole"]) -> Optional[Tuple[float, float]]:
         """Where this device stands, None when its direction is not known."""
+        if not self.any:
+            return None
         for k in x.idents:
             if k in self.hand:
                 return self.hand[k]

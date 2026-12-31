@@ -32,8 +32,9 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Collection, Container, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Container, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from core.device_bonds import Bonds
 from core.device_kinds import called
 from core.oui import is_private_mac
 from core.radio import motion_math as maths, protocol
@@ -281,10 +282,6 @@ Takes = Callable[..., Optional[bool]]      # given all lines of a device: does i
 #                                            before one of them has a ring
 
 
-def _alone(ident: str) -> Tuple[str, ...]:
-    return (ident,)
-
-
 class Rows:
     """The flow of the shares: a row for every quarter of a second, the newest first. As in
     ``core.radio.flow`` it only grows at the front, with one exception: when somebody joins or
@@ -336,8 +333,7 @@ class Lines:
         self.many = False                  # does the board tell the lines of everybody?
         self.off: set = set()              # idents that somebody has left out by hand
         self.takes: Takes = lambda *device: True                   # the choice of lines
-        self.of: Callable[[str], Collection[str]] = _alone         # all entries of the device to which an
-        #                                    ident belongs (``Bonds.of``)
+        self.bonds: Callable[[], Bonds] = Bonds                    # gives what is one device now
         self.own: Optional[int] = None     # the number of the box itself
         self.simple = True                 # for all lines: ``Line.simple``
         self.keys = {} if keys is None else keys
@@ -360,24 +356,25 @@ class Lines:
 
     def follow(self) -> None:
         """A device has come nearer, or its strength is known now, or somebody has put two together."""
+        bonds = self.bonds()
         for x in self.all.values():
             x.simple = self.simple
-            self._take(x)
+            self._take(x, bonds)
 
-    def _take(self, x: Line) -> None:
+    def _take(self, x: Line, bonds: Optional[Bonds] = None) -> None:
         """Who is one device is chosen as one, with all its lines."""
-        of = self.of(x.ident)
-        said = self.takes(x) if len(of) < 2 else self.takes(*(y for y in self.all.values() if y.ident in of))
+        bond = (bonds or self.bonds()).bond(x.ident)
+        said = self.takes(x) if bond is None else self.takes(*(y for y in self.all.values() if y.ident in bond.of))
         x.chosen, x.waits = said is True, said is None
         if x.kind != "light":                                  # nobody can find it again
-            x.on = not self.left_out(x.ident)
+            x.on = x.ident not in self.off if bond is None else not self.left_out(x.ident)
 
     def left_out(self, ident: str) -> bool:
         """Did somebody leave this device out by hand? Of several lines only when all of them are, also those
         that are not heard now."""
-        of = self.of(ident)
-        return ident in self.off and (len(of) < 2 or all(
-            k in self.off for k in of if k in self.keys or any(x.ident == k for x in self.all.values())))
+        bond = self.bonds().bond(ident)
+        return ident in self.off and (bond is None or all(
+            k in self.off for k in bond.of if k in self.keys or any(x.ident == k for x in self.all.values())))
 
     # --- the two bands ------------------------------------------------------------
     def only(self, band: str) -> None:

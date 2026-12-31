@@ -206,7 +206,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         self.place.directions = self.place.directions.without_strangers()
         lines = Lines("", self._maker, self.place.keys)
         lines.simple, lines.named = self.box.settings.radar_simple, self.extra.names
-        lines.of = lambda ident: self.things.bonds.of(ident)
+        lines.bonds = lambda: self.things.bonds
         self.watch.now.without_strangers()
         lines.choose(self.watch.now.takes, self.watch.now.off)
         self.run = Run(mono, board.restarts, board.addition, at=mono, since=mono, listens=mono,
@@ -342,14 +342,14 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         """The choice, as it is shown, in devices. ``none``: what to do when none is left, else ""."""
         lines, choice, rows = run.lines.all, self.watch.now, self.rows.rows(run.lines)
         watched = [r for r in rows if lines[r.key].watched]    # all lines of a device are, or none
-        there = sum(any(lines[k].ident in choice.chosen for k in r.lines) for r in rows)
+        there = len(self._devices(k for k, x in lines.items() if x.ident in choice.chosen)) if choice.chosen else 0
         waits = run.at - run.listens < BEGINS_S and any(
             x.on and x.waits and x.stands for x in lines.values())
         none = "" if waits or any(x.stands and x.watched for x in lines.values()) or not lines else \
             words.NOT_HEARD if choice.only and not there else \
             words.ONLY_PHONES if watched else words.CHOOSE_ONE
         part_ = len(watched) < len(rows)
-        measured = sum(any(lines[k].stands and lines[k].lately for k in r.lines) for r in watched)
+        measured = len(self._devices(k for k, x in lines.items() if x.watched and x.stands and x.lately))
         return {"rings": sorted(choice.rings), "only": choice.only, "every": choice.every,
                 "chosen": there, "on": len(watched), "of": len(rows),
                 "hand": sum(not lines[r.key].on for r in rows), "none": none,
@@ -480,7 +480,8 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                                          if ip and x.ip == ip), None)
         if line is None or line.kind != "phone":
             return Answer(False, NOT_NOW)
-        run.dots.step(line, deg, int(steps), self.place.north, run.at)
+        row = self.rows.of(line.key)                   # it may have two addresses, and it is one dot
+        run.dots.step(run.lines.all[row.stands] if row else line, deg, int(steps), self.place.north, run.at)
         return Answer(True, "")
 
     @staticmethod
@@ -1482,8 +1483,9 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             out.append({"key": row.key, "name": device.name, "kind": device.kind, "band": x.band,
                         "x": s.x, "y": s.y,
                         "known": s.known, "ring": device.ring or 3, "on": x.on, "watched": x.watched,
-                        "picked": any(all_[k].ident in chosen for k in row.lines),
-                        "used": x.watched and any(all_[k].share is not None or k in asked for k in row.lines),
+                        "picked": bool(chosen) and any(all_[k].ident in chosen for k in row.lines),
+                        "used": x.watched and (x.share is not None or row.key in asked or any(
+                            all_[k].share is not None or k in asked for k in row.lines[1:])),
                         "more": self._asked_more(run, row, how, rates, wished),
                         "carried": x.carried() if device.kind == "phone" else None, "near": device.room,
                         "room": self.things.word(x.ident) if stands else None,

@@ -148,7 +148,8 @@ class Things:
             d = book.by_key(entry)
             return device_kinds.called(d.kind, d.vendor) if d is not None and d.named and own == d.name else own
         found = [(d, device_kinds.called(d.kind, d.vendor)) for k in bond.of if (d := book.by_key(k)) is not None]
-        said = [d.name for d, what in found if d.name != what and not d.named]                 # not only what it is
+        # Not only what it is, and not "_gateway", as the Pi itself calls whoever is its router.
+        said = [d.name for d, what in found if d.name != what and not d.named and d.name[:1] != "_"]
         return next(iter((*said, *(what for d, what in found if d.kind != "phone"))), "") \
             or ("Router" if self.is_router(entry) else own)
 

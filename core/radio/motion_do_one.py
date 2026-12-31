@@ -149,6 +149,8 @@ class OneOrders(Orders):
         """The device of this row for the picture and the words: with the name and the place that its owner has
         written down, also for an access point. Where that is what the one line of it says, that line."""
         x, things = run.lines.all[row.stands], self.things
+        if x.kind == "light":
+            return x
         bond, name, room = things.bonds.bond(row.lead), things.called(row.lead, x.name), things.place(row.lead)
         if bond is None:
             return x if (name, room) == (x.name, x.room) else Whole(row.key, x.idents, name, x.kind, x.ring, room, x.share)
