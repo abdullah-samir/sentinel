@@ -8,48 +8,73 @@ ear stands at a part of the width and of the height of its room, so it stays whe
 is stretched.
 
 **In which room a thing stands is not said here.** That is its place, written down in ``places.json``,
-``motion-place.json`` and the book of the ears. A place on the plan holds for the room for which it was
-given; when the thing stands in another room by now, it is only somewhere in that one.
+with the box and in the book of the ears. A place on the plan holds for the room for which it was given;
+when the thing stands in another room by now, it is only somewhere in that one.
 
 **The plan never decides anything.** It shows what the radar says. The one thing that is worked out from
 it are the lines that pass through each room (:meth:`Plan.passing`), for "few lines pass here".
 
-``data/state/radio/floor-plan.json``, by the id of the home, because the box is portable::
+``data/state/radio/floor-plan.json``, by the id of the home, because the box is portable; the home used
+last is the last one::
 
     {"v": 1, "plans": {"h1a2b3c": {"rev": 14, "at": 1767186000.0,
         "floors": [["f1", "Ground floor"], ["f2", "Upstairs"]],                    the lowest first
         "rooms": {"r0c4d1e": ["f1", 0, 0, 9, 7]},                                  floor, x, y, width, height
         "things": {"02:00:00:00:00:11": ["r0c4d1e", 0.08, 0.3], "box": ["r0c4d1e", 0.62, 0.45]},
-        "before": [...]}}}                                       the plan as it was before the last sittings
+        "before": [...],                                       the plan as it was before the last sittings
+        "after": [...]}}}                                      ... and what "As it was before" has replaced
 
-Pure arithmetic: no files, no clock and no numpy, because the dashboard's process loads this.
+A thing goes by the key that its name and its place have, too (``device_names.key_of``); of several entries
+that are one device by the first one of them (``core/device_bonds.py``). An extra ear is a device like others.
+
+**It is the work of an evening.** It is on the card before anybody says "saved", an old one can be brought
+back, also after a restart, and that can be taken back. Nobody else gets it: it is in no public backup, no
+record, no download and no log.
+
+Everything but the last part is pure arithmetic: no files, no clock and no numpy, because the dashboard's
+process loads this.
 """
 from __future__ import annotations
 
+import logging
 import math
 import re
+import threading
 from dataclasses import dataclass, field, replace
 from itertools import cycle, islice
-from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
+from pathlib import Path
+from typing import (Any, Callable, Collection, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence,
+                    Set, Tuple)
 
 from core import device_names
-from core.radio import files
+from core.radio import files, room_book
+from core.radio.room_book import NOT_THERE
 
-FILE, VERSION = "floor-plan", 1            # for box.load and box.store
-BOX = "box"                                # the key of the box; an ear is "ear " and its id
+log = logging.getLogger("sentinel.radio")
+
+VERSION = 1
+BOX = "box"                                # the key of the box
 SIDE_MIN, SIDE_MAX, FAR = 2, 40, 200       # steps: sides of a room, how far out one may lie
-FLOORS_MAX, ROOMS_MAX, THINGS_MAX, PLANS_MAX = 6, 48, 200, 12
+FLOORS_MAX, ROOMS_MAX, THINGS_MAX = 6, room_book.MOST, 200
+PLANS_MAX = room_book.HOMES_MOST           # as many as homes, so none goes while its home is there
 NAME_MAX, KEY_MAX = 24, 200                # letters
-BEFORE_MAX, SITTING_S = 5, 900.0           # older plans that are kept; a pause so long begins a new one
+BEFORE_MAX, SITTING_S = 5, 900.0           # older plans that are kept; a pause so long begins a new sitting
+FILE_MAX = 100_000                         # bytes: what is larger is not written on the engine's thread, so
+#                                            older plans go first
 FEW = 3                                    # fewer lines through a room, and movement there was told in
 #                                            4 of 10 seconds instead of 7 or 8 (invented flats, box alone)
 _ROOM, _FLOOR = re.compile(r"r[0-9a-f]{1,8}"), re.compile(r"f[1-9][0-9]?")
 _NEAR = 1e-9
-_TRIES = 20_000                            # exchanges of two rooms while a first plan is laid out, times rooms: 0.2 s at most
+_TRIES = 6000                              # exchanges of two rooms while a first plan is laid out, times rooms
+#                                            and pairs of them: 25 ms at most on this Pi
+_PHONE, _FEW_ROOMS = 14, 5                 # so many rooms are laid out no wider than that, so that their
+#                                            names can be read on a phone
 
 NOT_SO = "That does not fit on the plan."
 FLOOR_FULL = f"{FLOORS_MAX} floors are the most."
 FLOOR_USED = "There are rooms on this floor. Move them first."
+OTHERS_COUNT = "The plan of that home counts again. The one that was drawn here meanwhile is behind it, under " \
+               "\"As it was before\"."
 
 
 class Rect(NamedTuple):
@@ -73,23 +98,26 @@ class Plan:
     things: Mapping[str, Spot] = field(default_factory=dict)
     rev: int = 0
     at: float = 0.0
-    before: Tuple["Plan", ...] = ()        # the newest first, and none of them has an own `before`
+    before: Tuple["Plan", ...] = ()        # older ones, the newest first; none of them has an own `before`
+    after: Tuple["Plan", ...] = ()         # those that :meth:`back` has replaced, the last one first
 
     # --- changes ------------------------------------------------------------------------
-    def changed(self, said: Any, now: float) -> Tuple["Plan", str]:
+    def changed(self, said: Any, alive: Collection[str], now: float, anew: bool = False) -> Tuple["Plan", str]:
         """What the page wants: ``{"floors": [[id, name], ...], "rooms": {id: [floor, x, y, w, h] or
-        None}, "things": {key: [room, u, v] or None}}``, each only when it is new. All of it is
-        done or nothing: the plan, and "" or why not."""
+        None}, "things": {key: [room, u, v] or None}}``, each only when it is new. All of it is done or
+        nothing: the plan, and "" or why not. ``alive``: the rooms that there are now; no other one can be
+        put on the plan. ``anew``: somebody sits down to it again, so this one is kept as an older one."""
         said = said if isinstance(said, dict) else {}
         floors, rooms, things = self.floors, dict(self.rooms), dict(self.things)
         if "floors" in said:
             floors = _floors(said["floors"])
             if not floors:
                 return self, FLOOR_FULL if len(_list(said["floors"])) > FLOORS_MAX else NOT_SO
+        known = dict(floors)
         for id_, row in _items(said.get("rooms")):
-            rect = _rect(row, dict(floors)) if row is not None else None
-            if not _ROOM.fullmatch(id_) or row is not None and rect is None:
-                return self, NOT_SO
+            rect = _rect(row, known) if row is not None else None
+            if id_ not in alive or row is not None and rect is None:
+                return self, NOT_SO if id_ in alive else NOT_THERE
             rooms.pop(id_, None)
             if rect:
                 rooms[id_] = rect
@@ -97,31 +125,67 @@ class Plan:
             spot = _spot(row) if row is not None else None
             if not 0 < len(key) <= KEY_MAX or row is not None and spot is None:
                 return self, NOT_SO
+            if spot and spot.room not in alive:
+                return self, NOT_THERE
             things.pop(key, None)
             if spot:
                 things[key] = spot
-        if any(r.floor not in dict(floors) for r in rooms.values()):
+        if any(r.floor not in known for id_, r in rooms.items() if id_ in alive):
             return self, FLOOR_USED
-        if len(rooms) > ROOMS_MAX or len(things) > THINGS_MAX:
+        # Deleted rooms stay written down, and what stood in them, but nobody is refused for them.
+        rooms = _room_for({k: r for k, r in rooms.items() if r.floor in known}, 2 * ROOMS_MAX, alive.__contains__)
+        things = _room_for(things, THINGS_MAX, lambda k: things[k].room in alive)
+        if sum(id_ in alive for id_ in rooms) > ROOMS_MAX or len(things) > THINGS_MAX:
             return self, NOT_SO
         if (floors, rooms, things) == (self.floors, self.rooms, self.things):
             return self, ""
-        old = self.before
-        if self.rooms and now - self.at > SITTING_S:           # somebody sits down to it again
-            old = (replace(self, before=()), *old)[:BEFORE_MAX]
-        return Plan(floors, rooms, things, self.rev + 1, now, old), ""
+        # Who goes on from an older plan has put a newer one aside for it: that one is not lost either.
+        old = (self.bare(), *self.after, *self.before) if self.after or anew and self.rooms else self.before
+        return Plan(floors, rooms, things, self.rev + 1, now, old[:BEFORE_MAX]), ""
+
+    def bare(self) -> "Plan":
+        """Without the others that are kept with it."""
+        return replace(self, before=(), after=())
 
     def back(self, now: float) -> "Plan":
-        """As it was before the last sitting. Again: as it was before that."""
+        """As it was before the last sitting. Again: as it was before that. The same one when there is none."""
         if not self.before:
             return self
-        return replace(self.before[0], rev=self.rev + 1, at=now, before=self.before[1:])
+        return replace(self.before[0], rev=self.rev + 1, at=now, before=self.before[1:],
+                       after=(self.bare(), *self.after))
+
+    def forth(self, now: float) -> "Plan":
+        """"Take that back": the plan that :meth:`back` has replaced last."""
+        if not self.after:
+            return self
+        return replace(self.after[0], rev=self.rev + 1, at=now, before=(self.bare(), *self.before),
+                       after=self.after[1:])
+
+    def renamed(self, old: str, new: str) -> "Plan":
+        """The thing with the key ``old`` has the key ``new`` now, here and on the older ones. Where the new key
+        has a place of its own already, that one counts."""
+        def moved(plan: "Plan") -> "Plan":
+            if old not in plan.things:
+                return plan
+            things = {new if k == old else k: s for k, s in plan.things.items() if k != old or new not in plan.things}
+            return replace(plan, things=things)
+        got = replace(moved(self), before=tuple(map(moved, self.before)), after=tuple(map(moved, self.after)))
+        return self if got == self else replace(got, rev=self.rev + 1)
 
     # --- what follows from it --------------------------------------------------------------
-    def only(self, alive: Iterable[str]) -> "Plan":
+    def joined(self, now: Callable[[str], str]) -> "Plan":
+        """A room of the plan may have been joined to another one since. When that one is not on the plan, it
+        takes the place of the first, with all that stands there. ``now``: the id under which a room is shown."""
+        of = {to: id_ for id_ in self.rooms if (to := now(id_)) and to not in self.rooms}
+        if not of:
+            return self
+        to = {id_: new for new, id_ in of.items()}
+        return replace(self, rooms={**self.rooms, **{new: self.rooms[id_] for new, id_ in of.items()}},
+                       things={k: s._replace(room=to.get(s.room, s.room)) for k, s in self.things.items()})
+
+    def only(self, alive: Collection[str]) -> "Plan":
         """The plan as it is shown: without the rooms that are deleted. They stay written down, so a
         room that is brought back lies where it lay."""
-        alive = set(alive)
         return replace(self, rooms={k: r for k, r in self.rooms.items() if k in alive})
 
     def spot(self, key: str, room: str) -> Optional[Spot]:
@@ -163,38 +227,72 @@ class Plan:
                     out[id_] += 1
         return out
 
+    def shown(self) -> Dict[str, Any]:
+        return {"rev": self.rev, "floors": [list(f) for f in self.floors],
+                "rooms": {k: list(r) for k, r in self.rooms.items()},
+                "things": {k: list(s) for k, s in self.things.items()}}
+
     def written(self) -> Dict[str, Any]:
-        own = {"rev": self.rev, "at": self.at, "floors": [list(f) for f in self.floors],
-               "rooms": {k: list(r) for k, r in self.rooms.items()},
-               "things": {k: list(s) for k, s in self.things.items()}}
-        return {**own, "before": [b.written() for b in self.before]} if self.before else own
+        return {"at": round(self.at, 1), **self.shown(),
+                **{pile: [p.written() for p in plans] for pile in ("before", "after")
+                   if (plans := getattr(self, pile))}}
 
 
 class Plans:
-    """The plan of every home in which the box has been."""
+    """The plan of every home in which somebody has drawn one. It is never changed: a change makes another."""
 
     def __init__(self, stored: Any = None) -> None:
-        table = stored.get("plans") if isinstance(stored, dict) else None
-        self._all = {home: _read(said) for home, said in _items(table)[-PLANS_MAX:]}
+        table = stored.get("plans") if isinstance(stored, dict) and \
+            files.number(stored.get("v"), 0) <= VERSION else None
+        self._all: Dict[str, Plan] = {home: _read(said) for home, said in _items(table) if isinstance(said, dict)}
 
-    def of(self, home: str) -> Plan:
-        return self._all.get(home) or Plan()
+    def of(self, home: str) -> Optional[Plan]:
+        """None: nobody has drawn one there."""
+        return self._all.get(home)
 
-    def put(self, home: str, plan: Plan) -> None:
-        self._all.pop(home, None)
-        self._all[home] = plan
-        while len(self._all) > PLANS_MAX:
-            del self._all[next(iter(self._all))]
+    @property
+    def homes(self) -> List[str]:
+        """The one used last is the last one."""
+        return list(self._all)
+
+    def put(self, home: str, plan: Optional[Plan], homes: Collection[str] = ()) -> "Plans":
+        """With this plan of the home, or without any. ``homes``: those that there are. When there are too many
+        plans, those go first whose home is gone."""
+        out = Plans()
+        out._all = {k: p for k, p in self._all.items() if k != home}
+        if plan is not None:
+            out._all = {**_room_for(out._all, PLANS_MAX - 1, homes.__contains__), home: plan}
+            while len(out._all) > PLANS_MAX:
+                del out._all[next(iter(out._all))]
+        return out
+
+    def renamed(self, old: str, new: str) -> "Plans":
+        out = Plans()
+        out._all = {k: p.renamed(old, new) for k, p in self._all.items()}
+        return self if out._all == self._all else out
 
     def written(self) -> Dict[str, Any]:
-        return {"v": VERSION, "plans": {k: p.written() for k, p in self._all.items()}}
+        """Older plans only as long as there is room for them, those of the home used longest ago go first."""
+        said = {"v": VERSION, "plans": {k: p.written() for k, p in self._all.items()}}
+        left = FILE_MAX - len(files.dumps(said))
+        for plan in said["plans"].values():
+            while left < 0 and plan.get("before"):
+                left += len(files.dumps(plan["before"].pop())) + 1
+        return said
+
+
+def _room_for(table: Mapping[str, Any], most: int, counts: Callable[[str], bool]) -> Dict[str, Any]:
+    """Not more than ``most``, as far as that is possible: what does not count goes, the oldest first."""
+    over = len(table) - most
+    drop = set([k for k in table if not counts(k)][:over]) if over > 0 else ()
+    return {k: v for k, v in table.items() if k not in drop}
 
 
 # --- laid out by itself -----------------------------------------------------------------------
 SIZES = {"small": (4, 4), "middle": (6, 5), "large": (8, 6), "long": (8, 3)}
-_READY = {"living room": "large", "bathroom": "small", "hallway": "long", "stairs": "small",
-          "balcony": "long", "garden": "large", "garage": "large", "classroom": "large",
-          "lab": "large", "basement": "large", "attic": "large"}
+_READY = {"living room": "large", "bathroom": "small", "toilet": "small", "hall": "long", "hallway": "long",
+          "corridor": "long", "stairs": "small", "balcony": "long", "terrace": "long", "garden": "large",
+          "garage": "large", "classroom": "large", "lab": "large", "basement": "large", "attic": "large"}
 
 
 def size_of(name: str, devices: int = 0) -> Tuple[int, int]:
@@ -204,45 +302,61 @@ def size_of(name: str, devices: int = 0) -> Tuple[int, int]:
 
 def laid_out(rooms: Mapping[str, Tuple[int, int]], ways: Iterable[Tuple[str, str]] = ()
              ) -> Dict[str, Tuple[int, int, int, int]]:
-    """A first plan: rows of rooms, close together as in a home, in the order in which most rooms that
-    follow each other in the walk (``ways``) touch. Which one lies left and which one right nobody
-    knows, so the owner moves some of them. Of 4, 6, 8, 10 rooms 0.7, 2.0, 3.5, 5.7 are left to
-    move, without the ways 1.1, 2.6, 4.7, 6.6 (invented floors, geometry only)."""
+    """A first plan: rows of rooms, close together as in a home and nearly as high as wide. Without a walk in
+    the order in which they are given; after one (``ways``: rooms that followed each other in it) in the order
+    in which most of those touch. Which one lies left and which one right nobody knows, so the owner moves some
+    of them. The same rooms always give the same plan."""
+    if not rooms:
+        return {}
+    order, wide = list(rooms), _width(list(rooms.values()))
     pairs = {tuple(sorted(p)) for p in ways if p[0] != p[1] and p[0] in rooms and p[1] in rooms}
+    if not pairs:
+        return _rows(order, rooms, wide)
     many = {r: sum(r in p for p in pairs) for r in rooms}
 
     def cost(order: Sequence[str]) -> float:
-        put = _rows(order, rooms)
+        put = _rows(order, rooms, wide)
         return sum(min(6.0, _apart(put[a], put[b])) for a, b in pairs)
     chain: List[str] = []
-    left = sorted(rooms, key=lambda r: (-many[r], r))
+    left = sorted(order, key=lambda r: -many[r])
     while left:                                        # one beginning: along the ways
         chain.append(next((r for r in left if chain and tuple(sorted((r, chain[-1]))) in pairs),
                           left[0]))
         left.remove(chain[-1])
     best: Tuple[float, List[str]] = (math.inf, chain)
     swaps = [(i, j) for i in range(len(chain)) for j in range(i + 1, len(chain))]
-    for order in (chain, sorted(rooms)):
-        order, now, idle = list(order), cost(order), 0
-        for i, j in islice(cycle(swaps), _TRIES // max(12, len(chain))):
+    for start in (chain, order):
+        now_, now, idle = list(start), cost(start), 0
+        for i, j in islice(cycle(swaps), _TRIES // max(24, len(chain) + len(pairs))):
             if idle >= len(swaps) or not now:
                 break
-            new, idle = list(order), idle + 1
+            new, idle = list(now_), idle + 1
             new[i], new[j] = new[j], new[i]
             if cost(new) < now - _NEAR:
-                order, now, idle = new, cost(new), 0
-        best = min(best, (now, order), key=lambda b: b[0])
-    return _rows(best[1], rooms)
+                now_, now, idle = new, cost(new), 0
+        best = min(best, (now, now_), key=lambda b: b[0])
+    return _rows(best[1], rooms, wide)
 
 
-def _rows(order: Sequence[str], size: Mapping[str, Tuple[int, int]]) -> Dict[str, tuple]:
-    wide = max(1, math.ceil(math.sqrt(len(order))))
+def _width(sizes: Sequence[Tuple[int, int]]) -> int:
+    """How wide the rows may be, so that all of it comes out nearly as high as wide."""
+    named, least = dict(enumerate(sizes)), max(w for w, _ in sizes)
+    most = _PHONE if len(sizes) <= _FEW_ROOMS else math.ceil(math.sqrt(2 * sum(w * h for w, h in sizes)))
+
+    def longer_side(wide: int) -> int:
+        put = _rows(list(named), named, wide).values()
+        return max(*(x + w for x, _, w, _ in put), *(y + h for _, y, _, h in put))
+    return min(range(least, max(least, most) + 1), key=longer_side)
+
+
+def _rows(order: Sequence[Any], size: Mapping[Any, Tuple[int, int]], wide: int) -> Dict[Any, tuple]:
     out, x, y, high = {}, 0, 0, 0
-    for i, r in enumerate(order):
-        if i and i % wide == 0:
+    for r in order:
+        w, h = size[r]
+        if x and x + w > wide:
             x, y, high = 0, y + high, 0
-        out[r] = (x, y, *size[r])
-        x, high = x + size[r][0], max(high, size[r][1])
+        out[r] = (x, y, w, h)
+        x, high = x + w, max(high, h)
     return out
 
 
@@ -315,18 +429,91 @@ def _spot(row: Any) -> Optional[Spot]:
         if u is not None and v is not None and 0 <= u <= 1 and 0 <= v <= 1 else None
 
 
-def _read(said: Any, whole: bool = True) -> Plan:
+def _read(said: Mapping[str, Any], whole: bool = True) -> Plan:
     """What makes no sense is left out, the rest stays."""
-    said = said if isinstance(said, dict) else {}
     floors = _floors(said.get("floors")) or Plan().floors
-    rooms = {k: r for k, row in _items(said.get("rooms"))[:ROOMS_MAX]
+    rooms = {k: r for k, row in _items(said.get("rooms"))[-2 * ROOMS_MAX:]
              if _ROOM.fullmatch(k) and (r := _rect(row, dict(floors)))}
-    things = {k: s for k, row in _items(said.get("things"))[:THINGS_MAX]
+    things = {k: s for k, row in _items(said.get("things"))[-THINGS_MAX:]
               if 0 < len(k) <= KEY_MAX and (s := _spot(row))}
     rev = said.get("rev")
+
+    def pile(name: str) -> Tuple[Plan, ...]:
+        return tuple(_read(p, False) for p in _list(said.get(name))[:BEFORE_MAX] if isinstance(p, dict)) \
+            if whole else ()
     return Plan(floors, rooms, things, rev if type(rev) is int and rev >= 0 else 0,
-                files.number(said.get("at"), 0.0),
-                tuple(_read(b, False) for b in _list(said.get("before"))[:BEFORE_MAX]) if whole else ())
+                files.number(said.get("at"), 0.0), pile("before"), pile("after"))
 
 
-__all__ = ["BOX", "FEW", "FILE", "Plan", "Plans", "Rect", "Spot", "laid_out", "size_of", "touch"]
+# --- the file ------------------------------------------------------------------------------------------
+_lock = threading.RLock()                  # Assets writes on a thread of its own when a key changes
+_known: Dict[str, Tuple[tuple, Plans]] = {}
+
+
+def path(config) -> Path:
+    return files.folder(config) / "floor-plan.json"
+
+
+def load(config) -> Plans:
+    """Never raises. The same object until the file is another one: this is asked for every second."""
+    file = path(config)
+    mark, where = files.stamp(file), str(file)
+    if where not in _known or _known[where][0] != mark:
+        _known[where] = mark, Plans(files.read_json(file))
+    return _known[where][1]
+
+
+def change(config, how: Callable[[Plans], Plans]) -> Plans:
+    """The one way to write it: ``how`` gets what is there and gives what shall be there. ``OSError`` when it
+    could not be saved; then nothing has changed."""
+    with _lock:
+        old = load(config)
+        new = how(old)
+        if new is not old:
+            files.keep(path(config), new.written())
+        return new
+
+
+def put(config, home: str, plan: Plan) -> None:
+    homes = {h.id for h in room_book.load(config).homes}
+    change(config, lambda plans: plans.put(home, plan, homes))
+
+
+def home_moved(config, old: str, new: str) -> str:
+    """The home ``old`` turned out to be the known one ``new``. Its plan goes there when that one has none. Else
+    the plan of the known home counts, and the other one is kept behind it as the oldest. "" or a sentence for
+    the page. ``OSError`` as :func:`change`."""
+    says = ""
+
+    def how(plans: Plans) -> Plans:
+        nonlocal says
+        made, there = plans.of(old), plans.of(new)
+        if made is None or old == new:
+            return plans
+        if there is None or not there.rooms:
+            return plans.put(old, None).put(new, made)
+        if made.rooms:
+            says = OTHERS_COUNT
+            there = replace(there, rev=there.rev + 1, before=(*there.before[:BEFORE_MAX - 1], made.bare()))
+        return plans.put(old, None).put(new, there)
+    change(config, how)
+    return says
+
+
+def home_gone(config, home: str) -> None:
+    """The home was forgotten with all that is in it. ``OSError`` as :func:`change`."""
+    change(config, lambda plans: plans.put(home, None) if plans.of(home) else plans)
+
+
+def key_moved(config, old: str, new: str) -> None:
+    """A device that was known by its network address has shown its hardware address: called beside
+    ``places.move``, for each one. Never raises."""
+    try:
+        change(config, lambda plans: plans.renamed(str(old).lower(), str(new).lower()))
+    except OSError as why:
+        log.warning("a device could not keep its place on the plan: %s", why)
+
+
+__all__ = ["BEFORE_MAX", "BOX", "FEW", "FLOOR_FULL", "FLOOR_USED", "NOT_SO", "Plan", "Plans", "Rect", "SITTING_S",
+           "Spot", "change", "home_gone", "home_moved", "key_moved", "laid_out", "load", "path", "put", "size_of",
+           "touch"]

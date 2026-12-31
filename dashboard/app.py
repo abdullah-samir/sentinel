@@ -1850,6 +1850,11 @@ def create_app(core_config: Optional[Config] = None,
         return _packed(request, JSONResponse(
             radar_record.log(core_config, *span, request.query_params.get("slots"))))
 
+    @app.get("/api/radar/rooms")
+    def radar_rooms(request: Request):
+        """In which rooms something moved in the last hour, for the page's list of rooms."""
+        return _radar_refused(request) or _packed(request, JSONResponse(radar_record.rooms(core_config)))
+
     @app.get("/radar/log/events.csv")
     def radar_log_events(request: Request):
         refused = _radar_refused(request)
@@ -1890,7 +1895,7 @@ def create_app(core_config: Optional[Config] = None,
         rec = motion_book.load(core_config, rec_id) if file in radar_record.TYPES else None
         if rec is None:
             return _no_record(request)
-        return _as_file(radar_record.download(rec, file), file,
+        return _as_file(radar_record.download(core_config, rec, file), file,
                         radar_record.file_name(rec["from"], file, rec["zone"]))
 
     @app.get("/api/radio/stream")
@@ -1925,7 +1930,7 @@ def create_app(core_config: Optional[Config] = None,
             return JSONResponse({"ok": False, "words": "That request was damaged."},
                                 status_code=400)
         quiet = key == "motion" and verb in ("heading", "inside", "past",      # by itself, often
-                                             "record_flush")
+                                             "record_flush", "plan", "plan_put")
         if quiet and verb == "heading":        # whose phone it is says the connection, not the page
             args["ip"] = "" if request.scope.get(FORWARDED) else _address(request)
         said = await asyncio.to_thread(radio_mod.ask, app.state.radio, key, verb, args,

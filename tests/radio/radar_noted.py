@@ -53,8 +53,9 @@ def rows(n: int, moves: Sequence[Tuple[int, int]] = (), much: bool = False, line
 
 def note(config_: Any, at: float, seconds: Sequence[list], run: str = "a1b2c3", net: str = NET,
          scene: Optional[List[dict]] = None, begin: bool = True, end: str = "",
-         events: Sequence[dict] = ()) -> None:
-    """Write a run (or a piece of one) as the box does it: a line for each minute."""
+         events: Sequence[dict] = (), rooms: Optional[Sequence[Sequence[str]]] = None) -> None:
+    """Write a run (or a piece of one) as the box does it: a line for each minute. ``rooms``: those that were lit
+    in each second; without them the lines are as the program wrote them before rooms were noted."""
     scene = points() if scene is None else scene
     lines: List[Dict[str, Any]] = []
     if begin:
@@ -62,7 +63,7 @@ def note(config_: Any, at: float, seconds: Sequence[list], run: str = "a1b2c3", 
                   {"k": "map", "at": at, "run": run, "points": scene}]
     keys = [p["key"] for p in scene]
     for i in range(0, len(seconds), 60):
-        lines.append(book.rows_line(int(at) + i, run, keys, seconds[i:i + 60]))
+        lines.append(book.rows_line(int(at) + i, run, keys, seconds[i:i + 60], rooms and rooms[i:i + 60]))
     lines += [{"k": "event", "run": run, "much": False, "speed": "walk", "lines": ["d1", "router"],
                "on": False, **e} for e in events]
     if end:

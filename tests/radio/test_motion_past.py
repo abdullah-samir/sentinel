@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import random
 
-from core.radio.motion_past import EVENTS, KEPT, Past
+from core.radio.motion_past import EVENTS, KEPT, Past, letter
 from tests.radio import simworlds as sw
 from tests.radio.simsignals import invented
 
@@ -26,7 +26,7 @@ def test_a_second_is_one_letter_for_each_line_and_one_that_nobody_told_is_a_hole
     past.second(9, "paused", False, {"d2": 2.0})
     said = past.shown(["d1", "router"])
     assert said["keys"] == ["d1", "router", "d2"], "who has left stands behind"
-    assert said["rows"] == [["s", "-0"], ["M", "zU", [[.12, 0, .2, .1, 0, .5]], "walk", ["d1"]],
+    assert said["rows"] == [["s", "-0"], ["M", "zU", [[.12, 0, .2, .1, 0, .5]], "walk", ["d1"], [-1, -1, -1, -1]],
                             ["-", ""], ["-", ""], ["p", "--z"]]
 
 
@@ -48,9 +48,9 @@ def test_what_happened_joins_what_belongs_together_and_names_the_lines_that_trem
     moving(past, [40], {"calm": .1})
     newest, first = past.events()
     assert first == {"ago": 30, "lasts": 10, "much": True, "on": False, "speed": "walk",
-                     "lines": ["a", "b", "c"], "room": ""}
+                     "lines": ["a", "b", "c"], "in": ""}
     assert newest == {"ago": 0, "lasts": 1, "much": False, "on": True, "speed": None, "lines": [],
-                      "room": ""}
+                      "in": ""}
     for n in range(100):
         moving(past, [100 + 10 * n], {})
     assert len(past.events()) == EVENTS
@@ -61,13 +61,15 @@ def test_a_movement_has_its_room_when_one_was_named_for_most_of_it():
     for first, rooms in ((0, ["", "", "Lab", "Lab", "Lab"]), (20, ["", "", "Lab", "Lab"]),
                          (40, ["Lab", "Lab", "Hall", "Hall", "Hall", "Hall"]), (60, [])):
         for at, room in enumerate(rooms, first):
-            past.second(at, "moving", False, {"a": .9}, room=room)
-    assert [e["room"] for e in past.events()] == ["Hall", "", "Lab"]
+            past.second(at, "moving", False, {"a": .9}, rooms=(room,))
+    assert [e["in"] for e in past.events()] == ["Hall", "", "Lab"]
     again = Past()                                                     # after a restart
     again.restore(["a"], [], [{"at": 5, "lasts": 4, "much": False, "speed": None, "lines": ["a"],
-                               "room": "Lab"}, {"at": 30, "lasts": 4, "much": False,
-                                                "speed": None, "lines": ["a"]}])
-    assert [e["room"] for e in again.events()] == ["", "Lab"]
+                               "in": "r1ab000", "room": "Lab"},
+                              {"at": 20, "lasts": 4, "much": False, "speed": None, "lines": ["a"], "in": "",
+                               "room": "Hall"},                         # of before rooms had ids
+                              {"at": 30, "lasts": 4, "much": False, "speed": None, "lines": ["a"]}])
+    assert [e["in"] for e in again.events()] == ["", "Hall", "r1ab000"]
 
 
 def test_a_movement_does_not_go_on_when_other_lines_were_chosen():
@@ -81,6 +83,78 @@ def test_a_movement_does_not_go_on_when_other_lines_were_chosen():
     assert [(e["on"], e["lines"]) for e in past.events()] == [(True, ["b"]), (False, ["a"])]
 
 
+# --------------------------------------------------------------------------- which rooms were lit
+STUDY, KITCHEN, HALL, STORE = "r5d0001", "r5d0002", "r5d0003", "r5d0004"
+
+
+def test_each_second_with_movement_says_which_rooms_were_lit():
+    past = Past()
+    past.second(1, "still", False, {"a": .1})
+    past.second(2, "moving", False, {"a": .9}, rooms=(KITCHEN, HALL))
+    past.second(3, "moving", True, {"a": .9}, [CLOUD], "walk", ["a"], rooms=("", HALL, STUDY, STORE, KITCHEN))
+    past.second(4, "moving", False, {"a": .9})                         # no walk: noted, and none could be told
+    said = past.shown(["a"])
+    assert said["in"] == [KITCHEN, HALL, STUDY, STORE]
+    assert [len(r) for r in said["rows"]] == [2, 6, 6, 6]
+    assert [r[5] for r in said["rows"][1:]] == [[0, 1, -1, -1], [-1, 1, 2, 3], [-1, -1, -1, -1]]
+    assert said["rows"][1][:5] == ["m", "t", [], None, []] and said["rows"][2][3:5] == ["walk", ["a"]]
+    past.moved()                                                       # a cloud goes, the rooms stay
+    assert [r[5] for r in past.shown(["a"])["rows"][1:]] == [r[5] for r in said["rows"][1:]]
+
+
+def test_a_second_of_before_rooms_were_noted_says_so():
+    """Five values, not six: the page then says that nobody noted in which room it was."""
+    past = Past()
+    past.restore(["a"], [(1, ["m", "z"]), (2, ["m", "z", [], "walk", ["a"]]), (3, ["m", "z", [], None, [], ["", HALL]]),
+                         (4, ["s", "0"])], [])
+    assert [len(r) for r in past.shown(["a"])["rows"]] == [5, 5, 6, 2] and past.shown(["a"])["in"] == [HALL]
+
+
+def test_joined_rooms_are_one_when_somebody_looks_back():
+    now = {KITCHEN: HALL}
+    past = Past()
+    past.second(1, "moving", False, {}, rooms=(KITCHEN, HALL, STUDY))
+    past.second(2, "moving", False, {}, rooms=("", HALL, KITCHEN))
+    said = past.shown([], now=lambda r: now.get(r, r))
+    assert (said["in"], [r[5] for r in said["rows"]]) == ([HALL, STUDY], [[0, 1, -1, -1], [-1, 0, -1, -1]])
+    assert past.shown([])["in"] == [KITCHEN, HALL, STUDY]              # what was noted stays
+
+
+def test_lines_of_one_device_are_one_row_when_somebody_looks_and_two_again_when_they_are_taken_apart():
+    past = Past()
+    past.second(1, "moving", False, {"router": .2, "d2": .9, "d3": .5}, still=["d2", "d3"], rooms=("",))
+    past.second(2, "moving", False, {"d2": .8, "d3": .9})
+    past.second(3, "still", False, {"d3": .1})
+    bound = {"d2": "router"}
+    said = past.shown(["router", "d3"], lambda k: bound.get(k, k))
+    assert said["keys"] == ["router", "d3"]
+    assert [r[1] for r in said["rows"]] == [letter(.9) + letter(.5), letter(.8) + letter(.9), "-" + letter(.1)]
+    assert said["rows"][0][4] == ["router", "d3"] and said["events"][0]["lines"] == ["router", "d3"]
+    apart = past.shown(["router", "d2", "d3"])
+    assert [r[1] for r in apart["rows"]] == [letter(.2) + letter(.9) + letter(.5), "-" + letter(.8) + letter(.9), "--" + letter(.1)]
+    assert apart["events"][0]["lines"] == ["d2", "d3"]
+
+
+def test_what_came_back_with_a_wrong_clock_is_read_again():
+    """The Pi begins at the time at which it was switched off, so what was hours ago seems to be of just now. When
+    somebody sets the clock it is read again, and what had come back before goes."""
+    past = Past()
+    old = {"much": False, "speed": None, "lines": ["a"], "room": ""}
+    for at in (100, 101):
+        past.second(at, "moving", False, {"a": .9}, rooms=(HALL,))
+    past.restore(["a"], [(90, ["m", "z", [], None, [], [STUDY]])], [{**old, "at": 90, "lasts": 1, "in": STUDY}])
+    assert [e["in"] for e in past.events()] == [HALL, STUDY] and len(past.shown([])["rows"]) == 12
+    past.second(102, "moving", False, {"a": .9}, rooms=(HALL,))
+    past.restore(["a"], [(97, ["m", "z", [], None, [], [KITCHEN]])], [{**old, "at": 97, "lasts": 1, "in": KITCHEN},
+                                                                      {**old, "at": 100, "lasts": 2, "in": HALL}])
+    assert [(e["in"], e["lasts"]) for e in past.events()] == [(HALL, 3), (KITCHEN, 1)]
+    assert [r[0] for r in past.shown([])["rows"]] == ["m", "-", "-", "m", "m", "m"]
+    past.restore([], [], [])                                           # nothing is of the last day
+    assert [e["in"] for e in past.events()] == [HALL] and len(past.shown([])["rows"]) == 3
+    past.second(103, "still", False, {})
+    assert past.events()[0]["ago"] == 3
+
+
 def test_the_part_tells_the_page_what_was_and_forgets_it_with_off(tmp_path):
     lab = sw.world(tmp_path, "room", seed=3)
     lab.signals.says = invented
@@ -91,7 +165,7 @@ def test_the_part_tells_the_page_what_was_and_forgets_it_with_off(tmp_path):
     said = lab.ask("motion", "past").data
     assert 80 <= len(said["rows"]) <= 86 and said["keys"][0] == "router"
     assert said["events"] and said["events"][0]["on"] and said["events"][0]["ago"] <= 16
-    assert set(lab.ask("motion", "past", events=True).data) == {"events"}
+    assert set(lab.ask("motion", "past", events=True).data) == {"events", "in", "names"}
     json.dumps(said)
     lab.ask("motion", "off")
     assert lab.ask("motion", "past").data == {}

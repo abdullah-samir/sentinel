@@ -5,6 +5,10 @@ page of a saved record, and what can be downloaded.
 ``core/radio/motion_book.py`` keeps the files and has checked what it gives back. Here that becomes
 answers and spreadsheets. No web framework in here; the routes are in ``app.py``. All of it is slow
 enough for a worker thread, and none of it has an address of a device in it.
+
+Rooms are meant by their ids, and ``names`` says what each of them is called today. One that nobody knows any
+more has the name of the day on which the stretch was saved. Where a room lies is in none of these answers:
+the page draws the plan of today, and only when the record is of the home in which the box is now.
 """
 from __future__ import annotations
 
@@ -12,9 +16,9 @@ import csv
 import io
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
-from core.radio import motion_book as book
+from core.radio import motion_book as book, room_book
 from core.radio.files import number
 from core.radio.motion_past import HOLE, LETTERS, MUCH
 from dashboard.radio_recording import _cell
@@ -25,6 +29,8 @@ HOUR = 3600                                # seconds of a record in one answer
 EVENTS_MAX = 200                           # events beside the strip
 SPAN_MAX = 31 * book.DAY + 3600            # a month in which the clock is put back has more
 SLOTS = (10, 2000)
+PIECES, STEP = 60, 60                      # the last hour by room: so many pieces of so many seconds
+NAMELESS = "A room"                        # when nobody knows any more what it was called
 _CHUNK = 500                               # lines of a spreadsheet that are written at once
 _SPEED = {"slow": "slowly", "walk": "walking", "quick": "quickly"}
 _STATE = {"s": "still", "m": "moving", MUCH: "moving much", "b": "listening began",
@@ -36,8 +42,13 @@ HELP = ("Times are seconds since 1 January 1970 (UTC); zone: seconds east of it.
         "began, u cannot tell, p paused, - nothing noted. Letters: for each of `keys` how "
         "disturbed that line was, 0 to 9, A to Z, a to z for 0 to 1, - not measured. Clouds: "
         "where it moved, [x, y, rx, ry, turn, heat] with the box at 0, 0. Still: lines near which "
-        "somebody kept still. points: the devices on the picture. room, of an event: the one that "
-        "was named for most of it, else empty.")
+        "somebody kept still. points: the devices on the picture; `one`: several lines are one device, and "
+        "this is the key of the line for which it is shown. room, of an event: the one that was named for "
+        "most of it, else empty; `in`: its id. in, who and also, of a part: the rooms that were likely in each "
+        "second. `in`: their ids, `rooms` says what they are called. `who`: a sign for each row, the room that "
+        "was named, by its place in `in` (0 to 9, a to z), - for none. `also`: three signs for each row, rooms "
+        "in which it may have been as well. Both without their empty end. A part in which something moved and "
+        "that has no `in` is from before rooms were noted. home: in which home a part was, by an id.")
 
 
 def span(query: Mapping[str, str]) -> Optional[Tuple[float, float]]:
@@ -57,8 +68,38 @@ def log(config, start: float, end: float, slots: Any) -> Dict[str, Any]:
     except (TypeError, ValueError):
         slots = 600
     events = book.events(config, start, end)
+    told = events[::-1][:EVENTS_MAX]
     return {**book.overview(config, start, end, min(max(slots, SLOTS[0]), SLOTS[1])),
-            "events": events[::-1][:EVENTS_MAX], "more": len(events) > EVENTS_MAX}
+            "events": told, "more": len(events) > EVENTS_MAX,
+            "names": {e["in"]: e["room"] or NAMELESS for e in told if e["in"]}}
+
+
+def rooms(config, now: Optional[float] = None) -> Dict[str, Any]:
+    """The last hour in the home of now, minute by minute. ``noted``: in which part of each minute something moved,
+    None where nothing was measured; ``rooms``: in which part of it each room was named. What is left of
+    ``noted`` moved in a room that could not be told."""
+    now = time.time() if now is None else now
+    start = int(now // STEP - PIECES + 1) * STEP
+    noted, named = book.by_room(config, start, STEP, PIECES)
+    here = room_book.load(config)
+    out = {r.id: named.pop(r.id, [x and 0.0 for x in noted]) for r in here.shown()}
+    out.update(named)                                  # deleted within this hour
+    return {"from": start, "step": STEP, "n": PIECES, "rooms": out, "noted": noted,
+            "names": {r: here.name(r) or NAMELESS for r in out}}
+
+
+def _today(config, rec: Mapping[str, Any], parts: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """``parts`` of a record, its events and its ``names`` with the rooms as they are today: two that were joined
+    since are one. The home, too, may have become one with another since; then its rooms are in that one."""
+    there, then = room_book.load(config), rec["rooms"]
+    homes = {p["home"]: home for p in rec["parts"] for r in p.get("in", ()) if (home := there.home(r))}
+    events = [{**e, "in": there.now(e["in"]) or e["in"], "room": there.name(e["in"], then.get(e["in"], e["room"]))}
+              if e["in"] else e for e in rec["events"]]
+    used = dict.fromkeys(r for p in parts for r in p.get("in", ()))
+    names = {there.now(r) or r: there.name(r, then.get(r, "")) or NAMELESS for r in used}
+    names.update((e["in"], e["room"] or NAMELESS) for e in events if e["in"])
+    return {"parts": [{**book.as_today(p, there), "home": homes.get(p["home"], p["home"])} for p in parts],
+            "events": events, "names": names}
 
 
 def hour(config, id_: str, since: Any) -> Optional[Dict[str, Any]]:
@@ -72,14 +113,12 @@ def hour(config, id_: str, since: Any) -> Optional[Dict[str, Any]]:
     except (TypeError, ValueError):
         since = 0
     a = rec["from"] + since
-    parts = []
-    for part in rec["parts"]:
-        rows = part["rows"][max(0, a - part["at"]):max(0, a + HOUR - part["at"])]
-        if rows:
-            parts.append({**part, "at": max(a, part["at"]), "rows": rows})
-    return {"about": about, "zone": rec["zone"], "seconds": total, "from": since, "parts": parts,
-            "next": since + HOUR if since + HOUR < total else None,
-            "events": rec["events"], "marks": rec["marks"]}
+    parts = [book.cut(part, a - part["at"], a + HOUR - part["at"]) for part in rec["parts"]
+             if a - HOUR < part["at"] + len(part["rows"]) and part["at"] < a + HOUR]
+    return {"about": about, "zone": rec["zone"], "seconds": total, "from": since,
+            "home": room_book.load(config).here,       # the plan of today is only drawn for this one
+            "next": since + HOUR if since + HOUR < total else None, "marks": rec["marks"],
+            **_today(config, rec, [part for part in parts if part["rows"]])}
 
 
 # --------------------------------------------------------------------------- downloads
@@ -120,8 +159,9 @@ def events_table(events: Iterable[Mapping[str, Any]], zone: Optional[int] = None
     return _table(rows())
 
 
-def seconds_table(rec: Mapping[str, Any]) -> Iterator[str]:
-    """One line for each second that was noted, and a column for each device."""
+def seconds_table(rec: Mapping[str, Any], called: Mapping[str, str]) -> Iterator[str]:
+    """One line for each second that was noted, and a column for each line of a device. When rooms were told in it
+    (``called``: id -> name) there are two columns for them."""
     columns: Dict[Tuple[str, int], int] = {}           # a name, and which one of that name
     places = []                                        # for each part: its keys' columns
     for part in rec["parts"]:
@@ -139,24 +179,31 @@ def seconds_table(rec: Mapping[str, Any]) -> Iterator[str]:
         places.append(mine)
 
     def rows() -> Iterator[List[Any]]:
-        yield ["Time", "State", *(name if n == 1 else f"{name} ({n})" for name, n in columns)]
+        yield ["Time", "State", *(["Room, likely", "Or here"] if called else ()),
+               *(name if n == 1 else f"{name} ({n})" for name, n in columns)]
         for part, mine in zip(rec["parts"], places):
-            for at, row in enumerate(part["rows"], part["at"]):
+            lit = book.lit(part, len(part["rows"])) if called else None
+            for i, row in enumerate(part["rows"]):
                 cells: List[Any] = [""] * len(columns)
                 for column, c in zip(mine, row[1]):
                     if column is not None and c != HOLE:
                         cells[column] = _SHARE[c]
-                yield [_clock(at, rec["zone"]), _STATE[row[0]], *cells]
+                named, *others = lit[i] if lit and lit[i] else ("",)
+                yield [_clock(part["at"] + i, rec["zone"]), _STATE[row[0]],
+                       *([called.get(named, ""), ", ".join(called[r] for r in others)] if called else ()), *cells]
     return _table(rows())
 
 
-def download(rec: Mapping[str, Any], file: str) -> Iterator[Any]:
+def download(config, rec: Mapping[str, Any], file: str) -> Iterator[Any]:
     """The contents of one of :data:`TYPES`."""
+    today = _today(config, rec, rec["parts"])
+    names = today.pop("names")
+    rec = {**rec, **today}
     if file == "events.csv":
         return events_table(rec["events"], rec["zone"])
     if file == "seconds.csv":
-        return seconds_table(rec)
-    return book.pieces({"help": HELP, **rec})
+        return seconds_table(rec, names)
+    return book.pieces({"help": HELP, **rec, "rooms": names})
 
 
 def happened(config, start: float, end: float) -> Iterator[str]:

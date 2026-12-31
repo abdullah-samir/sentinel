@@ -21,7 +21,7 @@ ID = "20261229-121000-4f3a"
 PAGE, API = f"/radar/record/{ID}", f"/api/radar/record/{ID}"
 LOG = f"/api/radar/log?from={NOON:.0f}&to={NOON + 600:.0f}&slots=10"
 LIST = f"/radar/log/events.csv?from={NOON:.0f}&to={NOON + 600:.0f}"
-ALL = [PAGE, API, LOG, LIST, *(f"{PAGE}/{f}" for f in radar_record.TYPES)]
+ALL = [PAGE, API, LOG, LIST, "/api/radar/rooms", *(f"{PAGE}/{f}" for f in radar_record.TYPES)]
 
 
 @pytest.fixture(autouse=True)
@@ -82,7 +82,7 @@ def test_the_strip_with_what_happened(web):
         "from": NOON, "to": NOON + 600, "slot": 60, "since": NOON, "until": NOON + 600,
         "slots": "sessssssss", "more": False}
     assert got["events"] == [{"at": NOON + 60, "lasts": 30, "much": True, "speed": "walk",
-                              "lines": ["lamp", "router"], "room": "", "on": False}]
+                              "lines": ["lamp", "router"], "room": "", "in": "", "on": False}]
 
 
 def test_the_newest_events_first_and_not_all_of_them(web):
