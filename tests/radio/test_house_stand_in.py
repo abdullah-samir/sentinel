@@ -30,7 +30,7 @@ def test_every_scene_fits_the_table(name):
 
 
 def test_there_is_a_scene_for_every_state_of_the_page_and_an_order_for_every_verb():
-    assert set(ALL) <= {n.rstrip("bcd") for n in SCENES}
+    assert set(ALL) <= {n.rstrip("bcde") for n in SCENES}
     assert [v for v in ORDERS if not House().knows(v)] == []
 
 
@@ -65,6 +65,22 @@ def test_a_new_name_is_everywhere_and_undo_takes_back_only_what_the_page_had_set
     taken = h.ask("room_name", id=KITCHEN, name="hall")
     assert not taken.ok and taken.data == {"join": HALL} and "already" in taken.words
     assert not h.ask("room_name", id=KITCHEN, name="On a shelf").ok and not h.ask("room_name", id=KITCHEN, name=" , ").ok
+
+
+@pytest.mark.parametrize("name, tells, word, small", [
+    ("5", "here", "Movement in Study", ""), ("5b", "elsewhere", "Movement elsewhere", "Kitchen, likely"),
+    ("5c", "unsure", "Movement", "It cannot say in which room."), ("5d", "likely", "Movement", "Not sure in which room. It may be Study."),
+    ("5e", "elsewhere", "Movement elsewhere", "Not sure: Hall or Living room."),
+    ("21", "all", "Movement now", "It cannot tell your rooms apart yet, so every movement is told."), ("2", "", "", "")])
+def test_what_is_told_while_a_room_is_watched(name, tells, word, small):
+    h = House().scene(name)
+    rooms = checked(h)["rooms"]
+    assert (rooms["tells"], rooms["tells_say"]["word"], rooms["tells_say"]["small"]) == (tells, word, small)
+    if name == "5d":
+        h.ask("watch_rooms", ids=[STUDY], likely=True)
+        assert checked(h)["rooms"]["tells_say"]["word"] == "Movement, perhaps in Study"
+    h.goes("")
+    assert h.view()["rooms"]["tells_say"]["word"] == ("Quiet" if tells else "")
 
 
 def test_a_room_with_something_in_it_asks_first_and_comes_back_with_all_of_it():

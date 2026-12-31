@@ -383,16 +383,16 @@ class House:
         return self
 
     def lit(self, stay: Optional[Stay]) -> Tuple[str, List[str]]:
-        """The room that is named and the others that are lit. A deleted one lights nothing."""
+        """The room that is named and the others that are lit. A deleted one lights nothing; one that was not on the
+        walk is never named, but it may be lit as "or here" (measured, build/M/FIRST.md)."""
         if stay is None or not self.walks() or stay.named and not self.now_id(stay.named):
             return "", []
         named = self.now_id(stay.named)
         also = [i for i in dict.fromkeys(map(self.now_id, stay.also)) if i and i != named]
-        walked = [r.id for r in self.shown() if r.walked]
-        if named not in walked:
+        if named and not self.rooms[named].walked:
             named = ""
-        also = [i for i in also if i in walked][:3 - bool(named)]
-        return ("", []) if not named and len(also) == len(walked) else (named, also)
+        also = also[:3 - bool(named)]
+        return ("", []) if not named and len(also) == len(self.shown()) else (named, also)
 
     def ago(self) -> Dict[str, int]:
         out: Dict[str, int] = {}
@@ -454,8 +454,9 @@ class House:
             may = listed([self.name(i) for i in mine])
             return say("likely", f"Movement, perhaps in {may}") if self.book.likely else \
                 say("likely", "Movement", f"Not sure in which room. It may be {may}.")
-        if named:
-            return say("elsewhere", "Movement elsewhere", f"{self.name(named)}, likely")
+        if named or also:                                              # not named, but none of those it may be is watched
+            return say("elsewhere", "Movement elsewhere", f"{self.name(named)}, likely" if named else
+                       f"Not sure: {listed([self.name(i) for i in also])}.")
         return say("unsure", "Movement", "It cannot say in which room.")
 
     def watched(self) -> List[str]:
@@ -1598,6 +1599,7 @@ SCENES: Dict[str, Scene] = {
     "5b": Scene("watching one room: movement elsewhere", make=_watch(STUDY)),
     "5c": Scene("watching one room: no room can be said", stays=(UNSURE, *DAY), make=_watch(STUDY)),
     "5d": Scene("watching one room: perhaps there", stays=(PERHAPS, *DAY), make=_watch(STUDY)),
+    "5e": Scene("watching one room: not sure where, but not there", stays=(NOT_SURE, *DAY), make=_watch(STUDY)),
     "6": Scene("no rooms yet: the Sonar and the question \"plan\"", "none", (IN_KITCHEN, *DAY)),
     "7": Scene("the box has no room yet", stays=QUIET, make=_set(box="")),
     "7b": Scene("... and it is chosen on the plan", stays=QUIET, make=_set(box=""), taps=("[data-mo=ask-yes]",)),
