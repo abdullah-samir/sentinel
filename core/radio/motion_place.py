@@ -18,7 +18,7 @@ What the waves of each device look like is in ``signals/shelf.py``, what happene
 from __future__ import annotations
 
 import re
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Iterable, Mapping, Optional
 
 from core import device_names
 from core.radio import room_book
@@ -111,6 +111,11 @@ class Places:
         if stand.net not in ("", self.net):
             self._call(stand, self._keys.get(stand.net, {}))
         self.now.stand = self.stands.use(stand, self.net, instead)
+
+    def forget_rooms(self, nets: Iterable[str]) -> None:
+        """The home behind these routers was forgotten with all that is in it, so with every place where the box stood
+        there. Never the place of now."""
+        self.stands.forget([s for s in self.stands.list if s.net in set(nets) and s is not self.now.stand])
 
     def _call(self, stand: Stand, before: Keys) -> None:
         """Who stands beside whom is written down by the keys of the page, and behind another router each device

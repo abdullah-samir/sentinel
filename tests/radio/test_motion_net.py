@@ -160,7 +160,8 @@ def test_a_network_that_could_not_be_written_is_tried_again(make, monkeypatch):
     assert room_book.load(lab.config).net == HOME
 
 
-def test_a_trip_with_the_radar_off_costs_nothing(make):
+def test_a_trip_with_the_radar_off_costs_two_taps_and_nothing_else(make):
+    """The box was carried, and while the radar is off nothing can tell where it stands now. So the owner is asked."""
     lab = make().run(2)
     lab.ask("motion", "on")
     lab.run(12)
@@ -171,6 +172,11 @@ def test_a_trip_with_the_radar_off_costs_nothing(make):
     lab.restart_engine()
     lab.run(35)                                            # the board says every half minute what it has
     at(lab, HOME).run(2)
+    assert part(lab).place.room == "" and not part(lab).place.directions.any
+    for asked in ("same", "faces"):
+        assert lab.view("motion")["question"]["id"] == asked and lab.ask("motion", "answer", id=asked, yes=True).ok
+        lab.run(1)
+    assert part(lab).place.room == "Study" and part(lab).place.directions.hand[LAMP] == (.5, .5)
     assert lab.ask("motion", "on").ok
     lab.run(12)
     assert part(lab).place.room == "Study" and part(lab).place.directions.hand[LAMP] == (.5, .5)

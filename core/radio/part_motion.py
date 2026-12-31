@@ -115,9 +115,10 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         self.extra = self.make_ears(self.box)           # they outlive "off", too
         self._with_ears = False                        # does the signal chain know of any?
         self.trial = Trial()
-        self.stands = Stands(self.box.load(STANDS))    # they outlive "off": the box still stands
-        self.places = Places(self.box.load(PLACE), self.stands, self._meant_behind)
-        self._written: Dict[str, Tuple[str, str]] = {}         # what the card has of both, see _keep_place
+        kept = {name: self.box.load(name) for name in (STANDS, PLACE)}
+        self.stands = Stands(kept[STANDS])             # they outlive "off": the box still stands
+        self.places = Places(kept[PLACE], self.stands, self._meant_behind)
+        self._written = {name: (json.dumps(said), "") for name, said in kept.items()}      # see _keep_place
         self._router_at = self._home_due = self.box.mono()     # when a router was there last; see _follow_net
         self.wish = Wish(self.box.load(WISH))
         self._again_at = self.box.mono() + self.wish.wait
@@ -208,7 +209,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         """``fresh``: what was learned of the waves counts no more either."""
         board, mono = self.box.board, self.box.mono()
         self._follow_net(None, mono)
-        self._since, self._look_due = mono, 0.0
+        self._since, self._place_due = mono, 0.0
         self.place.directions = self.place.directions.without_strangers()
         lines = Lines("", self._maker, self.place.keys)
         lines.simple, lines.named = self.box.settings.radar_simple, self.extra.names
@@ -789,8 +790,8 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         """What is known of the home in this network, and where the box stands there: at the place of the last time when it
         is the network of the last time, else at a new one until it has found out more."""
         if self.places.net:
-            self._keep_place()
             self._knows_strengths(run, now=True)
+            self._keep_place()
         left = self.stand if self.places.net else self.stands.last(self.places.last)
         self._lessons_rest(left)                       # before a start they were those of the network used last
         place = self.places.enter(net, self._home, {
@@ -800,14 +801,14 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         place.room_id = place.room_id or self._room_meant(place.room)
         self.stand.at = self.stand.at or self.box.now()
         self._lessons_of(self.stand)
-        if self.stand.worth or left and left.worth:    # else there is nothing yet that could be lost
+        if self.stand.worth or left and left.worth or self.teacher.taught:     # else nothing can be lost yet
             self._keep_or_tell()
-        self._lessons_kept(self.stand)
         self._perhaps, self._carried_from = "", None
+        self._new = "" if self.stand is left else self.stand.id
+        self._since = self.box.mono()
         if run:
             run.lines.keys, run.stood = place.keys, dict(place.stood)
             if self.stand is not left:
-                self._new = self.stand.id
                 self._measure_anew(run)
             self._choice_of(run, net)
         self._each("enter", run, net)
@@ -851,16 +852,15 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if not self.places.net:
             return False
         for name, said in ((STANDS, self.stands.written()), (PLACE, self.places.written())):
-            all_ = json.dumps(said)
-            rows = said["list"] if name == STANDS else [{**p, "net": net} for net, p in said["nets"].items()]
-            lasts = json.dumps([{k: v for k, v in row.items() if k not in ("stood", "beside")} for row in rows])
-            had = self._written.get(name, ("", ""))
-            if all_ == had[0] or slowly and lasts == had[1]:
+            rows = said["list"] if name == STANDS else said["nets"].values()
+            lasts = json.dumps([*said.get("now", said.get("nets", ())),
+                                *({k: v for k, v in row.items() if k not in ("stood", "beside")} for row in rows)])
+            if slowly and lasts == self._written[name][1]:
                 continue
-            if not self.box.store(name, said):
+            all_ = json.dumps(said)
+            if all_ != self._written[name][0] and not self.box.store(name, said):
                 return False
             self._written[name] = all_, lasts
-        self.unsaved.pop("stands", None)
         return True
 
     def _other_place(self, run: Run) -> None:

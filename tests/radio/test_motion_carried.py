@@ -194,6 +194,23 @@ def test_carried_while_it_had_no_power(box):
     assert box.stand.room == "Study" and box.question["id"] == "faces"
 
 
+@pytest.mark.parametrize("put_down", ["Study", "Kitchen"])
+def test_after_a_walk_with_the_box_the_strengths_decide_as_after_a_start(box, monkeypatch, put_down):
+    """"Find it" and the Reach test: for minutes every device arrives as it does on the way, and not at one place."""
+    box.run(MINUTE)
+    monkeypatch.setattr(type(box.part), "_carried", lambda self: True)
+    for spot in ("Hall", "Attic", "Kitchen") * 2:
+        box.to(spot).run(MINUTE)
+    assert whole(box) and box.view["now"] == "paused"
+    monkeypatch.undo()
+    quick(monkeypatch)
+    box.to(put_down).run(KNOWN)
+    if put_down == "Study":
+        assert whole(box) and box.run(MOVED).question is None
+    else:
+        assert empty(box) and box.question["id"] == "moved" and box.answer("moved", False).ok and whole(box)
+
+
 def test_three_places_and_each_one_is_known_again(box):
     ids = {"Study": box.stand.id}
     for name in ("Kitchen", "Hall"):
@@ -237,6 +254,15 @@ def test_i_carried_it_begins_another_place_and_can_be_undone_for_ten_seconds(box
     box.run(11)
     said = box.ask("box_room", undo=True)
     assert not said.ok and "no longer" in said.words and box.stand.room == "Kitchen" and box.rooms() == ["Study"]
+
+
+def test_who_says_it_first_and_carries_it_then_is_not_asked(box):
+    box.ask("box_room", id=box.room("Kitchen"), carried=True)
+    kitchen = box.stand
+    box.run(2 * MINUTE).to("Kitchen").run(MOVED)
+    assert box.stand is kitchen and not kitchen.moved and (box.question or {}).get("id") != "moved"
+    box.run(LATE).to("Hall").run(MOVED)
+    assert box.question["id"] == "moved" and "Kitchen" in box.question["say"]
 
 
 def test_carried_to_a_room_where_it_has_stood_before(box):
@@ -285,6 +311,20 @@ def test_an_order_that_makes_no_sense_changes_nothing(box, args):
     before = json.dumps(box.part.stands.written())
     assert not box.ask("box_room", **args).ok
     assert json.dumps(box.part.stands.written()) == before
+
+
+def test_a_room_of_another_home_is_no_room_here(box):
+    study = box.stand.in_
+    box.behind(OFFICE)
+    assert not box.ask("box_room", id=study).ok and not box.ask("box_room", id=study, carried=True).ok
+    assert box.ask("box_room", id=box.room("Desk")).ok and box.ask("box_room", id="").words == "The box has no room now."
+
+
+def test_a_home_that_is_forgotten_takes_the_places_there_along(box):
+    box.behind(OFFICE)
+    box.part.places.forget_rooms([HOME, OFFICE])
+    assert box.rooms() == [] and box.part.stands.list == [box.stand] and box.part._keep_stand()
+    assert [s["net"] for s in box.card(STANDS)["list"]] == [OFFICE]
 
 
 # --------------------------------------------------------------------------- another network
