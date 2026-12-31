@@ -42,6 +42,7 @@ from core.radio.signals.worker import Worker
 # (98 instead of 81 of 100), but there a quiet room moved up to twice as often, too.
 ENOUGH, LEARNED = 1.4, .9
 SCALE = .084                               # a wave that changes by so much of itself: three limits
+WIDE = {20: "t", 40: "u", 80: "w"}         # MHz: the kind of frame, see pipe.Row
 DB_FROM, DB_EACH = -60.0, 50 / 99          # what its 0 to 99 for "how much" mean (movers.py)
 BREATH_S = 64                              # seconds of calm that a breath is looked for in
 SILENT_S = 10.0                            # without raw waves for so long: they do not come
@@ -148,8 +149,8 @@ class Signals:
         if self._off is None or self._lags and abs(self._lags[0][1] - self._off) > CLOCKS_S:
             self._off = self._lags[0][1] if self._lags else 0.0
         self._came(at)
-        self.worker.feed([Row(x.at - self._off, _name(key, "5"), "t", x.dbm, None, None, x.iq,
-                              x.rate) for key, x in rows if _name(key, "5") in self._who])
+        self.worker.feed([Row(x.at - self._off, _name(key, "5"), WIDE[x.wide], x.dbm, None, None,
+                              x.iq, x.rate) for key, x in rows if _name(key, "5") in self._who])
 
     def _goes_on(self, up: float, mono: float, starts: int) -> float:
         """The moment ``up`` of the board on the clock that goes on. A board that has begun again

@@ -449,7 +449,7 @@ pip install -e '.[dev]'
 python -m pytest tests/core      # or tests/red, blue, dashboard, reporting, display, radio
 ```
 
-There are about 20,800. They use synthetic data and stand-ins for every tool, network and pin, so
+There are about 20,900. They use synthetic data and stand-ins for every tool, network and pin, so
 they send nothing. Some compare this file with the code: modules, workflows, depths, commands.
 
 ## Limits and what has not been verified
@@ -471,7 +471,9 @@ they send nothing. Some compare this file with the code: modules, workflows, dep
   in simulations; in your rooms *Test it* measures it. A pet counts too, who sits still is found only
   now and then, and two who walk look like one. While it measures, the sensor board restarts now and
   then, often when a burst of traffic fills the channel; why its Wi-Fi falls is not known. The radar
-  goes on after 6 to 9 seconds.
+  goes on after 6 to 9 seconds. On 5 GHz it listens with the Pi's own Wi-Fi chip and other firmware:
+  there it said nothing wrong in two quiet recordings of ten minutes, and how often it finds somebody has
+  not been measured.
 - That the radar names the *room* was tried only in invented flats. After two walks with about 20
   visits the box named one in 41 to 52 of 100 looks, and was then right in 63 to 67 of 100; always
   naming the largest room is right in 35 to 39. It examines itself after every walk and names no room
