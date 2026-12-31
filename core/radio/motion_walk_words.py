@@ -23,6 +23,7 @@ ELSEWHERE = "The box stands somewhere else now, so the walk cannot go on."
 OLD = "That is too long ago, so the walk cannot go on."
 OTHER_LINES = "You watch other lines now, so the walk cannot go on."
 IS_OFF = "Switch the radar on, and it can go on."
+SOON = "Wait a moment, and it may go on."  # the radar has just begun, or the box does not know the time yet
 
 # An ear that took part in the walk and is not where it was then.
 EAR_FORGOTTEN = "An ear that took part in your walk is gone, so what it heard does not count any more. A new walk " \
@@ -40,4 +41,5 @@ def interrupted(twice: int, why: str = "") -> str:
     """``twice``: so many rooms in which he was often enough. ``why``: it cannot go on."""
     been = "You have been in no room twice yet." if not twice else \
         f"You have been in {twice} room{'s' * (twice > 1)} twice."
-    return f"Your walk was interrupted. {why or been}" if why != IS_OFF else f"Your walk was interrupted. {been} {why}"
+    said = (been, why) if why in ("", SOON, IS_OFF) else (why,)
+    return " ".join(filter(None, ("Your walk was interrupted.", *said)))

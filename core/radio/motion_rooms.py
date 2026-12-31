@@ -800,17 +800,19 @@ class Rooms:
         """Is that being made on which every answer depends? Until it is there no room is named."""
         return self._wants is not None or bool(self._counts) and self._counts not in self._learned.proofs
 
-    def look(self) -> None:
-        """Once a second, also while nobody hears anything. Is what was learned still made of what is said now? And an
-        ear may fall silent at any time: the examinations without one of them are made before they are needed."""
+    def look(self) -> bool:
+        """Also while nobody hears anything. Is what was learned still made of what is said now? And an ear may fall silent
+        at any time: the examinations without one of them are made before they are needed. True: nothing is left to be
+        done until something else is said."""
         self._renew()
         counts, proofs = self._counts, self._learned.proofs
-        if self.run is None or self._wants is not None or self._proves or len(proofs) >= PROOFS_MAX:
-            return
+        if self._wants is not None or self._proves:
+            return False
         for some in (counts, self._heard & counts, *(counts - {x} for x in sorted(counts))):
-            if some and some not in proofs:
+            if self.run is not None and some and some not in proofs and len(proofs) < PROOFS_MAX:
                 self._prove(some)
-                return
+                return False
+        return True
 
     def _prove(self, ears: Ears) -> None:
         learned, self._proves = self._learned, True

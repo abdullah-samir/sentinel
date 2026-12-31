@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from core.radio import places
+from core.radio import files, places, room_book
 from core.radio.motion_rooms import Guess, Level, Proof, Rooms
 from core.radio.motion_walk import (FORGOTTEN_S, LATE_S, QUIET_S, About, Going, RoomWalk, finished, read,
                                     seconds_ago)
@@ -462,6 +462,16 @@ def rooms(lab):
     return lab.view("motion")["rooms"]
 
 
+def ids(lab):
+    """name -> id, of the home of now."""
+    return {r.name: r.id for r in room_book.load(lab.config).shown()}
+
+
+def on_card(lab):
+    folder = files.folder(lab.config) / "walks"
+    return sorted(p.stem for p in folder.glob("*.json")) if folder.is_dir() else []
+
+
 @pytest.fixture
 def known(lab):
     lab.home_.walks()
@@ -469,10 +479,18 @@ def known(lab):
     return lab
 
 
-def test_without_rooms_there_is_one_line_that_invites(lab):
+def test_who_has_two_rooms_is_asked_for_a_walk_and_nobody_else(lab):
+    """The line that invited (``say``) is one of the box's questions now (SPEC 5.11)."""
     said = rooms(lab)
-    assert said["say"] == words.WALK_INVITE and said["proof"] is None and said["walk"] is None
+    assert (said["say"], said["proof"], said["walk"], said["draft"], said["busy"]) == ("", None, None, None, False)
     assert said["given"] == 0 and said["box"] == "" and said["list"] == [] and said["ready"][0] == "Living room"
+    asked = lambda: {x[1].id for x in lab.part._question_walk(lab.part.run)}
+    room_book.add(lab.config, "Kitchen")
+    assert asked() == set(), "in a single room the lines say where it moves"
+    room_book.add(lab.config, "Lab")
+    (rank, question), = lab.part._question_walk(lab.part.run)
+    assert question.shown() == {"id": "walk", "say": walk_words.INVITE, "yes": "Begin", "no": "Not now", "opens": "walk"}
+    assert lab.part._question_walk(None) == []                 # while it is off nobody can walk
     lab.home_.he("Kitchen")
     lab.run(10)
     v = lab.view("motion")
@@ -497,21 +515,39 @@ def test_the_walk_is_shown_while_it_goes_on(lab):
     assert not lab.ask("motion", "walk", rooms=["Kitchen"]).ok
     assert not lab.ask("motion", "walk", rooms="Kitchen").ok
     assert not lab.ask("motion", "walk_in", room="Kitchen").ok         # none goes on
-    assert not lab.ask("motion", "walk_done").ok
+    assert not lab.ask("motion", "walk_done").ok and room_book.load(lab.config).rooms == ()
     lab.ask("motion", "walk", rooms=list(ROOMS))
-    walk = rooms(lab)["walk"]
-    assert walk["rooms"] == [[r, 0] for r in ROOMS] and walk["in"] == "" and not walk["back"]
+    walk, id_ = rooms(lab)["walk"], ids(lab)
+    assert walk["rooms"] == [{"id": id_[r], "name": r, "n": 0} for r in ROOMS] and walk["in"] == "" and not walk["back"]
+    assert not lab.ask("motion", "walk", rooms=list(ROOMS)).ok         # one goes on already
     assert not lab.ask("motion", "walk_in", room="Cellar").ok
     assert not lab.ask("motion", "walk_in", room=["Kitchen"]).ok
     lab.home_.goes("Kitchen")
-    assert rooms(lab)["walk"]["in"] == "Kitchen"
-    assert lab.watch("motion", 1)[-1]["rooms"]["in"] == "Kitchen"
-    lab.home_.goes("Lab")
-    assert rooms(lab)["walk"]["rooms"][0] == ["Kitchen", 1]
+    assert rooms(lab)["walk"]["in"] == id_["Kitchen"]
+    assert lab.watch("motion", 1)[-1]["rooms"]["in"] == id_["Kitchen"]
+    assert lab.ask("motion", "walk_in", room=id_["Lab"]).ok            # the page says it by the id
+    lab.home_.he("Lab").lab.run(8)
+    assert [x["n"] for x in rooms(lab)["walk"]["rooms"]] == [1, 0, 0]
     assert lab.ask("motion", "walk_pause").ok and rooms(lab)["walk"]["in"] == ""
-    assert rooms(lab)["walk"]["rooms"][1] == ["Lab", 1]
+    assert [x["n"] for x in rooms(lab)["walk"]["rooms"]] == [1, 1, 0]
     assert lab.ask("motion", "walk_stop").ok and rooms(lab)["walk"] is None
-    assert lab.watch("motion", 1)[-1]["rooms"]["in"] is None
+    assert lab.watch("motion", 1)[-1]["rooms"]["in"] is None and on_card(lab) == [] and rooms(lab)["draft"] is None
+
+
+@pytest.mark.parametrize("said", [None, "Kitchen", [], [5, None], ["Kitchen", "kitchen "], ["r0c4d1e", "r5b2c3d"],
+                                  ["Kitchen", "On a shelf"], [f"Room {i}" for i in range(1, 14)]])
+def test_a_walk_through_rooms_that_make_no_sense_does_not_begin(lab, said):
+    before = room_book.load(lab.config).rooms
+    answer = lab.ask("motion", "walk", rooms=said)
+    assert not answer.ok and answer.words and rooms(lab)["walk"] is None
+    assert room_book.load(lab.config).rooms == before or said[0] == "Kitchen", "and leaves no rooms behind"
+
+
+def test_a_room_that_nobody_has_added_yet_can_be_walked_and_a_deleted_one_comes_back(lab):
+    lab_ = room_book.add(lab.config, "Lab").id
+    room_book.delete(lab.config, lab_)
+    assert lab.ask("motion", "walk", rooms=["Kitchen", "lab"]).ok
+    assert ids(lab)["lab"] == lab_ and [x["name"] for x in rooms(lab)["walk"]["rooms"]] == ["Kitchen", "lab"]
 
 
 def test_the_page_gets_how_loud_every_line_is_and_the_chances_of_the_rooms(known):
@@ -521,7 +557,8 @@ def test_the_page_gets_how_loud_every_line_is_and_the_chances_of_the_rooms(known
     points = known.view("motion")["map"]["points"]
     assert set(said["lines"]) == {p["key"] for p in points if p["kind"] in ("router", "fixed")}
     assert all(usual == -36 and -70 < now < 0 for now, usual in said["lines"].values())
-    assert set(said["chances"]) == set(ROOMS) and max(said["chances"], key=said["chances"].get) == "Lab"
+    assert set(said["chances"]) == set(ids(known).values())
+    assert max(said["chances"], key=said["chances"].get) == ids(known)["Lab"]
     assert abs(sum(said["chances"].values()) - 1) < .05
     known.home_.he("")
     known.run(15)
@@ -533,18 +570,18 @@ def test_a_scan_only_ends_the_visit(lab):
     lab.scan = {"id": 1}
     lab.run(5)
     walk = rooms(lab)["walk"]
-    assert walk["in"] == "" and [n for _, n in walk["rooms"]] == [1, 1, 1]
+    assert walk["in"] == "" and [x["n"] for x in walk["rooms"]] == [1, 1, 1]
     assert "paused" in walk["say"] and not lab.ask("motion", "walk_in", room="Lab").ok
     lab.scan = None
     lab.run(5)
     assert "Tap the room" in rooms(lab)["walk"]["say"]
     lab.home_.goes("Kitchen")
-    assert rooms(lab)["walk"]["in"] == "Kitchen"
+    assert rooms(lab)["walk"]["in"] == ids(lab)["Kitchen"]
 
 
 def test_nothing_else_begins_during_a_walk(lab):
     lab.ask("motion", "walk", rooms=list(ROOMS))
-    for verb, args in (("round", {}), ("teach", {"n": 1}), ("test", {"what": "alone"})):
+    for verb, args in (("round", {}), ("teach", {"n": 1}), ("test", {"what": "alone"}), ("anew", {})):
         a = lab.ask("motion", verb, **args)
         assert not a.ok and a.words == words.WALK_FIRST
 
@@ -555,6 +592,10 @@ def test_a_walk_that_nobody_ends_is_examined_or_given_up(lab):
     lab.run(FORGOTTEN_S + 5, 1.0)
     said = rooms(lab)
     assert said["walk"] is None and said["gave_up"] and said["proof"] is None
+    # What there was of it waits (SPEC 5.2), but after half an hour it cannot go on, and one round is too little to finish.
+    assert not said["draft"]["on"] and [x["n"] for x in said["draft"]["rooms"]] == [1, 1, 1] and on_card(lab) == ["draft"]
+    assert "draft" not in {x[1].id for x in lab.part._question_walk(lab.part.run)}
+    assert lab.ask("motion", "walk", rooms=list(ROOMS)).ok, "the next one takes its place"
 
 
 def test_an_event_has_the_room_that_was_named_for_most_of_it(known):
@@ -585,22 +626,23 @@ def test_the_rooms_outlive_a_restart_of_the_program(known):
     assert v["where"].startswith("Kitchen, likely")
 
 
-def test_a_box_that_was_moved_names_no_room_any_more(known):
+def test_a_box_that_was_moved_names_no_room_any_more_and_its_walk_waits(known):
+    """Before, the walk was deleted for good (SPEC 5.2, 5.3)."""
+    walk, study = on_card(known), known.part.stand
     known.part._box_moved(known.part.run)
     said = rooms(known)
-    assert said["proof"] is None and said["say"] == words.WALK_MOVED
-    path = known.config.root / "data" / "state" / "radio" / "motion-rooms.json"
-    assert json.loads(path.read_text()) == {}
+    assert said["proof"] is None and said["say"] == walk_words.WAITS and on_card(known) == walk == [study.walk]
+    assert known.part._back(known.part.run, study)
+    known.home_.he("Lab")
+    known.run(14)
+    said = known.view("motion")["rooms"]
+    assert said["proof"]["ok"] and said["say"] == "" and said["now"]["room"] == "Lab", "it is back, and so is the walk"
 
 
-def test_begin_anew_waits_until_the_place_is_known_again(known):
+def test_begin_anew_costs_nothing_of_the_walk(known):
+    """It forgets only what is usual on each line (SPEC 5.3). Before, no room was named until all had been compared."""
     known.home_.he("Kitchen")
     assert known.ask("motion", "anew").ok
-    known.run(20)
-    assert known.view("motion")["rooms"]["now"] is None    # how strong all arrive is not known yet
-    known.home_.he("")
-    known.run(40)
-    known.home_.he("Kitchen")
     known.run(20)
     assert known.view("motion")["rooms"]["now"]["room"] == "Kitchen"
 
@@ -611,6 +653,10 @@ def test_forgetting_the_walks_leaves_the_rooms_of_the_devices(known):
     assert known.ask("motion", "walk_forget").ok
     said = rooms(known)
     assert said["proof"] is None and said["given"] == 1 and "Pantry" in [r["name"] for r in said["list"]]
+    assert on_card(known) == [] and known.part.stand.walk == ""
+    known.restart_engine()
+    known.run(5)
+    assert known.view("motion")["rooms"]["proof"] is None
 
 
 # --------------------------------------------------------------------------- where devices stand
@@ -690,12 +736,10 @@ def test_every_line_says_how_loud_it_is_beside_its_usual(known):
     keys = {p["key"] for p in known.view("motion")["map"]["points"]}
     assert said["lines"] and set(said["lines"]) <= keys
     assert all(len(x) == 2 and x[1] == -36.0 for x in said["lines"].values())
-    assert set(said["chances"]) == set(ROOMS) and max(said["chances"].values()) <= 1
+    assert set(said["chances"]) == set(ids(known).values()) and max(said["chances"].values()) <= 1
 
 
 def test_without_a_walk_the_rooms_alone_name_nothing():
     """The places of the devices alone are a first guess, and nobody has tried it here."""
-    alone = Alone()
-    alone.walk.here = True
-    alone.run(20, "Kitchen")
-    assert Rooms().now is None and alone.walk.guess("") is None
+    alone = Alone().run(20, "Kitchen")
+    assert Rooms().now is None and alone.walk.guess("") is None and not alone.walk.here
