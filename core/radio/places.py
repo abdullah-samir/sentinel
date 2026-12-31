@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import unicodedata
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List
 
@@ -55,6 +57,12 @@ def room_of(place: str) -> str:
     spots = {s.casefold() for s in SPOTS}
     return next((ready[p.casefold()] for p in said if p.casefold() in ready), "") \
         or next((p for p in said if p.casefold() not in spots), "")
+
+
+@lru_cache(512)                            # the same few names every second
+def same_room(name: str) -> str:
+    """What two spellings of one room have in common: "Kitchen", "kitchen"."""
+    return unicodedata.normalize("NFKC", name).casefold()
 
 
 def set_place(config, key: str, place: str, now: float = 0.0) -> str:
