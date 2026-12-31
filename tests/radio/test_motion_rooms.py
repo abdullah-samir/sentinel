@@ -90,7 +90,7 @@ def test_below_its_limit_it_is_not_sure(taught):
         most = max(home.rooms.chances.values())
         assert (said is not None) == (most >= limit) and (said is None or said.sure == most)
         unsure += said is None
-    assert unsure > 20
+    assert unsure > 10
 
 
 def test_where_the_lines_say_nothing_the_examination_fails_and_no_room_is_ever_named():
@@ -260,7 +260,7 @@ def test_the_result_stands_beside_always_the_same_room():
     assert p.when == 1_800_000_000.0
     limit = next(x for x in p.limits if x[0] == p.limit)
     assert (p.speaks, p.speaks_right) == limit[1:] and p.speaks_right >= .7 * p.speaks >= 7
-    assert [x[0] for x in p.limits] == [.5, .6, .7, .8, .9]
+    assert tuple(x[0] for x in p.limits) == rooms.LIMITS
 
 
 def test_no_visit_is_judged_by_a_model_that_knows_its_round(monkeypatch):

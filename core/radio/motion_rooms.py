@@ -191,10 +191,14 @@ class Model:
                 sums[at][k] += v
                 many[at][k] += 1
         for room, of in self._of.items():
-            first = _beside({k: places.share(k, room) for k in lines})
+            share = {k: v for k in lines if (v := places.share(k, room)) is not None}
+            # Beside the middle of the lines of the walk: another one must not move their pattern.
+            some = [v for k, v in share.items() if not self.middle or k in self.middle]
+            middle = sum(some) / len(some) if some else 0.0
             for k in lines:
                 n = many[room][k]
-                of[k] = (sums[room][k] + LITTLE * first.get(k, 0.0)) / (n + LITTLE)
+                first = share[k] - middle if k in share else 0.0
+                of[k] = (sums[room][k] + LITTLE * first) / (n + LITTLE)
         self._wanders = self._wander(beside) if looks else {}
 
     def _wander(self, beside: Sequence[Tuple[str, Mapping[str, float]]]) -> Dict[str, float]:
