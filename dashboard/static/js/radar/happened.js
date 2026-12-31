@@ -35,7 +35,7 @@
   function savedAs(e) { return list(records().saved).filter(function (r) { return r && r.from <= e.at + 1 && r.to >= e.at + e.lasts - 1; })[0] || null; }
 
   function row(e) {
-    var room = named(e), watched = list(rooms().watched), mine = watched.indexOf(e["in"]) >= 0, asks = room || tells(), near = e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : "";
+    var room = named(e), watched = list(rooms().watched), mine = watched.some(function (id) { return e["in"] ? id === e["in"] : !!room && H.name(id) === room; }), asks = room || tells(), near = e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : "";
     var li = R.make("li", !asks ? "" : !room ? "is-unknown" : mine ? "is-watched" : watched.length ? "is-else" : ""), go = R.make("button", "rd-event"), said = R.make("span"), em = R.make("em", "rd-in"), is = savedAs(e), keep;
     go.type = "button"; go.appendChild(R.make("b", "", L.clock(e.at, true)));
     if (asks) {

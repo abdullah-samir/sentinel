@@ -143,26 +143,28 @@ def test_what_happened_stands_once_beside_the_picture_or_in_history(section):  #
 @needs_node
 def test_a_dialogue_opens_in_set_up_and_afterwards_the_page_is_as_it_was(section):  # noqa: F811
     out = in_browser(DRAWER + """
-      live(D.view); at("walk-open").click(); out.push(now()[0], el.dataset.guide); at("walk-close").click(); out.push(now()[0], held());
+      live(D.view); el.send("walk-open"); out.push(now()[0], el.dataset.guide); at("walk-close").click(); out.push(now()[0], held());
       go("details").click(); at("part-exact").click(); at("exact-test").click(); out.push(now()[0], el.dataset.guide); at("guide-end").click(); out.push(now()[0]);
-      go("setup").click(); at("teach").click(); at("teach-rooms").click(); out.push(now()[0], el.dataset.guide);
-      at("walk-people").click(); out.push(now()[0], el.dataset.guide); key("Escape", at("guide")); out.push(now()[0]);        // the dialogue has this key
-      at("guide-end").click(); out.push(now()[0], held());
+      go("setup").click(); at("walk-start").click(); out.push(now()[0], el.dataset.guide); at("walk-close").click(); out.push(now()[0], held());
+      at("teach").click(); out.push(now()[0], el.dataset.guide); key("Escape", at("guide")); out.push(now()[0], el.dataset.guide, held());        // it closes the dialogue and not the drawer
+      el.send("look-open"); out.push(el.dataset.guide); at("guide-end").click(); out.push(now()[0], held());
       return out;""", page=whole(section(RUNS["still"])), view=RUNS["still"])
-    assert out[:4] == ["setup", "walk", "", "setup"], "the invitation is not there yet, so the focus goes to the button Set up"
-    assert out[4:7] == ["setup", "test", "exact"]
-    assert out[7:] == ["setup", "walk", "setup", "teach", "setup", "setup", "teach"]
+    assert out[:4] == ["setup", "walk", "", "setup"], "nobody has opened the drawer, so the focus goes to the button Set up"
+    assert out[4:7] == ["setup", "test", "exact"] and out[7:11] == ["setup", "walk", "setup", "walk-start"]
+    assert out[11:16] == ["setup", "teach", "setup", "", "teach"] and out[16:] == ["round", "setup", "look"]
 
 
 @needs_node
-def test_on_a_phone_the_picture_is_in_sight_while_lines_are_chosen(section):  # noqa: F811
+def test_devices_are_ticked_in_the_list_also_on_a_phone_and_one_bar_says_what_becomes_of_them(section):  # noqa: F811
+    """The rows have a box to tick since there are rooms, so the drawer stays open; closed, the bar stands below the picture."""
     page = whole(section(RUNS["still"]))
-    for phone, open_ in ((True, ""), (False, "devices")):
+    for phone in (True, False):
         out = in_browser("phone = { matchMedia: () => ({ matches: D.phone }) };" + DRAWER + """
-          live(D.view); go("devices").click(); at("choose").click(); out.push(now()[0], at("pickbar").hidden);
-          key("Escape"); out.push(now()[0]); at("pick-end").click(); out.push(now()[0], held(), at("pickbar").hidden);
+          const bars = () => [now()[0], at("chosen").hidden, at("pickbar").hidden];
+          live(D.view); go("devices").click(); at("choose").click(); out.push(bars()); key("Escape"); out.push(bars(), held());
+          at("choose").click(); at("drawer-close").click(); out.push(bars()); at("pick-end").click(); out.push(bars());
           return out;""", page=page, view=RUNS["still"], phone=phone)
-        assert out == [open_, False, open_, "devices", "choose", True]
+        assert out == [["devices", False, True], ["devices", True, True], "choose", ["", False, False], ["", True, True]]
 
 
 @needs_node
@@ -177,8 +179,8 @@ def test_a_part_that_has_nothing_to_say_is_not_there(section):  # noqa: F811
 
 
 ADDRESS = {"": ["", ""], "#rooms": ["rooms", "narrow"], "#history": ["history", "narrow"], "#devices": ["devices", "narrow"], "#setup": ["setup", "narrow"],
-           "#details": ["details", "narrow"], "#exact": ["exact", "wide"], "#help": ["help", "wide"],
-           "#about-motion": ["help", "wide"], "#ears-guide": ["help", "wide"], "#rd-save": ["", ""], "#<b>": ["", ""]}
+           "#details": ["details", "narrow"], "#exact": ["exact", "wide"], "#help": ["help", "narrow"],
+           "#about-motion": ["help", "narrow"], "#ears-guide": ["help", "narrow"], "#rd-save": ["", ""], "#<b>": ["", ""]}
 
 
 @needs_node
@@ -213,12 +215,12 @@ def test_opening_is_one_step_of_the_browser_and_back_closes_it(section):  # noqa
       go("history").click(); after(); out.push(is()); go("devices").click(); after(); out.push(is());         // another view is no new step
       steps.pop(); place.hash = ""; sensors.popstate(); out.push(is(), held());                              // the back gesture of a phone
       go("help").click(); after(); go("help").click(); after(); sensors.popstate(); out.push(is(), gone);
-      go("setup").click(); after(); at("teach").click(); at("teach-rooms").click(); after(); out.push(is());
+      go("setup").click(); after(); at("teach").click(); after(); out.push(is()); at("guide-end").click(); after(); sensors.popstate(); out.push(is());
       return out;""", page=whole(section(RUNS["still"])))
     assert out[:2] == [["history", " #history"], ["devices", " #devices"]]
     assert out[2:4] == [["", ""], "history"]
     assert out[4:6] == [["", ""], 1], "closing takes the step back that opened it"
-    assert out[6][1] == " #setup"
+    assert out[6:] == [["setup", " #setup #guide"], ["setup", " #setup"]], "a dialogue is a step of its own, and closing it takes it back"
 
 
 @needs_node

@@ -243,9 +243,7 @@
         <p class="mo-say" data-mo="why"{{ " hidden" if not (runs and v.why is string and v.why) }}>{{ v.why if runs and v.why is string }}</p>
         <p class="mo-hint" data-mo="hint"{{ " hidden" if not (v.hint is string and v.hint) }}>{{ v.hint if v.hint is string }}</p>
         <p class="mo-say" data-mo="turning"{{ " hidden" if not (v.turning_say is string and v.turning_say) }}>{{ v.turning_say if v.turning_say is string }}</p>
-        {% set rooms = v.rooms if v.rooms is mapping else {} %}{% set ask = rooms.say if runs and rooms.say is string else "" %}
-        {# P1: these two are questions of the box now (view.question, house.question below) and go away #}
-        <p class="mo-turn" data-mo="walk-invite"{{ " hidden" if not ask }}><span data-mo="walk-ask">{{ ask }}</span> <button type="button" class="btn sm" data-mo="walk-open" disabled>Walk through the rooms</button></p>
+        {# P1: this one is a question of the box now (view.question, house.question below) and goes away #}
         <p class="mo-turn" data-mo="unturned" hidden><span data-mo="unturned-words"></span> <button type="button" class="btn sm" data-mo="look2">Look round</button></p>
       </div>
     </div>
@@ -418,8 +416,8 @@
   <h2 class="rd-title" id="rd-devices" tabindex="-1">Devices</h2>
   <p class="mo-say" data-mo="devices-off"{{ " hidden" if runs }}>While the radar is off nothing is measured. Rooms and names can be changed all the same.</p>
   {# --- which devices count (js/radar/choose.js): one line; the rings and the bands only while somebody chooses, or when they matter --- #}
-  <div class="rd-choice{{ ' is-part' if part }}{{ ' is-only' if w.only is true }}" data-mo="choice">
-    <p class="rd-watching"><b data-mo="watching" aria-live="polite">{{ (w.say if w.say is string) if w else words.choice.off }}</b><button type="button" class="btn sm" data-mo="choose" aria-pressed="false" disabled>Choose</button></p>
+  <div class="rd-choice{{ ' is-part' if part }}{{ ' is-only' if w.only is true }}" data-mo="choice"{{ " hidden" if not w }}>
+    <p class="rd-watching"><b data-mo="watching" aria-live="polite">{{ w.say if w.say is string }}</b><button type="button" class="btn sm" data-mo="choose" aria-pressed="false" disabled>Choose</button></p>
     <span class="rd-rings" data-mo="rings" role="group" aria-label="Which rings are watched" hidden>
       {%- for name in ("Near", "Middle", "Far") %}<button type="button" class="rd-tab" data-ring="{{ loop.index }}" aria-pressed="{{ "true" if w.only is not true and w.rings is sequence and loop.index in w.rings else "false" }}" disabled>{{ name }}</button>{% endfor -%}
     </span>
@@ -433,7 +431,7 @@
     <button type="button" class="btn sm" data-mo="all"{{ " hidden" if w.every is true or not w }} disabled>All devices again</button>
   </div>
   {# --- what the box takes for one device, and all devices (js/radar/one.js) --- #}
-  <div class="rd-offer" data-mo="alike" hidden><div class="rd-chosen-row" data-mo="alike-row"><p data-mo="alike-who"></p><p data-mo="alike-why"></p>
+  <div class="rd-offer" data-mo="alike" hidden><div class="rd-offer-row" data-mo="alike-row"><p data-mo="alike-who"></p><p data-mo="alike-why"></p>
     <p class="r-acts"><button type="button" class="btn primary" data-mo="alike-yes">Yes, one device</button><button type="button" class="btn" data-mo="alike-no">No</button></p></div></div>
   <ul class="rd-devs" data-mo="devices"></ul>
   <div class="rd-chosen" data-mo="chosen" hidden><div class="rd-chosen-row" data-mo="chosen-row">

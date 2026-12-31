@@ -96,11 +96,12 @@
     if (going) { going = false; write(); return; }
     var at = String(location.hash || "").slice(1), was = view, to = INSIDE[at] && document.getElementById(at), is = steps(), now = has(VIEWS, is[0]) ? is[0] : "";
     clear(function (_, i) { return i >= is.length - (now ? 1 : 0); });                  /* the back gesture: what lay on top has no step any more */
+    if (view !== was) { later(); return; }       /* a dialogue was closed, and the page is where it was opened */
     if (show(now) && !view && was) back(was);
     later();
     if (to) lands(to);
   }
-  function lands(to) { if (to.tagName === "DETAILS") to.open = true; to.scrollIntoView({ block: "start" }); if (to.tabIndex === -1) to.focus({ preventScroll: true }); }              /* a question of Help */
+  function lands(to) { if (to.tagName === "DETAILS") to.open = true; to.scrollIntoView({ block: "start" }); if (to.getAttribute("tabindex") !== null) to.focus({ preventScroll: true }); }              /* a question of Help */
 
   /* --- opening and closing ------------------------------------------------------------------------------------ */
   function open(name, quiet) {                   /* quiet: the focus goes somewhere else */

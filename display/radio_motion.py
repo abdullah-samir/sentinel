@@ -7,6 +7,10 @@ Below it stands the small sonar (display/sonar.py); OK changes it for the last m
 hour. "Look round" is done here, with the box in the hands: the sheet then shows only the mark to
 follow.
 
+While only some rooms are watched the box says what is told of them (``rooms.tells_say``), and the
+large word is that one: "Movement in Study", "Movement elsewhere". Then it is green only for what is
+told. A row goes through the whole home and each room.
+
 The word comes from the quick values, which are at most a few seconds old. Without them the sheet
 says "Reading": an old "Quiet now" would be a lie.
 """
@@ -14,10 +18,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
-from typing import List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from core.radio.files import number
-from display import parts, sonar
+from core.radio.parts import Answer
+from display import overlays, parts, sonar
 from display import widgets as w
 from display.gfx import (BG, DIM, INK, LINE, MUTED, OK, Canvas, choose, mix, size_for, text_width,
                          wrap)
@@ -66,6 +71,7 @@ ROUND = {"ready": ("Get ready", "box at your chest"), "first": ("Turn right", "f
          "failed": ("Not clear", "")}
 ENDS = ("done", "failed")
 BANDS = {"both": "both", "2.4": "2.4 GHz", "5": "5 GHz"}
+NOT_YET = ("Movement", "One moment")            # rooms are watched, and the box has not said yet whose it is
 RINGS = {1: "near", 2: "middle", 3: "far"}
 
 # The rows: what is asked for, title, line below it, the word after "hold OK", icon.
@@ -84,9 +90,10 @@ class MotionPanel(RadioPart):
     show = "sonar"                              # which picture stands below the word
     _read = False                               # how the last turn ended was read
     _mark = (0.0, 0, 0.0)                       # angle, turn and time of the newest mark
+    _never: frozenset = frozenset()             # rooms that the box does not let watch: not walked through
 
     def open(self, app) -> None:
-        self.show, self._read = "sonar", False
+        self.show, self._read, self._never = "sonar", False, frozenset()
         app.open(MotionSheet(self))
 
     def awake(self, v: dict) -> bool:
@@ -167,15 +174,24 @@ class MotionPanel(RadioPart):
         where = _breathes(v, _sure(pulse, "still")) if breath else str(v.get("where") or "") if moves else ""
         if number(v.get("least"), 0) > 1 and v.get("many"):
             where = f"{v['many']}."
+        told = _told(v)
+        if told and moves:                      # whose movement it is; the word says the rest
+            where = told["small"]
         if now == "still" and pulse and not (breath or where):      # how well it would notice a walk
             where = f"{_would_show(pulse)} {_helping(v)}".strip()
         said, rooms = str(_test(v).get("say") or ""), _tested_rooms(v)
         hint = disturbed or str(v.get("hint") or "")
-        return [_word(word, small, room=True, bright=moves, level=series[-1] if pulse else None,
-                      sure=_sure(pulse, "word") if moves else ""),
-                picture, parts.text("note", note),
+        level = series[-1] if pulse else None
+        if told:
+            word, small, bright = _told_word(word, small, told, now if pulse else "")
+            head = _word(word, small, bright=bright, level=level, high=2)
+        else:
+            head = _word(word, small, room=True, bright=moves, level=level,
+                         sure=_sure(pulse, "word") if moves else "")
+        return [head, picture, parts.text("note", note),
                 _where(disturbed or where or _helping(v)),
-                *_rows(m, self._lines(m, watch), *self._bands(m, v), *_ears(v), self._row(m, "look", busy=busy),
+                *_rows(m, *self._rooms(m, v), self._lines(m, watch), *self._bands(m, v), *_ears(v),
+                       self._row(m, "look", busy=busy),
                        self._row(m, "test", busy=busy, sub=_next(v)),
                        self._row(m, "anew", busy=busy), self._row(m, "off")),
                 *([parts.text("tested", said)] if said else []),
@@ -237,6 +253,36 @@ class MotionPanel(RadioPart):
         return parts.row("lines", "Lines", value=which, ok="next",
                          sub="One moment" if asked else f"{on:.0f} of {of:.0f} watched",
                          on_ok=lambda app: self.ask(app, "watch", next=True))
+
+    def _rooms(self, m: Model, v: dict) -> List[Block]:
+        """Which rooms are told, where there are two or more. OK goes to the next choice: the whole
+        home, then each room. Several at once are chosen on the page."""
+        rooms, names = _names(v), _watched(v)
+        if len(rooms) < 2:
+            return []
+        asked = m.job and m.job.what == "radio watch_rooms"
+        said = ", ".join(rooms[i] for i in names)
+        return [parts.row("told", "Rooms", value=f"{len(names)} of {len(rooms)}" if names else "all",
+                          sub="One moment" if asked else f"Only {said}" if said else
+                          "the whole home", ok="next", on_ok=lambda app: self._next_room(app, v))]
+
+    def _next_room(self, app, v: dict, after: str = "") -> None:
+        """A room that was not on the walk cannot be watched: the box says so, and the next one is
+        asked for. The whole home always can."""
+        now = _watched(v)
+        order = ["", *(i for i in _names(v) if i not in self._never)]
+        at = after or (now[0] if len(now) == 1 else "" if not now else order[-1])
+        room = order[(order.index(at) + 1) % len(order)] if at in order else ""
+
+        def done(app, a: Answer) -> None:
+            if not a.ok and room and a.words.startswith("Walk through"):
+                before = order[order.index(room) - 1]
+                self._never |= {room}
+                self._next_room(app, v, before)
+            elif not a.ok:
+                app.tell(overlays.Message(self.title, (a.words or "That did not work.",)))
+        likely = _of(v, "rooms").get("likely") is True
+        self.ask(app, "watch_rooms", done, silent=True, ids=[room] if room else [], likely=likely)
 
     def _bands(self, m: Model, v: dict) -> List[Block]:
         """Which bands count, where there is an ear for 5 GHz. OK goes to the next choice."""
@@ -318,7 +364,49 @@ def _tested_rooms(v: dict) -> str:
 
 def _watch(v: dict) -> dict:
     """Which lines count."""
-    return v["watch"] if isinstance(v.get("watch"), dict) else {}
+    return _of(v, "watch")
+
+
+def _of(v: dict, name: str) -> dict:
+    return v[name] if isinstance(v.get(name), dict) else {}
+
+
+def _names(v: dict) -> Dict[str, str]:
+    """The rooms of the home in the owner's order: id -> name."""
+    said = _of(v, "rooms").get("list")
+    return {str(r["id"]): str(r["name"]) for r in said if isinstance(r, dict) and r.get("id")
+            and r.get("name")} if isinstance(said, list) else {}
+
+
+def _watched(v: dict) -> List[str]:
+    said, names = _of(v, "rooms").get("watched"), _names(v)
+    return [i for i in said if isinstance(i, str) and i in names] if isinstance(said, list) else []
+
+
+def _told(v: dict) -> Dict[str, str]:
+    """What the box tells of the watched rooms, {} while the whole home is told. The box alone
+    decides that; here it is only shown."""
+    rooms = _of(v, "rooms")
+    if not _watched(v):
+        return {}
+    said = _of(rooms, "tells_say")
+    tells = str(rooms.get("tells") or "")
+    bright = tells in ("here", "all") or tells == "likely" and rooms.get("likely") is True
+    return {"word": str(said.get("word") or ""), "small": str(said.get("small") or ""),
+            "tells": tells, "bright": "yes" * bright}
+
+
+def _told_word(word: str, small: str, told: Dict[str, str], now: str) -> Tuple[str, str, bool]:
+    """The large word while only some rooms are told, the line below it, and whether it is green.
+    The quick values are a second ahead of what the box says about rooms: until that is there,
+    a movement has no room, and a calm home is quiet whatever was told before."""
+    if now == "still":
+        return ("Quiet" if word == WORDS["still"][0] else word), small, False
+    if now != "moving":
+        return word, small, False
+    if not told["tells"] or not told["word"]:
+        return (*NOT_YET, False)
+    return told["word"], small, bool(told["bright"])
 
 
 def _how_many(watch: dict) -> str:
@@ -373,19 +461,26 @@ def _where(words: str) -> Block:
 
 
 def _word(word: str, small: str = "", *, room: bool = False, bright: bool = False,
-          level: Optional[float] = -1.0, sure: str = "") -> Block:
+          level: Optional[float] = -1.0, sure: str = "", high: int = 0) -> Block:
     """The one thing to know, as large as it fits; a long one takes two lines. ``room``: keep the
     room for ``small`` also without it. ``bright``: filled with green. ``level``: how much moves, as
     a bar with a mark at the limit (0.4); None: not measured, below 0: no bar. ``sure``: in percent,
-    behind the small line when there is room for it: the word stays as large as it was."""
+    behind the small line when there is room for it: the word stays as large as it was. ``high``:
+    always as high as a word of so many lines, for one that changes between short and long; the small
+    line stands there only when the word leaves room for it."""
     barred = level is None or level >= 0
     size = size_for(word, w.INNER, "title", (20, 18, 17, 16, 15, 14))
     if text_width(f"{small}  {sure}", "strong", 11) > w.INNER:
         sure = ""
     lines: Sequence[str] = (word,)
     if text_width(word, "title", size) > w.INNER:
-        size = 16
+        size = 16 if not high else next(
+            (s for s in (16, 15, 14, 13) if len(wrap(word, w.INNER, "title", s)) <= high), 12)
         lines = wrap(word, w.INNER, "title", size)
+    if high and len(lines) > high:
+        lines = (*lines[:high - 1], f"{lines[high - 1][:-1]}…")
+    if high and len(lines) == high:
+        small = ""
     step = size + 1
 
     def paint(c: Canvas, box, look: Look) -> None:
@@ -404,8 +499,8 @@ def _word(word: str, small: str = "", *, room: bool = False, bright: bool = Fals
         if sure:
             c.text(x0 + w.PAD, y1 - 7, sure, width=w.INNER, face="strong",
                    colour=BG if bright else DIM, align="right")
-    return Block("word", 28 + step * (len(lines) - 1) + (15 if small or room else 0)
-                 + (5 if barred else 0), paint)
+    return Block("word", (28 + 17 * (high - 1) if high else 28 + step * (len(lines) - 1) + (
+        15 if small or room else 0)) + (5 if barred else 0), paint)
 
 
 def _bar(c: Canvas, box, level: Optional[float], bright: bool) -> None:

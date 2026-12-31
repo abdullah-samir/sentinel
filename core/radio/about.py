@@ -195,8 +195,8 @@ ABOUT: Dict[str, About] = {
          "can be heard joins by itself, on any Wi-Fi. The first answer comes within seconds.",
          "Press \"Look round\" and turn with the box at your chest, once round and once back. Then the "
          "picture knows left and right.",
-         "Watch only a part of the place if you want: switch Near, Middle or Far off, or press "
-         "\"Choose lines\" and tap the devices. One that does not count is neither asked nor shown as "
+         "Watch only a part of the place if you want: under Devices press \"Choose\" and tick them, or "
+         "switch Near, Middle or Far off. One that does not count is neither asked nor shown as "
          "movement, and its pings go to the others. With an ear for 5 GHz there is a switch for the "
          "bands, too: both, or one of them.",
          "Walk through the room: a cloud appears over the lines that are disturbed. Then keep still "
@@ -207,7 +207,7 @@ ABOUT: Dict[str, About] = {
          "If you want numbers, press \"Teach\": one minute for each number of people, and all of it "
          "twice. The second round is an examination, and only what passes it is ever shown.",
          "If it is to name rooms, press \"Walk through the rooms\" and take your phone along: tap each "
-         "room when you go in, three visits each. Then it says in how many looks it was right, and "
+         "room when you go in, two visits each. Then it says in how many looks it was right, and "
          "names a room only when that was often enough.",
          "Tell the people there that it is on. It stays on until you switch it off."),
         "The cloud is where waves change, not a person, and whoever walks is often on another side of "

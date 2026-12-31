@@ -485,6 +485,96 @@ def test_the_row_for_the_ears_is_only_there_with_an_ear():
     assert row({"all": [{}]}) == ["Ears 0 of 1 Not heard: "]
 
 
+# --------------------------------------------------------------------------- #
+# only some rooms are told
+# --------------------------------------------------------------------------- #
+TOLD = [state for state in STATES if state.startswith("told-")]
+
+
+def green(state: str) -> bool:
+    return painted(blocks(shown(state))[0]).img.getpixel((115, 5)) == OK
+
+
+def test_the_word_is_that_of_the_watched_rooms_and_green_only_for_what_is_told():
+    says = {"told-quiet": "Quiet moved 3 min ago", "told-here": "Movement in Study", "told-elsewhere": "Movement elsewhere",
+            "told-likely": "Movement a little", "told-likely-on": "Movement, perhaps in Study", "told-unsure": "Movement a little",
+            "told-blind": "Movement now much", "told-late": "Movement One moment"}
+    for state, said in says.items():
+        head = texts(blocks(shown(state))[0])
+        assert head == said, (state, head)
+    assert [s for s in TOLD if green(s)] == ["told-here", "told-likely-on", "told-blind", "told-long"]
+
+
+def test_where_it_moves_is_what_the_box_says_of_the_watched_rooms():
+    def where(state):
+        return texts(next(b for b in blocks(shown(state)) if b.name == "where"))
+    assert where("told-elsewhere") == "Kitchen, likely" and where("told-unsure") == "It cannot say in which room."
+    assert where("told-likely") == "Not sure in which room. It may be Study."
+    assert where("told-blind") == "It cannot tell your rooms apart yet, so every movement is told."
+    assert where("told-here") == "6 of 9 devices help.", "the word has said it"
+
+
+def test_nothing_jumps_while_what_is_told_changes_and_a_long_name_is_cut():
+    """The word changes between one line and two while a row below it is being held."""
+    for show in PICTURES:
+        for state in TOLD:
+            assert names_and_heights(shown(state), show) == names_and_heights(shown("told-quiet"), show), state
+            assert tops(blocks(shown(state), show))["curve"] <= Layout.window
+    for now in ("begins", "unsure", "paused"):
+        quick = {**pulse(now, 3), "series": []}
+        assert painted(blocks(model(fakes.MODEL, running(now, **made_up.told()), quick))[0]).img.height == \
+            painted(blocks(shown("told-here"))[0]).img.height
+    assert texts(blocks(shown("told-long"))[0]) == "Movement in The large kitche…" and len(made_up.LONG) == 40
+
+
+def test_the_row_says_which_rooms_are_told_and_ok_goes_to_the_next_one(panel):
+    def row(state, **more):
+        return [texts(b) for b in blocks(shown(state, **more)) if b.name == "told"]
+    assert row("home") == ["Rooms all the whole home"] and row("told-here") == ["Rooms 1 of 4 Only Study"]
+    assert row("told-two") == ["Rooms 2 of 4 Only Study, Kitchen"]
+    assert row("still") == row("room") == [] and row("home", readonly=True) == []
+    asked = []
+    for state in ("home", "told-here", "told-long", "told-two"):       # nobody, the first, the second, several
+        shows(panel, state)
+        to(panel, "told")
+        panel.tap("ok")
+        assert "One moment" in on_screen(panel)
+        panel.finish_jobs()
+        asked.append(panel.asked.pop()[2])
+    assert asked == [{"ids": ["r0c4d1e"], "likely": False}, {"ids": ["r5b2c3d"], "likely": False},
+                     {"ids": ["r77aa01"], "likely": False}, {"ids": [], "likely": False}]
+
+
+def test_a_room_that_the_box_refuses_is_left_out_and_every_other_refusal_is_told(panel):
+    view = made_up.told(watched=("r77aa01",))
+    panel.facts_are(radio=model(fakes.MODEL, running("still", **view), pulse("still", 9, 9)).radio)
+    panel.wait(.1)
+    answers = iter([Answer(False, "Walk through it first."), Answer(True, "The whole home is told.")])
+    real = panel.asked.__call__
+    panel.asked.answer = None
+    import display.radio_parts as rp
+    rp.client.ask = lambda *a: (real(*a), next(answers))[1]
+    to(panel, "told")
+    panel.tap("ok")
+    panel.finish_jobs()
+    panel.finish_jobs()
+    assert [a[2]["ids"] for a in panel.asked] == [["r9e8d7c"], []] and not isinstance(panel.app.overlay, Message)
+    rp.client.ask = lambda *a: Answer(False, "It could not be saved. The card may be full.")
+    panel.tap("ok")
+    panel.finish_jobs()
+    assert isinstance(panel.app.overlay, Message) and "could not be saved" in on_screen(panel)
+
+
+@pytest.mark.parametrize("odd", [None, 7, {}, {"list": 7}, {"list": [7, {}, {"id": 5}], "watched": 3},
+                                 {"list": made_up.HOME, "watched": ["r0c4d1e"], "tells": 7, "tells_say": 7},
+                                 {"list": made_up.HOME, "watched": [7, None, "r000000"]}])
+def test_odd_rooms_never_cost_the_panel_its_sheet(odd):
+    for now in ("still", "moving"):
+        m = model(fakes.MODEL, running(now, rooms=odd), pulse(now, 5, 5))
+        s = sheet(m, CLOCK)
+        assert not wrong(s.draw(m, CLOCK, 0.0)) and "broken" not in [b.name for b in s.blocks(m, CLOCK)]
+
+
 def test_who_is_not_watched_is_not_on_the_small_sonar():
     view = running("still", map={"points": [
         {"key": k, "kind": "fixed", "x": .4, "y": .4, "on": True, **more}

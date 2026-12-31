@@ -83,12 +83,12 @@
     if (now && said !== now) say(now);
   }
   /* An order that is told in this message and not at the foot of the page. What the box asks back (`data.ask`,
-     `data.join`) is no message: whoever has ordered it asks. */
+     `data.join`, `data.full`) is no message: whoever has ordered it asks. */
   function order(verb, args, undo) {
     return R.ask("motion", verb, args || {}, true).then(function (a) {
       var again = !a.ok && (a.lost || /could not be saved/i.test(a.words));
       if (a.ok) { if (undo !== false) say(a.words, undo); }
-      else if (!a.data.ask && !a.data.join) say(a.words, again ? function () { order(verb, args, undo); } : null, again);
+      else if (!a.data.ask && !a.data.join && !a.data.full) say(a.words, again ? function () { order(verb, args, undo); } : null, again);
       return a;
     });
   }

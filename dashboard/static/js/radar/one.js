@@ -96,7 +96,7 @@
     return e;
   }
   function inside(r, x) {
-    var e = r.parts = r.parts || parts(r), p = x.p, more = p && record(p.more), them = lines(p), many = them.length > 1, keep = {}, before = null, off = p && p.on === false, busy = r.asks || r.form, why;
+    var e = r.parts = r.parts || parts(r), p = x.p, more = p && record(p.more), them = lines(p), bound = !!(p && record(p.one)), keep = {}, before = null, off = p && p.on === false, busy = r.asks || r.form, why;
     if (r.form && r.wish === x.name) { stop(true); return; }                              /* "Try again" in the message has worked */
     them.forEach(function (l) {
       var one = e.them[l.key] = e.them[l.key] || { li: R.make("li"), name: R.make("b"), about: R.make("span"), said: R.make("span"), stands: R.make("em", "", words.stands) };
@@ -108,7 +108,8 @@
       before = one.li;
     });
     Object.keys(e.them).forEach(function (k) { if (!keep[k]) { drop(e.them[k].li); delete e.them[k]; } });
-    show(e.lines, many); show(e.by, many && !busy); if (many) R.text(e.who, p.one.by === "box" ? words.by_box : words.by_you);
+    show(e.lines, them.length); show(e.by, bound && !busy);
+    if (bound) R.text(e.who, (p.one.by === "box" ? words.by_box : words.by_you) + (them.length < 2 ? " " + words.silent : ""));                  /* the others are not heard now */
     /* the switch, or in its place why there is none */
     why = x.key === "box" ? words.box_say : !p ? H.runs() ? words.no_line_say : "" : off ? "" : x.kind === "ear" ? words.ear_say : x.kind === "light" ? words.light_say : more ? word(more.cannot) : "";
     var can = p && more && !off && !why;
@@ -147,8 +148,10 @@
       field.value = name; r.wish = name;
       if (name === was) { end(); return; }
       ok.disabled = true;
-      H.order("name", { key: r.key, name: name }, function () { H.order("name", { key: r.key, name: was, was: name }); }).then(function (a) {
-        ok.disabled = false; if (a.ok) end(); else field.setAttribute("aria-invalid", "true");
+      var before = was;
+      H.order("name", { key: r.key, name: name }, function () { H.order("name", { key: r.key, name: before, was: name }); }).then(function (a) {
+        ok.disabled = false; if (typeof a.data.was === "string") before = a.data.was;                   /* the name that somebody had given it; "": none */
+        if (a.ok) end(); else field.setAttribute("aria-invalid", "true");
       });
     });
     form.appendChild(field); form.appendChild(ok); stop(true); r.form = form; r.wish = ""; act = end;
@@ -166,7 +169,7 @@
     var n;
     return H.order(verb, args, function () { H.order("one_undo", { n: n }, false); }).then(function (a) {
       var with_ = function (more) { return function () { bind(verb, Object.assign({}, args, more), at, done); }; }, of = list(a.data.rooms).filter(word);
-      if (a.ok) { n = a.data.n; wanted = word(a.data.key); if (done) done(); draw(); return; }
+      if (a.ok) { n = a.data.n; if (done) done(); wanted = word(a.data.key); draw(); return; }
       if (a.data.ask === "rooms") question(at, { title: words.rooms, say: word(a.data.say), buttons: of.map(function (id) { return [H.name(id), with_({ room: id })]; }).concat([[words.cancel]]) });
       else if (a.data.ask === "two") question(at, { title: words.two, say: word(a.data.say), buttons: [[words.two_yes, with_({ sure: true })], [words.two_no, null, "primary"]] });
     });
@@ -233,6 +236,8 @@
       el.addEventListener("plan", draw);
       f["one-go"].addEventListener("click", function () { bind("one", { keys: chosen().map(function (x) { return x.key; }) }, f.chosen, function () { el.dispatchEvent(new CustomEvent("picked")); }); });
       f["alike-yes"].addEventListener("click", function () { bind("one_yes", { id: f.alike.dataset.id }, f.alike); });
+      /* question.js: "Yes" to the same question beside the picture, and the box has to ask more */
+      el.addEventListener("alike", function (e) { if (looked()) bind("one_yes", { id: String(e.detail).replace(/^one:/, "") }, f.alike); });
       f["alike-no"].addEventListener("click", function () { var n; H.order("one_no", { id: f.alike.dataset.id }, function () { H.order("one_undo", { n: n }, false); }).then(function (a) { n = a.data.n; }); });
     },
     view: function (view) { if (!el) return; v = view; draw(); },

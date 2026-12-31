@@ -38,8 +38,8 @@ def step(name, say="", **more) -> dict:
 
 # `card`: the box says this of its ears; `ok` and `no`: it answers.
 PAGE = r"""
-let said = true, question = "", ticks = 1000;
-phone = { confirm: words => { question = words; return said; } };
+let ticks = 1000;
+phone = { confirm: () => { throw new Error("a window of the browser"); } };
 globalThis.performance.now = () => ticks;
 const el = load(D.page), at = n => mo(el, n), out = [];
 const shown = n => !at(n).closest("[hidden]");
@@ -157,14 +157,29 @@ def test_an_ear_gets_another_room_also_while_the_radar_is_off(section):
 
 
 @needs_node
+def test_an_ear_is_put_into_a_room_of_the_home_by_its_id(section):
+    home = {"list": [{"id": "r5b2c3d", "name": "Kitchen"}, {"id": "r0c4d1e", "name": "Office"}], "ready": ["Attic"]}
+    here = running("still", rooms=home, ears=ears({**ear(), "in": "r5b2c3d"}))
+    out = in_browser(PAGE + """
+      live(D.view); button(1, "Room").click(); out.push(chips("roomer-chips")); chip("roomer-chips", "Office").click(); out.push(verbs().at(-1)); await ok("The ear stands in Office now."); out.push(at("said-words").textContent); at("said-undo").click(); out.push(verbs().at(-1));
+      live({ ...D.view, ears: D.choose }); out.push(chips("ears-rooms")); chip("ears-rooms", "Office").click(); at("ears-go").click(); out.push(verbs().at(-1)); return out;""", page=section(here)[1], view=here,
+                     choose=ears(set=step("choose", "This board can be an ear.", network="Lab-WiFi")))
+    assert out == [["Kitchen", "Office"], 'ears_place {"letter":"b","id":"r0c4d1e"}', "The ear stands in Office now.", 'ears_place {"letter":"b","id":"r5b2c3d"}',
+                   ["Kitchen", "Office"], 'ears_write {"id":"r0c4d1e"}']
+
+
+@needs_node
 def test_forget_asks_once_more_and_says_what_becomes_of_the_password(section):
     out = in_browser(PAGE + """
-      card(D.ears); said = false; button(1, "Forget").click(); out.push(asked.length, question);
-      said = true; button(1, "Forget").click(); out.push(verbs()); await ok("The ear in Kitchen is forgotten.");
-      return out;""", page=section(running("still", ears=ears()))[1], view=running("still"), ears=ears(ear()))
-    assert out[0] == 0 and out[1].startswith("Forget the ear in Kitchen?")
-    assert "password" in out[1] and "give your Wi-Fi a new password" in out[1]
-    assert out[2] == ['ears_forget {"letter":"b"}']
+      const ask = () => { const q = el.querySelector('[role="alertdialog"]'); return q && q.children.map(e => e.textContent); }, press = words => el.querySelector('[role="alertdialog"]').all().find(b => b.tag === "button" && b.textContent === words).click();
+      card(D.ears); button(1, "Forget").click(); out.push(asked.length, ask()); card(D.other); out.push(ask() !== null); press("Keep it"); out.push(ask(), asked.length);
+      card(D.ears); button(1, "Forget").click(); press("Forget it"); out.push(verbs()); await ok("The ear in Kitchen is forgotten."); out.push(at("said-words").textContent);
+      return out;""", page=section(running("still", ears=ears()))[1], view=running("still"), ears=ears(ear()), other=ears(ear(waves=43)))
+    assert out[0] == 0 and out[1][0] == "Forget the ear in Kitchen?" and out[1][2] == "Forget itKeep it"
+    assert out[1][1] == "It is told to delete the password of your Wi-Fi. If the box cannot reach it now, it keeps the password until it is plugged in again."
+    assert "give your Wi-Fi a new password" in words.leaving("Kitchen"), "that stands there as long as the ear has not heard it"
+    assert out[2:5] == [True, None, 0], "new numbers of the ear do not take the question away"
+    assert out[5:] == [['ears_forget {"letter":"b"}'], "The ear in Kitchen is forgotten."]
 
 
 # --------------------------------------------------------------------------- #

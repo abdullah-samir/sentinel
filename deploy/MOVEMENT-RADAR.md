@@ -27,8 +27,8 @@ or *Devices*.
 6. If you want numbers of people, press **Teach**: one minute for each number, and then all of it again.
 7. If it is to name rooms, walk through them once with your phone: see *Which room* below.
 
-**Which lines count** you choose under *Devices*: switch *Near*, *Middle* or *Far* off (strength, not
-metres), or press *Choose lines*, tap devices and *Watch only these*. Every other device is out at once: not
+**Which devices count** you choose under *Devices*: press *Choose*, then tick devices and press *Watch only
+these*, or switch *Near*, *Middle* or *Far* off (strength, not metres). Every other device is out at once: not
 asked, in no answer, only a faint sign in the picture. But it stays known, so nothing begins anew when it is
 back. Single lines beat the rings, and what was left out by hand stays out. The box keeps the choice for each
 network. On the panel the row *Lines* goes from all to near, near and middle, and the chosen ones.
@@ -99,7 +99,7 @@ Nobody draws a plan, and nobody types metres. Without any of this the radar says
 
 **The rooms of the devices.** In the list under *Devices*, and on a device that you tap in the picture, stands
 the room it is in. It is the same place as on *Assets* and in *Find it*. The room of the box stands above the
-list; it belongs to the place, and is forgotten when the box is moved. Both help, neither is needed.
+list under *Rooms*; it belongs to the place, and is forgotten when the box is moved. Both help, neither is needed.
 
 **The walk** (*Set up*). Leave the box where it is and take a phone with this page along. Choose your rooms (2 to 12),
 press *Begin*, and tap each room when you go in. Walk about there as usual for half a minute. Three visits of

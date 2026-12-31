@@ -11,8 +11,8 @@
   var R = window.Radio, H = window.RadarHome, L = window.RadarLog, D = window.RadarRooms;
   if (!R || !H || !D || !L) return;
   var REST = 3, READY = 9, TWELVE = 12, SOON = 90, TITLE = 46;           /* deleted rooms and ready names that stand there at once; rooms of a walk; seconds: "just now"; letters of a headline */
-  var el = null, f = {}, words, v = {}, rows = {}, gones = {}, open = "", act = null, lens = "now", all = false, adding = false, order = null, news = "";
-  /* open: the id of the open row; act(quiet): ends what it does (a name that is typed, a question); order: as somebody has just put the rooms; news: what the box said to "Watch" */
+  var el = null, f = {}, words, v = {}, rows = {}, gones = {}, open = "", act = null, lens = "now", all = false, adding = false, order = null, news = "", tall = 0;
+  /* open: the id of the open row; act(quiet): ends what it does (a name that is typed, a question); order: as somebody has just put the rooms; news: what the box said to "Watch"; tall: how high the card about it is */
 
   function show(e, yes) { if (e && e.hidden === !!yes) e.hidden = !yes; }
   function set(e, name, value) { if (e.getAttribute(name) !== value) e.setAttribute(name, value); }
@@ -43,7 +43,7 @@
   function moves(id) { return lit().named === id ? "named" : list(lit().also).indexOf(id) >= 0 ? "also" : ago(id) ? "ago" : ""; }
   function there(id, whole) {
     var n = H.things().filter(function (t) { return t["in"] === id && t.kind !== "box" && t.name; }).map(function (t) { return t.name; });
-    return !n.length ? words.nothing : whole || n.length <= 3 ? n.join(", ") : fill(words.more, { names: n.slice(0, 2).join(", "), n: n.length - 2 });
+    return !n.length ? words.nothing : whole || n.length <= 3 ? n.join(", ") : fill(words.more, { names: n[0], n: n.length - 1 });
   }
   function tile() { var i = R.make("i", "rd-grade"); i.setAttribute("aria-hidden", "true"); [1, 2, 3].forEach(function () { i.appendChild(R.make("i")); }); return i; }
 
@@ -146,7 +146,7 @@
   function left(r, to) {
     var them = ids(), at = them.indexOf(r.id), next = rows[to] || rows[them[at + 1]] || rows[them[at - 1]], held = document.activeElement;
     if (open === r.id) open = "";
-    if (next && (!held || held === document.body || r.li.contains(held))) next.head.focus({ preventScroll: true });
+    if (next && (!held || held === document.body || !document.body.contains(held) || r.li.contains(held))) next.head.focus({ preventScroll: true });
     draw();
   }
   function into(r) {
@@ -182,17 +182,18 @@
 
   /* --- watching only some rooms ---------------------------------------------------------------------------- */
   function tell(them, likely, undo) { return H.order("watch_rooms", { ids: them, likely: likely }, undo); }
-  function watch(id) {
-    var them = watched(), x = H.room(id), r = rows[id];
-    if (x && x.word === "not walked" && them.indexOf(id) < 0) {
-      ask(r, { title: words.shut[0], say: words.shut[1], from: r.watch, buttons: (H.runs() ? [[words.shut_yes, function () { el.dispatchEvent(new CustomEvent("walk-open")); }, "primary"]] : []).concat([[words.shut_no]]) });
-      return;
-    }
+  function watch(id) {                           /* the box refuses a room that was not walked through: then the walk is offered in its row */
+    var them = watched(), r = rows[id];
     r.watch.disabled = true;
-    tell(them.indexOf(id) < 0 ? them.concat(id) : them.filter(function (i) { return i !== id; }), book().likely === true, false).then(function (a) { r.watch.disabled = false; if (a.ok) news = a.words; });
+    R.ask("motion", "watch_rooms", { ids: them.indexOf(id) < 0 ? them.concat(id) : them.filter(function (i) { return i !== id; }), likely: book().likely === true }, true).then(function (a) {
+      r.watch.disabled = false;
+      if (a.ok) news = a.words;
+      else if (rows[id] && /^Walk through it/.test(a.words)) ask(r, { title: a.words, say: words.shut, from: r.watch, buttons: (H.runs() ? [[words.shut_yes, function () { el.dispatchEvent(new CustomEvent("walk-open")); }, "primary"]] : []).concat([[words.shut_no]]) });
+      else H.say(a.words);
+    });
   }
   function told() {
-    var mine = watched().map(H.name).filter(Boolean), says = record(book().tells_say) || {}, page = f["rooms-page"], was = f["rooms-told"].hidden, down = page.scrollTop > 8, high;
+    var mine = watched().map(H.name).filter(Boolean), says = record(book().tells_say) || {}, page = f["rooms-page"], was = f["rooms-told"].hidden, down = page.scrollTop > 8;
     show(f["rooms-told"], mine.length);
     if (mine.length) {
       R.text(f["rooms-told-word"], fill(mine.length > 1 ? words.told_more : words.told, { room: D.both(mine) }));
@@ -200,7 +201,8 @@
       set(f["rooms-told-likely"], "aria-checked", String(book().likely === true));
     }
     /* it comes above the list: whoever has scrolled down keeps his row under the finger, and reads it in the message */
-    if (down && was !== f["rooms-told"].hidden) { high = f["rooms-told"].offsetHeight || told.high || 0; told.high = high; page.scrollTop += (was ? 1 : -1) * (high + 14); }
+    tall = f["rooms-told"].offsetHeight || tall;
+    if (down && was !== f["rooms-told"].hidden) page.scrollTop += (was ? 1 : -1) * (tall + 14);
     if (news) { if (down || !mine.length) H.say(news); news = ""; }
   }
 
@@ -260,7 +262,24 @@
     if (!f["rooms-ready"].hidden) D.chips(f["rooms-ready"], ready, function () { return false; }, function (x) { add(x.name); });
   }
   function add(name) {
-    H.order("room_add", { name: name }, false).then(function (a) { if (!a.ok && !f["rooms-new"].value) { f["rooms-new"].value = name; draw(); } });
+    H.order("room_add", { name: name }, false).then(function (a) {
+      if (full(a, function () { add(name); }) || a.ok || f["rooms-new"].value) return;
+      f["rooms-new"].value = name; draw();                               /* what was refused can be corrected */
+    });
+  }
+  /* The box keeps the rooms of 24 places. One more needs the room of the one that was used longest ago, and only the owner may
+     say so: the box names it and what is lost with it. `again`: what was wanted. True: it is asked */
+  function full(a, again) {
+    if (a.ok || a.data.full !== true) return false;
+    R.ask("motion", "home_gone", {}, true).then(function (b) {
+      if (!b.data.ask) { H.say(b.words || a.words); return; }
+      var said = D.first(word(b.data.ask));
+      stop(true);
+      act = D.question({ at: f["rooms-now"], title: said[0], say: said[1], gone: true, shut: function () { act = null; }, buttons: [[words.forget_yes, function () {
+        H.order("home_gone", { sure: true }, false).then(function (c) { if (c.ok) again(); });
+      }, "danger"], [words.forget_no]] });
+    });
+    return true;
   }
   /* One card, and what it says depends on where the walk is: [headline, sentence, button, is it the first thing to do] */
   function step() {
@@ -286,7 +305,7 @@
     if (!q) return;
     said = D.first(word(q.say)); box = R.make("div", "rd-ask"); acts = R.make("p", "r-acts"); head = R.make("p");
     function busy(yes) { R.each(acts.children, function (b) { b.disabled = yes; }); }
-    function answer(yes) { return function () { busy(true); H.order("answer", { id: "home", yes: yes }).then(function () { busy(false); }); }; }
+    function answer(yes) { return function me() { busy(true); H.order("answer", { id: "home", yes: yes }).then(function (a) { busy(false); full(a, me); }); }; }
     head.appendChild(R.make("b", "", said[0])); box.appendChild(head); if (said[1]) box.appendChild(R.make("p", "", said[1]));
     acts.appendChild(make("button", "btn primary", word(q.yes), answer(true))); if (word(q.no)) acts.appendChild(make("button", "btn", word(q.no), answer(false)));
     box.setAttribute("role", "group"); box.setAttribute("aria-label", said[0]); box.appendChild(acts); at.appendChild(box);
@@ -295,7 +314,7 @@
     var was = word((record(book().home) || {}).id), line = f["rooms-other"];
     stop(true); line.dataset.asks = "yes"; draw();
     act = D.question({ at: f["rooms-now"], title: words.other[0], say: words.other[1], from: f["rooms-other-go"], shut: function () { line.dataset.asks = ""; act = null; draw(); },
-                       buttons: [[words.other_yes, function () { H.order("home_new", {}, was ? function () { H.order("home_same", { home: was }); } : null); }], [words.other_no]] });
+                       buttons: [[words.other_yes, function me() { H.order("home_new", {}, was ? function () { H.order("home_same", { home: was }); } : null).then(function (a) { full(a, me); }); }], [words.other_no]] });
   }
   function choose(name) { if (lens !== name) { stop(true); lens = name; draw(); el.dispatchEvent(new CustomEvent("lens")); } }
   function away() { stop(true); open = ""; adding = all = false; lens = "now"; f["rooms-new"].value = ""; }

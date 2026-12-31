@@ -8,8 +8,8 @@
    What becomes of the ticks stands at the lower edge of the drawer; with the drawer closed it stands below the picture. */
 (function () {
   "use strict";
-  var R = window.Radio, RUNS = ["begins", "still", "moving", "unsure", "paused"], FAINT = "sentinel_radar_faint";
-  if (!R) return;
+  var R = window.Radio, H = window.RadarHome, RUNS = ["begins", "still", "moving", "unsure", "paused"], FAINT = "sentinel_radar_faint";
+  if (!R || !H) return;
   var el, f = {}, words, bandWords, v = {}, picks = null, faint = true;           /* picks: {key: true}, null: nobody chooses now */
 
   function show(e, yes) { if (e.hidden === !!yes) e.hidden = !yes; }
@@ -38,7 +38,7 @@
     if (f.simple && typeof v.simple === "boolean" && f.simple.getAttribute("aria-pressed") !== String(v.simple)) {
       f.simple.setAttribute("aria-pressed", String(v.simple)); R.text(f["simple-is"], v.simple ? "on" : "off");
     }
-    show(f.choice, true); show(f.pickbar, w && picks && el.dataset.view !== "devices"); show(f["simple-row"], RUNS.indexOf(v.now) >= 0);
+    show(f.choice, w || H.things().length > 1); show(f.pickbar, w && picks && el.dataset.view !== "devices"); show(f["simple-row"], RUNS.indexOf(v.now) >= 0);
     show(f.choose, !picks); show(f.rings, w && picks); show(f["rings-say"], w && picks);
     bands();
     if (f.choose.getAttribute("aria-pressed") !== String(!!picks)) f.choose.setAttribute("aria-pressed", String(!!picks));
@@ -105,7 +105,7 @@
       });
       ["pick-go", "chosen-go"].forEach(function (n) { f[n].addEventListener("click", function () { ask(f[n], { only: chosen() }, end); }); });
       ["pick-end", "chosen-end"].forEach(function (n) { f[n].addEventListener("click", function () { end(); }); });
-      el.addEventListener("picked", function () { end(); }); el.addEventListener("view", draw);
+      el.addEventListener("picked", function () { end(); }); el.addEventListener("view", draw); el.addEventListener("plan", draw);
       if (f.simple) {
         f.simple.disabled = false;
         f.simple.addEventListener("click", function () {

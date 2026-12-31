@@ -113,8 +113,10 @@
   }
   /* The rooms of the home; as long as there are fewer than two, the names that many homes have stand behind them */
   function offer() {
-    var all = H.rooms().map(function (r) { return { id: r.id, name: r.name }; });
-    return all.length >= LEAST ? all : all.concat(list(rooms().ready).filter(word).map(function (n) { return { id: "", name: n, ready: true }; }));
+    var all = H.rooms().map(function (r) { return { id: r.id, name: r.name }; }), more = all.length < LEAST ? list(rooms().ready) : [];
+    if (!all.length) more = list(v.ears && v.ears.offer).concat(more);
+    more.filter(word).forEach(function (n) { if (!all.some(function (x) { return same(x.name, n); })) all.push({ id: "", name: n, ready: true }); });
+    return all;
   }
 
   /* --- in which room a device stands, or the box, or an extra ear (`ear`: its letter) ------------------------- */
