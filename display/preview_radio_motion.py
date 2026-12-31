@@ -277,6 +277,7 @@ def add(show, over) -> None:
     one("still-last-row", "still", down=2)
     one("still-more", "still", down=9)
     one("paused-rows", "paused", down=1)
+    one("ears-rows", "ears", down=2)
     one("moving-read-only", "moving", readonly=True, down=1)
     one("minute", "still", show="minute")
     one("minute-moving", "moving", show="minute")
