@@ -73,15 +73,16 @@ class Turns:
         that the signal chain wants to see more closely, and with how many waves a second.
         ``wide``: every wave is used, so all lines get as many as the pace allows. ``ears``: extra
         ears listen, too; then it matters more that nobody waits than that each line gets many.
-        ``more``: devices that somebody wants to hear more often, and how often (``motion_more``).
+        ``more``: devices that somebody wants to hear more often, and how often (``motion_more``);
+        0: as the others, but it never has to wait.
         They get it before the chain gets its wishes, but only half of what is to spare while it
         has any, and never what the others need."""
         full = min(full, FOR_EARS) if ears else full
         router = lines.get(ROUTER)
         ask = [x for x in lines.values() if x.key != ROUTER and x.watched and x.ip
                and may_ask(x.ip)]
-        phones = [x for x in ask if x.kind == "phone" and x.key not in more]
-        fixed = [x for x in ask if x.kind != "phone" or x.key in more]
+        phones = [x for x in ask if x.kind == "phone" and more.get(x.key, 0.0) <= full]
+        fixed = [x for x in ask if x not in phones]
         if router is not None and not (router.watched and router.ip and may_ask(router.ip)):
             router = None
         left = pace - (ROUTER_AMONG if router else 0)
@@ -92,7 +93,11 @@ class Turns:
         room = max(1, int(left // full))
         here = {x.key for x in fixed}
         self.fewer = 1.0
-        mine = {k: v for k, v in more.items() if k in here}
+        first = [k for k, v in more.items() if k in here and v <= full and k not in wants]
+        mine = {k: v for k, v in more.items() if k in here and v > full}
+        left -= full * len(first)                  # these get as many as the others, but always
+        fixed = [x for x in fixed if x.key not in first]
+        room = max(1, int(left // full))
         if mine:                                   # by the owner
             spare = max(0.0, min(left - full * len(fixed), WANTED_MAX * pace))
             spare *= .5 if any(k in here for k in wants) else 1
@@ -124,9 +129,10 @@ class Turns:
         self.waits = len(waiting)
         if waiting:                                # one after the other, some seconds each
             wishes[waiting[int(at / TURN_S) % len(waiting)].key] = full
-        each = min(ONE_MAX, max(full, left / max(1, len(chosen) + bool(waiting))))
-        for x in chosen:
-            wishes[x.key] = min(each, ONE_MAX if wide else 2 * FULL)
+        each = min(ONE_MAX, max(full, (left + full * len(first)) / max(
+            1, len(chosen) + len(first) + bool(waiting))))
+        for k in [x.key for x in chosen] + first:
+            wishes[k] = min(each, ONE_MAX if wide else 2 * FULL)
         self._since = {x.key: self._since.get(x.key, at) for x in chosen}
         if router is not None:
             wishes[ROUTER] = max(ROUTER_AMONG, ROUTER_ALONE - sum(wishes.values()),

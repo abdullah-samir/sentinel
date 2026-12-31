@@ -7,7 +7,8 @@ router is not among them: every question to anybody makes it send, so it is hear
 Whether a device bears it nobody knows beforehand, so the box goes up in three steps and looks at
 every one: are its answers later than usual, do they stay away, do more waves arrive at all? At the
 first bad sign it goes back to the usual share, rests, and tries again with one step less, each time
-after a longer rest; so it finds what the device bears. A device that falls silent while it is asked more is left at its usual share for a day.
+after a longer rest; so it finds what the device bears. A device that falls silent while it is asked
+more is left at its usual share for a day.
 
 No clock, no network and no words of its own. ``motion_ask`` says how each device answers,
 ``motion_plan`` shares the pings out, ``motion_watch`` keeps the choice."""
@@ -50,7 +51,8 @@ class Seen:
     asked: float = 0.0                     # pings a second that it really gets
 
 
-def _late(s: Seen) -> bool:
+def is_late(s: Seen) -> bool:
+    """Does it answer so much later than usual that something is too much?"""
     if s.later is None or s.later <= LATER:
         return False
     return s.usual is None or s.usual <= ASLEEP_MS or (s.later - 1) * s.usual > SLEEPER_MS
@@ -84,10 +86,10 @@ class More:
         """The board has fallen."""
         self._hold(at + AFTER_FALL_S, "fall", at)
 
-    def air(self, frames: Optional[float], at: float, slower: float = 1.0) -> None:
-        """``frames``: so many a second the board heard in its last report. ``slower``: so many
-        times later than usual the device in the middle answers; then no single one is to blame."""
-        if slower > LATER:
+    def air(self, frames: Optional[float], at: float, everybody: bool = False) -> None:
+        """``frames``: so many a second the board heard in its last report. ``everybody``: the
+        others answer badly as well; then no single one is to blame."""
+        if everybody:
             self._hold(at + CALM_S, "full", at)
             for x in self._all.values():   # who is asked more shows it first, and was no worse
                 if x.why != "silent" and at - x.last < SAME_S and at < x.rest:
@@ -130,7 +132,7 @@ class More:
         if at < x.rest or at < self._held:
             return
         bad = "silent" if s.silent > SILENT_S else "away" if s.away >= AWAY else \
-            "late" if _late(s) else ""
+            "late" if is_late(s) else ""
         if bad and x.step:
             x.before = x.bad, x.bears
             x.bad += 1
@@ -168,4 +170,4 @@ class More:
                 "left": 0}
 
 
-__all__ = ["ASLEEP_MS", "MOST", "More", "OF_PHONE", "Seen"]
+__all__ = ["ASLEEP_MS", "MOST", "More", "OF_PHONE", "Seen", "is_late"]

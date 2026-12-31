@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from core.radio.motion_ask import Round
 from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_more import (AFTER_FALL_S, CALM_S, DAY_S, FREE_S, MOST, OF_PHONE, RESTS_S,
                                     STEP_S, STEPS, More, Seen)
@@ -118,14 +119,14 @@ def test_after_a_fall_of_the_board_and_in_full_air_nobody_gets_more():
 def test_when_everybody_answers_late_no_single_device_is_blamed():
     m = More()
     goes(m, 0, 60)
-    m.air(100, 60, 2.0)
+    m.air(100, 60, True)
     assert m.turn(60, {"d": MOST}, {"d": Seen(2.0)}, 4.0) == {}
     assert m.state("d", 60)["is"] == "held"
     n = More()                                       # it shows it first, because it is asked more
     goes(n, 0, 60)
     n.turn(60, {"d": MOST}, {"d": Seen(2.0)}, 4.0)
     assert n.state("d", 61)["is"] == "rests"
-    n.air(100, 68, 2.0)
+    n.air(100, 68, True)
     assert goes(n, 68, 68 + CALM_S + STEPS * STEP_S + 1) == {"d": MOST}
     assert goes(m, 60, 60 + CALM_S + STEPS * STEP_S + 1) == {"d": MOST}
 
@@ -165,6 +166,15 @@ def test_when_there_is_no_room_they_get_an_equal_share_of_what_is_left():
     assert w["d5"] == FULL                           # it is always among those that are asked
 
 
+def test_a_chosen_one_that_rests_gets_what_the_others_get_but_never_waits():
+    t, w = shares(home(30), 45.0, more={f"d{i}": 0.0 for i in (3, 17, 29)})
+    assert all(w[k] == FULL for k in ("d3", "d17", "d29")) and t.waits > 10
+    _, w = shares(home(10), 200.0, wide=True, more={"d3": 0.0})
+    assert w["d3"] == w["d4"] > 15
+    _, w = shares(home(10, 1), 200.0, wide=True, more={"d3": 0.0, "d10": 0.0}, wants={"d3": 90.0})
+    assert w["d3"] >= 60 and w["d10"] == 2           # the chain may still want it; a phone stays one
+
+
 def test_the_chain_still_gets_waves_where_something_moves():
     _, w = shares(home(10), 200.0, wide=True, more={f"d{i}": MOST for i in range(5)},
                   wants={"d8": 90.0})
@@ -182,6 +192,26 @@ def test_nobody_who_may_not_be_asked_is_asked_more():
     t = Turns()
     out = t.share_out(home(4), lambda ip: ip != "192.0.2.10", 200.0, {}, 0.0, more={"d0": MOST})
     assert "d0" not in {k for k, _, _ in out}
+
+
+def test_the_round_knows_when_everybody_suffers_and_not_only_the_one_who_is_asked_more():
+    def answers(late_ones):
+        r, at, n = Round(lambda: .5), 0.0, 0
+        r.plan([(f"d{i}", f"192.0.2.{i}", 4.0) for i in range(6)], at)
+        while at < 20:
+            r.spare(at)
+            r.plan([(k, x.ip, 4.0) for k, x in r.rows.items()], at)
+            who = r.turn(at)
+            if who:
+                n += 1
+                r.asked(n, who[0], at)
+                slow = at > 15 and who[0] in late_ones
+                r.answered(n, who[1], at + (.05 if slow else .004))
+            at += .01
+        return r
+    assert not answers(["d0"]).suffers()
+    assert answers([f"d{i}" for i in range(4)]).suffers()
+    assert not answers(["d0", "d1", "d2"]).suffers(["d0", "d1", "d2"])
 
 
 # --- in the radar --------------------------------------------------------------------------

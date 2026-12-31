@@ -1290,16 +1290,17 @@ class MotionPart(Part):
         """The devices that the owner wants to hear more often: key -> pings a second now."""
         mine = {k: x for k, x in run.lines.all.items() if x.ident in self.watch.now.more
                 and x.watched and x.ip}
-        self.more.air(self.box.board.frames_s, mono, self.asker.slower())
+        self.more.air(self.box.board.frames_s, mono, self.asker.suffers(mine))
         if not mine:
             return self.more.turn(mono, {}, {}, 0.0)
         rates = self.asker.rates()
         usual = sorted(r for k, r in rates.items() if k != ROUTER and k not in mine)
         seen = {k: replace(s, waves=mine[k].measured) for k, s in self.asker.seen().items()
                 if k in mine}
-        return self.more.turn(mono, {k: OF_PHONE if x.kind == "phone" else MOST
+        extra = self.more.turn(mono, {k: OF_PHONE if x.kind == "phone" else MOST
                                      for k, x in mine.items()}, seen,
                               usual[len(usual) // 2] if usual else plan.FULL)
+        return {k: extra.get(k, 0.0) for k in mine}    # who rests does not have to wait either
 
     def _ask_beam(self, run: _Run, mono: float) -> None:
         """The board thins every line out to 33 waves a second. Not those that the signal chain

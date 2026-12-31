@@ -28,9 +28,9 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Collection, Deque, Dict, List, Optional, Sequence, Tuple
 
-from core.radio.motion_more import Seen
+from core.radio.motion_more import Seen, is_late
 
 log = logging.getLogger("sentinel.radio")
 
@@ -98,6 +98,18 @@ class _Row:
     def lost(self) -> int:
         """So many of its last forty answers stayed away."""
         return sum(ms is None for ms in list(self.last)[-40:])
+
+    def badly(self) -> Optional[bool]:
+        """Did it answer its last ten late, or three of them not at all? None: not known yet."""
+        last = list(self.last)[-10:]
+        good = sorted(ms for ms in last if ms is not None)
+        if len(last) < 10 or self.usual is None:
+            return None
+        if len(good) < 8:
+            return True
+        now = good[len(good) // 2]
+        return now > self.usual + SLACK_MS and is_late(Seen(now / max(1.0, self.usual),
+                                                            usual=self.usual))
 
     def slow(self) -> Optional[float]:
         """How many times slower it answers than usual. None: not known."""
@@ -237,6 +249,13 @@ class Round:
                         0.0, r.usual, r.rate * r.less)
                 for k, r in self.rows.items()}
 
+    def suffers(self, but: Collection[str] = ()) -> bool:
+        """Does at least every second one answer badly now? Those in ``but`` are not counted: they
+        are asked more than others. Who is asleep or gone says nothing."""
+        all_ = [b for k, r in self.rows.items() if k not in but and r.away <= SILENT
+                and (b := r.badly()) is not None]
+        return len(all_) >= 3 and 2 * sum(all_) >= len(all_)
+
     def slower(self) -> float:
         """How many times slower the one in the middle answers than usual."""
         all_ = sorted(s for s in (r.slow() for r in self.rows.values() if r.away <= SILENT)
@@ -355,9 +374,9 @@ class Asker:
         with self._lock:
             return self._round.seen(self._mono())
 
-    def slower(self) -> float:
+    def suffers(self, but: Collection[str] = ()) -> bool:
         with self._lock:
-            return self._round.slower()
+            return self._round.suffers(but)
 
     def rates(self) -> Dict[str, float]:
         """Who is asked, and how many times a second."""
