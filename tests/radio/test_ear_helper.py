@@ -569,6 +569,22 @@ def test_orders_that_make_no_sense(usb, raw):
     assert usb.touched == []
 
 
+@pytest.mark.parametrize("name", ["\0", "\ud800", "/dev/" + "a" * 5000, "/etc/shadow", ["x"], 5,
+                                  "/dev/../etc/shadow"])
+def test_the_name_of_a_port_is_looked_for_in_dev_and_nowhere_else(usb, talk, name):
+    t = talk(name=name, must=False)
+    assert t.until("no")["no"] == t.kit.NO_NAME and len(t.said) == 1
+
+
+def test_a_wifi_that_is_no_word_is_refused(usb, talk):
+    t = talk()
+    t.plug(NEW, "1-1.3")
+    t.until("board")
+    t.write(network=["Example Wi-Fi"])
+    assert t.until("no")["no"] == "This Wi-Fi cannot be used for an ear."
+    assert len(usb.touched) == 1
+
+
 def test_one_board_after_the_other(usb, talk):
     first = talk()
     first.until("look")

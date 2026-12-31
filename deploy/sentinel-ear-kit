@@ -86,6 +86,7 @@ NOTHING = ("Nothing new was plugged in so far. Some USB cables only charge: try 
 TWO = "Two boards were plugged in. Leave only the new one."
 SENSOR_SILENT = ("The box's own sensor board does not speak just now, so a new board could not be "
                  "told from it for certain. Wait until it does, and begin again.")
+NO_NAME = "The port of the box's own sensor board has no name that can be one. Look at the settings."
 SENSOR_GONE = ("The box's own sensor board was pulled out, or has started anew. Nothing was "
                "changed. Leave it where it was, wait a minute, and begin again.")
 SENSORS_PLACE = "This is the socket of the box's own sensor board. Take another one."
@@ -221,6 +222,13 @@ def used_by_somebody(device):
             except OSError:
                 pass
     return False
+
+
+def is_port(name):
+    """Can this be the name of a port? The dashboard says it, and root looks there: nowhere but in
+    /dev, and "" when it has none."""
+    return name == "" or isinstance(name, str) and len(name) <= 250 and ".." not in name and \
+        re.fullmatch(r"/dev/[!-~]+", name) is not None
 
 
 def held(port):
@@ -672,7 +680,10 @@ class Kit:
             raise NoKit("The program that writes boards is missing on the box: Debian's package "
                         "esptool (deploy/README.md).")
         sensor = order.get("sensor")
-        watch = self.watch = Watch(things(), sensor if isinstance(sensor, dict) else {}, now())
+        sensor = sensor if isinstance(sensor, dict) else {}
+        if not is_port(sensor.get("name") or ""):
+            raise NoKit(NO_NAME)
+        watch = self.watch = Watch(things(), sensor, now())
         self.own, self.others = networks()
         own = self.own or Net("", "The box is on a cable. Choose the Wi-Fi of the ear.")
         self.line.say(network=own.name, why=own.why, hint=own.hint, sensor=watch.marks(),
@@ -767,7 +778,7 @@ class Kit:
             key = b""
         if len(key) != 32:
             raise NoKit("The key of the ear is damaged.")
-        chosen = order.get("network")
+        chosen = str(order.get("network") or "")
         net = self.others.get(chosen) if chosen and (not self.own or chosen != self.own.name) \
             else self.own
         if net is None or net.why:
