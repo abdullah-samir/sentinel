@@ -136,6 +136,8 @@ class WalkOrders(Orders):
         """What was learned at the place where the box stands counts, and nothing else. Costs nothing as long as that
         is the same."""
         stand, walk = self.stand, self.walk
+        if walk.going is None and self._over is None and stand.walk == walk.id and not walk.loads:
+            return
         if walk.going and walk.going.about.stand != stand.id:
             self._interrupt()
         if walk.walking or self._heads is None:

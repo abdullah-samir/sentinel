@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from core.radio import motion_ear_words as words
+from core.radio import motion_walk_words as walk_words, room_book
 from tests.radio import simwaves
 from tests.radio.earlab import EarLab
 from tests.radio.helpers import sim
@@ -64,7 +64,7 @@ def test_from_the_packets_of_an_ear_to_the_room_on_the_page(tmp_path, section): 
     for _ in range(3):
         for room in ROOMS:
             assert lab.ask("motion", "walk_in", room=room).ok
-            assert flat.goes(room, 14)["rooms"]["walk"]["in"] == room
+            assert flat.goes(room, 14)["rooms"]["walk"]["in"] == room_book.load(lab.config).named(room).id
     flat.goes("", .5)
     assert lab.ask("motion", "walk_done").ok
     view = flat.goes("", 15)
@@ -88,4 +88,5 @@ def test_from_the_packets_of_an_ear_to_the_room_on_the_page(tmp_path, section): 
     assert view["ears"]["all"][0]["state"] == "silent" and view["now"] == "still"
     assert lab.ask("motion", "ears_forget", letter="b").ok
     lab.run(3)
-    assert lab.view("motion")["rooms"]["say"] == words.EAR_GONE
+    assert lab.view("motion")["rooms"]["say"] == walk_words.EAR_FORGOTTEN
+    assert lab.view("motion")["rooms"]["proof"]["of"] == proof.of, "what the box has heard on the walk goes on counting"
