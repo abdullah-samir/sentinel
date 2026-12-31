@@ -24,26 +24,46 @@ not sure. One ear alone often fails; that is what the examination is for.
 **More ears.** Extra ears in other rooms (``outposts.py``) hear the same devices, and each of these
 ways is a line of its own here. The same looks of the walk are then judged twice, with all lines and
 with those of the box alone (``Proof.alone``), so that anybody can see what the ears are good for.
-An ear may fall silent: then the walk is judged once more by the lines that are left, and only what
-they have shown is believed. An ear that came after the walk says nothing until the next one.
+An ear may fall silent, or stand elsewhere than on the walk (``Rooms.rest``): then the walk is judged
+once more by the lines that are left, and only what they have shown is believed. An ear that came after
+the walk says nothing until the next one.
+
+**A room is an id** here, as it was written down when something was learned in it (``room_book.py``).
+What has become of it since, a new name, a deletion, a join, is no reason to learn or to examine
+anything anew: ``Rooms.into`` says it, and only what is said goes through it.
+
+**What takes long is done beside.** The model and its examination take some tenths of a second on this
+Pi, after a long walk and with several ears. So ``Rooms`` may be given somebody who does such work on
+a thread of its own (``run``). It works on copies, and what comes back is finished and only exchanged;
+until then the old answer is gone (``Rooms.busy``) and no room is named.
 
 Pure arithmetic: no files, no clock of its own, and no numpy, because the dashboard's process loads
 this. Only devices that stand somewhere may be handed in: a phone would teach where the phone is.
 """
 from __future__ import annotations
 
+import copy
 import math
+import operator
 import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import (Any, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence,
-                    Set, Tuple)
+from typing import (Any, Callable, Collection, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple,
+                    Optional, Sequence, Set, Tuple)
 
 from core import device_names
 from core.radio import files
 from core.radio.motion_map import is_stranger
 from core.radio.places import same_room
+
+try:
+    from core.radio.motion_lit import USUAL, temper
+except ImportError:                        # part L is not joined yet
+    USUAL = 3.0
+
+    def temper(looks: Iterable[Tuple[str, Mapping[str, float]]]) -> float:
+        return USUAL
 
 BOX = "box"                                # the ear that there is always
 FIVE = "5 "                                # before the ident of a device that is heard on 5 GHz now:
@@ -78,6 +98,9 @@ CLEARLY, VISITS_OF = 1.645, 5              # sigmas (one side), in so many visit
 #                                            (invented, 2 rooms; 1 of 11 with 3), before 1 of 5
 DB_MIN, DB_MAX = -120.0, 60.0              # what a stored number may be
 _AT_EAR = re.compile(r"^e\S+ ")            # no ident has a space
+CUTS_MAX = 64                              # so many sets of lines a model has ready at once
+# The sum of the products of two rows. Python 3.12 brought one that is quicker still.
+_dot = getattr(math, "sumprod", None) or (lambda p, q: sum(map(operator.mul, p, q)))
 
 
 def at_ear(ear: str, ident: str) -> str:
@@ -86,9 +109,16 @@ def at_ear(ear: str, ident: str) -> str:
     return f"e{str(ear).replace(' ', '')} {ident}"
 
 
+@lru_cache(4096)                           # the same lines every second
 def plain(line: str) -> str:
     """The ident of the device, whoever hears it on whichever band."""
     return _AT_EAR.sub("", line.removeprefix(FIVE), count=1)
+
+
+@lru_cache(4096)
+def _stands(line: str) -> bool:
+    """May this line say something about rooms? Not that of a light: tomorrow it is somebody else."""
+    return bool(line) and not is_stranger(plain(line))
 
 
 @dataclass(frozen=True)
@@ -204,6 +234,57 @@ class Places(NamedTuple):
         return .5 * (home == room) + .5 * (self.ears.get(self.hears.get(line, BOX)) == room)
 
 
+class Sums:
+    """Of every line in every room: in how many looks it was heard, the sum of its numbers and that of their
+    squares. A model needs no more of the looks, so the examination goes through them once, and not once more
+    for each of its models."""
+
+    def __init__(self, looks: Iterable[Look] = ()) -> None:
+        said: Dict[str, Dict[str, List[float]]] = {}
+        for x in looks:
+            of = said.setdefault(x.room, {})
+            for k, v in x.much.items():
+                if k in of:
+                    of[k].append(v)
+                else:
+                    of[k] = [v]
+        self.of: Dict[str, Dict[str, Tuple[float, float, float]]] = {
+            room: {k: (len(v), sum(v), _dot(v, v)) for k, v in of.items()} for room, of in said.items()}
+
+    @classmethod
+    def together(cls, parts: Iterable["Sums"]) -> "Sums":
+        out = cls()
+        for part in parts:
+            for room, lines in part.of.items():
+                of = out.of.setdefault(room, {})
+                for k, (n, whole, squares) in lines.items():
+                    a, b, c = of.get(k, (0, 0.0, 0.0))
+                    of[k] = a + n, b + whole, c + squares
+        return out
+
+    def usual(self) -> Tuple[Dict[str, float], Dict[str, float]]:
+        """Middle and spread of each line over the walk. Every room counts alike, however long he was
+        there."""
+        lines: Dict[str, List[Tuple[float, float, float]]] = {}
+        for of in self.of.values():
+            for k, x in of.items():
+                lines.setdefault(k, []).append(x)
+        middle, spread = {}, {}
+        for k, each in lines.items():
+            m = middle[k] = sum(whole / n for n, whole, _ in each) / len(each)
+            size = sum((squares - 2 * m * whole) / n + m * m for n, whole, squares in each) / len(each)
+            spread[k] = max(SPREAD_MIN, math.sqrt(max(0.0, size)))
+        return middle, spread
+
+
+class _Cut(NamedTuple):
+    """What a model needs to judge a look with just these lines."""
+    counts: List[float]                    # the weight of each line
+    whole: float
+    rows: List[Tuple[List[float], float, float]]               # for each room: weight times pattern, line by
+    #                                        line; the sum of these; the sum of weight times pattern squared
+
+
 class Model:
     """The expected pattern of every room, from the places and from the examples.
 
@@ -214,42 +295,55 @@ class Model:
     little (Gauss, each line by itself). What all lines do together is taken out with the same weights: a loud
     second is loud on all lines."""
 
-    def __init__(self, looks: Sequence[Look], places: Places, rooms: Iterable[str]) -> None:
+    def __init__(self, looks: Sequence[Look], places: Places, rooms: Iterable[str],
+                 sums: Optional[Sums] = None) -> None:
+        """``sums``: of these looks, when somebody has them already."""
         self.rooms = sorted(rooms)
         self.trust = TAUGHT if looks else GUESS
-        self.middle, self.spread = _usual(looks)
+        sums = Sums(looks) if sums is None else sums
+        self.middle, self.spread = sums.usual()
+        self._cuts: Dict[Tuple[str, ...], _Cut] = {}
+        self._of: Dict[str, Dict[str, float]] = {}             # room -> line -> how loud it is there
+        self._first: Dict[str, float] = {}                     # room -> middle of the first guess
         lines = {*self.middle, *(k for k, home in places.homes.items() if home)}
-        self._of = {room: dict.fromkeys(lines, 0.0) for room in self.rooms}
-        sums = {room: Counter() for room in self.rooms}
-        many = {room: Counter() for room in self.rooms}
-        beside = [(x.room, {k: self.beside(k, v) for k, v in x.much.items()}) for x in looks]
-        for at, z in beside:
-            for k, v in z.items():
-                sums[at][k] += v
-                many[at][k] += 1
-        for room, of in self._of.items():
+        size, many = dict.fromkeys(lines, 0.0), dict.fromkeys(lines, 0)
+        for room in self.rooms:
             share = {k: v for k in lines if (v := places.share(k, room)) is not None}
             # Beside the middle of the lines of the walk: another one must not move their pattern.
             some = [v for k, v in share.items() if not self.middle or k in self.middle]
-            middle = sum(some) / len(some) if some else 0.0
+            middle = self._first[room] = sum(some) / len(some) if some else 0.0
+            of, there = self._of.setdefault(room, {}), sums.of.get(room, {})
             for k in lines:
-                n = many[room][k]
+                n, z, squares = self._in_spreads(k, *there[k]) if k in there else (0, 0.0, 0.0)
                 first = share[k] - middle if k in share else 0.0
-                of[k] = (sums[room][k] + LITTLE * first) / (n + LITTLE)
-        self._wanders = self._wander(beside) if looks else {}
+                of[k] = p = (z + LITTLE * first) / (n + LITTLE)
+                size[k] += squares - 2 * p * z + n * p * p
+                many[k] += n
+        # How much each line wanders while he stays in one room: the variance around the pattern of that
+        # room, in units of the line's spread over the walk.
+        self._wanders = {k: max(WANDERS_MIN, (max(0.0, size[k]) + LITTLE * WANDERS) / (many[k] + LITTLE))
+                         for k in lines} if looks and self.rooms else {}
 
-    def _wander(self, beside: Sequence[Tuple[str, Mapping[str, float]]]) -> Dict[str, float]:
-        """How much each line wanders while he stays in one room: the variance around the pattern of that
-        room, in units of the line's spread over the walk."""
-        size: Counter = Counter()
-        many: Counter = Counter()
-        for room, z in beside:
-            of = self._of[room]
-            for k, v in z.items():
-                size[k] += (v - of[k]) ** 2
-                many[k] += 1
-        return {k: max(WANDERS_MIN, (size[k] + LITTLE * WANDERS) / (many[k] + LITTLE))
-                for k in next(iter(self._of.values()), {})}
+    def _in_spreads(self, line: str, n: float, whole: float, squares: float
+                    ) -> Tuple[float, float, float]:
+        """The same sums, counted from the middle of the line and in its spread."""
+        m, s = self.middle[line], self.spread[line]
+        return n, (whole - n * m) / s, (squares - 2 * m * whole + n * m * m) / (s * s)
+
+    def place(self, line: str, places: Places) -> None:
+        """This line was not there on the walk, so only the places say something of it. It changes nothing for
+        the others, and is no reason to examine anything."""
+        self._cuts.clear()
+        for room, of in self._of.items():
+            share = places.share(line, room)
+            if share is None:
+                of.pop(line, None)
+            else:
+                of[line] = share - self._first[room]
+        if places.homes.get(line):
+            self._wanders[line] = WANDERS
+        else:
+            self._wanders.pop(line, None)
 
     def beside(self, line: str, much: float, level: Optional[Level] = None) -> Optional[float]:
         """How much louder than usual a line is, in its own spread. What is usual the walk has shown,
@@ -260,6 +354,11 @@ class Model:
             return None
         return (much - level.usual) / max(SPREAD_MIN, level.spread or 0.0)
 
+    def all_beside(self, much: Mapping[str, float]) -> Dict[str, float]:
+        """The same for all lines of a look at once. A line that the walk does not know here is left out."""
+        middle, spread = self.middle, self.spread
+        return {k: (v - middle[k]) / spread[k] for k, v in much.items() if k in middle}
+
     def scores(self, now: Mapping[str, Optional[float]]) -> List[float]:
         """How well the lines go together with the pattern of each room."""
         some = next(iter(self._of.values()), {})
@@ -269,16 +368,26 @@ class Model:
         return self._taught(z) if self._wanders else self._guessed(_beside(z))
 
     def _taught(self, z: Mapping[str, float]) -> List[float]:
-        """The logarithm of the chance of these lines in each room, but for what is the same in all."""
-        counts = {k: 1 / self._wanders[k] for k in z}
-        whole = sum(counts.values()) + 1 / TOGETHER
-        out = []
+        """The logarithm of the chance of these lines in each room, but for what is the same in all. With w the
+        weight of a line and e how far it is from the pattern of the room:
+        (sum(w e) ** 2 / whole - sum(w e e)) / 2, where the first part is what all lines do together. Multiplied
+        out, so that only one product of two rows is left for each room."""
+        lines = tuple(z)
+        cut, v = self._cuts.get(lines) or self._cut(lines), list(z.values())
+        some, squares = _dot(cut.counts, v), _dot(cut.counts, [x * x for x in v])
+        return [((some - off) ** 2 / cut.whole - (squares - 2 * _dot(row, v) + size)) / 2
+                for row, off, size in cut.rows]
+
+    def _cut(self, lines: Tuple[str, ...]) -> _Cut:
+        if len(self._cuts) >= CUTS_MAX:
+            self._cuts.clear()
+        counts, rows = [1 / self._wanders[k] for k in lines], []
         for room in self.rooms:
-            of = self._of[room]
-            off = [(counts[k], v - of[k]) for k, v in z.items()]
-            both = sum(w * e for w, e in off)                      # all lines louder by the same
-            out.append((both * both / whole - sum(w * e * e for w, e in off)) / 2)
-        return out
+            of = [self._of[room][k] for k in lines]
+            row = [w * p for w, p in zip(counts, of)]
+            rows.append((row, sum(row), _dot(row, of)))
+        self._cuts[lines] = _Cut(counts, sum(counts) + 1 / TOGETHER, rows)
+        return self._cuts[lines]
 
     def _guessed(self, z: Mapping[str, float]) -> List[float]:
         out = []
@@ -290,21 +399,6 @@ class Model:
             out.append(sum(q * v for q, v in zip(expected, z.values()))
                        / math.sqrt(size + ROUND_OFF * len(z)))
         return out
-
-
-def _usual(looks: Sequence[Look]) -> Tuple[Dict[str, float], Dict[str, float]]:
-    """Middle and spread of each line over the walk. Every room counts alike, however long he was
-    there."""
-    values: Dict[str, Dict[str, List[float]]] = {}
-    for x in looks:
-        for k, v in x.much.items():
-            values.setdefault(k, {}).setdefault(x.room, []).append(v)
-    middle, spread = {}, {}
-    for k, rooms in values.items():
-        middle[k] = sum(sum(v) / len(v) for v in rooms.values()) / len(rooms)
-        each = [sum((x - middle[k]) ** 2 for x in v) / len(v) for v in rooms.values()]
-        spread[k] = max(SPREAD_MIN, math.sqrt(sum(each) / len(each)))
-    return middle, spread
 
 
 def _beside(values: Mapping[str, Optional[float]]) -> Dict[str, float]:
@@ -349,12 +443,14 @@ def examine(looks: Sequence[Look], places: Places, rooms: Iterable[str], when: f
         return None
     many = min(FOLDS, len(rounds))
     fold = {r: i * many // len(rounds) for i, r in enumerate(rounds)}
-    models = [Model([x for x in looks if fold[x.round] != i], places, rooms) for i in range(many)]
+    parts = [Sums(x for x in looks if fold[x.round] == i) for i in range(many)]
+    models = [Model([x for x in looks if fold[x.round] != i], places, rooms,
+                    Sums.together(part for j, part in enumerate(parts) if j != i)) for i in range(many)]
     track, before, judged, chances = Track(len(rooms)), None, [], []
     for x in looks:
         model = models[fold[x.round]]
         track.go(LOOK_S if x.visit == before else LOOK_S + 2 * TAP_S)
-        track.see(model.scores({k: model.beside(k, v) for k, v in x.much.items()}), model.trust)
+        track.see(model.scores(model.all_beside(x.much)), model.trust)
         best = max(range(len(rooms)), key=track.p.__getitem__)
         judged.append((x.visit, x.room, track.p[best] if rooms[best] in walked else 0.0,
                        rooms[best] == x.room))
