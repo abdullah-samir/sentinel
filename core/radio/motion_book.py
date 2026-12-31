@@ -715,7 +715,7 @@ def recent(config, net: str, now: float) -> Dict[str, Any]:
     lines = [line for line in got.seconds() if line[0] in here]
     events_ = [e for e in day.events if e["run"] in here][-EVENTS:]
     keys = _OneKeys(day.maps)
-    for run, _, its, _ in reversed(lines):             # the newest run keeps its keys
+    for run, _, its, *_ in reversed(lines):            # the newest run keeps its keys
         for key in its:
             keys.of(run, key)
     rows: List[Tuple[int, list]] = []

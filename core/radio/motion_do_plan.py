@@ -402,13 +402,13 @@ class PlanOrders(Orders):
     # --- what the card is told of the devices, and what it still knows --------------------------------
     def _card_row(self, key: str) -> str:
         """The key of the row under which the page shows this line."""
-        rows = getattr(self, "rows", None)             # J: part O has them; until then each line is a row
-        return rows.row_of(key) if rows is not None else key
+        row_of = getattr(getattr(self, "rows", None), "row_of", str)           # J: part O has them; until then
+        return row_of(key)                                                     # each line is a row of its own
 
     def _card_rows(self, run: Run) -> List[str]:
         """The keys of all rows, in the order of the page."""
-        rows = getattr(self, "rows", None)             # J
-        return [r.key for r in rows.rows(run.lines)] if rows is not None else run.lines.order()
+        rows = getattr(getattr(self, "rows", None), "rows", None)              # J
+        return [r.key for r in rows(run.lines)] if rows is not None else run.lines.order()
 
     def _card_bound(self, keys: Iterable[str]) -> Dict[str, str]:
         """Those of these lines that the page has under another one."""

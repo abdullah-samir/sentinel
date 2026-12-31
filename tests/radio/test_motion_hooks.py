@@ -150,6 +150,7 @@ def test_a_field_that_is_given_twice_is_found(lab, monkeypatch, caplog):
 def test_one_thing_is_asked_at_a_time_and_the_first_by_its_rank(lab, monkeypatch):
     def ask(name, **more):
         return [(RANKS[name], Question(name, f"{name}?", "Yes", **more))]
+    monkeypatch.setattr(Told, "_question_plan", lambda self, run: [])          # else one is invited to draw a plan
     lab.run(2)
     assert lab.view("motion")["question"] is None
     monkeypatch.setattr(Told, "_question_plan", lambda self, run: ask("plan", no="Not now", opens="plan"))
