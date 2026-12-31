@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -28,6 +29,10 @@ OUT = Path(os.environ.get("EAR_BENCH") or Path.home() / ".cache/ear-bench")
 KINDS = {"one": [], "two": ["-DEAR_PROGRAM=2", "-DEAR_TRIAL_MS=40000"],
          "soon": ["-DEAR_FLOOD=40"]}
 DOGS = [f"-Wl,--wrap=esp_task_wdt_impl_timer_{what}" for what in ("feed", "reconfigure")]
+HERE = Path(__file__).resolve().parent
+#: ... and one with Espressif's Wi-Fi library in place of the invented one.
+REAL = [str(HERE / "real.cpp"), *(f"-Wl,--wrap=esp_wifi_{what}"
+                                  for what in ("init", "set_country", "set_config", "start"))]
 SCENES: Dict[str, Callable[[], None]] = {}
 
 
@@ -41,17 +46,17 @@ def say(*words: object) -> None:
 
 
 def build() -> None:
-    env = dict(os.environ, WITHOUT="net80211 pp")
     newest = max(f.stat().st_mtime for f in [*EAR.glob("src/*"), *EAR.glob("test/emulator/*.cpp"),
                                              EAR / "test/wave.h", EAR / "build.sh"])
-    for name, flags in KINDS.items():
+    ways = {name: ("net80211 pp", [str(HERE / "wifi.cpp"), *DOGS, *flags])
+            for name, flags in KINDS.items()}
+    for name, (without, flags) in dict(ways, real=("", REAL)).items():
         if (OUT / name / "ear.bin").exists() and \
                 (OUT / name / "ear.bin").stat().st_mtime > newest:
             continue
         print(f"builds {name}", flush=True)
-        done = subprocess.run([str(EAR / "build.sh"), str(OUT / name),
-                               str(EAR / "test/emulator/wifi.cpp"), *DOGS, *flags], env=env,
-                              capture_output=True, text=True)
+        done = subprocess.run([str(EAR / "build.sh"), str(OUT / name), *flags],
+                              env=dict(os.environ, WITHOUT=without), capture_output=True, text=True)
         if done.returncode:
             raise SystemExit((done.stdout + done.stderr)[-3000:])
 
@@ -142,6 +147,18 @@ def no_settings() -> None:
             assert not ear.count and not ear.got and len(ear.lines) == ear.says("no settings")
             assert "Lab-WiFi" not in ear.said and "invented" not in ear.said
     say("one line on USB, and nothing in the air")
+
+
+@scene
+def the_real_library() -> None:
+    """Espressif's own library takes what we ask of it, as far as that goes without a radio."""
+    with board(name="real") as ear:
+        assert ear.turn(60, lambda: "REAL start " in ear.said), ear.said[-300:]
+        said = {what: (int(result), int(room)) for what, result, room in
+                re.findall(r"REAL (\w+) (-?\d+) (\d+)", ear.said)}
+        assert not any(result for result, _ in said.values()), said
+        say(f"free before it {said['before'][1]}, it takes {said['before'][1] - said['init'][1]}, "
+            f"when the radio is switched on {said['start'][1]} are left")
 
 
 @scene

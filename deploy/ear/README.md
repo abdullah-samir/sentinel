@@ -155,18 +155,24 @@ What the scenes in the emulator showed on 31 December 2026:
 | the power goes three times while it writes | still the old program |
 | forget | password and key are nowhere in the whole flash any more |
 | more frames than it wants | no waves while it lasts, no fall, waves again |
+| Espressif's real Wi-Fi library | takes our settings, up to the moment in which the radio is switched on |
 
 | measured | value | what it is worth |
 |---|---|---|
 | size of the program | 777,744 bytes | exact |
 | from power to the first waves | 13 to 35 s, as busy as the Pi was | the emulator is many times slower than the chip: an upper bound |
-| waves measured and sent, in floods | up to 213 and 102 a second | for the same reason a lower bound |
+| waves measured and sent, in floods | up to 790 and 305 a second, on a quiet Pi | for the same reason a lower bound |
 | waves that the logic alone can hand over | 648 a second from 3,900 frames, none lost | on this Pi, without the chip |
-| free memory, calm | 230,000 bytes | without Espressif's Wi-Fi library, so an upper bound |
+| free memory, calm | 230,000 bytes | with the invented Wi-Fi: an upper bound |
 | least free memory in floods | 191,000 bytes | the same |
+| free memory when the radio is switched on | 201,272 bytes | with Espressif's real library, which takes 51,796 |
 
-The real Wi-Fi library takes 12,000 bytes more from the start, and up to 120,000 for its buffers when all
-of them are full (reckoned from its settings, not measured). So about 60,000 stay in the worst case.
+An hour of floods, once: more frames than the emulator could take, and packets in the box's name with a
+wrong signature between them. No restart, 127 waves lost, and afterwards as much free memory as before.
+
+With the real library the emulator comes as far as the radio, which it does not have. Until there the
+library has taken every setting. Its buffers can want 100,000 bytes more when all of them are full
+(reckoned from their number, not measured).
 
 **Only a real board can show:** that it joins a real Wi-Fi, with WPA2 and with WPA3; how many real waves
 arrive and how well; how long it takes from the plug to the first wave; how much memory the real Wi-Fi
