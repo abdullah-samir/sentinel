@@ -203,7 +203,7 @@ class _Talk:
         self.update: Optional[_Update] = None
         self.failed: Dict[int, float] = {}                         # program -> when it did not work
         self.byes = 0
-        self.begins: Deque[float] = deque(maxlen=TALKS_MOST)       # when the last talks began
+        self.begins: Deque[Tuple[float, Tuple[str, int]]] = deque(maxlen=TALKS_MOST)  # when, whose
         self.room = _Bucket(1.5 * MOST, 3 * MOST)                  # for its waves
         self._from_it, self._from_anywhere = _Bucket(*FROM_IT), _Bucket(*FROM_ANYWHERE)
 
@@ -221,12 +221,14 @@ class _Talk:
         return True
 
     def twins(self, at: float) -> bool:
-        """Do two boards speak with this key? Then the waves of two rooms would be one line."""
-        return len(self.begins) == TALKS_MOST and at - self.begins[0] < MINUTE
+        """Do two boards speak with this key? Then the waves of two rooms would be one line.
+        A single one that falls again and again has one address."""
+        return len(self.begins) == TALKS_MOST and at - self.begins[0][0] < MINUTE and \
+            len({whose for _at, whose in self.begins}) > 1
 
-    def begin(self, its: int, offer: _Offer, at: float) -> None:
+    def begin(self, its: int, offer: _Offer, at: float, sender: Tuple[str, int]) -> None:
         """The first word in a new pair of numbers. The old one is worth nothing from now on."""
-        self.begins.append(at)
+        self.begins.append((at, sender))
         self.its, self.ours, self.sent, self.count = its, offer.ours, offer.sent, 0
         self.state, self.clock, self.due, self.byes = offer.state, _Clock(), {}, 0
         self.offers.pop(its, None)
@@ -567,7 +569,7 @@ class Outposts:
                 if t.is_due("who", at, 1.0):                   # it talks as if we knew each other
                     self._put(t, o.WHO, None, sender, o.Head(o.WHO, t.ear.id, head.its, 0, 1))
                 return "old"
-            t.begin(head.its, offer, at)
+            t.begin(head.its, offer, at, sender)
             self._begun(t)
         if head.count <= t.count:
             return "old"

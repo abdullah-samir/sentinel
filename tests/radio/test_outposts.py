@@ -198,6 +198,18 @@ def test_two_boards_with_the_same_key_are_told_and_nothing_of_them_counts(flat):
     assert flat.ear().state == "on" and flat.outposts.take()
 
 
+def test_an_ear_that_falls_again_and_again_is_not_taken_for_two(flat):
+    flat.run(20)
+    for _ in range(14):
+        flat.ears["b"].die()
+        flat.run(.5)
+        flat.ears["b"].begin(flat.at)
+        flat.run(3)
+    (talk,) = flat.outposts._talks.values()
+    assert len(talk.begins) == posts.TALKS_MOST
+    assert flat.ear().state == "on" and flat.ear().say != posts.TWO_BOARDS
+
+
 def test_a_packet_with_the_kinds_of_the_box_says_nothing(flat):
     flat.run(5)
     ear = flat.ears["b"]
