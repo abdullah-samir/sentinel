@@ -73,8 +73,8 @@ from core.radio.motion_rooms import Guess
 from core.radio.motion_round import SHOWN_S
 from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, FIND_S, FIVE_S, LEASE_S, LINES_S,
                                    MISSED, MISSED_OF, MISSED_TIMES, NAMES_S, PLACE_S, PLAN_S, RATE,
-                                   REPAIR_S, ROUTER_S, SCENE, SHORT_S, SKIPS, SLOWLY_S, SUBJECTS, SURELY,
-                                   TAUGHT, TOP, TRIES, TURN_RATE, LATER, Question, Run, join)
+                                   REPAIR_S, ROUTER_S, SCENE, SHORT_S, SKIPS, SLOWLY_S, SURELY, TAUGHT,
+                                   TOP, TRIES, TURN_RATE, CALLED, LATER, Question, Run, join)
 from core.radio.motion_signals import Signals
 from core.radio.motion_test import STEPS, Said, Trial
 from core.radio.motion_things import Things
@@ -131,7 +131,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         self._unable = ""                              # why the kernel cannot be told of the lost
         self.records = Records(self.box)               # what it notes on the card
         self.records.start()
-        self._second_due = 0.0                         # the next _tick_*
+        self._second_due = self._look_due = 0.0        # the next _tick_*, the next look at the files
         self._each("start")
 
     @property
@@ -140,7 +140,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def _each(self, hook: str, *args: Any) -> List[Any]:
         """One hook of all subjects, always in the same order (``motion_run.py``)."""
-        return [getattr(self, f"_{hook}_{subject}")(*args) for subject in SUBJECTS]
+        return [getattr(self, name)(*args) for name in CALLED[hook]]
 
     # --- asked by a person ----------------------------------------------------
     def act(self, verb: str, args: dict, by: str) -> Answer:
@@ -590,7 +590,9 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         self._follow_net(run, mono)
         if mono >= self._second_due:
             self._second_due = mono + 1.0
-            self.things.look()
+            if run or mono >= self._look_due or self.box.watched(self.key):
+                self._look_due = mono + AGAIN_S        # while nobody uses it, a day has to cost nothing
+                self.things.look()
             self._each("tick", run)
             if run is None and self.things.gave:       # else it is written with the place, every few minutes
                 self.things.gave = False
@@ -730,14 +732,16 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if net and net != self.places.net:
             self._enter(run, net)
         elif self.places.net and mono >= self._home_due:
-            self._home_due = mono + AGAIN_S            # only if the list could not be written then
             self._enter_home()
 
     def _enter_home(self) -> None:
-        """The list of rooms shows those of the home behind this router."""
+        """The list of rooms shows those of the home behind this router. Said again now and then: somebody may
+        have put back an older list. And soon, when it could not be written."""
+        self._home_due = self.box.mono() + PLACE_S
         try:
             room_book.enter(self.box.config, self.places.net)
         except room_book.NotDone as why:
+            self._home_due = self.box.mono() + AGAIN_S
             log.warning("movement radar: the network of now is not in the list of rooms: %s", why)
 
     def _follow_link(self, run: Run) -> None:
@@ -778,7 +782,6 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             self.walk.stop()
             self.walk.elsewhere()
         place = self.places.enter(net, runs=run is not None)
-        self._home_due = self.box.mono() + AGAIN_S
         self._enter_home()
         place.room_id = place.room_id or self._room_meant(place.room)
         if run:
@@ -1435,7 +1438,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def _points(self, run: Run) -> List[dict]:
         out, how = [], self.asker.seen()
-        more = [getattr(self, f"_point_{subject}") for subject in SUBJECTS]
+        more = [getattr(self, name) for name in CALLED["point"]]
         for key in run.lines.order():
             x, s = run.lines.all[key], run.spots.get(key)
             if s is None:                              # it came a moment ago
