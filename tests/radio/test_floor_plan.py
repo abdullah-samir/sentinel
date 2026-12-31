@@ -35,6 +35,10 @@ def config(tmp_path):
     return SimpleNamespace(root=tmp_path)
 
 
+def put(config, home, plan):
+    mp.change(config, lambda plans: plans.put(home, plan))
+
+
 # --------------------------------------------------------------------------- one change
 def test_a_change_is_only_what_is_new():
     plan = made(things={LAMP: [LIVING, .3, .85]})
@@ -262,18 +266,18 @@ def test_a_damaged_file_costs_only_what_is_damaged(stored):
 # --------------------------------------------------------------------------- the file
 def test_it_is_on_the_card_and_read_once(config, monkeypatch):
     plan = made()
-    mp.put(config, FLAT, plan)
+    put(config, FLAT, plan)
     assert mp.load(config).of(FLAT) == plan and mp.path(config).name == "floor-plan.json"
     monkeypatch.setattr(files, "read_json", lambda *a, **k: pytest.fail("it is read again"))
     assert mp.load(config) is mp.load(config)
 
 
 def test_what_cannot_be_saved_has_not_happened(config, monkeypatch):
-    mp.put(config, FLAT, made())
+    put(config, FLAT, made())
     before = mp.path(config).read_bytes()
     monkeypatch.setattr(files, "write_json", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "no room")))
     with pytest.raises(OSError):
-        mp.put(config, FLAT, change(made(), {"rooms": {BATH: None}})[0])
+        put(config, FLAT, change(made(), {"rooms": {BATH: None}})[0])
     assert BATH in mp.load(config).of(FLAT).rooms and mp.path(config).read_bytes() == before
     mp.key_moved(config, LAMP, FAN)                                    # says it to the log and goes on
 
@@ -282,13 +286,13 @@ def test_one_that_cannot_be_read_is_put_aside(config):
     mp.path(config).parent.mkdir(parents=True)
     mp.path(config).write_text('{"v": 1, "plans": {"h1a2b3c": {"rev"')
     assert mp.load(config).homes == []
-    mp.put(config, FLAT, made())
+    put(config, FLAT, made())
     assert mp.path(config).with_suffix(".damaged").read_text().endswith('"rev"') and mp.load(config).of(FLAT)
 
 
 def test_a_device_changes_its_key_in_every_home(config):
     for home in (FLAT, OFFICE):
-        mp.put(config, home, made(things={"192.0.2.17": [LIVING, .3, .85]}))
+        put(config, home, made(things={"192.0.2.17": [LIVING, .3, .85]}))
     mp.key_moved(config, "192.0.2.17", LAMP.upper())
     assert all(list(mp.load(config).of(h).things) == [LAMP] for h in (FLAT, OFFICE))
 
@@ -306,7 +310,7 @@ def test_the_plan_goes_along_when_a_home_turns_out_to_be_a_known_one(config):
     known, new = two_homes(config)
     assert mp.home_moved(config, new, known) == "" and mp.load(config).homes == []         # nobody has drawn anything
     drawn = made()
-    mp.put(config, new, drawn)
+    put(config, new, drawn)
     assert mp.home_moved(config, new, known) == ""
     assert mp.load(config).homes == [known] and mp.load(config).of(known) == drawn
     assert mp.home_moved(config, known, known) == "" and mp.load(config).of(known) == drawn
@@ -314,9 +318,9 @@ def test_the_plan_goes_along_when_a_home_turns_out_to_be_a_known_one(config):
 
 def test_with_two_plans_that_of_the_known_home_counts_and_the_other_is_kept(config):
     known, new = two_homes(config)
-    mp.put(config, known, change(made(), {"rooms": {HALL: None}}, anew=True)[0])
+    put(config, known, change(made(), {"rooms": {HALL: None}}, anew=True)[0])
     drawn = made(rooms={KITCHEN: ["f1", 3, 3, 4, 4]})
-    mp.put(config, new, drawn)
+    put(config, new, drawn)
     assert mp.home_moved(config, new, known) == mp.OTHERS_COUNT and mp.load(config).homes == [known]
     plan = mp.load(config).of(known)
     assert HALL not in plan.rooms and LIVING in plan.rooms and plan.before[-1].rooms == drawn.rooms and len(plan.before) == 2

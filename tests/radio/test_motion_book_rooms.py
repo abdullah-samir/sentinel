@@ -361,7 +361,7 @@ def test_nothing_of_the_plan_is_in_a_day_a_stretch_or_a_table(box):
     plan, why = floor_plan.Plan().changed({"rooms": {KITCHEN: ["f1", 0, 0, 9, 7]}, "things": {IDS[1]: [KITCHEN, .123, .456]}},
                                           [KITCHEN], NOON)
     assert why == ""
-    floor_plan.put(box, HOME, plan)
+    floor_plan.change(box, lambda plans: plans.put(HOME, plan))
     assert RECTANGLE.search(floor_plan.path(box).read_text())
     write(box, NOON, rows(60, [(0, 60)]), [(KITCHEN,)] * 60)
     book.save(box, id_ := book.new_id(NOON), book.collect(box, NOON, NOON + 60))
