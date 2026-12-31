@@ -53,6 +53,7 @@ class RoomOrders(HomeOrders):
         self._words_due = 0.0                          # the next look at rooms that are only words
         self._rooms_book = room_book.load(self.box.config)     # the list as it is now ...
         self._rooms_seen, self._rooms_again = -1, 0.0          # ... since this ``Things.stamp``; to be tried again then
+        self._rooms_chosen: Any = None                         # of which list and which choice ``told`` was made
         # What was worked out last, each behind what it was made of:
         self._rooms_stood: Tuple[Any, Dict[str, List[Stands]]] = (None, {})        # what stands in which room
         self._rooms_listed: Tuple[Any, List[dict]] = (None, [])                    # ``rooms.list`` of it
@@ -132,6 +133,9 @@ class RoomOrders(HomeOrders):
             self._rooms_seen, self._rooms_book = self.things.stamp, room_book.load(self.box.config)
         book = self._rooms_book
         chosen = self.kept.watched(book.here) if book.here else Watched()
+        if (book, chosen) == self._rooms_chosen:
+            return
+        self._rooms_chosen = book, chosen
         rooms = tuple(dict.fromkeys(r for x in chosen.rooms if (r := book.now(x)) and book.home(r) == book.here))
         if (rooms, chosen.likely) != (self.told.rooms, self.told.likely):
             self.told = Told(rooms, chosen.likely, self.told)

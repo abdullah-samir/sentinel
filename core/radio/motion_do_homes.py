@@ -45,7 +45,7 @@ class HomeOrders(Orders):
     def _compare_homes(self, run: Optional[Run]) -> None:
         """Three devices at least that stand in rooms of one home are here, and they are more than half of all
         that are here and stand anywhere: then it is that home. Not where somebody has made rooms already."""
-        if self.walk.walking or self._no_rooms_now():
+        if not self._rooms_book.new and self._rooms_book.shown() or self.walk.walking or self._no_rooms_now():
             return
         self._homes_looks += 1
         book = self._rooms_book

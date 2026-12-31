@@ -153,7 +153,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         do = getattr(self, f"_do_{verb}", None)
         if do is None:
             return super().act(verb, args, by)
-        self.things.look()                             # who asks may have written something a moment ago
+        self._rooms_changed()                          # who asks may have written something a moment ago
         return do(args)
 
     def _do_off(self, _args: dict) -> Answer:
