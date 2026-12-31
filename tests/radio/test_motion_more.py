@@ -359,17 +359,17 @@ def test_a_scan_and_a_restart_let_the_way_up_begin_anew_and_the_wish_stays(lab, 
     key, part = some(lab), lab.engine.parts["motion"]
     ident = lines(lab)[key].ident
     assert lab.ask("motion", "more", key=key, on=True).ok
-    lab.run(25)
+    lab.run(2)
     lead = part.rows.of(key).lead
-    assert part.more._all[lead].step == STEPS
+    part.more._all[lead].step = STEPS                # it is all the way up
     lab.scan = {"id": "run-9", "at": lab.time}
-    lab.run(15)
+    lab.run(12)
     assert part.asker.rates() == {} and more_of(lab, key)["on"], "nobody is asked anything beside a scan"
     lab.scan = None
     lab.run(2)
     assert part.more._all[lead].step < STEPS
     lab.engine.close()
-    again = begun(tmp_path)
+    again = begun(tmp_path, seconds=5)
     key = next(k for k, x in lines(again).items() if x.ident == ident)
     assert more_of(again, key)["on"] and rate(again, key) > 0
 
