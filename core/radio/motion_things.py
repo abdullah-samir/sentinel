@@ -121,7 +121,7 @@ class Things:
     def lead(self, ident: str) -> str:
         return self.bonds.lead(self.entry(ident))
 
-    def _entries(self, ident: str) -> Tuple[str, ...]:
+    def entries(self, ident: str) -> Tuple[str, ...]:
         """Under which entries something may stand about this device, the one that counts first. An access
         point has an address for each band, and only one of them is in the scans: as long as nobody has bound
         them, it stands where the device beside whose address its own is stands."""
@@ -130,6 +130,8 @@ class Things:
             return self.bonds.of(own)
         d = book.by_key(own) or book.by_mac(own)
         return tuple(dict.fromkeys((*self.bonds.of(d.key), own))) if d else (own,)
+
+    _entries = entries                     # J: parts L and R still call it so; goes with them
 
     def name(self, ident: str) -> str:
         """What the owner calls this device, "" when he calls it nothing."""
@@ -169,7 +171,7 @@ class Things:
     def _room(self, ident: str) -> Tuple[str, str]:
         """Remembered until the next change: each line asks for it several times a second."""
         if ident not in self._stands:
-            self._stands[ident] = next((self._rooms[k] for k in self._entries(ident) if k in self._rooms), ("", ""))
+            self._stands[ident] = next((self._rooms[k] for k in self.entries(ident) if k in self._rooms), ("", ""))
         return self._stands[ident]
 
     def written(self, ident: str) -> str:
@@ -198,7 +200,7 @@ class Things:
         config, room = self._box.config, places.room_of(room)
         if room and same_room(self.word(ident)) == same_room(room):
             return
-        first, *others = self._entries(ident)
+        first, *others = self.entries(ident)
         if room and self.bonds.bond(first):
             others = []                    # they keep what they have, for the day when they are taken apart
         places.forget(config, others if room else [first, *others])
@@ -256,7 +258,7 @@ class Things:
         """Every device of this home that may stand somewhere and has no line now. ``lines``: the idents of
         those that have one. Who is one device is one thing. Not among them: the box itself, devices that
         were only found in other networks, and what people carry about, unless the owner has put it into a
-        room."""
+        room. Who was put into a room of this home is there, also when no scan has ever met it."""
         home, known = self._box.home(), self._box.known()
         found = [Thing(e, outpost_book.called(room), "ear", True, True) for e, room in self._ears.items()]
         for d in known.devices:
@@ -266,10 +268,16 @@ class Things:
                                    d.name != device_kinds.called(d.kind, d.vendor), d.in_last_run))
         found += [Thing(p.bssid.lower(), p.ssid or "Access point", "router" if p.linked else "fixed",
                         False, p.linked) for p in home.points.values()]
-        has, out = {self._entries(x)[0] for x in lines}, {}
+        rooms = {r.id for r in self._list.shown()}
+        found += [Thing(k, "", "fixed", False, False) for k, (id_, _) in self._rooms.items()
+                  if self._list.now(id_) in rooms and not (known.by_key(k) or known.by_mac(k))]
+        has, out = {self.entries(x)[0] for x in lines}, {}
         for x in found:                    # the first that is found of a device tells what it is
-            first = self._entries(x.entry)[0]
-            if first not in has and first not in out:
+            first = self.entries(x.entry)[0]
+            if first in out:
+                out[first] = out[first]._replace(last=out[first].last or x.last,
+                                                 kind="router" if x.kind == "router" else out[first].kind)
+            elif first not in has:
                 name = self.name(first) or self.name(x.entry)
                 out[first] = x._replace(entry=first, name=name or self.called(first, x.name), named=bool(name) or x.named)
         return list(out.values())

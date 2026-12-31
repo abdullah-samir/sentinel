@@ -26,10 +26,11 @@ from core.device_bonds import BOX as BY_BOX, YOU, Bond, Bonds
 from core.device_kinds import ROUTERS, called
 from core.oui import mac_key
 from core.radio import motion_words as words, one_box, places, room_book
+from core.radio.known import Home, Known
 from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_map import is_stranger
 from core.radio.motion_one import Row, Whole
-from core.radio.motion_run import RANKS, Orders, Question, Run
+from core.radio.motion_run import AGAIN_S, RANKS, Orders, Question, Run
 from core.radio.motion_things import BOX
 from core.radio.motion_watch import FILE as CHOSEN
 from core.radio.motion_words import NOT_NOW
@@ -77,6 +78,17 @@ class Found(NamedTuple):
     over: List[Bond]                       # bonds of the box that it would not make any more
     twos: List[Tuple[Bond, str, str]]      # bonds of a person that look like two boxes: the entry that does not
     #                                        belong there, and why
+    unknown: bool                          # there is a radio of which nobody knows the band: nothing is sure
+
+
+def radios(home: Home, book: Known) -> Tuple[Dict[str, Entry], bool]:
+    """The radios of the own network and the addresses that scans have found for its router and its access points,
+    by entry. And is there one of which nobody knows on which band it is?"""
+    cable = {d.mac for d in book.devices if d.mac and d.kind in ROUTERS and d.here is not False} | {home.router[1]}
+    out = {mac.lower(): Entry(mac.lower()) for mac in cable if mac}
+    out.update({p.bssid.lower(): Entry(p.bssid.lower(), p.band, p.channel, p.ssid, p.wps)
+                for p in home.points.values() if p.band})
+    return out, any(not p.band for p in home.points.values())
 
 
 class OneOrders(Orders):
@@ -88,16 +100,20 @@ class OneOrders(Orders):
         self._alike: List[Alike] = []                  # the oldest first
         self._twos: List[Tuple[Alike, Bond, str]] = []         # the question, the bond, the entry
         self._looked: Any = None                       # what the signs were looked at for
+        self._signs_due = 0.0                          # while the radar is off
         self._around: Tuple[Any, tuple] = (None, ())   # the own network as it was then, and its radios
         self._asked_ids = self._orders = 0             # counted up: questions, orders that can be taken back
         self._undos: Dict[int, Undo] = {}
-        self._named: Dict[str, Named] = {}             # by lead
+        self._one_named: Dict[str, Named] = {}             # by lead
 
     def _enter_one(self, run: Optional[Run], net: str) -> None:
         self._alike, self._twos, self._looked = [], [], None
 
     def _tick_one(self, run: Optional[Run]) -> None:
-        self._look_for_signs(run)
+        mono = self.box.mono()
+        if run or mono >= self._signs_due:
+            self._signs_due = mono + AGAIN_S           # while nobody uses it, a day has to cost nothing
+            self._look_for_signs(run)
 
     def _second_one(self, run: Run, moves: bool) -> None:
         pass
@@ -218,15 +234,8 @@ class OneOrders(Orders):
         return [n if names.count(n) < 2 else f"{n}, {run.lines.all[r.stands].band} GHz" for n, r in zip(names, rows)]
 
     # --- the signs of one box ---------------------------------------------------------------------
-    def _radios(self) -> Tuple[Dict[str, Entry], bool]:
-        """The radios of the own network and the addresses that scans have found for its router and its access
-        points, by entry. And is there one of which nobody knows on which band it is? Then nothing is sure."""
-        home, book = self.box.home(), self.box.known()
-        cable = {d.mac for d in book.devices if d.mac and d.kind in ROUTERS and d.here is not False} | {home.router[1]}
-        out = {mac.lower(): Entry(mac.lower()) for mac in cable if mac}
-        out.update({p.bssid.lower(): Entry(p.bssid.lower(), p.band, p.channel, p.ssid, p.wps)
-                    for p in home.points.values() if p.band})
-        return out, any(not p.band for p in home.points.values())
+    def _radios(self) -> Dict[str, Entry]:
+        return radios(self.box.home(), self.box.known())[0]
 
     def _look_for_signs(self, run: Optional[Run]) -> None:
         """Whenever something is another one, and every ten minutes, because a day may have passed. In a job: in an
@@ -241,28 +250,29 @@ class OneOrders(Orders):
         mark = (self.things.stamp, self.places.net, self._around[1], int(self.box.mono() // LOOK_S), self.box.clock_ok())
         if mark == self._looked:
             return
-        (radios, unknown), bonds = self._radios(), self.things.bonds
+        book, bonds = self.box.known(), self.things.bonds
 
         def look() -> Found:
-            all_ = list(radios.values())
+            own, unknown = radios(home, book)
+            all_ = list(own.values())
             twos = [(b, one_box.stranger(here), one_box.doubt(here)) for b in bonds.one if b.by == YOU and not b.sure
-                    and one_box.doubt(here := [radios[k] for k in b.of if k in radios])]
+                    and one_box.doubt(here := [own[k] for k in b.of if k in own])]
             return Found(one_box.findings(all_, bonds.may, bonds.lead),
-                         [b for b in bonds.one if b.by == BY_BOX and not one_box.still_sure(b.of, all_)], twos)
+                         [b for b in bonds.one if b.by == BY_BOX and not one_box.still_sure(b.of, all_)], twos, unknown)
 
         def looked(found: Optional[Found], error: Optional[Exception]) -> None:
             if error is not None:
                 log.warning("movement radar: which entries are one device could not be found out: %s", error)
             elif self._looked == mark and bonds is self.things.bonds:
-                self._found(found, unknown)
+                self._found(found)
         if self.box.job("motion-one", look, looked):
             self._looked = mark
 
-    def _found(self, found: Found, unknown: bool) -> None:
+    def _found(self, found: Found) -> None:
         """What follows from the signs: bound by itself, asked, or nothing."""
         now = self.box.now()
         self._sound = self._sound and device_bonds.readable(self.box.config)
-        by_itself = self._sound and not unknown
+        by_itself = self._sound and not found.unknown
         wait = not self.box.clock_ok() or any(now - p.since < DAY_S for p in self.box.home().points.values())
         if found.over and by_itself:                   # then it looks once more, because the bonds are others
             return self._by_itself([(Bonds.loosen, b) for b in found.over])
@@ -400,7 +410,7 @@ class OneOrders(Orders):
             return Answer(False, device_bonds.CHANGED)
         # Given at the lead, taken away at every entry, or an old name of another one would come up.
         given = {lead: name} if name else dict.fromkeys(self.things.bonds.of(entry), "")
-        last = self._named.get(lead)
+        last = self._one_named.get(lead)
         if was is not None and last is not None and last.given == now and name in (last.called, last.names.get(lead)):
             given = last.names                         # taken back: all of them have what they had
         before = {k: self.things.names(entry).get(k, "") for k in self.things.bonds.of(entry)}
@@ -410,7 +420,7 @@ class OneOrders(Orders):
             return Answer(False, words.NOT_SAVED)
         except ValueError as why:
             return Answer(False, str(why))
-        self._named[lead] = Named(name, shown, before)
+        self._one_named[lead] = Named(name, shown, before)
         self.things.look()
         return Answer(True, words.is_called(self._called(key)))
 
@@ -421,9 +431,9 @@ class OneOrders(Orders):
         things.look()
         entries = list(dict.fromkeys(entries))
         entries += self._cable(entries, args.get("router") is True)
-        bonds, (radios, _) = things.bonds, self._radios()
+        bonds, own = things.bonds, self._radios()
         whole = list(dict.fromkeys(m for k in entries for m in bonds.of(k)))
-        why = one_box.doubt([radios[k] for k in whole if k in radios])
+        why = one_box.doubt([own[k] for k in whole if k in own])
         if why and args.get("sure") is not True and not any(b.sure for k in entries if (b := bonds.bond(k))):
             return Answer(False, why, {"ask": "two", "rooms": [], "say": why})
         stand: Dict[str, str] = {}                     # room -> the first that stands there
@@ -519,13 +529,13 @@ class OneOrders(Orders):
         it. It belongs to these when he says so (``wanted``), when it is near one of them, or when the network has
         no other access point. Never against a "no"."""
         cable, bonds = self.box.home().router[1].lower(), self.things.bonds
-        radios, _ = self._radios()
+        own = self._radios()
         points = {p.bssid.lower() for p in self.box.home().points.values()}
         whole = {m for k in entries for m in bonds.of(k)}
         if not cable or cable in whole or not whole & points or not wanted and not all(
                 bonds.may([cable, k]) for k in whole):
             return []
-        near = any(k in radios and one_box.near(Entry(cable), radios[k]) for k in whole)
+        near = any(k in own and one_box.near(Entry(cable), own[k]) for k in whole)
         return [cable] if wanted or near or points <= whole else []
 
     def _all_out(self, entries: Iterable[str]) -> bool:

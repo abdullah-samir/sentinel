@@ -227,6 +227,27 @@ def test_an_extra_ear_is_there_before_any_scan_has_met_it(box, things):
         t.entry for t in things.without_line([EAR])}
 
 
+def test_who_was_in_no_scan_stands_where_the_owner_has_put_it(box, things):
+    """A lamp that is only heard: when it is silent, or the radar is off, it is still in its room."""
+    heard = "00:00:5e:00:53:41"
+    places.set_place(box.config, heard, "Study")
+    things.look()
+    assert {t.entry: tuple(t)[1:] for t in things.without_line()}[heard] == ("", "fixed", False, False)
+    assert heard not in {t.entry for t in things.without_line([heard])}
+    device_names.save(box.config, heard, "Reading lamp")
+    things.look()
+    assert "Reading lamp" in names(things)
+    room_book.enter(box.config, "00:00:5E:00:53:F1")       # that room is in another home
+    things.look()
+    assert "Reading lamp" not in names(things)
+
+
+def test_a_router_that_the_box_is_connected_to_is_there_whatever_the_last_scan_has_found(box, things):
+    box.book = Known(tuple(replace(d, in_last_run=False) for d in box.book.devices), ready=True)
+    things.look()
+    assert {t.name: (t.kind, t.last) for t in things.without_line()}["Hall router"] == ("router", True)
+
+
 def test_who_is_one_device_is_one_thing(box, things):
     device_names.save(box.config, NET.lower(), "Router in the hall")
     bind(box, things, NET, FAR)

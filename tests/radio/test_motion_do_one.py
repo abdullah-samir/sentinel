@@ -467,7 +467,7 @@ def test_after_a_restart_all_is_as_it_was(lab, tmp_path):
     ask(lab, "name", key=lamp, name="Corner")
     ask(lab, "device", key=lamp, on=False)
     part(lab).place.rows[LAMP] = max(lamp, camera)         # it had this key: only that line was there then
-    part(lab).rows._who = None
+    part(lab).rows._who = ()
     lab.run(1)
     assert rows(lab)["Corner"]["key"] == max(lamp, camera)
     lab.engine.close()
