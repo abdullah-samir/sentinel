@@ -77,7 +77,7 @@ from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, F
                                    REPAIR_S, ROUTER_S, SCENE, SHORT_S, SKIPS, SLOWLY_S, SURELY, TAUGHT,
                                    TOP, TRIES, TURN_RATE, CALLED, LATER, Question, Run, join)
 from core.radio.motion_signals import Signals
-from core.radio.motion_stands import FILE as STANDS, Stands
+from core.radio.motion_stands import FILE as STANDS, LATE_S, Stands
 from core.radio.motion_test import STEPS, Said, Trial
 from core.radio.motion_things import Things
 from core.radio.motion_walk import FILE as WALK, RoomWalk
@@ -208,7 +208,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         """``fresh``: what was learned of the waves counts no more either."""
         board, mono = self.box.board, self.box.mono()
         self._follow_net(None, mono)
-        self._since, self._place_due = mono, 0.0
+        self._listens_here()
         self.place.directions = self.place.directions.without_strangers()
         lines = Lines("", self._maker, self.place.keys)
         lines.simple, lines.named = self.box.settings.radar_simple, self.extra.names
@@ -789,10 +789,12 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         """What is known of the home in this network, and where the box stands there: at the place of the last time when it
         is the network of the last time, else at a new one until it has found out more."""
         if self.places.net:
-            self._knows_strengths(run, now=True)
+            self._last_strengths(run)
             self._keep_place()
         left = self.stand if self.places.net else self.stands.last(self.places.last)
-        self._lessons_rest(left)                       # before a start they were those of the network used last
+        if left and not self.places.net:
+            self._lessons_of_before(left)
+        self._lessons_rest(left)
         place = self.places.enter(net, self._home, {
             x.ident: x.key for x in run.lines.all.values() if x.kind != "light" and x.key != ROUTER} if run else {})
         self.stands.trim(self._home)
@@ -804,7 +806,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             self._keep_or_tell()
         self._perhaps, self._carried_from = "", None
         self._new = "" if self.stand is left else self.stand.id
-        self._since = self.box.mono()
+        self._listens_here()
         if run:
             run.lines.keys, run.stood = place.keys, dict(place.stood)
             if self.stand is not left:
@@ -1061,10 +1063,12 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                                 for p in self._points(run) if p["key"] in ours])
 
     def _stands_so(self, run: Run) -> None:
-        """How strong all arrive where the box stands now."""
-        now = self._strengths(run)
+        """How strong all arrive where the box stands now. In the first ten minutes there are some who have not said
+        enough yet: what is known of them stays."""
+        now, new = self._strengths(run), self.box.mono() - self._since < LATE_S
         if now:
-            self.stand.stood, self.stand.router = now, self._router_line(run)
+            self.stand.stood = {**self.stand.stood, **now} if new else now
+            self.stand.router = self._router_line(run)
 
     def _end(self, why: str) -> None:
         """``why``, for the card: "off", "broken", or "stop" when the program ends."""

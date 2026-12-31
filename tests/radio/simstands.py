@@ -7,43 +7,56 @@
     box.behind(OFFICE)                     # another network
 
 How strong a device arrives at each spot is invented: 20 dB more or less for half of them or all is another room, 6 dB
-are a metre or two. A minute of measuring is twelve seconds here (:func:`quick`), or nobody would run these tests."""
+are a metre or two. A minute of measuring is six seconds here (:func:`quick`), or nobody would run these tests."""
 from __future__ import annotations
 
 import random
 from dataclasses import replace
-from typing import Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from core.radio import files, motion_do_stands, motion_map, motion_math, motion_stands, room_book
+from core.radio import files, motion_do_stands, motion_map, motion_math, motion_stands, part_motion, room_book
 from core.radio.known import Device
 from core.radio.motion_map import Directions
 from core.radio.part_motion import MotionPart
 from core.radio.motion_run import TAUGHT
 from tests.radio.helpers import START, Lab, sim
+from tests.radio.simsignals import SimWorker
 
 HOME, HOME_2, OFFICE = sim.ROUTER, "00:00:5E:00:53:02", "02:00:00:00:99:01"
 STRONG, WEAK = -50, -70
 SPOTS = {                                  # which devices are near, by their number modulo 4
     "Study": (0, 2), "Kitchen": (1, 3), "Hall": (0, 1), "Attic": (2, 3)}
-MINUTE, SOON, LATE = 12, 24.0, 40.0
+MINUTE, SOON, LATE = 6, 14.0, 26.0
 
 
 def quick(monkeypatch) -> None:
-    """A minute of measuring is twelve seconds, and ten minutes of waiting are forty."""
+    """A minute of measuring is six seconds, ten minutes of waiting are half a minute, and it looks all the time."""
     monkeypatch.setattr(motion_math, "KNOWN_FROM", MINUTE)
     monkeypatch.setattr(motion_map, "MOVED_S", MINUTE)
-    for module in (motion_stands, motion_do_stands):
-        monkeypatch.setattr(module, "SOON_S", SOON)
+    monkeypatch.setattr(motion_do_stands, "SOON_EACH", 2.0)
+    monkeypatch.setattr(motion_do_stands, "LATE_EACH", 4.0)
+    for module in (motion_stands, motion_do_stands, part_motion):
+        monkeypatch.setattr(module, "SOON_S", SOON, raising=False)
         monkeypatch.setattr(module, "LATE_S", LATE)
+
+
+class NoWaves(SimWorker):
+    """Of the signal chain nothing is needed here, and without it the board sends no raw waves. That saves most of the
+    time."""
+
+    def begin(self) -> None:
+        super().begin()
+        self.state = "cannot"
 
 
 class Carried:
     def __init__(self, root, devices: int = 4, on: bool = True, spot: str = "Study") -> None:
         lab = self.lab = Lab(root, MotionPart, addition=True)
+        lab.signals = NoWaves(lab)
         lab.board._listen = lambda passed: None
         self.macs = [f"00:00:5E:00:54:{n:02X}" for n in range(devices)]
         radios = {m: lab.air.radios[m] for m in (sim.PI, sim.ROUTER)}
-        radios.update({m: sim.Radio(m, WEAK, bssid=sim.ROUTER, rate=2.0) for m in self.macs})
+        radios.update({m: sim.Radio(m, WEAK, bssid=sim.ROUTER, rate=8.0) for m in self.macs})
         lab.air.radios = radios
         known = [d for d in lab.known.devices if d.mac == sim.ROUTER]
         known += [Device(m.lower(), m, f"192.0.2.{n + 60}", f"lamp {n}", "smart_device", first_seen=START - 9e6,
@@ -52,7 +65,7 @@ class Carried:
         self.to(spot).run(3)
         if on:
             assert lab.ask("motion", "on").ok
-            self.run(2 * MINUTE)
+            self.run(3 * MINUTE)
 
     # --- what happens to the box ----------------------------------------------------------------------
     def to(self, spot: str, beside: int = 0) -> "Carried":
@@ -69,24 +82,47 @@ class Carried:
             self.lab.air.radios[mac].on = n not in numbers
         return self
 
-    def behind(self, router: str, seconds: float = 2.0) -> "Carried":
+    def router(self, router: str) -> "Carried":
         self.lab.home = replace(self.lab.home, router=("192.0.2.1", router) if router else ("", ""))
-        self.lab.engine._due["facts"] = 0
+        return self
+
+    def behind(self, router: str, seconds: float = 2.0) -> "Carried":
+        """The box is in this network now, and has noticed it."""
+        self.router(router).lab.engine._due["facts"] = 0
         return self.run(seconds)
 
-    def run(self, seconds: float, step: float = .5) -> "Carried":
+    def run(self, seconds: float, step: float = 1.0) -> "Carried":
         self.lab.run(seconds, step)
         return self
+
+    def until(self, what: Callable[[], Any], most: float = 60.0) -> "Carried":
+        """As long as that is not so, but no longer than ``most`` seconds: who asks looks himself whether it is."""
+        end = self.lab.steady + most
+        while not what() and self.lab.steady < end:
+            self.run(2)
+        return self
+
+    def back(self, room: str = "Study") -> "Carried":
+        """It has found out that it stands there again."""
+        return self.until(lambda: self.stand.room == room)
+
+    def leaves(self, to: str) -> "Carried":
+        """The box is carried there after a while, and has noticed that."""
+        here = self.stand
+        return self.run(MINUTE).to(to).until(lambda: self.stand is not here)
 
     def restart(self, power: bool = False, run: float = 2.0) -> "Carried":
         """The program starts again; ``power``: it could not say goodbye."""
         lab = self.lab
+        if not power:
+            lab.engine.close()
+        lab.time += 20.0
+        lab.steady = 40.0 if power else lab.steady + 20.0
         if power:
-            lab.engine.records = None
-            lab.engine.ended.set()
-            lab.engine = lab._engine((MotionPart,))
-        else:
-            lab.restart_engine()
+            lab.board.restart()
+        lab.board.now, lab.heard = lab.time, lab.steady
+        lab.questions, lab.signals = [], NoWaves(lab)
+        lab.engine = lab._engine((MotionPart,))
         return self.run(run)
 
     # --- what somebody does ---------------------------------------------------------------------------
@@ -94,8 +130,10 @@ class Carried:
         return self.lab.ask("motion", verb, **args)
 
     def room(self, name: str) -> str:
-        """The id of this room; it is made when there is none."""
-        return (room_book.load(self.lab.config).named(name) or room_book.add(self.lab.config, name)).id
+        """The id of this room; it is made when there is none, as an order does it."""
+        id_ = (room_book.load(self.lab.config).named(name) or room_book.add(self.lab.config, name)).id
+        self.part.things.look()
+        return id_
 
     @property
     def question(self) -> Optional[dict]:
