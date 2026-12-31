@@ -1,70 +1,215 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
-   The plan of the home on the page Radar: its rooms, the box and every device at its place, and which room is lit.
-   It is drawn once, when RadarHome (home.js) has another plan ("plan"), when it comes into sight ("tab") or its size
-   changes; then only the classes of the rooms change. No transition and no loop: that keeps it cheap.
+   The plan of the home on the page Radar: which floor is shown, which room is lit, which lines are restless. house-draw.js
+   has the picture; here it gets what RadarHome (home.js) knows of the rooms, and what the box says now or said at the
+   moment that somebody looks back to (time.js). Which room is lit and named the box alone decides (`lit` in the view).
 
-   P1: this is only the frame's plain drawing, so that there is something in the place of the plan: replace all of it
-   (build/design/picture/picture.js, parts 2 to 4, and DESIGN-PAGE.md 3, 9, 12). The names of the elements are those of
-   the design, so the scenes of the stand-in find what they tap. */
+   It is drawn for another plan, floor or size, painted twice a second at most, and neither while nobody sees it.
+
+     RadarHome.house.select(id)           a room or a thing is chosen: it gets an edge; "": nothing
+     RadarHome.house.grades(yes)          every room says how well the box notices it
+     RadarHome.house.pick(fn)             the next tap on a room goes to fn(id); null: no more
+     RadarHome.house.then(moment)         looking back: { moves, hot: {key: 0 to 1}, named, also }; null: now
+     RadarHome.house.show(id)             the floor of this room or thing, if it lies on the plan
+   A tap is told on the section as "tapped", { kind: room, thing, dot, floor, ground, id }: cards.js opens what belongs to it. */
 (function () {
   "use strict";
-  var R = window.Radio, H = window.RadarHome, NS = "http://www.w3.org/2000/svg";
-  if (!R || !H) return;
-  var el = null, f = {}, v = {}, rooms = {}, TOP = 74, EDGE = 16;                         /* pixels: the row above, all round */
+  var R = window.Radio, H = window.RadarHome, D = window.RadarHouse;
+  if (!R || !H || !D) return;
+  /* ms: between two paints; until the floor follows again; until a line belongs to another ear. Pixels: from this width on the small
+     floors stand beside the plan, and all things have names */
+  var OFTEN = 480, MINUTE = 60000, HOLDS = 3000, BESIDE = 620, FEW = 520;
+  var el = null, f = {}, words, v = {}, quick = null, S = null, picture, drawn = "", size = [0, 0], painted = 0, sel = "", graded = false, picking = null, moment = null;
+  var floor = "", chosen = "", touched = 0, loud = {}, heard = {}, ears = {}, pills = "", me;
 
-  function make(tag, cls, more) {
-    var e = document.createElementNS(NS, tag), k;
-    if (cls) e.setAttribute("class", cls);
-    for (k in more || {}) e.setAttribute(k, more[k]);
-    return e;
+  function list(x) { return Array.isArray(x) ? x : []; }
+  function record(x) { return x && typeof x === "object" && !Array.isArray(x) ? x : {}; }
+  function word(x) { return typeof x === "string" ? x : ""; }
+  function show(e, yes) { if (e && e.hidden === !!yes) e.hidden = !yes; }
+  function phone() { return window.innerWidth <= 900; }
+  function edits() { return el.dataset.mode === "edit"; }
+  function seen() { return el.dataset.tab === "plan" && !edits() && !document.hidden; }
+
+  /* --- the home as house-draw.js wants it ------------------------------------------------------------------- */
+  function gather() {
+    var plan = H.plan, on = H.runs(), out = { floors: plan ? list(plan.floors) : [], rooms: {}, things: {} };
+    if (!out.floors.length) out.floors = [["f1", words.floor]];
+    H.rooms().forEach(function (r) {
+      var at = plan && record(plan.rooms)[r.id];
+      out.rooms[r.id] = { name: r.name, floor: at ? at[0] : out.floors[0][0], at: at ? at.slice(1) : null };
+    });
+    ears = {};
+    H.things().forEach(function (t) {
+      var at = plan && record(plan.things)[t.key], p = t.point;
+      if (t.ear) ears[t.ear] = t.key;
+      out.things[t.key] = { name: t.name || words.noname, kind: t.kind === "fixed" ? "device" : t.kind, room: out.rooms[t["in"]] ? t["in"] : "", uv: at && at[0] === t["in"] ? [at[1], at[2]] : null,
+                            to: t.key === "box" || !t.line || !on ? "" : "box", none: on && !t.line, out: !!p && p.on === false };
+    });
+    return out;
   }
-  function floor(plan) {                         /* the one that is shown: of the box, else the first */
-    var r = plan.rooms[H.things()[0]["in"]] || plan.rooms[Object.keys(plan.rooms)[0]];
-    return r ? r[0] : "";
+  /* Who hears each line: the box, or the ear that hears it surest. That may change from second to second, and a line
+     that jumps is no use: another one counts when it has held for some seconds */
+  function hearers(t) {
+    var by = record(quick && quick.by_ear), out = {};
+    list(record(v.map).points).forEach(function (p) {
+      var line, to, h;
+      if (!p || !S.things[p.key] || !S.things[p.key].to) return;
+      line = p.one ? list(p.one.lines).filter(function (l) { return l.stands; })[0] : null;
+      to = ears[by[line ? line.key : p.key]]; if (!to || to === p.key) to = "box";
+      h = heard[p.key] = heard[p.key] || { to: to, next: to, at: t };
+      if (h.next !== to) { h.next = to; h.at = t; }
+      if (h.to !== to && t - h.at >= HOLDS) h.to = to;
+      out[p.key] = h.to;
+    });
+    return out;
+  }
+
+  /* --- what is said now ---------------------------------------------------------------------------------------- */
+  function moves() { return !!quick && quick.now === "moving" && H.runs(); }
+  function restless() {                          /* how much each line moves: at once when it begins, and for a second after it has ended */
+    var rows = list(record(quick && quick.waves).rows), out = {};
+    if (moves()) list(record(v.map).points).forEach(function (p, i) {
+      function most(n) { return rows.slice(0, n).reduce(function (m, r) { return Math.max(m, Array.isArray(r) && typeof r[i] === "number" ? r[i] : 0); }, 0); }
+      var is = p ? most(2) : 0;
+      if (is <= D.LIMIT && p && loud[p.key] && most(4) > D.LIMIT) is = D.LIMIT + .01;
+      if (is > D.LIMIT) out[p.key] = Math.min(1, is);
+    });
+    return loud = out;
+  }
+  function lit() {                               /* { moves, named, also } of the moment that is shown */
+    var rooms = record(v.rooms), now = record(v.lit), yes = moves() && rooms.busy !== true;
+    return moment || { moves: moves(), named: yes ? word(now.named) : "", also: yes ? list(now.also) : [] };
+  }
+  function said() {
+    var rooms = record(v.rooms), is = lit(), grades = null;
+    if (graded) { grades = {}; list(rooms.list).forEach(function (r) { grades[r.id] = r.word; }); }
+    return { live: is.moves, named: is.named, also: is.also, hot: moment ? record(moment.hot) : restless(), ago: moment ? {} : record(v.ago), few: moment ? [] : list(v.few), watched: list(rooms.watched),
+             to: hearers(Date.now()), sel: sel, pick: !!picking, off: !H.runs(), grades: grades };
+  }
+
+  /* --- which floor ------------------------------------------------------------------------------------------------ */
+  /* ONE floor is large: that of the room that is lit, else the one of before, at first the one of the box. A tap on a
+     floor keeps that one, until nobody has touched the page for a minute. An open card holds it, too */
+  function floorOf(id) { var t = S.things[id], r = S.rooms[t ? t.room : id]; return r && r.at ? r.floor : ""; }
+  function which() {
+    var all = D.used(S).map(function (x) { return x[0]; }), is = moment || !S || v.now !== "moving" ? lit() : record(v.lit), now;
+    if (sel && all.indexOf(floor) >= 0) return floor;
+    if (chosen && (Date.now() - touched > MINUTE || all.indexOf(chosen) < 0)) chosen = "";
+    now = chosen || floorOf(word(is.named) || list(is.also)[0] || "");
+    return now || (all.indexOf(floor) >= 0 ? floor : floorOf("box") || all[0] || S.floors[0][0]);
+  }
+  function choose(id) { chosen = floor = id; touched = Date.now(); draw(); }
+  function floors(beside) {                      /* as pills, where the small ones have no room beside the plan */
+    var all = D.used(S).slice().reverse(), at = lit().named ? floorOf(lit().named) : "", on = all.length > 1 && !beside, is = JSON.stringify([on, all, floor, at]), focus;
+    if (is === pills) return;
+    pills = is; focus = f.floors.contains(document.activeElement); R.clear(f.floors); show(f.floors, on);
+    if (on) all.forEach(function (x) {
+      var b = R.make("button", "rd-tab" + (x[0] === at ? " is-lit" : ""), x[1]);
+      b.type = "button"; b.setAttribute("aria-pressed", String(x[0] === floor)); if (x[0] === at) b.setAttribute("aria-label", x[1] + ", " + words.moves);
+      b.addEventListener("click", function () { el.dispatchEvent(new CustomEvent("tapped", { detail: { kind: "floor", id: x[0] } })); choose(x[0]); }); f.floors.appendChild(b);
+      if (focus && x[0] === floor) b.focus({ preventScroll: true });
+    });
+  }
+
+  /* --- drawing ------------------------------------------------------------------------------------------------------ */
+  function besides() { return D.used(S).length > 1 && !phone() && f.house.getBoundingClientRect().width >= BESIDE; }
+  function field(beside) {                       /* the part of the svg in which nothing else lies: below the row of buttons, right of the small floors */
+    var box = f.house.getBoundingClientRect(), row = f["house-top"].getBoundingClientRect(), top = row.height > 0 ? Math.max(8, row.bottom - box.top + 8) : 10, edge = phone() ? 10 : 14, left = beside ? D.MINI + 38 : edge;
+    return [left, top, Math.max(60, box.width - left - edge), Math.max(60, box.height - top - (phone() ? 10 : 16))];
   }
   function draw() {
-    var plan = H.plan, W = f.house.clientWidth, h = f.house.clientHeight, on, ids, x0, y0, x1, y1, k, left, top;
-    if (!plan || !(W > 40) || !(h > 40)) return;
-    R.clear(f.house); rooms = {}; on = floor(plan);
-    ids = Object.keys(plan.rooms).filter(function (id) { return plan.rooms[id][0] === on && H.room(id); });
-    f.house.setAttribute("viewBox", "0 0 " + W + " " + h);
-    if (!ids.length) return;
-    function most(fn, i) { return fn.apply(Math, ids.map(i)); }
-    x0 = most(Math.min, function (id) { return plan.rooms[id][1]; }); y0 = most(Math.min, function (id) { return plan.rooms[id][2]; });
-    x1 = most(Math.max, function (id) { return plan.rooms[id][1] + plan.rooms[id][3]; }); y1 = most(Math.max, function (id) { return plan.rooms[id][2] + plan.rooms[id][4]; });
-    k = Math.min((W - 2 * EDGE) / (x1 - x0), (h - TOP - EDGE) / (y1 - y0), 66);
-    left = (W - k * (x1 - x0)) / 2 - k * x0; top = TOP + (h - TOP - EDGE - k * (y1 - y0)) / 2 - k * y0;
-    ids.forEach(function (id) {
-      var r = plan.rooms[id], g = rooms[id] = make("g", "pl-room", { "data-room": id }), at = { x: left + k * r[1] + 1.5, y: top + k * r[2] + 1.5, width: k * r[3] - 3, height: k * r[4] - 3, rx: 7 }, t = make("text", "pl-name", { x: at.x + 11, y: at.y + 22 });
-      t.textContent = H.name(id);
-      g.appendChild(make("rect", "body", at)); g.appendChild(make("rect", "light", at)); g.appendChild(t); f.house.appendChild(g);
-    });
-    H.things().forEach(function (t) {
-      var r = plan.rooms[t["in"]], s = plan.things[t.key] || [t["in"], .5, .6], g;
-      if (!r || r[0] !== on) return;
-      g = make("g", "pl-thing k-" + (t.line ? t.kind : "none"), { "data-thing": t.key });
-      g.appendChild(make("circle", "sign", { cx: left + k * (r[1] + s[1] * r[3]), cy: top + k * (r[2] + s[2] * r[4]), r: t.kind === "box" ? 8 : 5 }));
-      f.house.appendChild(g);
-    });
-    f.house.setAttribute("class", "rd-house" + (plan.guess ? " is-guess" : ""));
+    var box, beside, few, F, need;
+    if (!el || !H.plan || !seen()) return;
+    S = gather(); drawn = sign(); floor = which();
+    /* a phone: the picture is as high as the plan needs, what is left over goes to what happened last */
+    el.style.removeProperty("--house-h"); el.style.removeProperty("--house-b");
+    beside = besides(); floors(beside); box = f.house.getBoundingClientRect(); few = phone() || box.width < FEW; F = field(beside);
+    function go() { picture.draw(S, { floor: floor, field: F, guess: H.plan.guess === true, finger: phone(), few: few, minis: beside ? 14 : null, sel: sel }); }
+    go();
+    if (phone() && picture.nodes) {
+      need = Math.ceil(F[1] + picture.high + 12);
+      if (need < box.height - 24) { el.style.setProperty("--house-h", need + "px"); F = field(beside); go(); }
+      box = f.house.getBoundingClientRect();
+      el.style.setProperty("--house-b", Math.round(box.top - f.view.getBoundingClientRect().top + Math.min(need, box.height)) + "px");
+    }
+    box = f.house.getBoundingClientRect(); size = [Math.round(box.width), Math.round(box.height)];
     paint();
   }
-  function paint() {
-    var lit = v.lit && typeof v.lit === "object" ? v.lit : {}, also = Array.isArray(lit.also) ? lit.also : [];
-    Object.keys(rooms).forEach(function (id) {
-      var is = "pl-room" + (id === lit.named ? " is-lit" : also.indexOf(id) >= 0 ? " is-also" : "");
-      if (rooms[id].getAttribute("class") !== is) rooms[id].setAttribute("class", is);
-    });
+  function sign() { return JSON.stringify([S.floors, S.rooms, S.things, H.plan.guess]); }
+  function look() {                              /* is anything else on it now? then it is drawn anew */
+    if (!H.plan || !seen()) return;
+    S = gather();
+    if (sign() !== drawn || which() !== floor || !picture.nodes) draw(); else { floors(besides()); paint(); }
   }
+  function paint() {
+    if (!S || !seen()) return;
+    painted = performance.now(); picture.paint(said());
+  }
+  function resized() {
+    var b = f.house.getBoundingClientRect();
+    if (seen() && (Math.round(b.width) !== size[0] || Math.round(b.height) !== size[1])) draw();
+  }
+
+  function tabbed() { show(f["house-edit"], el.dataset.tab === "plan"); pills = ""; show(f.floors, false); draw(); }              /* another picture, or this one again */
+
+  /* --- a tap: by mouse, finger or key ------------------------------------------------------------------------------------- */
+  function named(e) {                            /* the part of the picture that has the focus, or that a script has pressed */
+    var out = null;
+    ["floor", "dot", "thing", "room"].some(function (kind) { var g = e.target && e.target.closest && e.target.closest("[data-" + kind + "]"); if (g) out = { kind: kind, id: g.getAttribute("data-" + kind) }; return !!g; });
+    return out || { kind: "ground", id: "" };
+  }
+  function tap(at) {
+    var fn = picking;
+    touched = Date.now();
+    if (fn && at.kind === "thing" && S.things[at.id].room) at = { kind: "room", id: S.things[at.id].room };
+    if (fn && at.kind !== "floor") { if (at.kind === "room") fn(at.id); return; }
+    el.dispatchEvent(new CustomEvent("tapped", { detail: { kind: at.kind, id: at.id, keys: at.kind === "dot" ? picture.dot(+at.id) : [] } }));
+    if (at.kind === "floor") { choose(at.id); picture.focus("data-floor", at.id); }
+  }
+  function clicked(e) {
+    var r = f.house.getBoundingClientRect();
+    if (S && !edits()) tap(e.detail ? picture.hit(e.clientX - r.left, e.clientY - r.top, phone() ? 26 : 18) : named(e));
+  }
+  function key(e) {
+    if (!S || edits() || e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault(); tap(named(e));
+  }
+
+  me = H.house = {
+    plan: function () { return S; }, gather: gather, draw: draw, paint: paint, field: field, floor: function () { return floor; },
+    select: function (id) { if (sel === id) return; sel = id; if (phone()) draw(); else paint(); },
+    grades: function (yes) { if (graded === yes) return; graded = yes; paint(); },
+    pick: function (fn) { picking = fn; paint(); },
+    then: function (m) { if (!m && !moment) return; moment = m; if (S && seen()) { if (which() !== floor) draw(); else { floors(besides()); paint(); } } },
+    show: function (id) { var at = S && floorOf(id); if (at && at !== floor) choose(at); },
+    ago: function (s) { return picture.ago(s); },
+    hot: function (k) { return (moment ? moment.moves && record(moment.hot)[k] || 0 : loud[k] || 0) > D.LIMIT; }
+  };
 
   R.part("motion", {
     init: function (section) {
       R.each(section.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       if (!f.house) return;
-      el = section;
-      el.addEventListener("plan", draw); el.addEventListener("tab", draw);
-      if (window.ResizeObserver) new window.ResizeObserver(draw).observe(f.house);
+      el = section; el.dataset.mode = "";
+      words = JSON.parse(f["house-top"].dataset.words).plan; picture = me.picture = D.picture(f.house, words);
+      el.addEventListener("plan", look); el.addEventListener("view", function () { setTimeout(resized, 0); });
+      el.addEventListener("tab", tabbed); tabbed();
+      f.house.addEventListener("click", clicked); f.house.addEventListener("keydown", key);
+      ["pointerdown", "keydown"].forEach(function (w) { el.addEventListener(w, function () { touched = Date.now(); }); });
+      document.addEventListener("visibilitychange", function () { if (!document.hidden) { quick = null; look(); } });
+      if (window.ResizeObserver) new window.ResizeObserver(resized).observe(f.stage); else window.addEventListener("resize", resized);
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { D.measured(); draw(); });
     },
-    view: function (view) { v = view; if (el) paint(); }
+    view: function (view) {
+      if (!el) return;
+      v = view; if (!H.runs()) { quick = null; heard = {}; }
+      look();
+    },
+    pulse: function (p) {
+      var was = moves();
+      if (!el) return;
+      quick = p;
+      if (!seen() || !S) return;
+      if (was !== moves()) look(); else if (performance.now() - painted > OFTEN) paint();
+    }
   });
 })();

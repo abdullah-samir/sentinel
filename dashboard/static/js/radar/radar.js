@@ -3,9 +3,12 @@
    picture is in show.js and what it names, looking back ten minutes in time.js and longer in strip.js, saving a time
    span in span.js, "What happened" in happened.js, the saved records in records.js, "How it calculates" in inside.js, the
    lists in list.js, which lines count in choose.js, the drawer with all of that in drawer.js, "Look round", "Teach" and "Test it" in guide.js, a phone's compass in phone.js.
-   What the page has to know of the rooms and the plan is in home.js; the plan is drawn by house.js and changed by house-edit.js, its cards are in cards.js, the one question
+   What the page has to know of the rooms and the plan is in home.js; the plan is drawn by house.js (house-draw.js) and changed by house-edit.js, its cards are in cards.js, the one question
    of the box in question.js, the view Rooms in roomlist.js and hour.js, several entries that are one device in one.js.
    Each of them works without the others.
+
+   While only some rooms are watched the box says what is told of them (`rooms.tells` in the view): then its word takes the place
+   of the large one, and only what is told is bright. The eye below it says what the owner has chosen.
 
    Whether it is off or runs comes from the view; what it says about movement only
    from the pulse, which is at most a quarter of a second old. Without a pulse the page says
@@ -102,11 +105,34 @@
     rows.forEach(function (y, i) { d += (i ? "L" : "M") + Math.round(2400 * i / (rows.length - 1)) / 10 + " " + Math.round(10 * (22 - 7 * Math.max(-3, Math.min(3, typeof y === "number" ? y : 0)))) / 10; });
     path(f.swing, d);
   }
+  /* --- only some rooms are watched (core/radio/motion_told.py) --- */
+  function rooms() { return v.rooms && typeof v.rooms === "object" ? v.rooms : {}; }
+  function strings(x) { return (Array.isArray(x) ? x : []).filter(wordsOf); }
+  /* What is told now: null when every movement is. The word is that of the box; it comes once a second and the pulse is
+     quicker, so between the two it is only "Movement" or "Quiet" */
+  function tells(now) {
+    var r = rooms(), says = r.tells_say && typeof r.tells_say === "object" ? r.tells_say : {}, is = wordsOf(r.tells), W = words.watched;
+    if (!strings(r.watched).length || now !== "moving" && now !== "still") return null;
+    if (now === "still") return { word: W.quiet, small: "", where: "", bright: false };
+    if (!is) return { word: W.moves, small: "", where: "", bright: false };
+    return { word: wordsOf(says.word) || W.moves, small: is === "all" ? wordsOf(says.small) : "", where: is === "all" ? "" : wordsOf(says.small), bright: is === "here" || is === "all" || is === "likely" && r.likely === true };
+  }
+  function eye() {
+    var r = rooms(), names = {}, only, says = r.tells_say && typeof r.tells_say === "object" ? r.tells_say : {};
+    if (!f.told) return;
+    (Array.isArray(r.list) ? r.list : []).forEach(function (x) { if (x) names[x.id] = wordsOf(x.name); });
+    only = strings(r.watched).map(function (id) { return names[id]; }).filter(wordsOf);
+    show(f.told, only.length); if (only.length) R.text(f["told-say"], fill(words.watched.only, { rooms: only.join(", ") }));
+    say(f["told-note"], only.length ? says.note : ""); show(f["one-room"], v.plan && v.plan.rooms === 1 && Array.isArray(r.list) && r.list.length === 1);
+  }
   var b_ = null, told = 0;
-  function facts(now, to) {
+  function facts(now, to, is) {
     var found = count(v.found), waits = count(v.waits), helps = (Array.isArray(v.helping) ? v.helping : []).filter(wordsOf);
     var w = watch();
-    R.text(f.where, wordsOf(v.where) || (now === "moving" ? words.somewhere : wordsOf(w.none) ? words.nowhere_none : count(w.on) < count(w.of) ? words.nowhere_part : words.nowhere));
+    var lit = v.lit && typeof v.lit === "object" ? v.lit : {}, said = is && is.where || wordsOf(v.where);
+    /* a room, or some that it may be, stand there in large letters */
+    f.named.classList.toggle("is-room", !!said && now === "moving" && (!is || is.bright || !!strings([lit.named]).concat(strings(lit.also)).length) && rooms().busy !== true && (!!rooms().now || !!wordsOf(lit.named) || strings(lit.also).length > 0));
+    R.text(f.where, said || (now === "moving" ? words.somewhere : wordsOf(w.none) ? words.nowhere_none : count(w.on) < count(w.of) ? words.nowhere_part : words.nowhere));
     R.text(f.many, many());
     say(f.why, v.why); say(f.still, v.still_say); show(f["still-name"], wordsOf(v.still_say));
     say(f.turning, v.turning_say); say(f.chain, v.signals && v.signals.say);
@@ -123,7 +149,7 @@
     /* A pulse comes ten times a second, and most of them change nothing here */
     var still = quick && quick.now === "still" && Array.isArray(quick.still) && quick.still[0] || null;
     var is = quick ? [quick.now, quick.lasts, quick.much, quick.moved, quick.speed, still && Math.round(still.rate)].join() : "", changed = !drawn || drawn[0] !== v;
-    if (quick && Date.now() - told > 450 && has(RUNS, v.now)) { told = Date.now(); sure(quick); breath(still); ring(quick, still && !wordsOf(v.disturbed) ? "breath" : quick.now); }
+    if (quick && Date.now() - told > 450 && has(RUNS, v.now)) { told = Date.now(); sure(quick); breath(still); ring(quick, still && !wordsOf(v.disturbed) ? "breath" : quick.now); if (quick.now === "moving" && tells("moving") && !tells("moving").bright) show(f.ring, false); }
     if (!changed && drawn[1] === is) return;
     drawn = [v, is];
     var runs = has(RUNS, v.now), can = !runs && v.can === true, waits = !runs && v.returns === true, p = runs ? quick : null;
@@ -149,14 +175,15 @@
       var lasts = p && typeof p.lasts === "number" ? p.lasts : 0;
       var moves = !!p && p.now === "moving", ago = p && typeof p.moved === "number" ? p.moved : null;
       var quiet = now === "still" ? wordsOf(watch().quiet) : "";                  /* never of the whole place when only some lines count */
-      R.text(f.word, quiet || words.tile[now][0]); f.tile.classList.toggle("is-part", !!quiet);
-      R.text(f.small, now === "still" && ago === null ? quiet ? words.never_part : words.never : now === "paused" ? paused() :
-        fill(words.tile[now][1], { t: lasted(ago || 0), l: lasted(lasts), r: still ? Math.round(still.rate) : 0 }) +
+      var only = now === "little" || now === "much" ? tells("moving") : now === "still" ? tells("still") : null;
+      R.text(f.word, only ? only.word : quiet || words.tile[now][0]); f.tile.classList.toggle("is-part", !!quiet && !only);
+      R.text(f.small, only && only.small ? only.small : now === "still" && ago === null ? quiet ? words.never_part : words.never : now === "paused" ? paused() :
+        fill(only && moves ? words.watched.lasts : words.tile[now][1], { t: lasted(ago || 0), l: lasted(lasts), r: still ? Math.round(still.rate) : 0 }) +
         (moves && words.speed[p.speed] ? ", " + words.speed[p.speed] : ""));
-      f.tile.classList.toggle("is-moving", moves);
+      f.tile.classList.toggle("is-moving", moves && (!only || only.bright)); f.tile.classList.toggle("is-calm", !moves); eye();
       R.text(f.fitted, v.fitted === true ? words.fitted : words.rough);
       R.text(f.beside, !moves ? "" : lasts >= LONG ? words.long : words.moving);
-      facts(p ? p.now : v.now, to);
+      facts(p ? p.now : v.now, to, moves ? only : null);
       figures(p && (p.now === "moving" || p.now === "still") ? v.least : 0);
       if (!p) { sure(null); breath(null); ring(null); }
       if (changed) hour(v.hour);
@@ -185,6 +212,10 @@
       R.each(el.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       words = JSON.parse((f.top || f.readonly).dataset.words);
       if (f.hourlane) f.hourlane.addEventListener("toggle", function () { el.dispatchEvent(new CustomEvent("hours")); });
+      if (f["told-all"]) f["told-all"].addEventListener("click", function () {
+        var H = window.RadarHome, before = strings(rooms().watched), likely = rooms().likely === true;
+        H.order("watch_rooms", { ids: [], likely: likely }, function () { H.order("watch_rooms", { ids: before, likely: likely }); });
+      });
       R.each(el.querySelectorAll("[data-do]"), function (b) {
         b.disabled = false;
         b.addEventListener("click", function () { press(b); });

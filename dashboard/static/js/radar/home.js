@@ -13,6 +13,7 @@
      RadarHome.order(verb, args, undo)    an order whose answer is told as the message of the page
      RadarHome.say(words, undo, bad)      that message: ten seconds with "Undo"; `bad`: it is not saved, "Try again"
                                           stays there until somebody has pressed it
+     RadarHome.halves(words)              [the question, what will happen]: what the box asks is one text (`question`, `data.ask`)
 
    Here is also said, once in each browser, that a file of the box could not be read (`unread` in the view). */
 (function () {
@@ -92,7 +93,15 @@
     });
   }
 
-  me = window.RadarHome = { plan: null, rooms: rooms, room: room, name: name, things: things, took: took, order: order, say: say, hush: hush, runs: runs };
+  /* The first sentence and the rest. A name may have a full stop or a question mark in it, so names are not looked into */
+  function halves(words) {
+    var blind = word(words), at;
+    things().concat(rooms()).forEach(function (x) { if (/[.?] /.test(x.name)) blind = blind.split(x.name).join(x.name.replace(/[.?]/g, "x")); });
+    at = blind.search(/[.?] /);
+    return at < 0 ? [word(words), ""] : [words.slice(0, at + 1), words.slice(at + 2)];
+  }
+
+  me = window.RadarHome = { plan: null, rooms: rooms, room: room, name: name, things: things, took: took, order: order, say: say, hush: hush, halves: halves, runs: runs };
 
   R.part("motion", {
     init: function (section) {
