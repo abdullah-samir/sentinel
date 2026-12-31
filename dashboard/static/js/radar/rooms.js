@@ -35,8 +35,10 @@
   function stage() { return walk() ? "run" : rooms().busy === true ? "busy" : draft() ? "draft" : wants !== "choose" && proof() ? "result" : "choose"; }
   function may() { return runs() || ["draft", "result", "busy"].indexOf(stage()) >= 0; }                /* what the walk has shown can be read, and a draft be finished, also while the radar is off */
   /* The first sentence and the rest; `head`: how it begins, when that is known: a name may have a full stop in it */
-  function first(text, head) {
-    var at = head && text.indexOf(head) === 0 ? head.length : text.search(/[.?!] /) + 1;
+  function first(text, head) {                   /* names may have a full stop in them, so nobody looks into names */
+    var blind = text, at;
+    H.things().concat(H.rooms()).forEach(function (x) { if (/[.?!] /.test(x.name)) blind = blind.split(x.name).join(x.name.replace(/[.?!]/g, "x")); });
+    at = head && text.indexOf(head) === 0 ? head.length : blind.search(/[.?!] /) + 1;
     return at > 0 ? [text.slice(0, at), text.slice(at).trim()] : [text, ""];
   }
   function both(names) { return names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + words.and + names[names.length - 1]; }

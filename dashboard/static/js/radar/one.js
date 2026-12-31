@@ -188,15 +188,26 @@
     R.text(f["chosen-n"], n ? fill(words.chosen, { n: n }) : ""); show(f["chosen-n"], n); R.text(f["chosen-names"], n ? them.map(function (x) { return x.name; }).join(", ") : words.tap);
     if (f["one-go"].disabled !== (n < 2 || strange)) f["one-go"].disabled = n < 2 || strange;
   }
+  /* The card above the list: entries that look like one device, or a device that somebody has put together and that may be two boxes after
+     all. The second is a question of the box, and while this view is open it is not asked beside the picture */
   function offer() {
     var a = list(v.alike)[0], keys = a && list(a.keys), names = keys && keys.map(function (k) { return (devices().filter(function (x) { return x.key === k; })[0] || {}).name; });
-    var yes = !!a && keys.length > 1 && names.every(Boolean) && !picks, is = yes ? JSON.stringify([a.id, names, a.why]) : "";
-    show(f.alike, yes);
-    if (!yes || f.alike.dataset.is === is) return;
-    f.alike.dataset.is = is; f.alike.dataset.id = a.id; R.clear(f["alike-who"]);
+    var q = record(v.question), two = !!q && /^two:/.test(word(q.id)) && !!word(q.say) && !picks, yes = !two && !!a && keys.length > 1 && names.every(Boolean) && !picks;
+    var is = two ? JSON.stringify([q.id, q.say, q.yes, q.no]) : yes ? JSON.stringify([a.id, names, a.why]) : "", said;
+    show(f.alike, two || yes);
+    if (!is || f.alike.dataset.is === is) return;
+    f.alike.dataset.is = is; f.alike.dataset.id = two ? q.id : a.id; f.alike.dataset.two = two ? "1" : ""; R.clear(f["alike-who"]);
+    R.text(f["alike-yes"], two ? word(q.yes) : words.alike_yes); R.text(f["alike-no"], two ? word(q.no) : words.alike_no);
+    if (two) { said = D.first(q.say); f["alike-who"].appendChild(R.make("b", "", said[0])); R.text(f["alike-why"], said[1]); return; }
     f["alike-who"].appendChild(R.make("span", "", words.alike[0]));
     names.forEach(function (n, i) { if (i) f["alike-who"].appendChild(R.make("span", "", i < names.length - 1 ? ", " : words.alike[1])); f["alike-who"].appendChild(R.make("b", "", n)); });
     f["alike-who"].appendChild(R.make("span", "", words.alike[2])); R.text(f["alike-why"], word(a.why));
+  }
+  function answer(yes) {                         /* what the box has asked, or what it proposes */
+    var n, id = f.alike.dataset.id, asked = !!f.alike.dataset.two;
+    function back() { H.order("one_undo", { n: n }, false); }
+    if (yes && !asked) { bind("one_yes", { id: id }, f.alike); return; }
+    (asked ? H.order("answer", { id: id, yes: yes }, back) : H.order("one_no", { id: id }, back)).then(function (a) { n = a.data.n; });
   }
 
   /* --- the list --------------------------------------------------------------------------------------------------- */
@@ -235,10 +246,9 @@
       el.addEventListener("view", function () { if (!looked()) { stop(true); open = wanted = ""; } draw(); });
       el.addEventListener("plan", draw);
       f["one-go"].addEventListener("click", function () { bind("one", { keys: chosen().map(function (x) { return x.key; }) }, f.chosen, function () { el.dispatchEvent(new CustomEvent("picked")); }); });
-      f["alike-yes"].addEventListener("click", function () { bind("one_yes", { id: f.alike.dataset.id }, f.alike); });
+      f["alike-yes"].addEventListener("click", function () { answer(true); }); f["alike-no"].addEventListener("click", function () { answer(false); });
       /* question.js: "Yes" to the same question beside the picture, and the box has to ask more */
       el.addEventListener("alike", function (e) { if (looked()) bind("one_yes", { id: String(e.detail).replace(/^one:/, "") }, f.alike); });
-      f["alike-no"].addEventListener("click", function () { var n; H.order("one_no", { id: f.alike.dataset.id }, function () { H.order("one_undo", { n: n }, false); }).then(function (a) { n = a.data.n; }); });
     },
     view: function (view) { if (!el) return; v = view; draw(); },
     pulse: function (p) {

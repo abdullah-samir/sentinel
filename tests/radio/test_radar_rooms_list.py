@@ -452,6 +452,20 @@ def test_yes_beside_the_picture_goes_on_here_when_the_box_has_to_ask_more(sectio
 
 
 @needs_node
+def test_a_device_that_may_be_two_boxes_is_asked_about_where_the_devices_stand(section):  # noqa: F811
+    """O's question ``two:``, for a bond that a person has made. Beside the picture it is not asked while this view is open."""
+    v = {**House().scene("2").view(), "question": {"id": "two:a9", "say": "Lamp no. 3 by the door may be two boxes. Both call the name Lab-WiFi on channel 6. One box does that only once.",
+                                                   "yes": "Take apart", "no": "Leave them together", "opens": ""}}
+    next(p for p in v["map"]["points"] if p["key"] == "d3")["name"] = "Lamp no. 3 by the door"
+    out = used(section, "2", """go("devices").click(); out.push(seen_(at("alike"))); live(D.two); await box(); out.push(seen_(at("alike")), at("alike-who").textContent, at("alike-why").textContent, at("alike-yes").textContent, at("alike-no").textContent);
+      at("alike-yes").click(); await box(); out.push(sent.at(-1), said()); at("said-undo").click(); await box(); out.push(sent.at(-1)); at("alike-no").click(); await box(); out.push(sent.at(-1), said()); at("choose").click(); out.push(seen_(at("alike")));""",
+               views={"two": v}, answer=[{"ok": True, "words": "Taken apart.", "data": {"n": 7}}, {"ok": True, "words": "", "data": {"n": 8}}], one_undo=OK)
+    assert out[:6] == [False, True, "Lamp no. 3 by the door may be two boxes.", "Both call the name Lab-WiFi on channel 6. One box does that only once.", "Take apart", "Leave them together"]
+    assert out[6:9] == ['answer {"id":"two:a9","yes":true}', ["Taken apart.", "Undo"], 'one_undo {"n":7}']
+    assert out[9:] == ['answer {"id":"two:a9","yes":false}', None, False], "and while somebody chooses nothing else is asked"
+
+
+@needs_node
 def test_a_bond_of_which_one_line_is_heard_can_be_taken_apart_as_well(section):  # noqa: F811
     v = House().scene("2").view()
     lamp = next(p for p in v["map"]["points"] if p["key"] == "d3")
