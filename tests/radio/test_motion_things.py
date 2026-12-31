@@ -103,11 +103,50 @@ def test_the_spot_stays_while_the_room_does(box, things):
     assert places.places(box.config)[LAMP.lower()]["place"] == "Hall"
 
 
-def test_one_spelling_for_one_room_the_newest(box, things):
+def test_one_spelling_for_one_room_that_of_the_list(box, things):
+    """The page has the list of rooms beside the devices, and both have to say the same word."""
     places.set_place(box.config, LAMP, "Sewing room", 5.0)
     places.set_place(box.config, PLUG, "sewing ROOM", 9.0)
     things.look()
-    assert things.word(LAMP) == things.word(PLUG) == "sewing ROOM" and things.used() == ["sewing ROOM", "Sewing room"]
+    assert things.word(LAMP) == things.word(PLUG) == "Sewing room" and things.used() == ["sewing ROOM", "Sewing room"]
+
+
+def test_a_room_that_is_only_a_word_has_the_newest_spelling(tmp_path, table):
+    box = Box(tmp_path)                                    # in no network yet, so nothing can come into the list
+    places.set_place(box.config, LAMP, "Sewing room", 5.0)
+    places.set_place(box.config, PLUG, "sewing ROOM", 9.0)
+    things = Things(box, lambda: table)
+    things.look()
+    assert things.word(LAMP) == things.word(PLUG) == "sewing ROOM" and things.waits == set(low(LAMP, PLUG))
+
+
+def test_who_stands_in_a_room_of_another_home_stands_in_none_here(box, things):
+    places.set_place(box.config, LAMP, "Kitchen")
+    kitchen = room_book.load(box.config).named("Kitchen").id
+    things.look()
+    assert (things.word(LAMP), things.shown(LAMP), things.written(LAMP)) == ("Kitchen", kitchen, kitchen)
+    room_book.enter(box.config, "02:00:00:00:99:01")
+    things.look()
+    assert (things.word(LAMP), things.shown(LAMP), things.written(LAMP)) == ("", "", "")
+    room_book.enter(box.config, NET)
+    things.look()
+    assert things.shown(LAMP) == kitchen
+
+
+def test_a_room_by_its_id_and_all_of_it_taken_back(box, things):
+    places.set_place(box.config, LAMP, "Kitchen, On a shelf", 5.0)
+    places.set_place(box.config, PLUG, "Hall", 6.0)
+    bind(box, things, LAMP, PLUG)
+    study = room_book.add(box.config, "Study")
+    raw = places._raw(box.config)
+    assert things.put_in(PLUG, study.id) == {LAMP.lower(): raw[LAMP.lower()]}          # at the lead, the other keeps its own
+    assert places.places(box.config)[LAMP.lower()]["place"] == "Study, On a shelf" and things.shown(PLUG) == study.id
+    places.put_back(box.config, {LAMP.lower(): raw[LAMP.lower()]})
+    before = things.put_in(LAMP, "")                       # out of every room, all entries at once
+    assert things.word(LAMP) == things.word(PLUG) == "" and before == raw
+    places.put_back(box.config, before)
+    things.look()
+    assert places._raw(box.config) == raw and things.word(LAMP) == "Kitchen"
 
 
 # --------------------------------------------------------------------------- several entries, one device

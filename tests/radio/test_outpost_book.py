@@ -10,7 +10,7 @@ import pytest
 
 from core import device_names
 from core.config import Config
-from core.radio import outpost_book as book, places
+from core.radio import outpost_book as book, places, room_book
 from tests.radio.simear import ROUTER, key_of
 
 MAC = "02:00:00:00:0B:01"
@@ -176,3 +176,72 @@ def test_the_marks_of_the_sensor_board_are_kept(config):
     book.sensor_is(config, {})
     add(config)
     assert book.load(config).sensor == {"usb": "1-1.2", "kind": "1a86:55d3", "serial": "5A"}
+
+
+# --------------------------------------------------------------------------- rooms of the list
+def test_a_room_by_its_id_and_what_stands_beside_it_in_the_text(config):
+    room_book.enter(config, ROUTER)
+    ear, study = add(config), room_book.add(config, "Study")
+    places.set_place(config, MAC, "Kitchen, On a shelf")
+    assert book.place(config, "b", id_=study.id) == ""
+    now = book.load(config).ear("b")
+    assert (now.room, now.room_id) == ("Study", study.id) != (ear.room, ear.room_id)
+    assert names(config) == ({MAC.lower(): "Radar ear, Study"}, {MAC.lower(): "Study, On a shelf"})
+    assert book.place(config, "b", id_="r999999") == room_book.NOT_THERE and book.load(config).ear("b") == now
+
+
+def test_a_place_from_another_page_comes_into_this_book(config):
+    room_book.enter(config, ROUTER)
+    add(config)
+    assert book.write_down(config, MAC.lower(), "Hall, On the wall", 5.0) == "Hall, On the wall"
+    hall = room_book.load(config).named("Hall").id
+    assert (book.load(config).ear("b").room, book.load(config).ear("b").room_id) == ("Hall", hall)
+    for text in ("", "On a shelf"):
+        with pytest.raises(ValueError, match="An extra ear needs a room"):
+            book.write_down(config, MAC.lower(), text)
+    places.set_place(config, MAC, "Attic")                 # an older program knows nothing of two files
+    book.follow(config)
+    assert book.load(config).ear("b").room == "Attic"
+    places.set_place(config, MAC, "")
+    book.follow(config)
+    assert names(config)[1] == {MAC.lower(): "Attic"}
+    mark = book.mark(config)
+    book.follow(config)
+    assert book.mark(config) == mark                       # nothing to do: nothing is written
+
+
+def test_a_new_name_of_the_room_is_the_new_name_of_the_ear(config):
+    room_book.enter(config, ROUTER)
+    ear = add(config)
+    room_book.rename(config, ear.room_id, "Galley")
+    book.follow(config)
+    assert names(config) == ({MAC.lower(): "Radar ear, Galley"}, {MAC.lower(): "Galley"})
+    pantry = room_book.add(config, "Pantry")
+    room_book.join(config, ear.room_id, pantry.id)
+    book.follow(config)
+    now = book.load(config).ear("b")                       # what was learned in the galley belongs to the ear still
+    assert (now.room, now.room_id) == ("Pantry", ear.room_id)
+
+
+def test_a_power_cut_between_the_two_files_heals_itself(config, monkeypatch):
+    room_book.enter(config, ROUTER)
+    add(config)
+    study = room_book.add(config, "Study")
+    monkeypatch.setattr(book, "_set", lambda *a, **k: (_ for _ in ()).throw(SystemExit()))
+    with pytest.raises(SystemExit):
+        book.place(config, "b", id_=study.id)
+    monkeypatch.undo()
+    assert book.load(config).ear("b").room == "Kitchen"
+    book.follow(config)
+    assert book.load(config).ear("b").room == "Study" and names(config)[0] == {MAC.lower(): "Radar ear, Study"}
+
+
+def test_when_the_second_file_cannot_be_written_the_first_is_as_before(config, monkeypatch):
+    room_book.enter(config, ROUTER)
+    add(config)
+    study, real = room_book.add(config, "Study"), book.files.keep
+    monkeypatch.setattr(book.files, "keep", lambda path, *a, **k: (_ for _ in ()).throw(OSError(28, "full"))
+                        if path.name == "outposts.json" else real(path, *a, **k))
+    assert book.place(config, "b", id_=study.id) == book.NOT_SAVED
+    assert names(config) == ({MAC.lower(): "Radar ear, Kitchen"}, {MAC.lower(): "Kitchen"})
+    assert book.load(config).ear("b").room == "Kitchen"

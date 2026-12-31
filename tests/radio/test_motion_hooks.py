@@ -50,12 +50,12 @@ def test_every_order_from_outside_takes_what_came_and_nothing_else():
 
 # --------------------------------------------------------------------------- when they are called
 class Told(MotionPart):
-    """Writes down every call, with the state of that moment."""
+    """Writes down every call, with the state of that moment. (``self.told`` is what is told of the rooms.)"""
 
     def _each(self, hook, *args):
-        if not hasattr(self, "told"):
-            self.told = []
-        self.told.append((hook, *args))
+        if not hasattr(self, "calls"):
+            self.calls = []
+        self.calls.append((hook, *args))
         self.order = []
         return super()._each(hook, *args)
 
@@ -78,35 +78,35 @@ def lab(tmp_path):
 
 
 def called(lab, since=0):
-    return [x[0] for x in lab.engine.parts["motion"].told[since:]]
+    return [x[0] for x in lab.engine.parts["motion"].calls[since:]]
 
 
 def test_the_hooks_are_called_at_their_places(lab):
     lab.run(3)
     part = lab.engine.parts["motion"]
     assert called(lab)[0] == "start" and part.order == list(SUBJECTS)
-    assert [x[1] for x in part.told if x[0] == "tick"] == [None] * called(lab).count("tick")   # the radar is off
+    assert [x[1] for x in part.calls if x[0] == "tick"] == [None] * called(lab).count("tick")   # the radar is off
     assert called(lab).count("tick") in (3, 4) and "second" not in called(lab)
-    seen = len(part.told)
+    seen = len(part.calls)
     assert lab.ask("motion", "on").ok
     lab.run(20)
-    run, now = part.run, part.told[seen:]
-    assert [x for x in now if x[0] == "enter"] == [("enter", run, sim.ROUTER)] or ("enter", None, sim.ROUTER) in part.told
+    run, now = part.run, part.calls[seen:]
+    assert [x for x in now if x[0] == "enter"] == [("enter", run, sim.ROUTER)] or ("enter", None, sim.ROUTER) in part.calls
     seconds = [x for x in now if x[0] == "second"]
     assert 19 <= len(seconds) <= 21 and all(x[1] is run and x[2] in (True, False) for x in seconds)
     assert all(x[1] is run for x in now if x[0] == "tick") and 19 <= called(lab, seen).count("tick") <= 21
     assert 1 <= called(lab, seen).count("lines") <= 12     # when somebody came, not at every turn
     rows = [args for args in part.rows if args[0] is run]
     assert {row.key for _, row in rows} <= set(run.lines.all) and len({row.key for _, row in rows}) > 4
-    seen = len(part.told)
+    seen = len(part.calls)
     lab.board.restart()
     lab.run(5)
     assert called(lab, seen).count("fell") == 1
     part._box_moved(run)
-    assert part.told[-1] == ("moved", run)
-    seen = len(part.told)
+    assert part.calls[-1] == ("moved", run)
+    seen = len(part.calls)
     assert lab.ask("motion", "off").ok
-    assert part.told[seen] == ("end", run) and part.run is None
+    assert part.calls[seen] == ("end", run) and part.run is None
     lab.engine.close()
     assert called(lab, seen).count("end") == 1             # it was off by then
 
