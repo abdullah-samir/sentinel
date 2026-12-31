@@ -355,6 +355,10 @@ class Asker:
         with self._lock:
             return self._round.seen(self._mono())
 
+    def slower(self) -> float:
+        with self._lock:
+            return self._round.slower()
+
     def rates(self) -> Dict[str, float]:
         """Who is asked, and how many times a second."""
         with self._lock:

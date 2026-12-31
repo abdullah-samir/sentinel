@@ -6,8 +6,8 @@ import json
 import pytest
 
 from core.radio.motion_lines import ROUTER, Line
-from core.radio.motion_more import (AFTER_FALL_S, DAY_S, FREE_S, MOST, OF_PHONE, RESTS_S, STEP_S,
-                                    STEPS, More, Seen)
+from core.radio.motion_more import (AFTER_FALL_S, CALM_S, DAY_S, FREE_S, MOST, OF_PHONE, RESTS_S,
+                                    STEP_S, STEPS, More, Seen)
 from core.radio.motion_plan import FULL, Turns
 from core.radio.motion_watch import Watch
 from tests.radio.test_motion_watch import begun, lines, view
@@ -58,6 +58,14 @@ def test_it_rests_longer_each_time_and_a_day_when_it_falls_silent_again():
     assert rests == [*RESTS_S, RESTS_S[-1], DAY_S]
 
 
+def test_a_device_that_sleeps_may_waver_by_half_a_call():
+    for later, rests in ((2.0, False), (3.0, True)):         # its usual answer comes after 40 ms
+        m = More()
+        goes(m, 0, 60)
+        m.turn(60, {"d": MOST}, {"d": Seen(later, waves=MOST, usual=40.0)}, 4.0)
+        assert (m.state("d", 60)["is"] == "rests") == rests
+
+
 def test_it_finds_what_the_device_bears_and_stays_there_for_a_day():
     m, at, out = More(), 0, {}
     while at < 7200:                                 # it bears twelve a second
@@ -105,6 +113,15 @@ def test_after_a_fall_of_the_board_and_in_full_air_nobody_gets_more():
     assert m.held(200 + FREE_S + 1) == "full"
     m.air(300, 210)
     assert not m.held(206 + FREE_S)
+
+
+def test_when_everybody_answers_late_no_single_device_is_blamed():
+    m = More()
+    goes(m, 0, 60)
+    m.air(100, 60, 2.0)
+    assert m.turn(60, {"d": MOST}, {"d": Seen(2.0)}, 4.0) == {}
+    assert m.state("d", 60)["is"] == "held"
+    assert goes(m, 60, 60 + CALM_S + STEPS * STEP_S + 1) == {"d": MOST}
 
 
 def test_who_gets_as_much_as_that_already_is_left_as_it_is():

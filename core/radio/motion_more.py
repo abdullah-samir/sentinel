@@ -22,6 +22,8 @@ MOST = 25.0                                # pings a second to a chosen device. 
 OF_PHONE = 10.0                            # ... to something that is carried and has a battery
 STEPS, STEP_S = 3, 5.0                     # it goes up in so many steps, each so long at least
 LATER = 1.5                                # times the usual answer: too much for it
+SLEEPER_MS = 50.0                          # ... and for who sleeps so much later as well: it answers
+#                                            when the access point calls, about every 100 ms
 AWAY, SILENT_S = 5, 2.0                    # of its last forty answers stay away; none for so long
 LOOK_S = 20.0                              # so long at the top, then: do more waves arrive?
 WORTH, ROOM = .6, 1.25                     # share of the questions that bring a wave; else it is
@@ -33,6 +35,7 @@ DAY_S = 86400.0                            # it fell silent; or a day without a 
 AFTER_FALL_S = 60.0                        # after a fall of the board: 7 of 24 falls came then
 FULL, FREE, FREE_S = 600.0, 450.0, 10.0    # frames a second that the board hears: too many, few
 #                                            enough again, and for so long
+CALM_S = 30.0                              # after everybody answered late
 
 
 @dataclass(frozen=True)
@@ -44,6 +47,12 @@ class Seen:
     waves: float = 0.0                     # a second that arrive, at the ear that hears it best
     usual: Optional[float] = None          # ms until its usual answer
     asked: float = 0.0                     # pings a second that it really gets
+
+
+def _late(s: Seen) -> bool:
+    if s.later is None or s.later <= LATER:
+        return False
+    return s.usual is None or s.usual <= ASLEEP_MS or (s.later - 1) * s.usual > SLEEPER_MS
 
 
 @dataclass
@@ -73,9 +82,12 @@ class More:
         """The board has fallen."""
         self._hold(at + AFTER_FALL_S, "fall", at)
 
-    def air(self, frames: Optional[float], at: float) -> None:
-        """So many frames a second the board heard in its last report."""
-        if frames is not None and frames > FULL:
+    def air(self, frames: Optional[float], at: float, slower: float = 1.0) -> None:
+        """``frames``: so many a second the board heard in its last report. ``slower``: so many
+        times later than usual the device in the middle answers; then no single one is to blame."""
+        if slower > LATER:
+            self._hold(at + CALM_S, "full", at)
+        elif frames is not None and frames > FULL:
             self._hold(at + FREE_S, "full", at)
         elif frames is not None and frames > FREE and self.why == "full" and at < self._held:
             self._held = at + FREE_S
@@ -113,7 +125,7 @@ class More:
         if at < x.rest or at < self._held:
             return
         bad = "silent" if s.silent > SILENT_S else "away" if s.away >= AWAY else \
-            "late" if s.later is not None and s.later > LATER else ""
+            "late" if _late(s) else ""
         if bad and x.step:
             x.bad += 1
             rest = DAY_S if bad == "silent" and x.bad > 1 else \

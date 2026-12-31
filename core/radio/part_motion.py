@@ -1290,7 +1290,7 @@ class MotionPart(Part):
         """The devices that the owner wants to hear more often: key -> pings a second now."""
         mine = {k: x for k, x in run.lines.all.items() if x.ident in self.watch.now.more
                 and x.watched and x.ip}
-        self.more.air(self.box.board.frames_s, mono)
+        self.more.air(self.box.board.frames_s, mono, self.asker.slower())
         if not mine:
             return self.more.turn(mono, {}, {}, 0.0)
         rates = self.asker.rates()

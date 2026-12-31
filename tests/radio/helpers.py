@@ -164,6 +164,9 @@ class SimAsker:
         board.answered = []
         return out
 
+    def slower(self) -> float:
+        return 1.0
+
     def rates(self) -> dict:
         return {k: rate for k, _, rate in self.wishes}
 
