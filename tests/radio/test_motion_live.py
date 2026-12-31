@@ -225,6 +225,31 @@ def test_no_scan_is_needed(tmp_path):
     assert "192.0.2.30" in pings(lab) and len(part(lab).asker.looked) == 252
 
 
+def test_a_device_that_the_kernel_has_lost_is_asked_directly(tmp_path, monkeypatch, caplog):
+    """The question to everybody by which the kernel looks for it may never arrive."""
+    told, lab = [], lab_(tmp_path)
+
+    class Kernel:
+        def neigh_probe(self, adapter, pairs):
+            told.append((round(lab.steady), adapter, sorted(pairs)))
+            return (may, "a password is needed")
+    may = True
+    monkeypatch.setattr(motion.plan.hostdisc, "default_backend", Kernel)
+    settings.save(lab.config, leave_alone=["192.0.2.40"])
+    on(lab, 12)
+    assert told == []                                         # it is in no network that it could see
+    lab.table = {"192.0.2.1": sim.ROUTER, "192.0.2.20": sim.PHONE}
+    lab.run(20)
+    assert [x[1:] for x in told] == [("wlan9", [("192.0.2.30", sim.LAMP), ("192.0.2.50", sim.LAPTOP)])]
+    lab.table["192.0.2.50"] = sim.LAPTOP                      # it has answered, the lamp has not
+    may = False
+    with caplog.at_level(logging.INFO, "sentinel.radio"):
+        lab.run(80)
+    assert [x[2] for x in told[1:]] == [[("192.0.2.30", sim.LAMP)]] * (len(told) - 1)
+    assert 30 <= told[2][0] - told[1][0] <= 36 and len(told) in (3, 4)
+    assert caplog.text.count("cannot be asked directly: a password is needed") == 1
+
+
 def test_carried_to_another_network_it_goes_on_with_the_new_router(tmp_path):
     lab = on(lab_(tmp_path), 90)
     lab.air.radios[OTHER] = replace(lab.air.radios[sim.ROUTER], mac=OTHER)

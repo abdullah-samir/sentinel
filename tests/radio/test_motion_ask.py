@@ -5,6 +5,7 @@ import heapq
 import math
 import random
 import struct
+from dataclasses import replace
 
 import pytest
 
@@ -368,3 +369,57 @@ def test_the_wanted_lines_come_first_and_the_others_keep_what_they_need(pace, co
     assert min(got.values()) >= 4 and got["d1"] >= plain.get("d1", 0) * .9
     if pace == 200:
         assert got["d1"] > 50, "fewer waves show no speed"
+
+
+# --------------------------------------------------------------------------- #
+# devices that the kernel has lost
+# --------------------------------------------------------------------------- #
+TABLE = """IP address       HW type     Flags       HW address            Mask     Device
+192.0.2.1        0x1         0x2         00:00:5e:00:53:01     *        wlan9
+192.0.2.30       0x1         0x0         00:00:5e:00:53:34     *        wlan9
+192.0.2.31       0x1         0x0         00:00:00:00:00:00     *        wlan9
+192.0.2.40       0x1         0x6         00:00:5e:00:53:40     *        eth9
+192.0.2.50       0x1         a line that is broken
+"""
+
+
+def test_the_kernels_table_says_whom_it_can_reach_and_by_which_adapter(tmp_path):
+    table = tmp_path / "arp"
+    table.write_text(TABLE, encoding="ascii")
+    assert plan.reached(table) == {"192.0.2.1": "wlan9", "192.0.2.40": "eth9"}
+    assert plan.reached(tmp_path / "none") == {}
+
+
+def test_who_is_heard_but_lost_is_told_to_the_kernel_now_and_then():
+    def known(n, **more):
+        x = line_(f"00:00:5E:00:53:{n:02X}", f"192.0.2.{n}")
+        for name, value in more.items():
+            setattr(x, name, value)
+        return x
+    there, lost, waits = known(0x10), known(0x11), known(0x12, chosen=False, waits=True)
+    twin = replace(known(0x13), ip=lost.ip)                    # he had the same address once
+    others = [known(0x14, on=False), known(0x15, chosen=False), known(0x16, ip=""), known(0x17),
+              line_("192.0.2.88", "192.0.2.88")]               # no hardware address is known of him
+    lines = {x.key: x for x in (there, lost, twin, waits, *others)}
+    turns, may = plan.Turns(), lambda ip: ip != "192.0.2.23"
+    want = [(lost.ip, lost.key), (waits.ip, waits.key)]
+    assert turns.lost(lines, {there.ip: "wlan9"}, may, 100.0) == want
+    assert turns.lost(lines, {there.ip: "wlan9"}, may, 105.0) == [(lost.ip, twin.key)]     # his turn
+    assert turns.lost(lines, {there.ip: "wlan9"}, may, 110.0) == []
+    answered = {there.ip: "wlan9", waits.ip: "wlan9"}
+    assert turns.lost(lines, answered, may, 100 + plan.REMIND_S) == [(lost.ip, lost.key)]
+
+
+def test_the_kernel_is_told_by_one_call_or_it_says_why_not(monkeypatch):
+    asked = []
+
+    class Kernel:
+        def neigh_probe(self, adapter, pairs):
+            asked.append((adapter, pairs))
+            return answer
+    monkeypatch.setattr(plan.hostdisc, "default_backend", Kernel)
+    pairs = [("192.0.2.30", "00:00:5E:00:53:34")]
+    for answer, said in (((True, "one was refused"), ""), ((False, "a password is needed"), "a password is needed"),
+                         ((False, ""), "not permitted")):
+        assert plan.remind("wlan9", pairs) == said
+    assert asked == [("wlan9", pairs)] * 3
