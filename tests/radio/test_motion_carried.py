@@ -156,6 +156,33 @@ def test_carried_away_and_back_it_knows_the_place_again(box, answered):
     assert whole(box) and box.run(1).question is None and box.view["looked"] is True
 
 
+def without_a_room(box):
+    """Nobody has ever said in which room it stands, but all else is there."""
+    assert box.ask("box_room", id="").ok
+    box.learned = box.has()
+    assert box.learned["room"] == "" and box.learned["walk"]
+    return box.stand
+
+
+def test_a_wrong_moved_from_a_place_without_a_room(box):
+    """He says the room before he answers. That says nothing of whether it was carried, so the question stays."""
+    old = without_a_room(box)
+    carried_away(box)
+    assert box.question["say"] == "Was the box carried? What it learned at its old place waits until it is back."
+    assert box.ask("box_room", id=box.room("Study")).ok and box.run(1).question["id"] == "moved"
+    assert box.answer("moved", False).words == "The box is still in Study. All that it learned there counts."
+    assert box.stand is old and box.has() == {**box.learned, "room": "Study"} and box.rooms() == []
+
+
+def test_a_place_without_a_room_is_known_again_after_he_has_said_the_room(box):
+    old = without_a_room(box)
+    box.behind(OFFICE).behind(HOME)
+    assert box.ask("box_room", id=box.room("Study")).ok
+    box.until(lambda: box.stand is old).run(1)
+    assert box.stand is old and box.stand.room == "Study" and box.answer("faces").ok
+    assert box.has() == {**box.learned, "room": "Study"}
+
+
 def test_put_back_at_once_it_is_known_again_too(box):
     """It was only on the table for a moment: the new place has not even been measured."""
     carried_away(box)
@@ -491,6 +518,22 @@ def test_behind_a_new_router_everything_goes_along(box, on):
     else:
         box.restart()
         assert box.has() == box.learned
+
+
+def test_a_new_router_and_he_says_the_room_before_anybody_knows_the_home(box):
+    without_a_room(box)
+    box.behind(HOME_2)
+    assert box.ask("box_room", id=box.room("Study")).ok
+    config, made = box.lab.config, room_book.load(box.lab.config).home_of(HOME_2)
+
+    def change(book):                                      # part R: the home that was made here goes into the known one
+        home = book.home_of(HOME)
+        rooms = [room_book.replace(r, into=book.named("Study", home.id).id, gone=1.0) if r.home == made.id else r for r in book.rooms]
+        rooms = [room_book.replace(r, home=home.id) if r.home == made.id else r for r in rooms]
+        return book._replace(rooms=tuple(rooms), homes=tuple(h for h in book.homes if h.id != made.id))
+    room_book._change(config, change)
+    joins(box)
+    assert box.has() == {**box.learned, "room": "Study"}
 
 
 def test_a_new_router_while_the_box_had_no_power(box):
