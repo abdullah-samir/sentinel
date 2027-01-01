@@ -64,7 +64,7 @@ from core.radio.motion_five import FiveEar
 from core.radio.motion_help import EAR_REST_S, PASSES, SecondEar
 from core.radio.motion_kept import Kept
 from core.radio.motion_lines import EDGE, ROUTER, TOP as TOP_SHARE, Line, Lines
-from core.radio.motion_map import Spot, angle_of, places, point
+from core.radio.motion_map import MOVED_DB, Spot, angle_of, places, point
 from core.radio.motion_more import More
 from core.radio.motion_one import as_one
 from core.radio.motion_past import MUCH, STATES
@@ -78,7 +78,7 @@ from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, F
                                    REPAIR_S, ROUTER_S, SHORT_S, SKIPS, SLOWLY_S, SURELY, TAUGHT, TOP,
                                    TRIES, TURN_RATE, CALLED, LATER, Question, Run, join)
 from core.radio.motion_signals import Signals
-from core.radio.motion_stands import FILE as STANDS, LATE_S, Stands
+from core.radio.motion_stands import FILE as STANDS, LATE_S, Stands, carried
 from core.radio.motion_test import STEPS, Said, Trial
 from core.radio.motion_things import Things
 from core.radio.motion_walk import RoomWalk
@@ -1089,13 +1089,22 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if run.is_due("scene", self.box.mono(), LINES_S):
             self.records.scene(self._card_scene(run))
 
-    def _stands_so(self, run: Run) -> None:
-        """How strong all arrive where the box stands now. In the first ten minutes there are some who have not said
-        enough yet: what is known of them stays."""
-        now, new = self._strengths(run), self.box.mono() - self._since < LATE_S
-        if now:
-            self.stand.stood = {**self.stand.stood, **now} if new else now
-            self.stand.router = self._router_line(run)
+    def _stands_so(self, run: Run, anew: bool = True) -> None:
+        """How strong all arrive where the box stands now. When most arrive quite differently than is known of this place
+        it is another one, and that is found out in a moment or after the next start: nothing is written over. They become
+        known one after the other, so what is known from before of a single one who does stays as well. And what is known
+        of who has not said enough yet stays for ten minutes, then until it is written down ``anew`` and most have."""
+        now, before, late = self._strengths(run), self.stand.stood, self.box.mono() - self._since >= LATE_S
+        if not now or carried(before, now, self.things.lead):
+            return
+        if anew and late and 2 * len(now.keys() & before.keys()) > len(before):
+            self._of_now = set(now)
+        else:
+            now = {k: dbm for k, dbm in now.items()
+                   if late and k in self._of_now or abs(dbm - before.get(k, dbm)) < MOVED_DB}
+            self._of_now.update(now)
+            now = {**before, **now}
+        self.stand.stood, self.stand.router = now, self._router_line(run)
 
     def _end(self, why: str) -> None:
         """``why``, for the card: "off", "broken", or "stop" when the program ends."""

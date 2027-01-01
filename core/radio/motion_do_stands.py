@@ -211,7 +211,7 @@ class StandOrders(Orders):
             back()
             return False
         self._keep_or_tell()
-        self._perhaps, self._carried_from, self._new = "", None, stand.id if new else ""
+        self._perhaps, self._carried_from, self._new, self._of_now = "", None, stand.id if new else "", set()
         if run:
             run.stood = {}
             run.dots.forget()
@@ -233,14 +233,14 @@ class StandOrders(Orders):
 
     def _measure_here(self, run: Run) -> None:
         """A place without strengths is never known again. So they are written down as soon as they are known, a minute
-        after the box was put there; and again and again in the first ten minutes, because of a device that says little
-        it takes longer. In that time a move can go unnoticed, as what is usual changes with it: but not here."""
-        if run.stood or self.stand.stood and self.box.mono() - self._since >= LATE_S or self._just_now(run):
+        after the box was put there; and again and again, because of a device that says little, or that no scan has met
+        yet, it takes longer. In that time a move can go unnoticed, as what is usual changes with it: but not here."""
+        if run.stood or self._just_now(run):
             return
         if carried(self.stand.stood, self._strengths(run), self.things.lead):
             self._box_moved(run)
         else:
-            self._stands_so(run)
+            self._stands_so(run, anew=False)
 
     def _last_strengths(self, run: Optional[Run]) -> None:
         """The box leaves, and this is the last moment for a place that has none."""
@@ -279,6 +279,7 @@ class StandOrders(Orders):
         """From now on it listens where it stands now. In the first two minutes it may find out by itself what place that
         is, so what else it would like to know has time."""
         self._since = self.box.mono()
+        self._of_now = set()                           # of whom it is known since then how strong he arrives here
         self._place_due = 0.0                          # when it looks again whether it knows the place
         self._asks_from = self._since + SOON_S
 
@@ -352,10 +353,12 @@ class StandOrders(Orders):
 
     def _another_router(self, run: Optional[Run]) -> None:
         """The network of now belongs to the home in which the box stood just before: there is a new router, and
-        nobody has carried the box. So the place goes along, and the strengths decide as after a start."""
+        nobody has carried the box. So the place goes along, and the strengths decide as after a start. ``before`` is also
+        the place from which it was carried. That is not where it stood when the network became another one."""
         here, before, home = self.stand, self.stands.of(self.stand.before), self._home(self.stand.net)
         if before is None or here.moved or here.walk or before.net == here.net or not home \
-                or home != self._home(before.net) or not self._may_be_one(here, before):
+                or self.stands.last(before.net) is not before or home != self._home(before.net) \
+                or not self._may_be_one(here, before):
             return
         self._lessons_rest(here)
         self.stands.along(before, here.net).takes(here)
