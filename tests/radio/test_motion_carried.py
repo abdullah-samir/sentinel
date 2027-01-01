@@ -21,7 +21,13 @@ AWHILE = 3 * MINUTE                        # it has stood there for a while: wha
 @pytest.fixture
 def make(tmp_path, monkeypatch):
     quick(monkeypatch)
-    return lambda **how: Carried(tmp_path, **how)
+
+    def make(**how):
+        box = Carried(tmp_path, **how)
+        for other in ("home", "draft", "walk", "plan"):    # what the other parts would like to know first
+            box.part.kept.put_away(other)
+        return box
+    return make
 
 
 @pytest.fixture
@@ -415,6 +421,18 @@ def test_beside_its_place_after_a_trip_the_owner_is_asked_and_nothing_counts_bef
     assert study.id in yes and box.rooms() == ["Study"]
 
 
+def test_a_scan_in_the_first_minutes_does_not_count_as_waiting(box):
+    """Ten minutes in which nothing was heard say nothing of who does not come."""
+    box.behind(OFFICE)
+    box.lab.scan = {"id": 1}
+    box.behind(HOME).run(LATE + 10)
+    box.lab.scan = None
+    box.until(lambda: box.stand.stood or box.stand.room, 20)
+    assert not asks(box, "same") and not asks(box, "box-room")
+    box.back()
+    assert box.stand.room == "Study"
+
+
 def test_beside_its_place_after_a_trip_and_the_owner_says_yes(box):
     study = box.stand
     box.behind(OFFICE)
@@ -574,8 +592,8 @@ def test_no_lamp_at_all(make):
     box.part.trial.results["alone"] = (9, 10)
     box.until(lambda: box.stand.stood)
     study = box.stand
-    box.behind(OFFICE).behind(HOME).until(lambda: box.question)
-    assert box.question["id"] == "box-room" and box.ask("box_room", id=box.room("Study")).ok
+    box.behind(OFFICE).behind(HOME).until(lambda: asks(box, "box-room"))
+    assert asks(box, "box-room") and box.ask("box_room", id=box.room("Study")).ok
     box.until(lambda: box.stand is study)
     assert box.stand is study and box.part.trial.results == {"alone": (9, 10)}
 
@@ -697,6 +715,17 @@ def test_a_power_cut_between_two_files_loses_nothing(box, monkeypatch, stops_aft
     assert whole(box)
 
 
+@pytest.mark.parametrize("raw", [b"{", b"", b'{"v": 99, "list": []}'], ids=["damaged", "empty", "of a later program"])
+def test_a_list_that_cannot_be_read_is_kept_and_the_place_of_now_is_known_from_the_other_file(box, raw):
+    id_, path = box.stand.id, files.folder(box.lab.config) / f"{STANDS}.json"
+    box.lab.engine.close()
+    path.write_bytes(raw)
+    box.restart(power=True)
+    assert path.with_suffix(".damaged").read_bytes() == raw and box.card(STANDS)["list"][0]["id"] == id_
+    assert box.has() == {**box.learned, "walk": "", "tests": {}}       # part W finds the place of a walk that nobody names
+    assert box.view["unread"] == "The list of places of the box could not be read. It was kept."
+
+
 def test_nothing_is_written_while_nothing_happens(box, monkeypatch):
     wrote, real = [], box.part.box.store
     monkeypatch.setattr(box.part.box, "store", lambda name, value: wrote.append(name) or real(name, value))
@@ -707,12 +736,12 @@ def test_nothing_is_written_while_nothing_happens(box, monkeypatch):
 # --------------------------------------------------------------------------- what is asked
 def test_look_round_is_offered_last_and_only_when_it_would_help(make):
     box = make()
-    assert box.question == {"id": "look", "say": "Look round once, then the directions are right.", "yes": "Begin",
-                            "no": "Not now", "opens": "look"}
+    assert box.run(1).question == {"id": "look", "say": "Look round once, then the directions are right.", "yes": "Begin",
+                                   "no": "Not now", "opens": "look"}
     assert box.ask("answer", id="look", yes=False).ok and box.run(1).question is None
     box.restart().run(5)
     assert box.question is None                            # it was put away
-    box.part.kept._said.later.clear()
+    del box.part.kept._said.later["look"]
     assert box.run(1).question["id"] == "look"
     box.part.stand.looked({box.macs[0].lower(): 90.0}, None)
     assert box.run(1).question is None

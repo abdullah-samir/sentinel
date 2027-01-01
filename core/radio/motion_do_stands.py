@@ -31,6 +31,7 @@ from core.radio.parts import Answer
 log = logging.getLogger("sentinel.radio")
 
 SOON_EACH, LATE_EACH = 10.0, 60.0          # so often it looks whether it knows the place: at first, later on
+COMPARE_EACH = 3.0                         # ... and after a start whether it still stands at that of the last time
 UNDO_S = 10.0                              # so long "I carried it" can be taken back
 
 
@@ -62,7 +63,9 @@ class StandOrders(Orders):
         if run and in_hand and not self._in_hand:      # he has put it down, and the strengths decide as after a start
             self._strengths_anew(run)
             run.stood = dict(self.stand.stood)
-        if run and mono >= self._place_due and self.places.net and not self._pause() and not self._turning(run):
+        if run and self._pause():
+            self._since, self._asks_from = self._since + 1, self._asks_from + 1        # it hears nothing in a scan
+        elif run and mono >= self._place_due and self.places.net and not self._turning(run):
             self._place_due = mono + (SOON_EACH if mono - self._since < LATE_S else LATE_EACH)
             self._measure_here(run)
             self._look_here(run)
@@ -356,7 +359,7 @@ class StandOrders(Orders):
     def _moved_while_off(self, run: Run) -> bool:
         """The place of the last time counts from the first second on. When most arrive quite differently than
         there, the box was put somewhere else meanwhile."""
-        if not run.stood:
+        if not run.stood or not run.is_due("stood", self.box.mono(), COMPARE_EACH):
             return False
         says = carried(run.stood, {x.ident: x.fit.rssi for x in run.lines.all.values() if x.ident in run.stood
                                    and x.kind != "phone" and x.fit.rssi is not None}, self.things.lead)
