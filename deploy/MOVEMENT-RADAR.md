@@ -32,6 +32,22 @@ asked, in no answer, only a faint sign in the picture. But it stays known, so no
 back. Single lines beat the rings, and what was left out by hand stays out. The box keeps the choice for each
 network. On the panel the row *Lines* goes from all to near, near and middle, and the chosen ones.
 
+**One device, several lines.** A router with two bands is heard twice, and a name for guests is a third line. Each
+line is measured and learned by itself, always; but on the page a device is one row with one name, one room and one
+switch, and where devices are counted it counts once, because three lines of a restless router are one witness and
+not three. The box puts radios together by itself when their addresses follow each other and no other radio could be
+meant, and only when all of them have been known for a day. It never does so when you have given them two names or two
+rooms. Where it is not sure it asks once, and a *No* holds for ever. You can put together what you want: choose the
+rows and press *These are one device*. *Take apart* gives each its old name, room and switch back. Two access points
+that call the same name on one channel are two boxes, a router and a repeater for example. The box says so, and you may
+still put them together.
+
+**Ask more often**, in the row of a device, has the box ask it up to 25 times a second. That helps a weak line; in
+recordings of others 25 of 30 lines showed a walk with 5 answers a second already, and in invented flats the rooms were
+named no better. The box goes up in three steps, goes back by itself when the device answers late, when the board has
+just restarted or when the air is full, and says so. Five devices at most; a phone gets 10 a second. The router has no
+such switch: it sends with every question to anybody.
+
 **Begin anew**, at the end of *Set up*, learns again what is usual on each line: press it when something runs now that belongs to
 the place, a fan for example. The room of the box, the directions, the walk and everything else stay.
 

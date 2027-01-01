@@ -351,3 +351,39 @@ def test_the_book_is_the_only_file_of_an_ear(make):
     key = book_.load(lab.config).ear("b").key
     text = repr(lab.view("motion"))
     assert key.hex() not in text and repr(key) not in text and EAR not in text
+
+
+# --- a device of several lines -------------------------------------------------------------------
+def test_an_ear_hears_lines_and_the_page_shows_devices(make):
+    """What an ear hears is told for each line; how many devices it hears is counted as before, by line."""
+    lab = make(seconds=70)
+    lamp, camera = lab.line(sim.LAMP).key, lab.line(sim.CAMERA).key
+    calm = lab.signals.says = answer({ROUTER: line(), lamp: line(), camera: line(rate=2.0), "b" + camera: line(rate=6.0)})
+    before = lab.run(2).view("motion")["ears"]
+    said = lab.ask("motion", "one", keys=[lamp, camera])
+    assert said.ok
+    lab.signals.says = answer({ROUTER: line(), lamp: line(), camera: line(rate=0.0), "b" + camera: line(60, .99, rate=6.0)})
+    pulse = lab.watch("motion", 3)[-1]
+    assert pulse["by_ear"] == {camera: "b"} and pulse["heard_by"][camera] == {"b": 6.0} and "" in pulse["heard_by"][lamp]
+    assert pulse["chain"].keys() == {ROUTER, lamp} and pulse["chain"][lamp][0] == 60, "that line speaks for the device now"
+    lab.signals.says = calm
+    v = lab.run(2).view("motion")
+    now = v["ears"]
+    assert [(e["devices"], e["of"]) for e in now["all"]] == [(e["devices"], e["of"]) for e in before["all"]]
+    assert now["box"]["devices"] == before["box"]["devices"]
+    row = next(p for p in v["map"]["points"] if p["key"] == lamp)
+    assert [x["key"] for x in row["one"]["lines"]] == [lamp, camera] and "ear" not in row
+    assert listened_to(lab) >= {sim.LAMP, sim.CAMERA, sim.ROUTER}
+    lab.ask("motion", "device", key=camera, on=False)
+    lab.run(3)
+    assert not listened_to(lab) & {sim.LAMP, sim.CAMERA}, "it is one device, so nobody listens to either"
+
+
+def test_an_ear_that_is_bound_with_something_keeps_its_sign(make):
+    lab = make({"b": "Kitchen", "c": "Study"}, rates={sim.ROUTER: 10, sim.LAMP: 6, EAR: 5, "02:00:00:00:0B:02": 5})
+    ear = next(p["key"] for p in lab.view("motion")["map"]["points"] if p.get("ear") == "b")
+    lamp = lab.line(sim.LAMP).key
+    assert lab.ask("motion", "one", keys=[lamp, ear]).ok
+    lab.run(1)
+    row = next(p for p in lab.view("motion")["map"]["points"] if ear in [x["key"] for x in p.get("one", {}).get("lines", ())])
+    assert row["ear"] == "b"

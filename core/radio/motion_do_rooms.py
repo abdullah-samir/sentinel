@@ -374,10 +374,9 @@ class RoomOrders(HomeOrders):
         why = self.extra.stands(self.extra.letter_of(entry), room.id) if room else outpost_book.NEEDS_ROOM
         return Answer(not why, why or words.stands("The ear", room.name))
 
-    def _name_to_say(self, key: str, entry: str) -> str:
-        line = self.run.lines.all.get(key) if self.run else None
-        device = self.box.known().by_key(entry)
-        return self.things.name(entry) or (line.name if line else device.name if device else "It")
+    def _name_to_say(self, key: str, _entry: str) -> str:
+        """What the page calls it: of a device with several lines not what one of these is called."""
+        return self._called(key) or "It"
 
     def _room_was_wrong(self, room: Optional[room_book.Room]) -> Answer:
         """The box stood in this room all the time: the room was wrong, and nothing was carried."""

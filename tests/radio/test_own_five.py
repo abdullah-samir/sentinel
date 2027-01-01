@@ -177,6 +177,44 @@ def test_the_card_is_spared(tmp_path, monkeypatch):
     assert len(writes) == 2
 
 
+def test_since_when_an_access_point_is_known_here_is_written_once(tmp_path):
+    """The box puts nothing together as long as one of them may only just have come (``one_box.py``)."""
+    config, day = config_(tmp_path), 86400.0
+    link = parse_link("wlan9", LINK.format(5180))
+    first = home_(config, START, link)
+    assert first.points[HIGH].since == START, "nobody has noted it yet, so it has just come"
+    known.remember(config, first, START)
+    for later in (1, 2, 30):                               # it is written once a day, and when it goes elsewhere
+        now = START + later * day
+        known.remember(config, home_(config, now, link), now)
+        known.learn(config, [found(HIGH, 36 + 4 * (later % 3))], now + 60, Known(ready=True), ROUTER)
+        assert home_(config, now + 90).points[HIGH].since == START
+    known.learn(config, [found(HIGH, 36), found(sim.ROUTER, 6)], START + 31 * day, Known((Device(
+        "r", sim.ROUTER, "192.0.2.1", "router", "router", here=True),), ready=True), ROUTER)
+    assert home_(config, START + 32 * day).points[sim.ROUTER].since == START + 31 * day
+
+
+def test_one_that_was_noted_before_anybody_asked_has_been_here_for_long(tmp_path):
+    config = config_(tmp_path)
+    known.files.write_json(known.points_path(config), {"points": {HIGH: {
+        "ssid": "Lab-WiFi", "channel": 36, "how": "joined", "at": START, "lan": sim.ROUTER}}}, durable=True)
+    assert home_(config, START + 60).points[HIGH].since == 0.0
+    known.remember(config, home_(config, START + 90000), START + 90000)
+    assert home_(config, START + 90060).points[HIGH].since == 0.0
+    known.settings.is_mine(config, sim.TWIN, True)
+    assert home_(config, START + 60).points[sim.TWIN].since == 0.0, "its owner has said so himself"
+
+
+def test_the_number_of_its_box_stays_when_it_is_not_said_the_next_time(tmp_path):
+    config, book = config_(tmp_path), Known((Device("r", sim.ROUTER, "192.0.2.1", "router", "router", here=True),), ready=True)
+    row = found(HIGH, 36)
+    row.uuid = "8ddbbd1b-9ef3-5d6e-9a10-02000000500a"
+    assert known.learn(config, [found(HIGH, 36)], START, book, ROUTER)[0].wps == ""
+    assert known.learn(config, [row], START + 60, book, ROUTER)[0].wps == row.uuid
+    known.learn(config, [found(HIGH, 40)], START + 120, book, ROUTER)
+    assert home_(config, START + 180, book=book).points[HIGH].wps == row.uuid
+
+
 def _saved(config, at: str, channel, by: str = "airodump-ng") -> None:
     config.results_dir.mkdir(parents=True, exist_ok=True)
     run = {"run_id": f"{at}_test", "started_at": f"2027-01-15T0{at}:00:00Z",

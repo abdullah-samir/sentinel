@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from core import bands
 from core.radio import motion_many as many, outposts, protocol
@@ -347,13 +347,18 @@ class Signals:
                 out.setdefault(ear, []).append(key)
         return out
 
-    def seen_by(self, lines: Mapping[str, Line]) -> List[Tuple[float, float, float]]:
+    def seen_by(self, lines: Mapping[str, Line], row_of: Callable[[str], str] = str
+                ) -> List[Tuple[float, float, float]]:
         """Waves a second, share of its noise that is known, and how small a change it shows (0 to
-        1), of each line of the board that counts."""
-        all_ = self._each.get("lines") or {}
-        return [(x["rate"], x["learned"], x["good"]) for k, x in all_.items()
-                if k in lines and lines[k].counts and lines[k].share is not None
-                and lines[k].band == "2.4" and not x["machine"]]
+        1), of each device that counts, on the board's own lines. ``row_of``: key of a line -> its device; of
+        several lines the best one counts, because one is enough to see somebody who walks by."""
+        best: Dict[str, Tuple[float, float, float]] = {}
+        for k, x in (self._each.get("lines") or {}).items():
+            if k in lines and lines[k].counts and lines[k].share is not None \
+                    and lines[k].band == "2.4" and not x["machine"]:
+                now, key = (x["rate"], x["learned"], x["good"]), row_of(k)
+                best[key] = max(now, best.get(key, now), key=lambda y: (y[0] >= ENOUGH and y[1] >= LEARNED, y[2]))
+        return list(best.values())
 
     def learns(self, lines: Mapping[str, Line]) -> Optional[int]:
         """In percent, while no line that counts is known well enough. None: that is not what is

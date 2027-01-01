@@ -282,6 +282,98 @@ def test_five_are_the_most(lab):
     assert len(some_) > 5 and "5 devices" in said[5].words
 
 
+# --- a device with two addresses -------------------------------------------------------------
+def two_of_one(lab, by=1):
+    """Two devices of the flat are one from now on: the key of its row, the keys of both lines. ``by``: the second
+    one is heard so much better, in dB."""
+    a, b = [k for k, x in lines(lab).items() if x.kind == "fixed" and x.ip and x.watched][:2]
+    said = lab.ask("motion", "one", keys=[a, b])
+    assert said.ok, said
+    strength(lab, a, b, by)
+    return said.data["key"], a, b
+
+
+def strength(lab, a, b, by):
+    all_ = lines(lab)
+    all_[a].rssi, all_[b].rssi = -60, -60 + by
+
+
+def more_of(lab, key):
+    lab.run(1)
+    return next(p for p in view(lab)["map"]["points"] if p["key"] == key)["more"]
+
+
+def test_a_device_with_two_addresses_is_asked_more_at_the_one_that_is_heard_better(lab):
+    row, a, b = two_of_one(lab, 9)
+    part = lab.engine.parts["motion"]
+    run, lead = part.run, part.things.lead(lines(lab)[a].ident)
+    assert lab.ask("motion", "more", key=b, on=True).ok
+    assert part.kept.more(part.places.net) == {lead}, "the wish hangs on the first entry"
+    assert set(part._more(run, lab.steady)) == {b}
+    strength(lab, a, b, -4)
+    assert set(part._more(run, lab.steady)) == {b}, "not to and fro"
+    strength(lab, a, b, -9)
+    assert set(part._more(run, lab.steady)) == {a}
+    lines(lab)[a].ip = ""                            # its address is not known any more
+    assert set(part._more(run, lab.steady)) == {b}
+    assert more_of(lab, row)["on"]
+
+
+def test_what_was_found_out_about_a_device_stays_when_the_other_address_is_asked(lab):
+    row, a, b = two_of_one(lab, 9)
+    part = lab.engine.parts["motion"]
+    assert lab.ask("motion", "more", key=row, on=True).ok
+    lab.run(30)
+    part.asker.how[b] = Seen(2.0)                    # its answers come late
+    lab.run(1.5)
+    assert more_of(lab, row)["is"] == "rests"
+    strength(lab, a, b, -20)
+    assert part.more.state(part.rows.of(a).lead, lab.steady)["is"] == "rests"
+
+
+def test_the_wish_of_any_entry_counts_and_is_taken_away_at_all_of_them(lab):
+    part = lab.engine.parts["motion"]
+    a, b = [k for k, x in lines(lab).items() if x.kind == "fixed" and x.ip and x.watched][:2]
+    assert lab.ask("motion", "more", key=b, on=True).ok
+    said = lab.ask("motion", "one", keys=[a, b])
+    assert said.ok and more_of(lab, said.data["key"])["on"], "one of them was asked more"
+    assert lab.ask("motion", "one_apart", key=a).ok
+    assert not more_of(lab, a)["on"] and more_of(lab, b)["on"], "each has what it had"
+    assert lab.ask("motion", "one", keys=[a, b]).ok
+    assert lab.ask("motion", "more", key=a, on=False).ok and part.kept.more(part.places.net) == set()
+    assert lab.ask("motion", "one_apart", key=a).ok and not more_of(lab, b)["on"]
+
+
+def test_five_devices_are_the_most_and_one_of_two_entries_is_one(lab):
+    part = lab.engine.parts["motion"]
+    row, a, b = two_of_one(lab)
+    others = [k for k, x in lines(lab).items() if x.kind == "fixed" and x.ip and x.watched and k not in (a, b)]
+    part.kept.ask_more(part.places.net, [lines(lab)[k].ident for k in (a, b)], True)       # each had been chosen before
+    lab.run(1)
+    said = [lab.ask("motion", "more", key=k, on=True).ok for k in others[:5]]
+    assert said == [True] * 4 + [False]
+    assert "5 devices" in more_of(lab, others[5])["cannot"] and more_of(lab, row)["cannot"] == ""
+
+
+def test_a_scan_and_a_restart_let_the_way_up_begin_anew_and_the_wish_stays(lab, tmp_path):
+    key, part = some(lab), lab.engine.parts["motion"]
+    ident = lines(lab)[key].ident
+    assert lab.ask("motion", "more", key=key, on=True).ok
+    lab.run(2)
+    lead = part.rows.of(key).lead
+    part.more._all[lead].step = STEPS                # it is all the way up
+    lab.scan = {"id": "run-9", "at": lab.time}
+    lab.run(12)
+    assert part.asker.rates() == {} and more_of(lab, key)["on"], "nobody is asked anything beside a scan"
+    lab.scan = None
+    lab.run(2)
+    assert part.more._all[lead].step < STEPS
+    lab.engine.close()
+    again = begun(tmp_path, seconds=5)
+    key = next(k for k, x in lines(again).items() if x.ident == ident)
+    assert more_of(again, key)["on"] and rate(again, key) > 0
+
+
 def test_odd_wishes_and_who_is_left_alone(lab):
     key = some(lab)
     for args in ({}, {"key": key}, {"key": key, "on": 1}, {"key": "nobody", "on": True}):

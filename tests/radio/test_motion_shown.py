@@ -17,7 +17,7 @@ VIEW = {"now", "can", "ended", "to", "hour", "place", "pinging", "fitted", "hint
         "bands", "sure", "sure_say", "records", "kept", "falls", "returns", "rooms", "ears", "question",
         "unread"}
 # What each subject adds (motion_run.py), one line for each.
-OF_ONE = set()
+OF_ONE = {"alike"}
 OF_STANDS = set()
 OF_WALK = set()
 OF_ROOMS = set()

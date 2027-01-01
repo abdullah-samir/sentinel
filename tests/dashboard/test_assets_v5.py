@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from starlette.testclient import TestClient
@@ -684,6 +685,26 @@ def test_a_name_stays_with_its_device_when_its_mac_becomes_known(env):
     seed(cfg, 3, [host("10.0.0.9", M1, [80]), host("10.0.0.5", M3, [80])])    # a new lease
     assert "Hall lamp" in client.get(f"/assets/{M1}").text
     assert "Hall lamp" not in client.get(f"/assets/{M3}").text
+
+
+def test_all_that_was_said_of_it_goes_along_when_its_mac_becomes_known(env, monkeypatch):
+    """What it is one device with, and in the radar whether it counts and is asked more often."""
+    from core import device_bonds
+    from core.device_bonds import Bonds
+    cfg, client = env
+    seed(cfg, 1, [host("10.0.0.5", "", [80]), host("10.0.0.6", M2, [80])])
+    device_bonds.change(cfg, Bonds.bind, ["10.0.0.5", M3])
+    device_bonds.change(cfg, Bonds.never, ["10.0.0.5", M2])
+    told = []
+    monkeypatch.setattr(client.app.state, "radio", SimpleNamespace(tell=lambda *a: told.append(a), running=False),
+                        raising=False)
+    client.get("/assets")
+    assert told == [] and device_bonds.load(cfg).of(M3) == ("10.0.0.5", M3), "nothing has changed yet"
+    seed(cfg, 2, [host("10.0.0.5", M1, [80]), host("10.0.0.6", M2, [80])])
+    assert client.get("/assets").status_code == 200
+    b = device_bonds.load(cfg)
+    assert b.of(M3) == (M1, M3) and not b.may([M1, M2]) and b.may([M1, M3])
+    assert told == [("motion", "entries_moved", {"10.0.0.5": M1})]
 
 
 def test_the_map_shows_the_device_in_the_scan_that_saw_it(env):

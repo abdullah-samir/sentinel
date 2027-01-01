@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from core.radio.motion_five import FiveEar
     from core.radio.motion_kept import Kept
     from core.radio.motion_more import More
+    from core.radio.motion_one import Rows
     from core.radio.motion_people import Teacher
     from core.radio.motion_place import Place, Places, Wish
     from core.radio.motion_record import Records
@@ -185,6 +186,7 @@ class Orders:
     stand: "Stand"                         # ... and the one of now, never None
     unsaved: Dict[str, Callable[[], bool]]             # what could not be written, and what tries it again
     things: "Things"                       # the devices of the home: who is who, and in which room each stands
+    rows: "Rows"                           # ... and which of the lines of now belong to one of them
     walk: "RoomWalk"                       # the walk, and what it has taught
     watch: "Watch"                         # which lines count
     kept: "Kept"                           # whom it asks more often, watched rooms, questions that were put away

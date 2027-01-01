@@ -115,3 +115,67 @@ def test_whatever_somebody_does_everybody_is_in_one_bond_at_most():
         assert bonds.read(json.loads(json.dumps(b.written()))) == b
         for x in b.one:
             assert all(b.lead(k) == x.of[0] for k in x.of)
+
+
+def test_two_bonds_of_one_device_become_one_when_its_address_is_known(config):
+    """First only its network address was there, and somebody had put that together with something else."""
+    change(config, Bonds.bind, ["192.0.2.1", LOW], BOX)
+    change(config, Bonds.bind, [CABLE, HIGH], at=7.0)
+    b = bonds.move(config, {"192.0.2.1": CABLE})
+    assert b.of(HIGH) == b.of(LOW) and set(b.of(LOW)) == {CABLE, LOW, HIGH} and len(b.one) == 1
+    assert (b.one[0].by, b.one[0].at) == (bonds.YOU, 7.0), "what a person has said counts more"
+
+
+def test_the_one_that_has_led_goes_on_when_two_of_them_are_in_the_scans():
+    b = Bonds().bind([CABLE, LOW]).bind([SECOND, LOW], scanned=[SECOND, CABLE])
+    assert b.of(SECOND)[0] == CABLE
+
+
+def test_one_order_is_taken_back_and_nothing_else(config):
+    before, after = bonds.step(config, Bonds.bind, [CABLE, LOW], at=1800000023.99998)
+    change(config, Bonds.bind, [HIGH, SECOND], BOX)
+    change(config, Bonds.never, [CABLE, SECOND])
+    b = change(config, Bonds.undone, before, after)
+    assert b.of(CABLE) == (CABLE,) and b.of(HIGH) == (HIGH, SECOND) and not b.may([CABLE, SECOND])
+    with pytest.raises(ValueError, match="somewhere else"):
+        change(config, Bonds.undone, before, after)        # it is not there any more
+
+
+def test_taking_apart_and_a_no_can_be_taken_back(config):
+    change(config, Bonds.bind, [CABLE, LOW, HIGH], BOX, 3.0)
+    was = load(config)
+    for how, keys in ((Bonds.take_apart, [HIGH]), (Bonds.take_apart, [CABLE, LOW, HIGH]), (Bonds.never, [LOW, SECOND])):
+        before, after = bonds.step(config, how, keys)
+        assert before == was != after
+        assert change(config, Bonds.undone, before, after) == was and load(config) == was
+
+
+def test_an_order_is_not_taken_back_when_somebody_has_gone_on_with_these():
+    before = Bonds()
+    after = before.bind([CABLE, LOW])
+    now = after.bind([LOW, HIGH])
+    with pytest.raises(ValueError, match="somewhere else"):
+        now.undone(before, after)
+
+
+def test_the_box_takes_back_its_own_bond_without_a_no(config):
+    b = change(config, Bonds.bind, [CABLE, LOW], BOX)
+    b = change(config, Bonds.loosen, b.one[0])
+    assert b.one == () and b.may([CABLE, LOW])
+
+
+def test_somebody_who_knows_that_they_look_like_two_is_not_told_again(config):
+    b = change(config, Bonds.bind, [LOW, SECOND])
+    b = change(config, Bonds.known_as_two, b.one[0])
+    assert b.one[0].sure and load(config) == b
+    assert change(config, Bonds.bind, [LOW, HIGH]).one[0].sure, "also when one more joins them"
+    assert change(config, Bonds.bind, [CABLE, "02:00:00:00:00:77"], sure=True).one[-1].sure
+
+
+def test_a_list_that_was_put_aside_is_remembered(config):
+    assert not bonds.put_aside(config)
+    bonds.path(config).parent.mkdir(parents=True)
+    bonds.path(config).write_text("{")
+    assert not bonds.put_aside(config) and not bonds.readable(config)
+    change(config, Bonds.bind, [CABLE, LOW])
+    assert bonds.put_aside(config) and bonds.readable(config)

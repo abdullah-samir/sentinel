@@ -67,6 +67,11 @@ class Kept:
         return self._change(more=_last(self._said.more, net, frozenset(had | these if on else had - these),
                                        NETS_MAX))
 
+    def moved(self, moves: Mapping[str, str]) -> bool:
+        """Devices that were known by their network address have a hardware address now: the wish goes along, in
+        every network. Is it on the card?"""
+        return self._change(more={net: frozenset(moves.get(k, k) for k in who) for net, who in self._said.more.items()})
+
     def copy(self, old: str, new: str) -> bool:
         """The network behind the router ``new`` is one of the same home: it begins with the choice that was made
         behind ``old``. Who has chosen something there already keeps that."""
