@@ -473,9 +473,10 @@ they send nothing. Some compare this file with the code: modules, workflows, dep
 - *Find it* says nearer or farther, never a direction or a distance.
 - The *Movement radar* is an experiment. How often it is right was counted in recordings of others and
   in simulations; in your rooms *Test it* measures it. A pet counts too, who sits still is found only
-  now and then, and two who walk look like one. While it measures, the sensor board restarts now and
-  then, often when a burst of traffic fills the channel; why its Wi-Fi falls is not known. The radar
-  goes on after 6 to 9 seconds. On 5 GHz it listens with the Pi's own Wi-Fi chip and other firmware:
+  now and then, and two who walk look like one. Until January 2027 the sensor board restarted now and
+  then while it measured, because of a mistake in the Wi-Fi library of the chip's maker; today's addition
+  to its program catches what made it fall. Should it restart all the same, the radar goes on after 6 to
+  9 seconds. On 5 GHz it listens with the Pi's own Wi-Fi chip and other firmware:
   there it said nothing wrong in two quiet recordings of ten minutes, and how often it finds somebody has
   not been measured.
 - That the radar names the *room* was tried only in invented flats. After a walk of half a minute in
