@@ -78,7 +78,7 @@ def test_before_a_walk_nothing_looks_measured_and_the_walk_is_offered(section): 
 
 CARDS = {"2": ["Your walk: right in 41 of 60 looks", "Of 30 Dec. In daily life it is right less often.", "Open"],
          "22": ["One moment", "The box works out whether it can tell your rooms apart.", ""],
-         "19": ["Your walk was interrupted", "You have been in 3 rooms twice. Study and Bedroom are missing.", "Open"],
+         "19": ["Your walk was interrupted", "You have been in 3 rooms twice. Study and Bedroom are not done yet.", "Open"],
          "19b": ["Your walk was interrupted", "The box stands somewhere else now, so the walk cannot go on.", "Open"],
          "away": ["The box stands somewhere else now", "What it learned on the walk waits until it is back.", "Open"],
          "8": ["Your walk: right in 41 of 60 looks", "Of 30 Dec. In daily life it is right less often.", "Open"]}

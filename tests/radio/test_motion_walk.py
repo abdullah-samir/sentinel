@@ -462,8 +462,8 @@ def test_the_result_stands_beside_chance_and_says_what_follows():
     proof = Proof(31, 45, 16, "Living room", .7, 22, 18, {"Kitchen": (9, 12)})
     said, follows = words.proved(proof)
     assert said == "Right in 31 of 45 looks of your walk. Always saying Living room would be right in 16."
-    assert follows == "From now on it names a room when it is sure, about half of the time. Daily life is harder: in invented flats " \
-        "89 of 100 became 65.", "the walk promises too much, and it says so itself"
+    assert follows == "When something moves it now names a room about half of the time. Daily life is harder: in invented flats it was " \
+        "right 65 times in 100, not 89.", "the walk promises too much, and it says so itself"
     assert "18 of 22" in words.when_sure(proof) and "always one room: 16" in words.proved_short(proof)
     sure = "When it named a room, it was right in 18 of 22 looks."
     assert words.when_sure(replace(proof, visits=21)) == sure

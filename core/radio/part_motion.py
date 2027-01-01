@@ -1684,4 +1684,5 @@ def _tenth(value: Optional[float]) -> Optional[float]:
 
 def _hour(hour: maths.Hour) -> List[Optional[int]]:
     minutes = [None if m is None else round(100 * m) for m in hour.minutes()]
+    minutes = (minutes + [round(100 * hour.running())] if hour.running() else minutes)[-60:]
     return [None] * (60 - len(minutes)) + minutes

@@ -14,6 +14,7 @@ somebody was about, and 0 to 18, in the middle 7, when it was calm. On another d
 """
 from __future__ import annotations
 
+import math
 from collections import deque
 from statistics import median
 from typing import Deque, List, Optional, Sequence, Tuple
@@ -219,3 +220,9 @@ class Hour:
     def minutes(self) -> List[Optional[float]]:
         """The minutes that are over, up to 60, the newest last: 0 to 1, None for a hole."""
         return list(self._minutes)
+
+    def running(self) -> float:
+        """The minute that goes on, as soon as something has moved in it, else 0: nobody is told that there was no movement
+        while it stands in the list beside it. In quarters, or it would be another one in every second."""
+        told = [x for x in self._now if x is not None]
+        return math.ceil(4 * sum(told) / len(told)) / 4 if any(told) else 0.0

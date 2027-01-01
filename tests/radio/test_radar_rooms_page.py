@@ -265,7 +265,7 @@ def test_a_walk_that_was_interrupted_goes_on_is_finished_or_dropped(section):
                      page=section(running("still"))[1], still=running("still"), id=ID, draft=home("Kitchen", "Hall", "Office") | {"draft": draft},
                      proof=home("Kitchen", "Hall", "Office", proof=PROOF), away=home("Kitchen", "Hall", "Office") | {"draft": {**draft, "on": False, "say": "Your walk was interrupted. The box stands somewhere else now, so the walk cannot go on."}})
     assert out[:2] == [False, "Interrupted. You have been in 1 room twice."] and out[2:4] == [True, "Your walk was interrupted"]
-    assert out[4] == "You have been in 1 room twice. Hall and Office are missing."
+    assert out[4] == "You have been in 1 room twice. Hall and Office are not done yet."
     assert out[5] == [["is-full", "Kitchen, 2 of 2 visits"], ["", "Hall, 1 of 2 visits"], ["is-none", "Office, 0 of 2 visits"]]
     assert out[6:8] == [["Go on", "Finish with what there is", "Later"], True]
     assert out[8:11] == [False, 0, False], "it does not come again by itself"

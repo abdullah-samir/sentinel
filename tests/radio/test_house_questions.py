@@ -56,7 +56,7 @@ def test_one_after_the_other_and_not_now_is_for_a_month(box):
     """Nothing is urgent in a new home: first the room of the box, then the walk, the plan and the directions."""
     for id_, said in (
             ("box-room", ("In which room does this box stand?", "Choose", LATER, "box-room")),
-            ("walk", ("Walk through your rooms once. Then the radar can say in which room something moves.", "Begin", LATER, "walk")),
+            ("walk", ("Take a walk through your rooms. Then the radar can say in which room something moves.", "Begin", LATER, "walk")),
             ("plan", ("The order of the rooms is a guess. Move them to where they lie.", "Edit", LATER, "plan")),
             ("look", ("Look round once, then the directions are right.", "Begin", LATER, "look"))):
         assert says(until(box, id_)) == said

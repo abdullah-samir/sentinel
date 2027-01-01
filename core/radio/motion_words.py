@@ -184,7 +184,7 @@ NO_WALK = "No walk is going on."
 WALK_FORGOTTEN = "What it learned on the walks is forgotten. The rooms of the devices stay."
 # The room that is named was right in 89 of 100 looks of the walk, and in 65 of 100 seconds of somebody who lived
 # there afterwards, who rests, too, and goes where he likes (6 invented flats, the box alone).
-HARDER = "Daily life is harder: in invented flats 89 of 100 became 65."
+HARDER = "Daily life is harder: in invented flats it was right 65 times in 100, not 89."
 MANY_VISITS = 20                           # of walks with so many 30 of 36 passed, with about 13 visits 12 of 18,
 #                                            with 6 short ones 3 of 10 (invented flats, box alone, 12 devices)
 
@@ -223,7 +223,7 @@ def proved(proof: Proof) -> Tuple[str, str]:
                      "added to this one and may help. It goes on showing what is near."
     if proof.limit is None:
         return said, "The box alone cannot tell your rooms apart. It goes on showing what is near."
-    return said, f"From now on it names a room when it is sure, {often(proof.speaks / proof.of)}. {HARDER}"
+    return said, f"When something moves it now names a room {often(proof.speaks / proof.of)}. {HARDER}"
 
 
 def when_sure(proof: Proof) -> str:

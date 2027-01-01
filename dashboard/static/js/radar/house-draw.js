@@ -18,6 +18,7 @@ window.RadarHouse = (function () {
   var NS = "http://www.w3.org/2000/svg";
   var LEAST = 2, MOST = 40, EDGE = 200;          /* steps: smallest and largest side of a room, how far the ground goes */
   var STEP = 66, FINGER = 44, DOT = 12;          /* pixels: a step at most; what a finger needs; the dot of several devices */
+  var NAMES = 12;                                /* so many things on a floor have their names on a phone, too, where there is a place for them */
   var LIMIT = 1 / 3, LOUD = .62;                 /* of a line: from here on it is restless, and very restless */
   var MINI = 132;                                /* pixels: how wide a small floor is at most */
   var SIZES = { small: [4, 4], middle: [6, 5], large: [8, 6], long: [8, 3] };
@@ -171,7 +172,7 @@ window.RadarHouse = (function () {
 
   /* === the picture of one floor ================================================================================== */
   /* `words` as in radar/house.html. `view` of draw: { floor, field: [x, y, width, height] in which nothing else lies, guess,
-     finger: a phone, few: only the important names, minis: the small floors beside it, to: {key: who hears it}, sel, watched: [ids], and while somebody edits also
+     finger: a phone, few: little room, so of more than NAMES things only the important ones have a name, minis: the small floors beside it, to: {key: who hears it}, sel, watched: [ids], and while somebody edits also
      edit, below: the floor that shines through, zoom, pan: [x, y], still: the ground keeps its place }.
      `now` of paint: { live: it moves, or did at the moment that is shown, named, also: [ids], ago: {id: seconds}, few: [ids], watched: [ids],
      hot: {key: 0 to 1}, to: {key: who hears it}, grades: {id: word} after a tap on the box, pick: a room is asked for, sel, off,
@@ -315,7 +316,7 @@ window.RadarHouse = (function () {
       });
       /* names: the important things first, each where it covers nothing, best inside its own room; what finds no place keeps its sign alone */
       nodes.taken = nodes.fixed.slice();
-      keys(nodes.things).sort(function (a, b) { return rank(a) - rank(b); }).forEach(function (k) { if (!V.few || rank(k) < 3) label(k, nodes.taken); });
+      keys(nodes.things).sort(function (a, b) { return rank(a) - rank(b); }).forEach(function (k, i, them) { if (!V.few || them.length <= NAMES || rank(k) < 3) label(k, nodes.taken); });
       keys(nodes.rooms).forEach(function (id) { line(nodes.rooms[id]); });
       if (!V.finger) keys(nodes.things).forEach(function (k) { var n = nodes.things[k]; if (!n.shown || n.label.textContent !== n.t.name) n.g.appendChild(make("title", {}, n.t.name)); });          /* for the mouse: the whole name */
     }

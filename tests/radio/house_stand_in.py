@@ -522,7 +522,7 @@ class House:
         ask("box-room", "In which room does this box stand?", "Choose", "Not now", "box-room",
             rooms and not self.now_id(self.box))
         ask("faces", "Does the box face the same way as before?", "Yes", "No", when="faces" in self.asks)
-        ask("walk", "Walk through your rooms once. Then the radar can say in which room something moves.", "Begin",
+        ask("walk", "Take a walk through your rooms. Then the radar can say in which room something moves.", "Begin",
             "Not now", "walk", self.on and many >= 2 and not self.book.walked and not self.walk and not self.busy)
         if many >= 2:
             ask("plan", "The order of the rooms is a guess. Move them to where they lie.", "Edit", "Not now", "plan",
@@ -688,7 +688,7 @@ class House:
         right, all_, always = sum(r.apart[0] for r in of), sum(r.apart[1] for r in of), self.now_id(b.always)
         said = f"Right in {right} of {all_} looks of your walk." + (
             f" Always saying {self.name(always)} would be right in {b.always_right}." if always else "")
-        return {"ok": True, "say": said, "then": f"From now on it names a room when it is sure, about half of the time. {words.HARDER}",
+        return {"ok": True, "say": said, "then": f"When something moves it now names a room about half of the time. {words.HARDER}",
                 "sure": "When it named a room, it was right in 9 of 10 looks.", "short": f"Rooms: right in {right} of {all_}.",
                 "right": right, "of": all_, "at": b.walked, "always": {"id": always, "name": self.name(always),
                                                                       "right": b.always_right} if always else None,

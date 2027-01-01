@@ -153,6 +153,24 @@ def test_an_ear_is_not_called_by_the_room_in_which_it_is_seen(radar):
 
 
 @needs_node
+def test_a_phone_says_the_names_of_the_devices_also_while_it_is_calm(radar):
+    """There stood nothing but dots, and the owner had asked to see where each device is."""
+    many, names = radar(House().scene("1"), """return [svg().querySelectorAll("[data-thing]").length, texts("pl-label").filter(Boolean)];""", size=[370, 470], wide=390)
+    assert many == 11 and len(names) >= 9 and {"This box", "Router", "TV", "Camera", "Printer", "Speaker", "Heating"} <= set(names), "only what finds no place keeps its dot alone"
+
+
+@needs_node
+def test_on_an_empty_plan_nobody_is_told_to_drag_a_room(radar):
+    """The rooms wait in the tray below; the first tap puts one on the plan, and then it can be dragged."""
+    h = House("one")
+    h.homes[h.here].plan.rooms.clear()                         # its only room is not drawn yet
+    out = radar(h, """
+      const says = () => [shown("edit-hint"), at("edit-hint").textContent], out = []; window.RadarHome.house.edit(""); run(); out.push(says());
+      at("edit-tray").querySelectorAll("button").find(b => b.getAttribute("data-off")).click(); run(); out.push(at("edit-hint").textContent); return out;""")
+    assert out == [[True, "Tap a room below, and it is on the plan."], "Drag a room to where it lies. Tap it to change it."]
+
+
+@needs_node
 def test_on_a_phone_what_stands_close_together_is_one_dot_with_a_number(radar):
     h = House("house").scene("16")
     out = radar(h, """return [svg().querySelectorAll(".pl-dot").map(d => d.attrs["aria-label"]), svg().querySelectorAll("[data-thing]").length, at("floors").hidden, at("floors").children.map(b => [b.textContent, b.attrs["aria-pressed"], b.attrs.class.includes("is-lit")]),
@@ -232,7 +250,7 @@ def test_the_question_of_the_box_stands_there_once_and_not_where_it_is_asked_alr
       let opened = 0; el.addEventListener("walk-open", () => opened++); const n = sent.length; press("ask-yes"); await box(); out.push(opened, sent.length - n);
       el.dataset.guide = "walk"; el.send("guide"); out.push(strip()); el.dataset.guide = ""; el.send("guide");
       press("ask-no"); await box(); out.push(sent.at(-1), strip(), at("said-words").textContent); return out;""", {"answer": {"ok": True}})
-    assert out[:2] == [["Walk through your rooms once.", "Then the radar can say in which room something moves.", "Begin", "Not now"], True]
+    assert out[:2] == [["Take a walk through your rooms.", "Then the radar can say in which room something moves.", "Begin", "Not now"], True]
     assert out[2] is None and out[3] is True, "the walk is offered in Rooms as well, not in History"
     assert out[4:6] == [1, 0] and out[6] is None
     assert out[7:] == ['answer {"id":"walk","yes":false}', None, "Good. It will ask again in a month."]

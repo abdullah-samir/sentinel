@@ -7,7 +7,7 @@ from typing import Sequence
 
 from core.radio.motion_ear_words import rooms as listed
 
-INVITE = "Walk through your rooms once. Then the radar can say in which room something moves."
+INVITE = "Take a walk through your rooms. Then the radar can say in which room something moves."
 BEGIN, GO_ON, FINISH, DROP = "Begin", "Go on", "Finish with what there is", "Drop it"
 WAITS = "The box stands somewhere else now. What it learned on the walk waits until it is back."
 CHANGED = "The radio has changed since your walk. Walk through once more."

@@ -263,10 +263,16 @@
     low += Math.min(Math.max(66, sel + 10), Math.max(66, .34 * box.height));                          /* the bar of what is chosen lies there and never on a room */
     return [14, top, Math.max(80, box.width - 28), Math.max(110, box.height - top - low)];
   }
+  /* As long as nothing lies on the plan there is nothing to drag: the rooms wait in the tray below */
+  function hint() {
+    var h = f["edit-hint"], lies = keys(S.rooms).some(function (id) { return S.rooms[id].at; });
+    if (!h.dataset.then) h.dataset.then = h.textContent;
+    R.text(h, lies ? h.dataset.then : h.dataset.first);
+  }
   function draw(still) {
     var i, box;
     if (!edits()) return;
-    bar(); tray(); pills(); menu(); show(f["edit-hint"], !V.list && !undo.length && !redo.length && f["edit-sel"].hidden && keys(S.rooms).length); show(f["edit-aslist"], V.list); if (V.list && me.list) me.list(f["edit-aslist"]);
+    bar(); tray(); pills(); menu(); hint(); show(f["edit-hint"], !V.list && !undo.length && !redo.length && f["edit-sel"].hidden && keys(S.rooms).length); show(f["edit-aslist"], V.list); if (V.list && me.list) me.list(f["edit-aslist"]);
     if (V.list) f.house.setAttribute("hidden", ""); else f.house.removeAttribute("hidden");
     if (V.list) return;
     i = S.floors.map(function (q) { return q[0]; }).indexOf(V.floor); box = f.house.getBoundingClientRect(); V.size = [Math.round(box.width), Math.round(box.height)];
