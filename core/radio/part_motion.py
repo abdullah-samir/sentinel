@@ -597,7 +597,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             run.air.frame(f, self.box.board.channel, run.at)       # else it hears itself
         if isinstance(said, protocol.Who):
             self._time(run, at)
-            run.lines.who(said, self.box.known(), self.box.home(), self._names(), run.at)
+            self._lines_gone(run, run.lines.who(said, self.box.known(), self.box.home(), self._names(), run.at))
         elif isinstance(said, protocol.Waves):
             self._time(run, at)
             run.lines_at, run.asked = run.at, 0

@@ -239,8 +239,11 @@ class StandOrders(Orders):
             return
         if carried(self.stand.stood, self._strengths(run), self.things.lead):
             self._box_moved(run)
-        else:
-            self._stands_so(run, anew=False)
+            return
+        known = len(self.stand.stood)
+        self._stands_so(run, anew=False)
+        if len(self.stand.stood) > known:              # its battery may be empty in a moment, and it is carried then
+            self._keep_place()
 
     def _last_strengths(self, run: Optional[Run]) -> None:
         """The box leaves, and this is the last moment for a place that has none."""

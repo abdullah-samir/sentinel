@@ -313,6 +313,17 @@ def test_who_is_known_one_after_the_other_still_shows_that_it_was_carried(make, 
     assert box.answer("moved", False).ok and box.stand.id == study.id and whole(box)
 
 
+def test_a_minute_after_it_was_put_down_the_card_knows_how_strong_they_arrive(box):
+    """Somebody takes its battery out and puts it somewhere else. It must not say that it stands in the kitchen."""
+    box.leaves("Kitchen").run(1)
+    assert box.ask("box_room", id=box.room("Kitchen"), carried=True).ok
+    kitchen = box.stand.id
+    box.until(lambda: len(box.stand.stood) == 5).run(1)
+    assert [len(x["stood"]) for x in box.card(STANDS)["list"] if x["id"] == kitchen] == [5]
+    box.to("Hall").restart(power=True).until(lambda: box.stand.id != kitchen).run(1)
+    assert box.stand.moved and box.question["id"] == "moved"
+
+
 def test_switched_off_before_it_was_noticed_the_place_keeps_its_own_strengths(make):
     """Else the next start would find that all is as it was."""
     box = carried_without_power(make, LATE + 4)
