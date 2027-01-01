@@ -154,7 +154,7 @@
   function look() {
     var n = Math.floor(moment), k = Math.floor(n / HOUR), r = row(n), is = found(n), N = window.RadarNow, now, moves, names = {}, keys;
     load(k); if ((k + 1) * HOUR - n < Math.max(600, 20 * speed)) load(k + 1);
-    if (is && is[0] !== part) { part = is[0]; state = ""; plan = mine(part) && P ? made() : null; drawn = ""; show(f.tabs, plan); if (!plan) show(f.floors, false); R.text(f.elsewhere, home && part.home && !plan ? words.elsewhere : ""); show(f.elsewhere, home && part.home && !plan); }
+    if (is && is[0] !== part) { part = is[0]; state = ""; plan = mine(part) && P ? made() : null; drawn = ""; if (home) { show(f.tabs, plan); if (!plan) show(f.floors, false); R.text(f.elsewhere, part.home && !plan ? words.elsewhere : ""); show(f.elsewhere, part.home && !plan); } }
     now = !r ? "paused" : STATES[r.s] || "paused"; moves = now === "moving";
     if (state !== now + !!r) { state = now + !!r; R.view({ now: now, headline: "", map: { points: part ? part.points : [] }, lines: [], plan: { rooms: plan ? P.used(plan).reduce(function (m, x) { return m + P.on(plan, x[0]).length; }, 0) : 0 } }); R.pulse({ now: now }); }
     if (N) { N.scene.tape = { share: share }; N.scene.back = moment; N.scene.fogs(r ? r.c : []); N.wake(); }

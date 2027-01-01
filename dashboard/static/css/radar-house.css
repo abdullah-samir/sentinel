@@ -133,6 +133,7 @@
 .rd-aslist h2{margin:18px 0 6px;font:600 15px var(--font-sans);letter-spacing:0;text-transform:none;color:var(--ink)} .rd-aslist ul{list-style:none;margin:0;padding:0} .rd-aslist li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-height:48px;padding:4px 0;border-top:1px solid var(--hairline)} .rd-aslist li b{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
 .rd-aslist select{min-height:38px;max-width:100%;padding:0 8px;border:1px solid var(--border-strong);border-radius:var(--r-sm);background:var(--surface-2);color:var(--ink);font:inherit}
 .rd-live[data-mode=edit] .rd-said{left:50%;right:auto;bottom:auto;top:76px;width:max-content;max-width:min(560px,calc(100% - 24px));transform:translateX(-50%)}
+@media screen and (min-width:901px) and (min-height:460px) and (max-height:599px){.rd-live[data-view][data-mode=edit] .rd-view{grid-template-columns:minmax(0,1fr)} .rd-live[data-view][data-mode=edit] .rd-picture{grid-column:1/-1;grid-row:1/-1;height:100%} .rd-edit{flex-wrap:nowrap}}          /* a low window: over the whole width as well */
 @media screen and (min-width:901px) and (min-height:600px){.rd-live[data-view][data-mode=edit] .rd-stage>.rd-house{left:0;top:0;width:100%;height:100%} .rd-edit{left:var(--gap);right:14px;top:var(--gap);flex-wrap:nowrap} .rd-tray{left:var(--gap);right:14px;bottom:14px} .rd-aslist{inset:76px 14px 14px var(--gap)}
   .rd-live[data-size=narrow][data-mode=edit] :is(.rd-edit>b,.rd-edit-saved,.rd-ebtn[data-mo=edit-undo] span,.rd-ebtn[data-mo=edit-redo] span){display:none}}
 
@@ -192,7 +193,10 @@
 /* ---- 7. a low window: a card lies on the picture ---- */
 @media screen and (max-height:599px){.rd-live .rd-view{position:relative} .rd-live .rd-cards{position:absolute;z-index:3;left:0;bottom:0;width:min(340px,100%);max-height:100%;overflow:auto;scrollbar-width:thin;border-radius:var(--r-lg)} .rd-live.has-card .rd-last{visibility:hidden}}
 /* ... and the column beside the plan is too low for everything: the word, the question and what is watched first; what happened waits in History */
-@media screen and (min-width:901px) and (min-height:460px) and (max-height:599px){.rd-live:is(.has-ask,:has([data-mo=told]:not([hidden])))[data-view=""] .rd-what,.rd-live.has-ask[data-view=""] :is(.rd-sure,.rd-first dd:has(>[data-mo=many])){display:none}}
+@media screen and (min-width:901px) and (min-height:460px) and (max-height:599px){.rd-live:is(.has-ask,:has([data-mo=told]:not([hidden])))[data-view=""] .rd-what,.rd-live:is(.has-ask,.has-card)[data-view=""] :is(.rd-sure,.rd-first dd:has(>[data-mo=many])){display:none}
+  .rd-live.has-ask[data-view=""] .mo-tile .r-big{font-size:26px} .rd-live.has-ask[data-view=""] .mo-tile{gap:4px}
+  .rd-live.has-house:not(.has-ask)[data-view=""]:not([data-mode=edit]) .rd-view{grid-template-rows:auto minmax(0,1fr) auto} .rd-live.has-house:not(.has-ask) .rd-last{align-self:end;max-height:100%;overflow:hidden}          /* the word is never cut, rather what happened */
+  .rd-live.is-off.has-house[data-view] .rd-off{grid-area:1/1/3/2;place-self:start stretch;width:auto;max-width:none;margin:0;padding:25px 0 0;border:0;background:none;box-shadow:none} .rd-live.is-off.has-house .rd-off .r-big{font-size:26px} .rd-live.is-off.has-house .rd-left .mo-lead{display:none}}
 .rd-view:fullscreen :is(.rd-cards,.rd-toldnow .rd-more,.rd-ask,[data-mo=house-edit]){display:none!important}
 
 /* ---- 8. forced colours. Nothing on the plan moves by itself, so less motion has nothing to switch off ---- */

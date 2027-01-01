@@ -329,9 +329,9 @@ window.RadarHouse = (function () {
     }
     /* A restless device that has no name yet gets one while it is restless, if there is a place for it */
     function louder(hot) {
-      var now = keys(nodes.things).filter(function (k) { return hot(k) && (!nodes.things[k].shown || nodes.things[k].lent); }), taken, is = now.join();
+      var now = keys(nodes.things).filter(function (k) { return hot(k) && (!nodes.things[k].shown || nodes.things[k].lent); }), said = keys(nodes.rooms).map(function (id) { return nodes.rooms[id].line; }).filter(Boolean), taken, is = now.join() + said.join();
       if (is === loudest) return;
-      loudest = is; taken = nodes.taken.slice();
+      loudest = is; taken = nodes.taken.concat(said);
       keys(nodes.things).forEach(function (k) { var n = nodes.things[k]; if (n.lent) { n.lent = n.shown = false; n.box = null; say(n.label, ""); } });
       now.forEach(function (k) { if (label(k, taken)) nodes.things[k].lent = true; });
     }
@@ -433,7 +433,8 @@ window.RadarHouse = (function () {
         } else {                                 /* in one line; after a tap on the box the devices step back, so it may lie over one */
           plain = word && n.said ? n.said + " \u00b7 " + word : n.said;
           if (wide(plain, n.size, true) + (watched ? 26 : 0) > (grades ? n.w : n.room)) plain = n.said;
-          say(n.name, plain); if (watched) set(n.eye, "transform", n.see(wide(plain, n.size, true)));
+          say(n.name, plain); plain = wide(plain, n.size, true); if (watched) set(n.eye, "transform", n.see(plain));
+          if (!n.upright) { plain += watched ? 30 : 4; n.line = [n.right ? n.X - plain : n.X, n.Y - n.size, n.right ? n.X : n.X + plain, n.Y + 4]; }
         }
         set(n.g, "aria-label", V.edit ? V.told ? V.told(id) : n.whole : n.whole + (named ? ", " + words.likely : also ? ", " + words.also : "") + (watched ? ", " + words.watched : "") + (was ? ", " + was : "") + (grades ? ", " + grade : "") + ". " +
           (n.here.length ? fill(words.here, { things: n.here.join(", ") }) : words.empty));
