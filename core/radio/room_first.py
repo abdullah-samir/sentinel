@@ -90,6 +90,14 @@ def settle(config) -> None:
     became one home, or one home two. It gets the room that stands for that one in its own home, as it would have got it
     then; and the watched rooms and the plans go where their rooms are. Where all is right nothing is written."""
     book = room_book.load(config)
+    if len(book.homes) > 1:                            # with one home all rooms are in it, and each start pays for this
+        _settle_things(config, book)
+    _settle_watched(config, book)
+    _settle_plans(config, book)
+
+
+def _settle_things(config, book: Book) -> None:
+    """The devices, and the places of the box."""
     ears = {e.mac.lower(): e.network for e in outpost_book.load(config).ears if e.mac}
 
     def own(net: Any, id_: Any) -> Any:
@@ -98,8 +106,8 @@ def settle(config) -> None:
             return id_
         room = book.meant(book.name(id_), home.id)
         return room.id if room else id_
-    places.give_ids(config, {k: to for k, (id_, net) in places.came_by(config).items()
-                             if (to := own(ears.get(k, net), id_)) != id_})
+    if others := {k: to for k, (id_, net) in places.came_by(config).items() if (to := own(ears.get(k, net), id_)) != id_}:
+        places.give_ids(config, others)
     stands = _read(config, "motion-stands")
     rows = [x for x in stands.get("list", ()) if isinstance(x, dict)] if isinstance(stands.get("list"), list) else []
     rooms = {x.get("id"): x.get("in") for x in rows if isinstance(x.get("id"), str)}
@@ -109,8 +117,6 @@ def settle(config) -> None:
         for n, to in moved.items():
             rows[n]["in"] = to
         files.keep(files.folder(config) / "motion-stands.json", {**stands, "list": rows})
-    _settle_watched(config, book)
-    _settle_plans(config, book)
 
 
 def _settle_watched(config, book: Book) -> None:
