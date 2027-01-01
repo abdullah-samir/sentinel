@@ -288,7 +288,7 @@ def services(live: Any, switched_off: bool) -> List[dict]:
     now = view(live, "motion").get("now")
     if now not in (None, "off"):
         rows.append(row(NAMES["motion"], "paused" if now == "paused" else "on", "",
-                        "Sends 20 small pings a second to your router."))
+                        "Sends small pings to the devices of your network, up to 200 a second in all."))
     return rows
 
 

@@ -194,7 +194,7 @@ The **depth** decides how many follow-up checks are made, and how thorough the s
 
 | Depth | Follow-ups: levels / tasks / minutes | Recon |
 |---|---|---|
-| `quick` | 1 / 10 / 2, no chaining | fast on a /24, version detection on a single host |
+| `quick` | none | fast on a /24, version detection on a single host |
 | `standard` | 3 / 50 / 10, no chaining: detection, CVE match, a scan of hosts in scope that were only heard | as above |
 | `deep` | 4 / 200 / 20: also scripts, names, virtual hosts, CVE verification | version detection, every discovery method |
 | `paranoid` | 5 / 500 / 40: everything | also every TCP port |

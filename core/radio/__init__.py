@@ -17,7 +17,8 @@ and says so plainly when no engine is running.
   ``settings.py``  the switches
   ``record.py``    what a scan keeps of it for the report
 
-Everything only listens. The files live in memory (``files.live_dir``) or, when they must
+Everything listens; only Find it, Roll call and the movement radar also ping the own devices. The
+files live in memory (``files.live_dir``) or, when they must
 outlast a power cut, in ``data/state/radio``.
 """
 
