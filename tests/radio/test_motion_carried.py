@@ -21,7 +21,13 @@ AWHILE = 3 * MINUTE                        # it has stood there for a while: wha
 @pytest.fixture
 def make(tmp_path, monkeypatch):
     quick(monkeypatch)
-    return lambda **how: Carried(tmp_path, **how)
+
+    def make(**how):
+        box = Carried(tmp_path, **how)
+        for other in ("home", "draft", "walk", "plan"):    # what the other parts would like to know first
+            box.part.kept.put_away(other)
+        return box
+    return make
 
 
 @pytest.fixture
@@ -586,8 +592,8 @@ def test_no_lamp_at_all(make):
     box.part.trial.results["alone"] = (9, 10)
     box.until(lambda: box.stand.stood)
     study = box.stand
-    box.behind(OFFICE).behind(HOME).until(lambda: box.question)
-    assert box.question["id"] == "box-room" and box.ask("box_room", id=box.room("Study")).ok
+    box.behind(OFFICE).behind(HOME).until(lambda: asks(box, "box-room"))
+    assert asks(box, "box-room") and box.ask("box_room", id=box.room("Study")).ok
     box.until(lambda: box.stand is study)
     assert box.stand is study and box.part.trial.results == {"alone": (9, 10)}
 
@@ -735,7 +741,7 @@ def test_look_round_is_offered_last_and_only_when_it_would_help(make):
     assert box.ask("answer", id="look", yes=False).ok and box.run(1).question is None
     box.restart().run(5)
     assert box.question is None                            # it was put away
-    box.part.kept._said.later.clear()
+    del box.part.kept._said.later["look"]
     assert box.run(1).question["id"] == "look"
     box.part.stand.looked({box.macs[0].lower(): 90.0}, None)
     assert box.run(1).question is None
