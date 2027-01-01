@@ -72,6 +72,15 @@ int main() {
         taken, kept, static_cast<unsigned long long>(worst));
   CHECK(!b.shorts && !b.many && !b.word, "a look alone notes nothing of a short one");
 
+  // what the real chip wrote for frames of 32 and 129 bytes, the check sum in them
+  static_assert(Blocks::body(32) == 28 && Blocks::body(129) == 128 && Blocks::body(14) == 12 &&
+                Blocks::body(0x0E000000 | 133) == 132 && Blocks::body(5) == 4, "the check sum stays away");
+  b = {};
+  lay(204, 128, 1, 32);
+  CHECK(b.whole<Chip>(LIST, LIST, 1) && !b.odd);
+  lay(176, 0, 1, 129);
+  CHECK(b.whole<Chip>(LIST, LIST, 1) && !b.odd);
+
   // the shortest frames that there are: a receipt with and without its wave, a frame of the head alone
   lay(48 + 14, 0, 1, 14);
   CHECK(b.whole<Chip>(LIST, LIST, 1));
@@ -118,17 +127,18 @@ int main() {
   b = {};
   for (const uint32_t wave : {0u, 128u, 384u}) {
     for (uint32_t frame = 10; frame < 1600; frame += 13) {
-      lay(48 + wave + frame, wave, 1, frame);
+      const uint32_t there = 48 + wave + Blocks::body(frame);
+      lay(there, wave, 1, frame);
       CHECK(b.whole<Chip>(LIST, LIST, 1) && !b.news(), "%u", frame);
-      lay(48 + wave + frame, wave, 1, 0x41000000 | (frame + 1));
+      lay(there, wave, 1, 0x41000000 | (frame + 5));
       CHECK(b.whole<Chip>(LIST, LIST, 1) && !b.news(), "%u", frame);
-      lay(48 + wave + frame, wave, 2, frame + 1, 9);
+      lay(there, wave, 2, frame + 5, 9);
       CHECK(b.whole<Chip>(LIST, the_end(2), 2) && !b.news(), "%u", frame);
     }
   }
-  lay(48 + 128 + 300, 128, 1, 0x00005000 | 304);
+  lay(48 + 128 + 300, 128, 1, 0x00005000 | 310);
   for (int k = 0; k < 3; k++) CHECK(b.whole<Chip>(LIST, LIST, 1));
-  CHECK(b.odd == 3 && b.news() == 3 && b.odd_word == Chip::list[0] && b.odd_behind == 0x5130 &&
+  CHECK(b.odd == 3 && b.news() == 3 && b.odd_word == Chip::list[0] && b.odd_behind == 0x5136 &&
         Blocks::wave(b.odd_head) == 128, "%u", b.odd);
 
   // the line about it

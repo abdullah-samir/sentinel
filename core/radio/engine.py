@@ -704,10 +704,10 @@ class Engine:
         self.board.frame(frame)
         if frame.get("t") == "guard_trace":            # once after a fall: why it falls is not known
             log.warning("radio: where the board fell: %.600s", json.dumps(frame, default=str))
-        elif isinstance(self.said, protocol.Blocks) and mono >= self._due["blocks"]:
+        elif isinstance(self.said, protocol.Blocks) and self.said.short and mono >= self._due["blocks"]:
             self._due["blocks"] = mono + TOLD_EVERY
-            log.info("radio: the board %s: %.400s", "gave back blocks that would have brought it down"
-                     if self.said.short else "met blocks of an odd length", json.dumps(frame, default=str))
+            log.info("radio: the board gave back blocks that would have brought it down: %.400s",
+                     json.dumps(frame, default=str))
         if isinstance(self.said, protocol.Roster):
             self._guard(self.presence.feed, self.said, mono)
         elif isinstance(self.said, protocol.Proof) and self.said.part == self.said.of - 1:

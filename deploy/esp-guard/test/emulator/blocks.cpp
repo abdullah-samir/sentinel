@@ -44,7 +44,8 @@ volatile uint32_t played, bad, frames, waves;
 volatile int kind;
 wifi_promiscuous_cb_t to_frames;
 wifi_csi_cb_t to_waves;
-wifi_promiscuous_filter_t filter = {WIFI_PROMIS_FILTER_MASK_MGMT}, ctrl = {0};
+// What the program itself wants to hear: frames that the radio could not read as well (kind 4).
+wifi_promiscuous_filter_t filter = {WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_MISC}, ctrl = {0};
 
 // Quick numbers: the chip's own source makes its caller wait, and then nobody else gets a turn.
 uint32_t chance = 20270101;
@@ -109,7 +110,7 @@ void wifi(void*) {                            // what the library's own task doe
       esp_rom_delay_us(roll(900));            // at any moment between two ticks
     } else {
       const uint32_t length = 60 + roll(300);
-      receive(48 + WAVE + length, WAVE, length, 0);
+      receive(48 + WAVE + ((length - 1) & ~3u), WAVE, length, 0);          // without the check sum
     }
     wdevProcessRxSucDataAll();
   }
