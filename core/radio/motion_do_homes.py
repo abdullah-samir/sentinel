@@ -124,8 +124,8 @@ class HomeOrders(Orders):
 
     # --- another place -------------------------------------------------------------------------------
     def _do_home_new(self, _args: dict) -> Answer:
-        """This network is another place, and gets a home of its own. When it was taken for one of a known home,
-        whatever only it knows takes its room along."""
+        """This network is another place, and gets a home of its own. When it was taken for one of a known home, that
+        one keeps what is its own (:meth:`_home_apart`)."""
         why, home, net = self._no_rooms_now(), self._rooms_book.home_of(self.places.net), self.places.net
         if why or self.walk.walking:
             return Answer(False, why or words.FINISH_FIRST)
