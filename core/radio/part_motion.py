@@ -73,7 +73,7 @@ from core.radio.motion_place import LASTED_S, PLACE, WISH, Place, Places, Wish
 from core.radio.motion_record import Records
 from core.radio.motion_rooms import likeliest, merged
 from core.radio.motion_round import SHOWN_S
-from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, FIND_S, FIVE_S, LEASE_S, LINES_S,
+from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, FIND_S, FIVE_S, LEASE_S, LEFT_S, LINES_S,
                                    MISSED, MISSED_OF, MISSED_TIMES, NAMES_S, PLACE_S, PLAN_S, RATE,
                                    REPAIR_S, ROUTER_S, SHORT_S, SKIPS, SLOWLY_S, SURELY, TAUGHT, TOP,
                                    TRIES, TURN_RATE, CALLED, LATER, Question, Run, join)
@@ -689,8 +689,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         self._as_set(run)
         run.lines.follow()
         if run.is_due("leave", mono, 10):
-            for key in run.lines.leave(run.at):
-                run.shapes.forget(key)                 # with his place he may come back
+            self._leave(run)
         who = tuple((x.key, x.ident, x.kind) for x in run.lines.all.values())
         if who != run.who:
             run.who = who
@@ -735,6 +734,11 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             self._keep_place(slowly)
         if self.wish.tries and mono - run.began > LASTED_S:
             self._want(True)                           # this time it lasts
+
+    @staticmethod
+    def _leave(run: Run, silent: Optional[float] = None) -> None:
+        for key in run.lines.leave(run.at, silent):
+            run.shapes.forget(key)                     # with his place he may come back
 
     def _look_round(self, run: Run, paused: str) -> None:
         turn = run.round
@@ -822,6 +826,8 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if left and not self.places.net:
             self._lessons_of_before(left)
         self._lessons_rest(left)
+        if run:                                        # a line stays for ten silent minutes, but whoever was left behind is
+            self._leave(run, LEFT_S)                   # not here: he gets no key, and says nothing of what home this is
         place = self.places.enter(net, self._home, {
             x.ident: x.key for x in run.lines.all.values() if x.kind != "light" and x.key != ROUTER} if run else {})
         self.stands.trim(self._home)

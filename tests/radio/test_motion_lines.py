@@ -63,6 +63,21 @@ def test_a_device_of_an_own_access_point_is_ours_also_when_the_board_does_not_sa
     assert [x.name for x in all_.all.values()] == ["Router", "lamp"]
 
 
+def test_an_access_point_of_another_place_is_none_of_ours_here_although_the_board_still_says_so():
+    """It remembers four that it was told. In the office those at home are still among them, with all whom it has heard
+    there, and nobody of them stands in the office."""
+    there, rows = replace(HOME, elsewhere=frozenset({THEIRS})), (Sender(0, ROUTER, 0, True), Sender(1, LAMP, 0, True),
+                                                                 Sender(7, THEIRS, 7, True), Sender(8, LAPTOP, 7, True))
+    out = Lines(ROUTER, lambda mac: "")
+    out.router(0.0, "Router", "192.0.2.1", -50)
+    out.who(Who(rows), BOOK, there, {}, 0.0)
+    assert [(x.name, x.kind) for x in out.all.values()] == [
+        ("Router", "router"), ("lamp", "fixed"), ("Light 1", "light"), ("Light 2", "light")]
+    assert set(out.keys) == {LAMP.lower()}, "and nobody else gets a key here"
+    out.who(Who(rows), BOOK, HOME, {}, 1.0)
+    assert LAPTOP.lower() in out.keys, "at home it is"
+
+
 def test_a_number_that_somebody_else_gets_does_not_take_over_what_was_measured():
     all_ = lines(Sender(1, LAMP, 0, True), Sender(2, "", 7, False))
     says(all_, 1, seconds=5)
@@ -89,6 +104,14 @@ def test_who_is_silent_for_ten_minutes_leaves_but_never_the_router():
     assert len(gone) == 1 and {x.name for x in all_.all.values()} == {"Router", "laptop"}
     all_.who(Who((Sender(1, LAMP, 0, True),)), BOOK, HOME, {}, LEAVE_S + 2)
     assert all_.with_number(1).name == "lamp" and [all_.with_number(1).key] == gone, "it is him"
+
+
+def test_when_the_box_comes_into_another_network_half_a_minute_is_enough():
+    all_ = lines(Sender(1, LAMP, 0, True), Sender(2, LAPTOP, 0, True))
+    says(all_, 2, at=100.0)
+    lamp = next(k for k, x in all_.all.items() if x.name == "lamp")
+    assert all_.leave(102.0) == [] and all_.leave(102.0, 30.0) == [lamp]
+    assert {x.name for x in all_.all.values()} == {"Router", "laptop"} and all_.keys[LAMP.lower()] == lamp
 
 
 def test_what_is_carried_about_is_a_dot_and_what_keeps_its_strength_a_line():

@@ -30,7 +30,8 @@ ENOUGH = 3                                 # so many devices of one home have to
 
 class HomeOrders(Orders):
     def _begin_homes(self) -> None:
-        self._homes_due, self._homes_looks = self.box.mono() + BEGINS_S, 0
+        self._homes_from = self.box.mono()             # since then the box is behind this router
+        self._homes_due, self._homes_looks = self._homes_from + BEGINS_S, 0
 
     def _ask_home(self) -> List[Tuple[int, Question]]:
         """Where the box knows no other home there is nothing to ask."""
@@ -61,10 +62,12 @@ class HomeOrders(Orders):
                 self.news = answer.words, self.box.mono()
 
     def _here_now(self, run: Optional[Run]) -> set:
-        """Every device that is here: heard by the radar, or found behind this router by the newest scan that has
-        met it. As in ``places.json``."""
+        """Every device that is here: heard by the radar since the box is behind this router, or found behind it by the
+        newest scan that has met it. As in ``places.json``. A line alone says nothing: those of the place where the box was
+        before stay for some minutes, and the board still names whom it has heard there."""
         return {d.key for d in self.box.known().devices if d.here} | (
-            {x.ident for x in run.lines.all.values() if x.kind != "light"} if run else set())
+            {x.ident for x in run.lines.all.values() if x.kind != "light" and x.heard > max(x.since, self._homes_from)}
+            if run else set())
 
     def _homes_here(self, run: Optional[Run]) -> Counter:
         """How many of these stand in rooms of each other home. Several entries of one device are one."""

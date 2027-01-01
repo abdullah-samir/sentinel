@@ -8,7 +8,7 @@ import pytest
 
 from core import device_bonds
 from core.radio import files, outpost_book, places, room_book
-from core.radio.known import Device
+from core.radio.known import Device, Point
 from core.radio.motion_do_plan import PlanOrders
 from core.radio.motion_kept import Watched
 from core.radio.part_motion import MotionPart
@@ -60,13 +60,18 @@ def scan(lab, *here):
 
 
 def goes(lab, router, *here, hears=False):
-    """The box is behind this router now. ``hears``: the board still hears who was around it."""
-    lab.home = replace(lab.home, router=("192.0.2.1", router))
-    for r in lab.air.radios.values():
-        r.on = hears or r.ap
-    if not hears and lab.part.run:
-        for key in [k for k, x in lab.part.run.lines.all.items() if x.kind != "router"]:
-            del lab.part.run.lines.all[key]
+    """The box is behind this router now. ``hears``: nobody has carried it, so the board still hears who was around it, by
+    the same access point. Else it was on the way for a minute, and there is another one."""
+    radios, home = lab.air.radios, lab.home
+    for r in radios.values():
+        r.on = hears
+    if not hears:
+        if lab.part.run:
+            lab.run(40, 1.0)
+        radios.setdefault(router, sim.Radio(router, sim.OWN_SIGNAL, ssid="Elsewhere", ap=True, rate=40)).on = True
+        home = replace(home, points={router: Point(router, radios[router].ssid, 6)}, link=replace(home.link, bssid=router),
+                       elsewhere=(home.elsewhere | home.points.keys()) - {router})
+    lab.home = replace(home, router=("192.0.2.1", router))
     scan(lab, *here)
     return lab.run(3)
 
@@ -77,6 +82,29 @@ def question(lab):
 
 
 # --------------------------------------------------------------------------- the box finds out by itself
+def test_a_trip_with_the_radar_on_does_not_make_the_office_a_part_of_the_home(box):
+    """Nobody switches the radar off before he goes. The lines of the devices at home stay for ten minutes, and the board
+    goes on naming whom it has heard: that says nothing of who is here."""
+    places.set_place(box.config, sim.LAPTOP, "Study")
+    goes(box, OFFICE, DESK).run(75)
+    assert box.names() == [] and room_book.load(box.config).home_of(OFFICE) is None and question(box) == "home"
+    assert box.view("motion")["unread"] == ""
+    places.set_place(box.config, sim.LAMP, "Kitchen, On a shelf")          # Assets shows the devices of every place
+    goes(box, HOME, LAMP, CAMERA, PLUG)
+    assert box.room("Kitchen")["things"] == 2 and box.names() == ["Kitchen", "Hall", "Study"]
+
+
+def test_a_word_for_a_device_that_was_heard_in_both_networks_means_the_one_of_now(box):
+    """Two routers in one flat. What the card has of the networks is only written when something would be lost, so the
+    order in it does not say where the box is."""
+    if box.part.run is None:
+        pytest.skip("heard is who has a line")
+    goes(box, OFFICE, DESK, hears=True)
+    goes(box, HOME, LAMP, CAMERA, PLUG, FRIDGE, hears=True)
+    places.set_place(box.config, sim.LAPTOP, "Attic")
+    assert room_book.load(box.config).named("Attic").net == HOME and places.net_of(box.config, LAMP) == HOME
+
+
 def test_a_new_router_at_home_brings_everything_back(box):
     home, ids = room_book.load(box.config).here, {n: box.id(n) for n in box.names()}
     box.do("watch_rooms", ids=[ids["Hall"]], likely=True)

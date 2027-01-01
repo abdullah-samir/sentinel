@@ -283,11 +283,14 @@ def _typed(config, key: str, word: str, before: str, net: str = "") -> str:
 
 
 def net_of(config, key: str) -> str:
-    """The router behind which the radar has met this device last, "" when it never has. Who had which key on the
-    page stands in ``motion-place.json``, by network, the one used last at the end."""
+    """The router behind which the radar has met this device: the one of now when it was met there, else the last one, ""
+    when it never was. Who had which key on the page stands in ``motion-place.json``, by network, the one used last at the
+    end; but that file is only written when something in it would be lost, so the list of rooms says where the box is now."""
     said = files.read_json(files.folder(config) / "motion-place.json")
     nets = said.get("nets") if isinstance(said, dict) else None
-    for net, place in reversed(nets.items()) if isinstance(nets, dict) else ():
+    nets, now = nets if isinstance(nets, dict) else {}, room_book.load(config).net
+    for net in dict.fromkeys((*(n for n in (now,) if n in nets), *reversed(nets))):
+        place = nets[net]
         keys = place.get("keys") if isinstance(place, dict) else None
         if key == net.lower() or isinstance(keys, dict) and key in keys:
             return net                                 # it is this router itself, or was heard behind it

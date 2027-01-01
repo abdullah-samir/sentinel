@@ -485,6 +485,11 @@ class Lines:
         return line.key
 
     def _ours(self, row: protocol.Sender, home: Home) -> bool:
+        """The board remembers four access points that it was told are ours, also those of the place where the box was
+        before: who stands in its list with them is not here."""
+        point = row if row.ap else self._rows_of.get(row.point)
+        if point is not None and point.mac in home.elsewhere:
+            return False
         if row.ap:
             return row.own or home.is_own(row.mac)
         return row.own or row.point is not None and self._by_number.get(row.point) == ROUTER
@@ -574,8 +579,10 @@ class Lines:
             if line.lies is None:                              # it is new
                 self._take(line)
 
-    def leave(self, at: float) -> List[str]:
-        gone = [k for k, x in self.all.items() if at - x.heard > LEAVE_S and k != ROUTER]
+    def leave(self, at: float, silent: Optional[float] = None) -> List[str]:
+        """Who was not heard for so many seconds (``LEAVE_S``) has no line any more. His key stays his."""
+        most = LEAVE_S if silent is None else silent
+        gone = [k for k, x in self.all.items() if at - x.heard > most and k != ROUTER]
         for key in gone:
             number = self.all.pop(key).number
             if number is not None:

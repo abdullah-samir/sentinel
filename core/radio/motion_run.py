@@ -87,6 +87,8 @@ TRIES = 4                                  # so often it is asked for them in va
 TOP = 2.5                                  # the curve's upper edge, in limits: limit = 0.4
 PLAN_S, LINES_S = 1.0, 5.0                 # the pings are planned, the lines of the view renewed
 FIND_S = 5.0                               # between two looks into the kernel's table
+LEFT_S = 30.0                              # who is silent for so long when the box comes into another network was left
+#                                            behind in the one before
 TURN_RATE = 1.5                            # pings a second for each while somebody turns round
 SURELY = 1.05                              # limits: movement, but nobody knows how much
 BEAM_S = 4.0                               # the board holds a beam for 5 s
@@ -261,7 +263,7 @@ RANKS = {name: rank for rank, name in enumerate((
 
 
 __all__ = ["AGAIN_S", "BEAM_S", "BEGINS_S", "BOARD", "BROKEN_S", "CALLED", "FIND_S", "FIVE_S", "HOOKS", "LATER",
-           "LEASE_S", "LINES_S", "MISSED", "MISSED_OF", "MISSED_TIMES", "MORE_MOST", "NAMES_S", "Orders",
+           "LEASE_S", "LEFT_S", "LINES_S", "MISSED", "MISSED_OF", "MISSED_TIMES", "MORE_MOST", "NAMES_S", "Orders",
            "PLACE_S", "PLAN_S", "Question", "RANKS", "RATE", "REPAIR_S", "ROOM_FOR", "ROUTER_S", "Run", "SCENE",
            "SHORT_S", "SKIPS", "SLOWLY_S", "SUBJECTS", "SURELY", "TAUGHT", "TOP", "TRIES", "TURN_RATE", "join",
            "twice"]
