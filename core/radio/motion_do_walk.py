@@ -521,7 +521,7 @@ class WalkOrders(Orders):
             self.things.look()             # the walk may have made some of its rooms
             self._heed_rooms()
             self._only_the_walk()
-            if self._mark_place() and stand.begun and not stand.walk:
+            if self._mark_place() and not stand.walk:          # one with a walk is kept anyway
                 self._keep_stand()
         return Answer(not why, why)
 
