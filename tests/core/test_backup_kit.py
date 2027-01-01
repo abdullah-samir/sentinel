@@ -166,7 +166,7 @@ def test_the_small_backup_has_what_nobody_can_download(old):
 MADE = ("settings.json", "places.json", "outposts.json", "motion-watch.json", "motion-teach.json",
         "motion-place.json", "motion-records.json", "rooms.json", "motion-stands.json", "motion-more.json",
         "air/oven-20260101-a1b2c3.json")                        # by a person
-HOME = ("floor-plan.json", "walks/w1a2b3c.json", "walks/draft.json")       # too, but not for everybody
+HOME = ("floor-plan.json", "floor-plan.last.json", "walks/w1a2b3c.json", "walks/draft.json")   # too, but not for everybody
 NOTED = ("guard.json", "proof.json", "jam.json", "reach.json", "notices.json", "events.jsonl",
          "diary.jsonl.1", "radar/day-2027-01-15.jsonl", "radar/saved/20270115-080000-4f3a.json.gz",
          "learned/0a1b2c3d4e5f6071.npz", "motion-on.json", "later.json",   # one is of tomorrow
@@ -214,7 +214,7 @@ def test_the_plan_of_the_home_is_in_no_backup_that_everybody_can_read(old):
     top = _unpack(old.archive(), old.tmp / "new")
     assert not [p for p in top.rglob("*") if p.is_file() and b"NOBODY-ELSE" in p.read_bytes()]
     names = {p.name for p in top.rglob("*")}
-    assert not names & {"floor-plan.json", "walks", *ASIDE} and "device_bonds.json" in names
+    assert not names & {"floor-plan.json", "floor-plan.last.json", "walks", *ASIDE} and "device_bonds.json" in names
     assert "the plan of the home" in said.split("Left out on purpose:")[1]
     left = next(top.rglob("left-out.txt")).read_text()
     assert "the plan of the home" in left
