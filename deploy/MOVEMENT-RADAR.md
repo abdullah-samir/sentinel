@@ -112,7 +112,8 @@ there is lost. A deleted room can be brought back with all that stood in it.
 **Another home.** A room belongs to a home, and the box knows a home by its router. In a new network the list is empty
 at first. When three devices that stand in rooms of your home are there, and they are more than half of all that stand
 anywhere, it is your home with a new router, and everything is back. Else the box asks once: *It is the same home*, or
-*Another place*. A wrong answer is put right by *This is another place*.
+*Another place*. A wrong answer is put right by *This is another place*: then each of the two has again what was made
+there.
 
 **Watch only some rooms.** Then only movement in them is told aloud; everything goes on being measured and noted.
 "Movement in Study" is said only in seconds in which the radar names the study. It never says that a watched room is
