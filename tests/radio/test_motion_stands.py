@@ -268,6 +268,13 @@ def test_carried_twice_before_anybody_answered_nothing_is_lost():
     assert s.directions.angles and s.directions.hand and s.north == 120.5
 
 
+def test_a_place_where_a_walk_was_begun_is_kept():
+    stands = Stands()
+    begun = stands.use(stands.new(begun="w1a2b3c"), HOME)
+    stands.use(stands.new(), OFFICE)
+    assert again(stands).of(begun.id).begun == "w1a2b3c" and not begun.bare
+
+
 @pytest.mark.parametrize("raw", [
     None, [], "x", {"v": 1}, {"v": VERSION + 1, "list": [{"id": "s1a2b3c", "net": HOME, "room": "Study"}]},
     {"v": 1, "now": [1], "list": {"a": 1}}, {"v": 1, "now": {HOME: ["s1a2b3c"]}, "list": [3, None, {}, {"id": "x"}]},
@@ -403,7 +410,7 @@ def test_when_it_was_another_home_after_all_the_old_place_has_its_name_again():
     s.directions.hand[NAMES[5]] = (.1, .9)
     s.tests["walk"] = (3, 10)
     twin = stands.of(s.twin)
-    assert s.since(twin) == {"walk": "", "north": None, "tests": {"walk": (3, 10)},
+    assert s.since(twin) == {"walk": "", "begun": "", "north": None, "tests": {"walk": (3, 10)},
                              "directions": Directions({}, {NAMES[5]: (.1, .9)}, False)}
     assert stands.as_before(s) is twin and twin.id == id_ and s.id != id_
     assert stands.last(HOME) is twin and stands.last(OFFICE) is s and not s.twin

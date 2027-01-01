@@ -278,6 +278,11 @@ class StandOrders(Orders):
                 and (s.net == here.net or home is not None and book.home_of(s.net) is home)
                 and (not room or room == (book.now(s.in_) or s.room) or not s.room and (late or s.id != here.before))]
 
+    def _may_be_one(self, a: Stand, b: Stand) -> bool:
+        """Has nobody said that these two places are in different rooms?"""
+        one, other = (self._book().now(s.in_) or s.room for s in (a, b))
+        return not one or not other or one == other
+
     def _learned_here(self) -> bool:
         """Is there more than the room of the box and the strengths?"""
         here = self.stand
@@ -330,9 +335,9 @@ class StandOrders(Orders):
     def _another_router(self, run: Optional[Run]) -> None:
         """The network of now belongs to the home in which the box stood just before: there is a new router, and
         nobody has carried the box. So the place goes along, and the strengths decide as after a start."""
-        here, before = self.stand, self.stands.of(self.stand.before)
-        if before is None or here.moved or here.walk or before.net == here.net \
-                or not self._home(here.net) or before not in self._known_here(here):
+        here, before, home = self.stand, self.stands.of(self.stand.before), self._home(self.stand.net)
+        if before is None or here.moved or here.walk or before.net == here.net or not home \
+                or home != self._home(before.net) or not self._may_be_one(here, before):
             return
         self._lessons_rest(here)
         self.stands.along(before, here.net).takes(here)
@@ -501,7 +506,7 @@ class StandOrders(Orders):
             return Answer(False, room_book.NOT_THERE if self.places.net else room_book.NO_NET)
         left, before = self._left(), (here.room, here.in_, here.moved)
         here.room, here.in_ = (room.name, room.id) if room else ("", "")
-        here.moved = here.moved and (room is None or left in self._known_here(here))
+        here.moved = left is not None and self._may_be_one(here, left)     # another room: then it was carried
         if not self._keep_place():
             here.room, here.in_, here.moved = before
             return Answer(False, words.NOT_SAVED)
