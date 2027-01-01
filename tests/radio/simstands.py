@@ -50,9 +50,11 @@ class NoWaves(SimWorker):
 
 
 class Carried:
+    worker = NoWaves                       # who needs somebody that moves takes SimWorker
+
     def __init__(self, root, devices: int = 4, on: bool = True, spot: str = "Study") -> None:
         lab = self.lab = Lab(root, MotionPart, addition=True)
-        lab.signals = NoWaves(lab)
+        lab.signals = self.worker(lab)
         lab.board._listen = lambda passed: None
         self.macs = [f"00:00:5E:00:54:{n:02X}" for n in range(devices)]
         radios = {m: lab.air.radios[m] for m in (sim.PI, sim.ROUTER)}
@@ -121,7 +123,7 @@ class Carried:
         if power:
             lab.board.restart()
         lab.board.now, lab.heard = lab.time, lab.steady
-        lab.questions, lab.signals = [], NoWaves(lab)
+        lab.questions, lab.signals = [], self.worker(lab)
         lab.engine = lab._engine((MotionPart,))
         return self.run(run)
 

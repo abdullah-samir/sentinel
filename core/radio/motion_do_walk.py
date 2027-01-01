@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, List, Optional, Tuple
 
 from core.radio import motion_walk_words as walk_words, motion_words as words, room_book
 from core.radio.motion_one import Row
@@ -253,6 +253,21 @@ class WalkOrders(Orders):
     def _delete_walk(self, id_: str) -> None:
         self._heads.pop(id_, None)
         self._desk.ask(f"delete {id_}", partial(self._walks.delete, id_, self._turn_of()), keeps=True)
+
+    def _forget_walk(self, id_: str) -> None:
+        """Deleted for good, also where an older program has kept it."""
+        self._delete_walk(id_)
+        self._desk.ask(f"forget {id_}", partial(self._walks.forget_old, id_), keeps=True)
+
+    def _walks_gone(self, nets: Collection[str]) -> None:
+        """The home behind these routers was forgotten with all that is in it, so with every walk through it, also one
+        that waits."""
+        draft = self.walk.draft
+        if draft and draft.about.net in nets:
+            self.walk.draft = None
+            self._clear_draft(draft.about.id)
+        for id_ in [x.id for x in (self._heads or {}).values() if x.net in nets]:
+            self._forget_walk(id_)
 
     def _interrupt(self, gave_up: bool = False) -> None:
         """The walk ends in the middle, and what there is of it waits."""
@@ -561,8 +576,7 @@ class WalkOrders(Orders):
                 return Answer(False, words.NOT_SAVED)
         self._do_walk_stop({})
         if id_ and not self._has_a_place(id_):
-            self._delete_walk(id_)
-            self._desk.ask("forget", partial(self._walks.forget_old, id_), keeps=True)
+            self._forget_walk(id_)
         self._whose_walk()
         return Answer(True, words.WALK_FORGOTTEN)
 

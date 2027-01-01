@@ -14,14 +14,25 @@ from core.radio.motion_run import RANKS
 from core.radio.motion_stands import FILE as STANDS
 from core.radio.motion_walk import YOUNG_S
 from tests.radio.simrooms import ROOMS, Home
-from tests.radio.simstands import HOME, HOME_2, LATE, MINUTE, OFFICE, SOON, Carried, quick
+from tests.radio.simstands import HOME, HOME_2, LATE, MINUTE, OFFICE, SOON, Carried, NoWaves, quick
 from tests.radio.test_motion_carried import MOVED, joins
 
 KNOWN = MINUTE + 14                        # by then the box has found out that it stands at a place that it knows
 
 
+class Says(NoWaves):
+    """No raw waves come here either, which saves most of the time. It says all the same that somebody moves."""
+
+    def turn(self):
+        self._said = self.says(self.lab) if self.says and self.state != "off" else None
+
+    def answer(self):
+        return self._said
+
+
 class Walker(Carried):
     """A home with three rooms and four lamps, and somebody who walks through them."""
+    worker = Says
 
     def __init__(self, root, stands=None, **how):
         self.louder = stands if stands is not None else {}     # device -> the room in which it is loud
@@ -34,7 +45,9 @@ class Walker(Carried):
         """After every start of the program."""
         self.home = Home(self.lab)
         self.home._of = self.louder
-        self.part.signals.state = lambda at: {"state": "on", "breath_in": None, "learned": 100}
+        signals = self.part.signals
+        signals.state = lambda at: {"state": "on", "breath_in": None, "learned": 100}
+        signals._first, signals._last = 0.0, 1e9               # as if they came all the time
         return self
 
     def restart(self, power=False, run=2.0):
@@ -376,6 +389,23 @@ def test_forget_the_walk_is_the_only_thing_that_deletes_it(box):
     assert box.files == [] and box.stand.walk == "" and box.walk["proof"] is None and box.walk["draft"] is None
     box.restart()
     assert box.files == [] and box.walk["proof"] is None and box.part._walks_free() == []
+
+
+def test_a_home_that_is_forgotten_takes_its_walks_along(box):
+    """With all that is in it (SPEC 7), also one that waits. The walk of the home of now stays."""
+    box.begins().goes(*ROOMS, "Kitchen", seconds=6)
+    box.behind(OFFICE)
+    assert len(box.files) == 2 and box.walk["draft"]
+    assert box.ask("home_new").ok
+    for name in ROOMS:
+        assert box.ask("room_add", name=name).ok
+    assert box.ask("home_gone", sure=True).ok
+    box.run(1)
+    assert box.files == [] and box.walk["draft"] is None and not box.part._heads
+    assert not any(s["walk"] for s in box.card(STANDS)["list"])
+    box.walks()
+    box.restart()
+    assert box.files == [f"{box.stand.walk}.json"] and box.walk["proof"]
 
 
 def test_what_cannot_be_saved_is_not_forgotten(box, monkeypatch):
