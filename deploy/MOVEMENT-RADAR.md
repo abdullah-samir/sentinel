@@ -33,6 +33,12 @@ asked, in no answer, only a faint sign in the picture. But it stays known, so no
 back. Single lines beat the rings, and what was left out by hand stays out. The box keeps the choice for each
 network. On the panel the row *Lines* goes from all to near, near and middle, and the chosen ones.
 
+**The view Rooms** lists your rooms in your own order: how well movement in each was noticed on your walk, what stands
+there, and when something moved there last. A tap opens a row: *Rename*, *Join with*, *Delete*, and two buttons for the order.
+*Last hour* shows for each room the minutes in which the radar named it; what it could not name stands below as *Room not
+known*, and minutes without a measurement stay empty. *Watch* has only movement in this room told. On the panel the row
+*Rooms* does the same, one room after the other, and the large word there is about the watched room.
+
 **Begin anew**, at the end of *Set up*, forgets the directions and the curve: press it when you have put the box somewhere else.
 
 It stays on until you switch it off. After a restart of the program or of the whole box, also after a
