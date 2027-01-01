@@ -34,7 +34,7 @@ project in plain English (29 pages).
 <td width="50%" valign="top"><b>Tripwire: see who searches your network.</b> It keeps a few false doors open that nobody at home needs. Whoever touches one, or goes through the addresses, appears within a second on the dashboard and lights up the front panel, as a short story with what to do. Off until you switch it on. <a href="deploy/TRIPWIRE.md">How it works</a><br><br><img src="docs/images/tripwire.webp" alt="Tripwire page with an alarm: a laptop searched the network and then tried to sign in at the false camera page"></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><b>Movement radar: the Wi-Fi notices who walks by.</b> The sensor board measures how the waves of the devices around change when somebody walks between them. Draw your home from its rooms, walk through it once with your phone, and the plan shows in which room something moves, most likely. Watch only one room if you like, or look back over the last seven days. It calibrates itself and goes on after a restart. An experiment. <a href="deploy/MOVEMENT-RADAR.md">How it works</a><br><br><img src="docs/images/radar.webp" alt="Radar page: the box in the middle, a line to every device, and a green cloud where lines are disturbed"></td>
+<td width="50%" valign="top"><b>Movement radar: the Wi-Fi notices who walks by.</b> The sensor board measures how the waves of the devices around change when somebody walks between them. Draw your home from its rooms, walk through it once with your phone, and the plan shows in which room something moves, most likely. Watch only one room if you like, or look back over the last seven days. It calibrates itself and goes on after a restart. An experiment. <a href="deploy/MOVEMENT-RADAR.md">How it works</a><br><br><img src="docs/images/radar.webp" alt="Radar page: the plan of an invented home, the kitchen bright and marked as likely, the hall as possible, and a line from every device to the box"></td>
 <td width="50%" valign="top"><b>One report with a grade.</b> The main reason and the totals come first, then the worst risks, attack chains that join the evidence of several modules, and every device. It also says what was skipped or cut short.<br><br><img src="docs/images/report-summary.webp" alt="Top of a report with the grade F and the number of findings"></td>
 </tr>
 </table>
@@ -86,6 +86,10 @@ project in plain English (29 pages).
 <tr>
 <td width="50%" valign="top"><b>Look at one repair.</b> What was found before, what is there now, and why that is a proof.<br><br><img src="docs/images/repair-proven.webp" alt="Page of one repair with the verdict: Repaired, proven"></td>
 <td width="50%" valign="top"><b>Keep it up to date.</b> Every tool with its version, and a button where there is a newer one.<br><br><img src="docs/images/health.webp" alt="Health page with the installed and the newest version of each tool; two have an update"></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><b>Draw your home.</b> Rooms, the box and the devices at their places, by dragging, by taps alone or by keys. A rough sketch is enough, and it is saved by itself.<br><br><img src="docs/images/radar-plan.webp" alt="The plan of an invented home while it is edited: the kitchen is chosen, and a bar offers to move, resize or rename it"></td>
+<td width="50%" valign="top"><b>Watch one room from your phone.</b> Only movement in that room is told brightly, likely and never for certain.<br><br><img src="docs/images/radar-phone.webp" width="260" alt="The page Radar on a phone: Movement in Kitchen, the kitchen green on the plan, and the last ten minutes below it"></td>
 </tr>
 </table>
 
