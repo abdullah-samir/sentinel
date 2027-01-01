@@ -1,8 +1,9 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Evenings by lot: rooms come, go, get other names and become one; devices and the box go from room to room; a plan is
-drawn; somebody walks through the rooms, or is interrupted; the box is carried about, into the office, home again; the
-board, the program and the power restart. After every step the box says what its owner remembers (``simhouse.Mind``), and a
-new start changes nothing. More of them: ``Evening(path, seed).lives(40)``."""
+drawn; somebody walks through the rooms, or is interrupted; the box is carried about, into the office, home again; there
+is a new router at home, and then the old one again; the board, the program and the power restart. After every step the
+box says what its owner remembers (``simhouse.Mind``), and a new start changes nothing. More of them:
+``Evening(path, seed).lives(40)``."""
 import json
 import logging
 import random
@@ -13,7 +14,7 @@ import pytest
 
 from core.radio import room_book
 from tests.radio.house_fields import faults, rules
-from tests.radio.simhouse import CABLE, HIGH, HOME, LAMPS, MOVED, OFFICE, ROOMS, House, Spot
+from tests.radio.simhouse import CABLE, HIGH, HOME, HOME_2, LAMPS, MOVED, OFFICE, ROOMS, House, Spot
 from tests.radio.simstands import LATE, MINUTE, SOON, quick
 from tests.radio.test_house_nonsense import Trouble
 
@@ -30,6 +31,7 @@ class Evening:
         self.walked = {name: h.id(name) for name in ROOMS}             # where he really walks -> what the room is for the box
         self.spots: Dict[str, Spot] = {}                               # where the box has stood at home, and what was learned
         self.ids: Dict[str, str] = {}                                  # ... and what the box calls this place
+        self.net = HOME                                                # the router at home
         h.switches(True)
         h.mind.one = [[CABLE, HIGH]]
         self.walk(fresh=True)
@@ -124,7 +126,7 @@ class Evening:
     def walk(self, fresh=False):
         """Two rounds. What the walk of before has taught counts on, when the box still stands there."""
         h = self.h
-        if h.part.run is None or h.net != HOME or any(r not in h.mind.flat.rooms for r in self.walked.values()) \
+        if h.part.run is None or h.net != self.net or any(r not in h.mind.flat.rooms for r in self.walked.values()) \
                 or h.part._why_not_walk() or h.view["rooms"]["busy"] \
                 or h.stand.moved or (h.view["rooms"]["say"] and not fresh):
             return None
@@ -142,7 +144,7 @@ class Evening:
     def interrupted(self):
         """In the middle of a walk the program ends; he drops what there is."""
         h = self.h
-        if h.part.run is None or h.net != HOME or any(r not in h.mind.flat.rooms for r in self.walked.values()) \
+        if h.part.run is None or h.net != self.net or any(r not in h.mind.flat.rooms for r in self.walked.values()) \
                 or h.part._why_not_walk() or h.view["rooms"]["busy"] or h.stand.moved:
             return None
         h.does("walk", rooms=list(self.walked.values()))
@@ -171,6 +173,8 @@ class Evening:
 
     def off_or_on(self):
         on = self.h.part.run is None
+        if on:
+            self.h.run(8)                                  # "The board was just connected."
         self.h.switches(on)
         return "on" if on else "off"
 
@@ -184,7 +188,7 @@ class Evening:
     def carried(self):
         """To another spot of the flat: one that it knows, or a new one."""
         h, to = self.h, self.lot.choice(("Study", "Kitchen", "Hall", "Attic"))
-        if h.part.run is None or h.net != HOME or to == h.spot or h.stand.moved:
+        if h.part.run is None or h.net != self.net or to == h.spot or h.stand.moved:
             return None
         here = h.stand
         self.spots[h.spot], self.ids[h.spot] = h.mind.spot, here.id
@@ -216,9 +220,9 @@ class Evening:
     def to_the_office(self):
         """There and back again with the radar as it is. He says a word there, and comes back to where it stood."""
         h, mind, flat = self.h, self.h.mind, self.h.mind.flat
-        if h.net != HOME or h.stand.moved:
+        if h.net != self.net or h.stand.moved:
             return None
-        where, home = h.spot, mind.of[HOME]
+        where, home = h.spot, mind.of[self.net]
         self.spots[where], self.ids[where] = mind.spot, h.stand.id
         h.travels(OFFICE, way=40 if h.part.run else 2)
         mind.net, mind.spot = OFFICE, Spot()
@@ -228,11 +232,33 @@ class Evening:
         wrong = h.wrong("room of the box", "walk", "directions", "put by hand", "asks how it faces", "tests", "lessons", "neighbours",
                         "left out", "asked more")
         assert wrong == [], wrong
-        h.travels(HOME, where, way=40 if h.part.run else 2)
-        mind.net = HOME
+        h.travels(self.net, where, way=40 if h.part.run else 2)
+        mind.net = self.net
         assert mind.flats[home] is flat
         self._arrives(where)
         return "and back"
+
+    def another_router(self):
+        """Nobody has carried the box. The first time it finds out by itself that this is its home, or asks him when fewer
+        than three of his devices stand in rooms; and a scan meets the lamps there."""
+        h, mind, to = self.h, self.h.mind, HOME_2 if self.net == HOME else HOME
+        if h.part.run is None or h.net != self.net or h.stand.moved or h.stand.faces:
+            return None
+        home, id_, first = mind.of[self.net], h.stand.id if h.stand.worth else "", to not in mind.of
+        h.travels(to, h.spot, way=40)
+        h.until(lambda: room_book.load(h.lab.config).home_of(to), 50)
+        if room_book.load(h.lab.config).home_of(to) is None:
+            h.until(lambda: (h.question or {}).get("id") == "home")
+            h.does("answer", id="home", yes=True)
+        if first and mind.more.get(self.net):              # it begins with what was chosen behind the other one
+            mind.more[to] = list(mind.more[self.net])
+        mind.of[to], mind.net, self.net = home, to, to
+        if to not in h.met:
+            h.scans()
+        for _ in range(2):                                 # before the strengths are compared, and after that
+            assert not h.stand.moved and (h.stand.id == id_ if id_ else not h.stand.worth), "nobody has touched the box"
+            h.until(lambda: not h.part.run.stood, LATE)
+        return to[-2:]
 
     # --- and after each step ---------------------------------------------------------------------------------------------
     def wrong(self) -> List[str]:
@@ -249,7 +275,8 @@ class Evening:
 
     ACTS = {"a_room": 4, "a_room_goes": 3, "a_room_comes_back": 3, "another_name": 2, "a_device_into_a_room": 6, "the_box_into_a_room": 2,
             "a_name": 2, "a_plan": 4, "watches": 2, "asks_more": 2, "learns": 2, "walk": 2, "interrupted": 1, "the_board": 1,
-            "the_program": 3, "off_or_on": 2, "anew": 1, "carried": 9, "to_the_office": 3}
+            "the_program": 3, "off_or_on": 2, "anew": 1, "carried": 9, "to_the_office": 3,
+            "another_router": 2}
 
     def lives(self, steps: int) -> List[str]:
         """What was wrong, and after which steps; [] when nothing was."""

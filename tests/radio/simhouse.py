@@ -140,11 +140,13 @@ class Mind:
 # --- the card, and the power ----------------------------------------------------------------------------------
 class World(NamedTuple):
     """Where the box is, and when. ``clock``: does it know the time of day? It has no clock of its own, and after a start
-    it goes on with the time of the last one until somebody tells it."""
+    it goes on with the time of the last one until somebody tells it. ``met``: behind which routers a scan has met the lamps;
+    elsewhere nobody knows their addresses."""
     net: str = HOME
     spot: str = "Study"
     at: float = START
     clock: bool = True
+    met: Tuple[str, ...] = (HOME,)
 
 
 class Cut(NamedTuple):
@@ -155,6 +157,11 @@ class Cut(NamedTuple):
     root: Path
     world: World
     mind: int                              # the number of what the owner remembered when it went
+
+    def again(self) -> Path:
+        """A card of its own for each box that begins with it."""
+        n = len(list(self.root.parent.glob(f"{self.root.name}-*")))
+        return shutil.copytree(self.root, self.root.with_name(f"{self.root.name}-{n}"))
 
 
 class Card:
@@ -245,7 +252,7 @@ class House(Walker):
         self.macs = [lamp(n) for n in range(LAMPS)]
         self.louder = louder if louder is not None else {m.lower(): ROOMS[n % 3] for n, m in enumerate(self.macs)}
         self.louder.setdefault(sim.ROUTER.lower(), "Hall")
-        self.mind, self.card_, self.net, self.spot = Mind(), None, world.net, world.spot
+        self.mind, self.card_, self.net, self.spot, self.met = Mind(), None, world.net, world.spot, world.met
         self._known_since = START
         lab.five.there, lab.five.radios = True, {}
         self._air()
@@ -255,7 +262,7 @@ class House(Walker):
     @classmethod
     def after(cls, cut: Cut, late: float = 0.0, clock: bool = True) -> "House":
         """The power is back, and the card has what was on it when it went. ``late``: seconds by which the clock is wrong."""
-        box = cls(cut.root, cut.world._replace(at=cut.world.at + late, clock=clock))
+        box = cls(cut.again(), cut.world._replace(at=cut.world.at + late, clock=clock))
         return box.until(lambda: not box.view["rooms"]["busy"], 20)
 
     # --- the world ------------------------------------------------------------------------------------------
@@ -290,9 +297,9 @@ class House(Walker):
         self.lab.home = Network(points, frozenset({name}), ("192.0.2.1", net), frozenset({sim.PI}),
                                 Link("wlan9", point, name, 6, 2437, radios[point].rssi, True), True,
                                 frozenset(before - points.keys()))
-        # A scan has met the lamps behind the first router only, and that one is still in the address book.
+        # The first router is still in the address book.
         book = [*((r, "Router", "router", r == net) for r in dict.fromkeys((net, HOME))),
-                *((m, f"lamp {n}", "smart_device", net == HOME) for n, m in enumerate(self.macs)),
+                *((m, f"lamp {n}", "smart_device", net in self.met) for n, m in enumerate(self.macs)),
                 *((m, f"thing {m[-5:]}", "smart_device", True) for m in (() if here else others))]
         self.lab.known = replace(self.lab.known, devices=tuple(Device(
             m.lower(), m, f"192.0.2.{n + 1}" if at else "", name, kind, first_seen=START - 9e6, last_seen=START,
@@ -322,7 +329,13 @@ class House(Walker):
 
     @property
     def world(self) -> World:
-        return World(self.net, self.spot, self.lab.time + 30.0)
+        return World(self.net, self.spot, self.lab.time + 30.0, met=self.met)
+
+    def scans(self) -> "House":
+        """A scan meets all who are here."""
+        self.met = (*self.met, self.net)
+        self._around(self.net, self.spot)
+        return self.run(3)
 
     def listens(self) -> "House":
         super().listens()

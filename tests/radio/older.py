@@ -136,8 +136,11 @@ print("SAID" + json.dumps(said))
 class Before:
     def __init__(self, folder: Path) -> None:
         root = Path(__file__).resolve().parents[2]
-        packed = subprocess.run(["git", "-C", str(root), "archive", COMMIT, "--", *PARTS, ":!esp32"], capture_output=True)
-        if packed.returncode:
+        try:
+            packed = subprocess.run(["git", "-C", str(root), "archive", COMMIT, "--", *PARTS, ":!esp32"], capture_output=True)
+        except OSError:
+            packed = None
+        if packed is None or packed.returncode:
             pytest.skip("git has no history here")
         with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
             tar.extractall(folder, filter="data")

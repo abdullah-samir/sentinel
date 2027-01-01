@@ -1,7 +1,8 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Each file of the movement radar damaged, empty, far too large, of a later program, or something else altogether, one at
-a time. The box starts all the same and says which one it could not read; nothing is missing but what stood in that file
-alone; and the file is still there, letter by letter, after somebody has written a new one."""
+"""Each file of the movement radar damaged, empty, far too large, of a later program, something else altogether, or not
+there, one at a time (the small backup, which is public, leaves the plan and the walks out). The box starts all the same and
+says which one it could not read; nothing is missing but what stood in that file alone; and the file is still there, letter
+by letter, after somebody has written a new one."""
 import json
 import logging
 import shutil
@@ -18,7 +19,8 @@ from tests.radio.simstands import quick
 from tests.radio.test_house_nonsense import Trouble
 
 ODD = {"damaged": None, "empty": b"", "too large": b" " * (files.READ_MAX + 10) + b"{}",
-       "of a later program": b'{"v": 99, "version": 99, "what": 1}', "a list": b"[1, 2]", "no text": bytes(range(256)) * 9}
+       "of a later program": b'{"v": 99, "version": 99, "what": 1}', "a list": b"[1, 2]", "no text": bytes(range(256)) * 9,
+       "not there": None}
 # file -> what may be missing without it, and what somebody does so that it is written anew ("": nothing writes over it)
 FILES: Dict[str, Tuple[tuple, str]] = {
     "device_names": (("names",), "name"),
@@ -104,8 +106,10 @@ def test_one_file_that_cannot_be_read_costs_what_stood_in_it_and_nothing_else(li
     root, mind, ids, walk = lived_in
     may, order = FILES[name]
     path = shutil.copytree(root, tmp_path / "x") / "data" / "state" / f"{name.replace('walks/walk', f'walks/{walk}')}.json"
-    bad = damaged(path.read_bytes(), how)
-    path.write_bytes(bad)
+    gone, bad = how == "not there", damaged(path.read_bytes(), how)
+    path.unlink()                                          # never into the file of the others: it may be a second name of it
+    if not gone:
+        path.write_bytes(bad)
     log = Trouble()
     h = House(tmp_path / "x", World(at=1_800_000_900.0))
     h.mind, h._ids = deepcopy(mind), dict(ids)
@@ -122,15 +126,15 @@ def test_one_file_that_cannot_be_read_costs_what_stood_in_it_and_nothing_else(li
         if name == "radio/floor-plan":
             assert says["plan"] == {**was["plan"], "floors": [["f1", "Downstairs"]]}
         last = name.endswith(".last")
-        assert ("could not be read. It was kept." in view["unread"]) is (not last and "walks/w" not in name), view["unread"]
+        assert ("could not be read. It was kept." in view["unread"]) is (not last and "walks/w" not in name and not gone)
         if name == "radio/motion-stands":              # nobody knows which walk belongs here, so the strengths have to say it
             h.until(lambda: h.view["rooms"]["proof"], 90)
             assert not [x for x in h.wrong("tests", "neighbours")]
         does(h, order)
         h.run(3)
         aside = [p.read_bytes() for p in path.parent.glob(f"{path.stem}.damaged*")]
-        still = not order and aside == [] and path.read_bytes() == bad         # nobody has written over it
-        assert last or aside == [bad] or still, "it is there, letter by letter"
+        still = not order and aside == [] and path.exists() and path.read_bytes() == bad       # nobody has written over it
+        assert last or aside == [bad] or still or gone and aside == [], "it is there, letter by letter"
         assert [x for x in log.said if "could not be read" not in x and "cannot be read" not in x] == []
         h.restart()
         assert h.view["rooms"]["list"]

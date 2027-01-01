@@ -18,7 +18,7 @@ from core.radio import outpost_book, places, room_book
 from core.radio.motion_stands import FILE as STANDS
 from tests.radio.house_fields import faults, rules
 from tests.radio.simear import key_of
-from tests.radio.simhouse import CABLE, EAR, EAR_MAC, HIGH, HOME_2, MOVED, OFFICE, Card, Flat, House, Spot
+from tests.radio.simhouse import CABLE, EAR, EAR_MAC, HIGH, HOME_2, MOVED, OFFICE, Card, Flat, House, Spot, World
 from tests.radio.simstands import HOME, LATE, MINUTE, SOON, quick
 
 ODD = "<b>مخزن & \"Co\"</b>"
@@ -351,6 +351,32 @@ def test_after_a_power_cut_nothing_is_missing_whichever_write_was_the_last(told,
         if lost:
             found[f"{cut.n}, in '{cut.step}', after {cut.after}"] = lost
     assert found == {}
+
+
+def test_switched_off_in_the_office_and_on_at_home(told):
+    """On the way it had no power at all. It finds its place by itself, and then all is there but for one question."""
+    card, _ = told
+    was = card.minds[card.ends["back from there"]]
+    there = [cut for cut in card.cuts if cut.step == "another network"]
+    for cut in (there[3], there[len(there) // 2], there[-1]):
+        box = House(cut.again(), World(HOME, "Study", cut.world.at + 7200))
+        assert [r["id"] for r in box.view["rooms"]["list"]] == [id_ for id_, _ in was["rooms"]] and box.says()["plan"]
+        box.until(lambda: box.stand.walk).run(1)
+        if box.stand.faces:
+            assert box.question["id"] == "faces" and box.does("answer", id="faces", yes=True)
+        box.until(lambda: box.view["rooms"]["proof"])
+        assert {row: (x, was[row]) for row, x in box.says().items() if x != was[row]} == {}, cut
+        box.lab.engine.close()
+
+
+def test_switched_off_at_home_and_on_in_the_office(told):
+    card, _ = told
+    cut = [cut for cut in card.cuts if cut.step == "a walk"][-1]
+    box = House(cut.again(), World(OFFICE, "Study", cut.world.at + 7200)).run(60)
+    said = box.says()
+    assert said["rooms"] == [] and said["in rooms"] == {} and said["plan"] is None and said["walk"] is None
+    assert said["room of the box"] == "" and box.question["id"] == "home"
+    assert "Kitchen" not in json.dumps([box.view["rooms"]["list"], box.view["rooms"]["gone"], box.question], ensure_ascii=False)
 
 
 def test_the_story_writes_every_file_that_lasts_and_each_one_is_on_the_card_at_once(told):
