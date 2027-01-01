@@ -437,8 +437,9 @@ class OneOrders(Orders):
             if room_ := things.shown(k):
                 stand.setdefault(room_, things.called(k, self._known_as(k)))
         try:
+            bonds.bind(entries)                        # can it be at all? Else no room is made for it
             to = self._meant(room) if isinstance(room, str) and room else ""
-        except room_book.NotDone as no:
+        except (ValueError, room_book.NotDone) as no:
             return Answer(False, str(no))
         if len(stand) > 1 and not to:
             book = room_book.load(config)
