@@ -23,7 +23,7 @@ SCREEN = """
         const r = { house: [0, 0, w, h], view: [0, 0, w, h], "house-top": [0, 6, w, 60], "edit-bar": [0, 8, w, 44], "edit-tray": [0, h - 70, w, 60], "edit-sel": [0, h - 140, 400, 56] }[n] || [0, 0, 0, 10];
         return { left: r[0], top: r[1], width: r[2], height: r[3], right: r[0] + r[2], bottom: r[1] + r[3] }; };
       Node.prototype.setPointerCapture = () => {};
-      phone = { ...phone, innerWidth: D.wide || 1536, requestAnimationFrame: fn => frames.push(fn) };
+      phone = { ...phone, innerWidth: D.wide || 1536, matchMedia: q => ({ matches: /max-width: ?900px/.test(q) ? (D.wide || 1536) <= 900 : !!D.phone }), requestAnimationFrame: fn => frames.push(fn) };
       let frames = []; const frame = () => frames.splice(0).forEach(fn => fn(clock - 1e12));
 """
 # at: the elements of the page by name; room, thing: those of the plan; box(): every order is answered; tapped: as by a mouse
@@ -146,9 +146,10 @@ def test_names_are_text_cut_where_there_is_no_room_and_whole_for_the_ear(radar):
 def test_on_a_phone_what_stands_close_together_is_one_dot_with_a_number(radar):
     h = House("house").scene("16")
     out = radar(h, """return [svg().querySelectorAll(".pl-dot").map(d => d.attrs["aria-label"]), svg().querySelectorAll("[data-thing]").length, at("floors").hidden, at("floors").children.map(b => [b.textContent, b.attrs["aria-pressed"], b.attrs.class.includes("is-lit")]),
-      el.style["--house-h"] !== undefined];""", size=[370, 470], wide=390)
+      at("pictures").style["--house-h"]];""", size=[370, 470], wide=390)
     assert out[0] and all(re.match(r"\d devices in ", x) for x in out[0]) and out[2] is False
     assert out[3] == [["Upstairs", "true", True], ["Ground floor", "false", False], ["Basement", "false", False]]
+    assert re.fullmatch(r"calc\(\d+px \+ min\(\(100vw - 20px\) \* [\d.]+, \d+px\)\)", out[4]), "the picture asks for the height that the plan needs over the whole width"
 
 
 @needs_node

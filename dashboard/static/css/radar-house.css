@@ -155,7 +155,7 @@
 .rd-replay[data-tab=plan] .rd-stage>canvas,.rd-replay:not([data-tab=plan]) .rd-house{display:none} .rd-replay .rd-top .rd-floors{margin-right:auto} .rd-replay [data-mo=lines].is-room{margin-top:6px;font:600 21px/1.25 var(--font-display);color:var(--ink)} .rd-replay .rd-event .rd-in{display:inline;min-height:0;font:inherit;font-weight:600;color:var(--ink)}
 @media (max-width:900px){.rd-replay .rd-top{left:8px;right:8px;top:8px} .rd-replay .rd-top .rd-tab{min-height:44px} .rd-replay .rd-tool>span:not(.rd-less){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 
-/* ---- 6. a phone: the plan as high as it needs (--house-h, house.js), then the time, then what happened or the question; a card is a sheet above the bar ---- */
+/* ---- 6. a phone: the plan as high as it needs (--house-h at the picture, --house-b at the cards: house.js), then the time, then what happened or the question; a card is a sheet above the bar ---- */
 @media screen and (max-width:900px) and (min-width:320px) and (min-height:600px){
   .rd-live.has-house[data-tab=plan][data-view=""]:not([data-mode=edit]) .rd-picture{flex:0 1 var(--house-h,3000px)} .rd-live.is-tight[data-tab=plan][data-view=""]:not([data-mode=edit]) .rd-picture{flex-shrink:0}
   .rd-live.has-house[data-tab=plan][data-view=""] .rd-last{flex:1 1 44px;overflow:hidden} .rd-live.has-house[data-tab=plan] .rd-what{height:100%;min-height:44px} .rd-live.has-house[data-tab=plan] .rd-last .rd-events{height:100%;max-height:132px;display:flex;flex-flow:column wrap;overflow:hidden}

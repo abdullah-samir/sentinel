@@ -232,7 +232,7 @@
     if (!was) steps().over("card", function () { close(true); });
     f[TITLE[kind]].focus({ preventScroll: true });
   }
-  function tall() { if (open) el.style.setProperty("--card-h", Math.round(f.cards.getBoundingClientRect().height) + "px"); }          /* a message stands above it, never on its buttons */
+  function tall() { if (open && f.said) f.said.style.setProperty("--card-h", Math.round(f.cards.getBoundingClientRect().height) + "px"); }          /* a message stands above it, never on its buttons */
   function again() { if (open) f[TITLE[open.kind]].focus({ preventScroll: true }); }
   function close(told) {                         /* told: Escape or the back gesture have closed it */
     var was = open, held = f.cards.contains(document.activeElement);
@@ -262,7 +262,7 @@
 
   R.part("motion", {
     init: function (section) {
-      R.each(section.querySelectorAll("[data-mo]"), function (e) { if (/^(cards|house-top|top|rail)$/.test(e.dataset.mo)) f[e.dataset.mo] = e; });
+      R.each(section.querySelectorAll("[data-mo]"), function (e) { if (/^(cards|house-top|top|rail|said)$/.test(e.dataset.mo)) f[e.dataset.mo] = e; });
       if (!f.cards || !f["house-top"]) return;
       R.each(f.cards.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       if (window.ResizeObserver) new window.ResizeObserver(tall).observe(f.cards);

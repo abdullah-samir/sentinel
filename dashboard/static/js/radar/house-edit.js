@@ -347,7 +347,7 @@
     if (loose.length) part(words.loose, loose.slice(0, V.all ? 200 : EIGHT).map(function (k) { return chip("thing", k); }).concat(loose.length > EIGHT && !V.all ? [button(fill("all", { n: loose.length }), function () { V.all = true; draw(); }, "rd-chip is-add")] : []));
     if (lost) t.appendChild(R.make("span", "rd-tray-say", lost === 1 ? words.lost_1 : fill("lost_n", { n: lost })));
     if (held) R.each(t.querySelectorAll("button"), function (x) { if (x.textContent === held) x.focus({ preventScroll: true }); });
-    el.style.setProperty("--low", Math.round(t.getBoundingClientRect().height) + "px");
+    held = Math.round(t.getBoundingClientRect().height) + "px"; ["edit-sel", "edit-hint"].forEach(function (n) { f[n].style.setProperty("--low", held); });                  /* so high is what they stand above */
   }
   function every() { layout(false); }
   /* The box lays the rooms out (floor_plan.laid_out): those that are not on the plan, or all of this floor anew. It works

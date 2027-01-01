@@ -179,7 +179,7 @@ window.RadarHouse = (function () {
       var b = bounds(S, V.floor), F = V.field, pad = V.edit ? V.finger ? .8 : 1.2 : 0, w = b[2] - b[0] + 2 * pad, h = b[3] - b[1] + 2 * pad, pan = V.pan || [0, 0];
       if (V.still) return;
       me.k = Math.max(4, Math.min(F[2] / w, F[3] / h, STEP)) * (V.edit ? V.zoom || 1 : 1);
-      me.high = (h - 2 * pad) * me.k; me.full = (h - 2 * pad) * Math.min(F[2] / w, STEP);                /* so high it is, and so high it would be at full width */
+      me.high = (h - 2 * pad) * me.k;
       org = [F[0] + (F[2] - me.k * (b[0] + b[2])) / 2 + pan[0], F[1] + (F[3] - me.k * (b[1] + b[3])) / 2 + pan[1]];
     }
 
@@ -482,6 +482,6 @@ window.RadarHouse = (function () {
     return me;
   }
 
-  return { LEAST: LEAST, MOST: MOST, EDGE: EDGE, MINI: MINI, LIMIT: LIMIT, SIZES: SIZES, make: make, fill: fill, measured: measured, wide: wide,
+  return { LEAST: LEAST, MOST: MOST, EDGE: EDGE, STEP: STEP, MINI: MINI, LIMIT: LIMIT, SIZES: SIZES, make: make, fill: fill, measured: measured, wide: wide,
            on: on, layers: layers, under: under, gap: gap, beside: beside, clamp: clamp, glue: glue, sizeOf: sizeOf, free: free, put: put, places: places, bounds: bounds, used: used, picture: picture };
 })();

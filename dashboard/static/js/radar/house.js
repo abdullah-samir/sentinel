@@ -17,15 +17,15 @@
   if (!R || !H || !D) return;
   /* ms: between two paints; until the floor follows again; until a line belongs to another ear. Pixels: from this width on the small
      floors stand beside the plan, and all things have names; a plan that would be lower than TIGHT may be MUCH high */
-  var OFTEN = 480, MINUTE = 60000, HOLDS = 3000, BESIDE = 620, FEW = 520, TIGHT = 100, MUCH = 240;
-  var el = null, f = {}, words, v = {}, quick = null, S = null, picture, drawn = "", size = [0, 0], painted = 0, sel = "", graded = false, picking = null, picks = null, moment = null, laid = [];     /* picking: a room is asked for; picks: devices are being chosen; laid: when the names were placed, and for which lines */
+  var OFTEN = 480, MINUTE = 60000, HOLDS = 3000, BESIDE = 620, FEW = 520, TIGHT = 100, MUCH = 240, SOON = 250;
+  var el = null, f = {}, words, v = {}, quick = null, S = null, picture, drawn = "", size = [0, 0], painted = 0, sel = "", graded = false, picking = null, picks = null, moment = null, tight = false, above = 58, born = 0, narrow = window.matchMedia && window.matchMedia("(max-width:900px)"), laid = [];     /* picking: a room is asked for; picks: devices are being chosen; laid: when the names were placed, and for which lines */
   var floor = "", chosen = "", touched = 0, loud = {}, heard = {}, ears = {}, pills = "", me;
 
   function list(x) { return Array.isArray(x) ? x : []; }
   function record(x) { return x && typeof x === "object" && !Array.isArray(x) ? x : {}; }
   function word(x) { return typeof x === "string" ? x : ""; }
   function show(e, yes) { if (e && e.hidden === !!yes) e.hidden = !yes; }
-  function phone() { return window.innerWidth <= 900; }
+  function phone() { return narrow ? narrow.matches : window.innerWidth <= 900; }          /* asking the window for its width has the whole page laid out, this does not */
   function edits() { return el.dataset.mode === "edit"; }
   function seen() { return el.dataset.tab === "plan" && !edits() && !document.hidden; }
 
@@ -117,25 +117,35 @@
     var box = f.house.getBoundingClientRect(), row = f["house-top"].getBoundingClientRect(), top = row.height > 0 ? Math.max(8, row.bottom - box.top + 8) : 10, edge = phone() ? 10 : 14, left = beside ? D.MINI + 38 : edge;
     return [left, top, Math.max(60, box.width - left - edge), Math.max(60, box.height - top - (phone() ? 10 : 16))];
   }
+  /* A phone: the picture asks for the height that the plan needs over the whole width; what is left over goes to what happened
+     last, and where there is less it gets lower by itself, and the plan in it smaller. That height is written as a rule (so wide
+     is the window, so high is a step), so nothing has to be measured first; and at the element that uses it: on the section it
+     would have the whole page laid out anew. Only how high the row above the plan is (`above`) has to be looked at */
+  function length(e, name, is) {
+    if (!e || e.style.getPropertyValue(name) === is) return false;
+    e.style.setProperty(name, is); return true;
+  }
+  function slope() { var b = D.bounds(S, floor); return Math.round(1e4 * (b[3] - b[1]) / (b[2] - b[0])) / 1e4; }                 /* so much higher than wide is the plan */
+  function asks(most) {
+    var b = D.bounds(S, floor);
+    return length(f.pictures, "--house-h", "calc(" + Math.ceil(above + 12) + "px + min((100vw - 20px) * " + slope() + ", " + Math.round(Math.min(most, (b[3] - b[1]) * D.STEP)) + "px))");
+  }
   function draw() {
-    var box, beside, few, F, need;
+    var box, beside, F, small = phone();
     if (!el || !H.plan || !seen()) return;
     S = gather(); drawn = sign(); floor = which(); laid = [Date.now(), !!quick, JSON.stringify(hearers(Date.now()))];
-    /* a phone: the picture is as high as the plan needs, what is left over goes to what happened last */
-    el.style.removeProperty("--house-h"); el.style.removeProperty("--house-b"); el.classList.toggle("is-tight", false);
-    beside = besides(); floors(beside); box = f.house.getBoundingClientRect(); few = phone() || box.width < FEW; F = field(beside);
-    function go() { picture.draw(S, { floor: floor, field: F, guess: H.plan.guess === true, finger: phone() && !picks, few: few && !picks, minis: beside ? 14 : null, to: hearers(Date.now()), sel: sel, watched: list(record(v.rooms).watched) }); }
-    go();
-    if (phone() && picture.nodes && f.house.getBoundingClientRect().height - F[1] < TIGHT) {                 /* very large letters: it gets what it needs, and the page scrolls */
-      el.style.setProperty("--house-h", Math.ceil(F[1] + Math.min(MUCH, picture.full) + 12) + "px"); el.classList.toggle("is-tight", true); F = field(beside); go();
-    }
-    if (phone() && picture.nodes) {
-      need = Math.ceil(F[1] + picture.high + 12);
-      if (need < box.height - 24) { el.style.setProperty("--house-h", need + "px"); F = field(beside); go(); }
-      box = f.house.getBoundingClientRect();
-      el.style.setProperty("--house-b", Math.round(box.top - f.view.getBoundingClientRect().top + Math.min(need, box.height)) + "px");
+    if (tight) el.classList.toggle("is-tight", tight = false);
+    beside = besides(); floors(beside); if (small) asks(1e4);
+    F = field(beside);
+    if (small) {
+      if (Math.abs(F[1] - above) > 1) { above = F[1]; asks(1e4); F = field(beside); }
+      if (F[3] < TIGHT && F[3] < F[2] * slope() - 4) {                   /* very large letters: it gets what it needs, and the page scrolls */
+        el.classList.toggle("is-tight", tight = true); asks(MUCH); F = field(beside);
+      }
     }
     box = f.house.getBoundingClientRect(); size = [Math.round(box.width), Math.round(box.height)];
+    picture.draw(S, { floor: floor, field: F, guess: H.plan.guess === true, finger: small && !picks, few: (small || box.width < FEW) && !picks, minis: beside ? 14 : null, to: hearers(Date.now()), sel: sel, watched: list(record(v.rooms).watched) });
+    if (small) length(f.cards, "--house-b", Math.round(box.top - f.view.getBoundingClientRect().top + F[1] + picture.high + 12) + "px");          /* a card is never higher than up to there */
     paint();
   }
   /* The names stand where few lines run. When a line runs to another ear, they may have to stand elsewhere: at once after
@@ -144,6 +154,10 @@
   function sign() { return JSON.stringify([S.floors, S.rooms, S.things, H.plan.guess, record(v.rooms).watched]); }
   function look() {                              /* is anything else on it now? then it is drawn anew */
     if (!H.plan || !seen()) return;
+    if (!drawn && !quick && H.runs()) {          /* the first word of who hears what comes a moment after the first view: so all of it is drawn once and not twice */
+      if (!born) { born = Date.now(); setTimeout(look, SOON); }
+      if (Date.now() - born < SOON) return;
+    }
     S = gather();
     if (sign() !== drawn || which() !== floor || !picture.nodes || turned()) draw(); else { floors(besides()); paint(); }
   }
@@ -217,6 +231,7 @@
       var was = moves();
       if (!el) return;
       quick = p;
+      if (!drawn) { look(); return; }
       if (!seen() || !S) return;
       if (was !== moves()) look(); else if (performance.now() - painted > OFTEN) { if (turned()) draw(); else paint(); }
     }

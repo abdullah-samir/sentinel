@@ -376,7 +376,7 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 # As much of a browser as core.js and motion.js use. `written`: elements that were written to.
 BROWSER = r"""
 let written = [], streams = [], asked = [], every = [], later = [], clock = 1e12, reply = null, replies = [], active = null;
-class Styles { setProperty(k, v) { this[k] = v; } removeProperty(k) { delete this[k]; } }
+class Styles { setProperty(k, v) { this[k] = v; } removeProperty(k) { delete this[k]; } getPropertyValue(k) { return this[k] || ""; } }
 class Node {
   constructor(tag, attrs = {}, kids = [], up = null) {
     Object.assign(this, { tag, attrs: { ...attrs }, on: {}, up, dataset: {}, style: new Styles() });
