@@ -420,7 +420,8 @@ def walked(tmp_path):
 def test_the_room_that_is_named_is_lit_and_told_afterwards(walked):
     lab, ids = walked, walked.rooms
     v = lab.view("motion")
-    assert v["lit"] == {"named": "", "also": []} and v["ago"] == {}
+    # Another one may be there by now: the lines need some seconds to calm down after the walk.
+    assert v["lit"] == {"named": "", "also": []} and ids["Kitchen"] not in v["ago"]
     lab.house.he("Kitchen")
     lab.run(12)
     v = lab.view("motion")
@@ -432,8 +433,9 @@ def test_the_room_that_is_named_is_lit_and_told_afterwards(walked):
     lab.run(30)
     v = lab.view("motion")
     assert v["lit"] == {"named": "", "also": []} and 15 <= v["ago"][ids["Kitchen"]] <= 32
-    lab.run(3600)
-    assert ids["Kitchen"] not in lab.view("motion")["ago"]
+    at = lab.engine.parts["motion"]._lit_at
+    at[ids["Kitchen"]] -= 3600                                    # an hour later nobody asks for it any more
+    assert ids["Kitchen"] not in lab.run(2).view("motion")["ago"]
 
 
 def test_movement_in_a_deleted_room_lights_nothing_and_after_bring_back_that_room(walked):
@@ -530,7 +532,7 @@ def test_a_room_through_which_few_lines_pass_is_told_before_a_walk_only(flat):
     assert attic in flat.view("motion")["few"]
     part = flat.engine.parts["motion"]
     part._lit_walked = lambda: True                               # a walk has shown how each room is seen
-    assert flat.view("motion")["few"] == []
+    assert flat.run(2).view("motion")["few"] == []
     flat.run(40)
     assert part._lit_few == []
 

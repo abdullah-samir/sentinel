@@ -160,6 +160,15 @@ def test_a_home_that_became_one_with_another_is_that_one_in_saved_stretches(box)
     assert got["home"] == OTHER and [p["home"] for p in got["parts"]] == [OTHER, OTHER]        # the calm part as well
 
 
+def test_a_room_that_went_to_another_home_does_not_take_what_was_recorded_along(box):
+    write(box, NOON, rows(60, [(0, 30)]), [(KITCHEN, HALL)] * 60)
+    book.save(box, id_ := book.new_id(NOON), book.collect(box, NOON, NOON + 60))
+    now = room_book.load(box)
+    room_book.make_again(box, now._replace(rooms=tuple(r if r.id != HALL else room_book.Room(HALL, "Hall", OTHER) for r in now.rooms)))
+    got = radar_record.hour(box, id_, 0)
+    assert got["home"] == HOME == got["parts"][0]["home"] and got["names"] == {KITCHEN: "Kitchen", HALL: "Hall"}
+
+
 @pytest.mark.parametrize("since", [0, 1800, 3599, 3600, 5000, 7199])
 def test_an_hour_of_a_record_has_the_rooms_of_that_hour(box, since):
     lit = [((KITCHEN, HALL, STUDY)[i // 7 % 3],) if i % 50 < 30 else () for i in range(7200)]
