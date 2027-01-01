@@ -102,6 +102,19 @@ def test_find_it_shows_the_new_name_too_and_offers_the_rooms_first(web):
     assert list_.used == ["Study", "Hall", "Attic", "Study, On a shelf"]
 
 
+def test_a_word_for_a_device_at_home_is_a_room_of_the_home_also_when_the_box_is_somewhere_else(web):
+    """In the office he writes down where the lamp at home stands. The radar has never heard it, but a scan has met it."""
+    save_run(web.config, "20261221T100000_quick_recon_bbbbbb", assets=[lamp(), {**ROUTER, "open_ports": [80]}], stats={
+        "status": "complete", "hosts_up": 2, "network": {"gateway": "192.0.2.1"}})
+    room_book.add(web.config, "Hall")
+    room_book.enter(web.config, "02:00:00:00:99:01")
+    assert write(web, "Kitchen, On a shelf").status_code == 303
+    book = room_book.load(web.config)
+    assert [r.name for r in book.shown()] == [] and [r.name for r in book.shown(book.home_of(sim.ROUTER).id)] == ["Hall", "Kitchen"]
+    room_book.enter(web.config, sim.ROUTER)
+    assert places.rooms(web.config)[LAMP_KEY] == (room_book.load(web.config).named("Kitchen").id, "Kitchen")
+
+
 def test_a_word_typed_on_assets_is_a_room_of_the_list(web):
     write(web, "Loft, On a table")
     write(web, "loft", key=PLUG.lower())

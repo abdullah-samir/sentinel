@@ -171,9 +171,11 @@ def _word(place: str) -> str:
 
 
 # --- writing ------------------------------------------------------------------------------------
-def set_place(config, key: str, place: str, now: float = 0.0) -> str:
-    """Write down where a device is, in the words of a person; "" forgets it. Returns the text as stored.
-    ``ValueError`` for no device, ``OSError`` when it could not be saved."""
+def set_place(config, key: str, place: str, now: float = 0.0, met: str = "") -> str:
+    """Write down where a device is, in the words of a person; "" forgets it. Returns the text as stored. ``met``: the
+    router behind which a scan has met it last, for one that the radar has never heard: the box may be somewhere else
+    now, and then its room is not one of this place. ``ValueError`` for no device, ``OSError`` when it could not be
+    saved."""
     key, place = _key(key), device_names.clean(place)
     with _lock:
         known = _raw(config)
@@ -184,7 +186,7 @@ def set_place(config, key: str, place: str, now: float = 0.0) -> str:
             known[key] = {"place": place, "at": now or time.time()}
             try:
                 if room_of(place):
-                    id_ = _typed(config, key, room_of(place), before.get("room", ""))
+                    id_ = _typed(config, key, room_of(place), before.get("room", ""), net_of(config, key) or met)
                     known[key].update(room=id_, word=_word(place), **_behind(room_book.load(config), before, id_))
             except room_book.NotDone as why:           # then it is a text without a room for now
                 log.warning("the room could not be kept: %s", why)

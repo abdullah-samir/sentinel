@@ -47,6 +47,7 @@ from core.device_match import device_count
 from core import notify
 from core.radio import (KEYS, NAMES, air_five_words, air_record, doors_words, floor_plan, link, motion_book,
                         motion_ear_words, motion_sure, notices, outpost_book, places, room_book)
+from core.radio import known as known_mod
 from core.radio import settings as radio_settings
 from core.radio.about import ABOUT
 from core.schema import (host_counts, is_recheck, make_run_id, moment, run_end, run_order,
@@ -2346,8 +2347,9 @@ def create_app(core_config: Optional[Config] = None,
         row = assets_mod.find(assets_mod.inventory(core_config, assets_cache), form.get("key", ""))
         if row is None or row["kind"] != "host":
             return error_page(request, 404, "Asset not found", "No saved scan has seen this device.")
+        device = known_mod.known(core_config).by_key(row["key"])
         try:
-            outpost_book.write_down(core_config, row["key"], form.get("place", ""))
+            outpost_book.write_down(core_config, row["key"], form.get("place", ""), met=device.net if device else "")
         except (OSError, ValueError) as e:
             return error_page(request, 500, "Place not saved", str(e))
         return RedirectResponse(row["href"], status_code=303)
