@@ -187,6 +187,34 @@ def test_a_finished_walk_is_there_afterwards_and_names_the_room(box, happens):
     assert counts(box) and box.names("Lab")
 
 
+def test_a_wrong_no_does_not_cost_the_walk_when_the_box_is_back(box):
+    """It is carried into another room, he says that it was not, and the place has the strengths of that room from then on.
+    Back where it stood nothing seems to be known. But the walk has its own strengths, and they fit."""
+    study = box.stand
+    box.leaves("Attic").run(1)
+    assert box.answer("moved", False).ok and box.stand is study
+    box.until(lambda: box.walk["say"] == walk_words.CHANGED)
+    assert box.walk["proof"] and not box.part.walk.here, "here it does not hold"
+    box.leaves("Study").run(MOVED + LATE)
+    assert box.stand is not study and box.stand.walk == "", "as long as he is asked nothing is taken from there"
+    assert box.answer("moved", True).ok
+    box.until(lambda: box.walk["proof"], 90)
+    assert counts(box) and box.names("Lab") and study.walk == ""
+
+
+def test_until_somebody_has_looked_at_the_card_nobody_is_asked_to_walk_again(box):
+    """On a slow card that takes some seconds after each start."""
+    box.lab.hold.add("walk")
+    box.restart().run(4)
+    assert box.part._heads is None and box.walk["busy"] is True and box.walk["proof"] is None and box.walk["say"] == ""
+    assert asked(box) == {} and "One moment." in {r["say"] for r in box.walk["list"]}
+    box.lab.hold.clear()
+    box.lab.finish("walk")
+    box.until(lambda: box.walk["proof"], 10)
+    assert counts(box) and asked(box) == {}
+    assert box.ask("walk_forget").ok and asked(box.run(1)).keys() == {"walk"}, "without one he is"
+
+
 def test_the_first_second_after_a_start_knows_the_walk(walked_home, tmp_path, monkeypatch):
     """SPEC 5.3: in the same network the last place counts from the first second. The examination takes a moment, then a
     room is named, although hardly a device has been compared."""

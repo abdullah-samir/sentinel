@@ -82,6 +82,7 @@ class Device:
     here: Optional[bool] = None            # was it found behind the router we are behind now?
     #                                        None: that scan did not say. The box is portable
     air: Optional[Heard] = None
+    net: str = ""                          # the hardware address of the router behind which that scan was
 
 
 @dataclass(frozen=True)
@@ -343,7 +344,7 @@ def _join(runs: Sequence[Digest], names: Dict[str, str], stand: Dict[str, dict],
         for host in run.hosts:
             row = rows.setdefault(host["key"], {
                 "at": run.at, "runs": set(), "here": _same_lan(run.lan, router), **host,
-                "air": None})
+                "air": None, "net": run.lan[1]})
             row["first"] = run.at
             row["runs"].add(run.id)
             if row["air"] is None and host["air"]:
@@ -361,7 +362,7 @@ def _join(runs: Sequence[Digest], names: Dict[str, str], stand: Dict[str, dict],
         devices.append(Device(key, r["mac"], r["ip"], name or r["host"]
                               or called(r["kind"], r["vendor"]), r["kind"], r["vendor"],
                               stand.get(key, {}).get("place", ""), r["first"], r["at"], last,
-                              r["answered"], bool(name), r["here"], r["air"]))
+                              r["answered"], bool(name), r["here"], r["air"], r["net"]))
     devices.sort(key=lambda d: (-d.last_seen, d.name.lower(), d.key))
     return Known(tuple(devices), _about(newest), _about(census), tuple(radios.values()), True,
                  channels)

@@ -41,7 +41,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from core.bands import BANDS
 from core.device_kinds import same_device
@@ -64,7 +64,7 @@ from core.radio.motion_five import FiveEar
 from core.radio.motion_help import EAR_REST_S, PASSES, SecondEar
 from core.radio.motion_kept import Kept
 from core.radio.motion_lines import EDGE, ROUTER, TOP as TOP_SHARE, Line, Lines
-from core.radio.motion_map import Spot, angle_of, places, point
+from core.radio.motion_map import MOVED_DB, Spot, angle_of, places, point
 from core.radio.motion_more import More
 from core.radio.motion_one import as_one
 from core.radio.motion_past import MUCH, STATES
@@ -73,16 +73,16 @@ from core.radio.motion_place import LASTED_S, PLACE, WISH, Place, Places, Wish
 from core.radio.motion_record import Records
 from core.radio.motion_rooms import likeliest, merged
 from core.radio.motion_round import SHOWN_S
-from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, FIND_S, FIVE_S, LEASE_S, LINES_S,
+from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, FIND_S, FIVE_S, LEASE_S, LEFT_S, LINES_S,
                                    MISSED, MISSED_OF, MISSED_TIMES, NAMES_S, PLACE_S, PLAN_S, RATE,
                                    REPAIR_S, ROUTER_S, SHORT_S, SKIPS, SLOWLY_S, SURELY, TAUGHT, TOP,
                                    TRIES, TURN_RATE, CALLED, LATER, Question, Run, join)
 from core.radio.motion_signals import Signals
-from core.radio.motion_stands import FILE as STANDS, LATE_S, Stands
+from core.radio.motion_stands import ENOUGH, FILE as STANDS, LATE_S, Stands, carried
 from core.radio.motion_test import STEPS, Said, Trial
 from core.radio.motion_things import Things
 from core.radio.motion_walk import RoomWalk
-from core.radio.motion_watch import FILE as CHOSEN, Watch
+from core.radio.motion_watch import FILE as CHOSEN, Choice, Watch
 from core.radio import motion_room_words as room_words, motion_stand_words as stand_words, motion_words as words
 from core.radio.motion_words import HINTS, NOT_NOW, PAUSED, RUNNING
 from core.radio.parts import Answer, Part, part
@@ -689,8 +689,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         self._as_set(run)
         run.lines.follow()
         if run.is_due("leave", mono, 10):
-            for key in run.lines.leave(run.at):
-                run.shapes.forget(key)                 # with his place he may come back
+            self._lines_gone(run, run.lines.leave(run.at))
         who = tuple((x.key, x.ident, x.kind) for x in run.lines.all.values())
         if who != run.who:
             run.who = who
@@ -735,6 +734,11 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             self._keep_place(slowly)
         if self.wish.tries and mono - run.began > LASTED_S:
             self._want(True)                           # this time it lasts
+
+    @staticmethod
+    def _lines_gone(run: Run, keys: Iterable[str]) -> None:
+        for key in keys:
+            run.shapes.forget(key)                     # with his place he may come back
 
     def _look_round(self, run: Run, paused: str) -> None:
         turn = run.round
@@ -818,10 +822,15 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if self.places.net:
             self._last_strengths(run)
             self._keep_place()
-        left = self.stand if self.places.net else self.stands.last(self.places.last)
+        left = self.stand if self.places.net else self.stands.last(self.places.before(net))
         if left and not self.places.net:
             self._lessons_of_before(left)
         self._lessons_rest(left)
+        if run:
+            # A line stays for ten silent minutes. But whoever was left behind is not here: he gets no key, and says nothing
+            # of what home this is.
+            self._lines_gone(run, run.lines.leave(run.at, LEFT_S))
+            self._lines_gone(run, run.lines.leave_for(self.places.keys(net)))
         place = self.places.enter(net, self._home, {
             x.ident: x.key for x in run.lines.all.values() if x.kind != "light" and x.key != ROUTER} if run else {})
         self.stands.trim(self._home)
@@ -1080,13 +1089,23 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if run.is_due("scene", self.box.mono(), LINES_S):
             self.records.scene(self._card_scene(run))
 
-    def _stands_so(self, run: Run) -> None:
-        """How strong all arrive where the box stands now. In the first ten minutes there are some who have not said
-        enough yet: what is known of them stays."""
-        now, new = self._strengths(run), self.box.mono() - self._since < LATE_S
-        if now:
-            self.stand.stood = {**self.stand.stood, **now} if new else now
-            self.stand.router = self._router_line(run)
+    def _stands_so(self, run: Run, anew: bool = True) -> None:
+        """How strong all arrive where the box stands now. When most arrive quite differently than is known of this place
+        it is another one, and that is found out in a moment or after the next start: nothing is written over. They become
+        known one after the other, so what is known from before of a single one who does stays as well. And what is known
+        of who has not said enough yet stays for ten minutes, then until it is written down ``anew`` with enough of them
+        to tell the place by, or most of those who were known here."""
+        now, before, late = self._strengths(run), self.stand.stood, self.box.mono() - self._since >= LATE_S
+        if not now or carried(before, now, self.things.lead):
+            return
+        if anew and late and (len(now) > ENOUGH or 2 * len(now.keys() & before.keys()) > len(before)):
+            self._of_now = set(now)
+        else:
+            now = {k: dbm for k, dbm in now.items()
+                   if late and k in self._of_now or abs(dbm - before.get(k, dbm)) < MOVED_DB}
+            self._of_now.update(now)
+            now = {**before, **now}
+        self.stand.stood, self.stand.router = now, self._router_line(run)
 
     def _end(self, why: str) -> None:
         """``why``, for the card: "off", "broken", or "stop" when the program ends."""

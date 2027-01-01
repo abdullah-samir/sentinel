@@ -162,6 +162,25 @@ def test_two_rooms_are_asked_about_and_the_chosen_one_is_written_at_the_lead(lab
         "Kitchen", "Hall", "Study"]
 
 
+def test_an_order_that_is_refused_makes_no_room(lab):
+    said = ask(lab, "one", keys=[key(lab, LAMP)], room="Study")
+    assert (said.ok, said.words) == (False, "Choose at least two.") and room_book.load(lab.config).rooms == ()
+
+
+def test_undo_is_one_write_so_a_power_cut_takes_no_room_away(lab, monkeypatch):
+    """Else the lamp would stand nowhere for a moment: neither in the kitchen, where it stood, nor in the hall."""
+    places.set_place(lab.config, LAMP, "Kitchen", START)
+    places.set_place(lab.config, CAMERA, "Hall", START + 1)
+    lab.run(1)
+    said, rooms, real = ask(lab, "one", keys=[key(lab, LAMP), key(lab, CAMERA)], room="Hall"), [], files.write_raw
+
+    def write(path, raw, **more):
+        real(path, raw, **more)
+        rooms.append(places.places(lab.config).get(LAMP, {}).get("place"))
+    monkeypatch.setattr(files, "write_raw", write)
+    assert said.ok and ask(lab, "one_undo", n=said.data["n"]).ok and set(rooms) == {"Kitchen"}
+
+
 def test_a_room_that_he_has_given_meanwhile_is_not_taken_back(lab):
     places.set_place(lab.config, LAMP, "Kitchen", START)
     places.set_place(lab.config, CAMERA, "Hall", START + 1)

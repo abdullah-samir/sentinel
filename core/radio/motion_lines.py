@@ -432,10 +432,11 @@ class Lines:
             before = self._rows_of.get(row.number)
             if before is not None and (before.mac, before.point, before.own) != (
                     row.mac, row.point, row.own):
-                old = self._by_number.pop(row.number, "")      # it is somebody else's now
-                if old in self.all and self.all[old].kind == "light":
-                    del self.all[old]                          # nobody can find it again
+                self._no_light(row.number)                     # nobody can find it again
+                self._by_number.pop(row.number, None)          # it is somebody else's now
             self._rows_of[row.number] = row
+            if row.mac and (row.mac in home.own or self._ours(row, home)):
+                self._no_light(row.number)                     # as long as the network was not known he was a stranger
             if row.mac and row.mac in home.own:
                 self.own = row.number
                 continue                                       # the Pi itself
@@ -452,6 +453,11 @@ class Lines:
         for key, line in list(self.all.items()):
             if line.number is not None and self._by_number.get(line.number) != key:
                 line.number = None
+
+    def _no_light(self, number: int) -> None:
+        old = self._by_number.get(number, "")
+        if old in self.all and self.all[old].kind == "light":
+            del self.all[old], self._by_number[number]
 
     def _join(self, row: protocol.Sender, book: Known, home: Home, names: Mapping[str, str],
               at: float) -> str:
@@ -485,6 +491,11 @@ class Lines:
         return line.key
 
     def _ours(self, row: protocol.Sender, home: Home) -> bool:
+        """The board remembers four access points that it was told are ours, also those of the place where the box was
+        before: who stands in its list with them is not here."""
+        point = row if row.ap else self._rows_of.get(row.point)
+        if point is not None and point.mac in home.elsewhere:
+            return False
         if row.ap:
             return row.own or home.is_own(row.mac)
         return row.own or row.point is not None and self._by_number.get(row.point) == ROUTER
@@ -574,8 +585,19 @@ class Lines:
             if line.lies is None:                              # it is new
                 self._take(line)
 
-    def leave(self, at: float) -> List[str]:
-        gone = [k for k, x in self.all.items() if at - x.heard > LEAVE_S and k != ROUTER]
+    def leave(self, at: float, silent: Optional[float] = None) -> List[str]:
+        """Who was not heard for so many seconds (``LEAVE_S``) has no line any more. His key stays his."""
+        most = LEAVE_S if silent is None else silent
+        return self._without([k for k, x in self.all.items() if at - x.heard > most and k != ROUTER])
+
+    def leave_for(self, keys: Mapping[str, str]) -> List[str]:
+        """The box comes into another network, in which the devices have these ``keys``. Whose line has another one than
+        there, or one that is somebody else's there, has no line any more: he comes back with his own."""
+        whose = {key: ident for ident, key in keys.items()}
+        return self._without([k for k, x in self.all.items() if k != ROUTER and x.kind != "light"
+                              and (keys.get(x.ident, k) != k or whose.get(k, x.ident) != x.ident)])
+
+    def _without(self, gone: List[str]) -> List[str]:
         for key in gone:
             number = self.all.pop(key).number
             if number is not None:

@@ -23,7 +23,7 @@ from core.radio import motion_walk_words as walk_words, motion_words as words, r
 from core.radio.motion_one import Row
 from core.radio.motion_rooms import BOX, FEW_ROOMS, MANY_ROOMS, ROOMS_MAX, ROOMS_MIN, plain
 from core.radio.motion_run import LATER, RANKS, Orders, Question, Run
-from core.radio.motion_stands import Stand, which
+from core.radio.motion_stands import Stand, carried, which
 from core.radio.motion_walk import YOUNG_S, About, Going, RoomWalk, finished, read, seconds_ago
 from core.radio.motion_walks import AGAIN_S, DRAFT, Desk, Head, Walks, head, new_id, too_many
 from core.radio.parts import Answer
@@ -157,7 +157,10 @@ class WalkOrders(Orders):
             return
         if walk.going and walk.going.about.stand != stand.id:
             self._interrupt()
-        if walk.walking or self._heads is None:
+        if walk.walking:
+            return
+        if self._heads is None:            # the card has not been looked at yet, so nobody knows whether it can be read
+            walk.loads = stand.walk
             return
         over = self._over if self._over and self._is_here(self._over) else None
         id_ = over.id if over else stand.walk if stand.walk in self._heads and self._heads[stand.walk].sound else ""
@@ -221,6 +224,7 @@ class WalkOrders(Orders):
 
     def _walks_are(self, found: Optional[Tuple[Dict[str, Head], Optional[Going]]]) -> None:
         self._heads, draft = found or ({}, None)
+        self.walk.loads = ""
         if draft:
             self._drafted = draft.about.id, draft.rooms.ended
             done = next((x.id for x in self._heads.values() if draft.about.id in (x.id, *x.added)), "")
@@ -385,26 +389,38 @@ class WalkOrders(Orders):
         """Those that no place names."""
         return [x for x in (self._heads or {}).values() if x.sound and not self._has_a_place(x.id)]
 
+    def _walks_misplaced(self) -> List[Head]:
+        """Those of a place where everybody arrives quite differently by now than on that day. They count for nothing
+        there: somebody has said that the box was not carried, and it was."""
+        others, lead = [s for s in self.stands.list if s is not self.stand], self.things.lead
+        return [x for x in (self._heads or {}).values() if x.sound
+                and any(s.walk == x.id and carried(x.stood, s.stood, lead) for s in others)]
+
     def _nobodys_walk(self, run: Optional[Run]) -> None:
         """A walk that no place names: an older program has made it, the list of places was lost, or a place was given up
         before its walk was finished. It belongs to the place where everybody arrives as strong as on that day; that of the
-        older program to the one in which the box is, because that program knows only one."""
+        older program to the one in which the box is, because that program knows only one. One that hangs at a wrong
+        place comes here, too, but not while the owner is asked whether the box was carried: his "No" brings all back."""
         stand = self.stand
         if self._heads is None or not stand.id or self._over or self.walk.walking:
             return
         self._owners_due = self.box.mono() + OWNERS_S
         free, has = self._walks_free(), self._heads.get(stand.walk)
+        misplaced = [] if stand.moved or has else self._walks_misplaced()
         found = max((x for x in free if x.old and x.net == stand.net and (has is None or has.at < x.at)),
                     key=lambda x: x.at, default=None)
         if found is None and has is None and run:
             home = self._home_of_walk(stand.net)
-            found, _how = which([Stand(x.id, stood=dict(x.stood)) for x in free if self._home_of_walk(x.net) == home],
-                                self._strengths(run), 0.0, self.things.lead)
+            found, _how = which([Stand(x.id, stood=dict(x.stood)) for x in (*free, *misplaced)
+                                 if self._home_of_walk(x.net) == home], self._strengths(run), 0.0, self.things.lead)
         if found is None:
             return
-        before, stand.walk = stand.walk, found.id
+        before = {s: s.walk for s in (stand, *self.stands.list) if s is stand or s.walk == found.id}
+        for s in before:
+            s.walk = found.id if s is stand else ""
         if not self._keep_stand():
-            stand.walk = before
+            for s, walk in before.items():
+                s.walk = walk
         self._whose_walk()
 
     def _not_kept(self) -> bool:
@@ -489,7 +505,8 @@ class WalkOrders(Orders):
     def _wants_walk(self, run: Run) -> bool:
         """Is it worth asking for a walk? Only in a home with several rooms, and as long as none counts here."""
         result = self.walk.result if self.walk.here else None
-        if result is not None and len(result.by_room) >= ROOMS_MIN or self.walk.walking or self.walk.busy or self._over:
+        if result is not None and len(result.by_room) >= ROOMS_MIN or self.walk.walking or self.walk.busy or self._over \
+                or self._heads is None:                # there may be one
             return False
         return not self._pause() and self._can_walk(run) and len(self._book().shown()) >= ROOMS_MIN \
             and not self._finds_its_place(run)

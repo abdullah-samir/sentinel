@@ -150,3 +150,86 @@ def test_a_damaged_list_and_none_before_it(ready, tmp_path):
     assert ids(lab).items() <= was.items() and lab.rooms["box"] == "Study"
     assert lab.rooms["watched"] == [was["Kitchen"]] and lab.room("Kitchen")["things"] == 1
     assert outpost_book.load(lab.config).ear("b").room_id == was["Hall"]
+
+
+# --------------------------------------------------------------------------- one home or two
+DESK, PRINTER = "00:00:5e:00:53:63", "00:00:5e:00:53:64"
+
+
+def drawn(lab, **rooms):
+    put = {ids(lab)[name]: ["f1", x, 0, 5, 5] for name, x in rooms.items()}
+    assert lab.do("plan_put", rev=lab.do("plan").data["rev"], floors=[["f1", "Here"]], rooms=put).ok
+
+
+def whole(root):
+    """The same of both places, with the plan, the box and the lines that count there."""
+    out = {}
+    for name, net in (("home", sim.ROUTER), ("office", OFFICE)):
+        lab = begin(root, net)
+        plan, called = lab.do("plan").data, {r["id"]: r["name"] for r in lab.rooms["list"]}
+        out[name] = {**state(lab), "plan": None if plan["guess"] else {called[r]: at for r, at in plan["rooms"].items()},
+                     "boxes": sorted((s.net, s.room, lab.part._rooms_book.home(s.in_) == lab.part._home(s.net))
+                                     for s in lab.part.stands.list)}
+        out[name].pop("places")
+    out["places"] = state(lab)["places"]
+    return out
+
+
+@pytest.fixture(scope="module")
+def two(ready, tmp_path_factory):
+    """Somebody has drawn his home, and his office, in which there is a kitchen, too."""
+    root = shutil.copytree(ready, tmp_path_factory.mktemp("two") / "home")
+    drawn(begin(root), Kitchen=0, Hall=5, Study=10, Store=15)
+    lab = begin(root, OFFICE)
+    assert lab.do("room_add", name="Kitchen").ok
+    drawn(lab, Lab=0, Kitchen=6)
+    places.set_place(lab.config, DESK, "Kitchen, By the window")
+    assert lab.do("room", key="box", id=lab.id("Lab")).ok and lab.do("watch_rooms", ids=[lab.id("Lab")]).ok
+    return root
+
+
+@pytest.fixture(scope="module")
+def one(two, tmp_path_factory):
+    """He has said that they are one, by mistake, and has gone on: things of the office stand in rooms of the home."""
+    root = shutil.copytree(two, tmp_path_factory.mktemp("one") / "home")
+    lab = begin(root, OFFICE)
+    assert lab.do("home_same").ok
+    places.set_place(lab.config, PRINTER, "Hall")
+    assert lab.do("room", key="box", id=lab.id("Study")).ok
+    assert lab.do("watch_rooms", ids=[lab.id("Lab"), lab.id("Hall")]).ok
+    return root
+
+
+@pytest.mark.parametrize("name", ["home_same", "home_new"])
+def test_two_places_become_one_and_one_becomes_two_also_when_the_power_goes_in_between(two, one, tmp_path, monkeypatch, name):
+    """Five files speak of the rooms. As soon as the first one is written the next start does the rest."""
+    replace, left, ready = files.os.replace, [], two if name == "home_same" else one
+
+    def cut(*args):
+        if left and left.pop() == "cut":
+            raise Cut()
+        return replace(*args)
+    monkeypatch.setattr(files.os, "replace", cut)
+    begin(shutil.copytree(ready, tmp_path / "before"), OFFICE)
+    before = whole(tmp_path / "before")
+    new, n, seen = None, 100, []
+    while new is None or n < 30:
+        root = shutil.copytree(ready, tmp_path / str(n))
+        lab = begin(root, OFFICE)
+        left[:] = ["cut", *["goes"] * n]
+        try:
+            assert lab.do(name).ok
+        except Cut:
+            pass
+        over, left[:] = bool(left), []
+        now = whole(root)
+        if new is None:
+            new, n = now, -1
+            assert new != before
+        else:
+            assert now in (before, new), {k: (v, before[k], new[k]) for k, v in now.items() if v not in (before[k], new[k])}
+            seen.append(now == new)
+            if over:
+                break
+        n += 1
+    assert seen == sorted(seen) and seen[0] is False and sum(seen) > 4, "after the first file it is done"

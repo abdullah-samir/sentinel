@@ -82,6 +82,16 @@ class Places:
         the networks be lost, the box stands where it stood all the same."""
         return next(reversed(self._nets), "") or next((s.net for s in reversed(self.stands.list)), "")
 
+    def before(self, net: str) -> str:
+        """Behind which router was the box the last time, now that it is behind ``net``? The places are written first, and
+        then the networks: should the power go in between, the places know it better."""
+        newest = self.stands.list[-1].net if self.stands.list else ""
+        return self.net or (net if net == newest else self.last)
+
+    def keys(self, net: str) -> Keys:
+        """Who has which key behind this router, as far as it is known."""
+        return self._nets[net].keys if net in self._nets else {}
+
     def enter(self, net: str, home: Callable[[str], str] = _nobody, heard: Mapping[str, str] = {}) -> Place:
         """The box is behind this router now. ``home``: to which home a router belongs, "" for none; ``heard``: who
         is heard now keeps his key.
@@ -89,7 +99,7 @@ class Places:
         Behind the same router as the last time the box stands where it stood. Behind another one of the same
         home, too, because nobody has carried it by that. Else it was carried, and stands at a new place until it
         turns out that it is one of the old ones (``motion_do_stands.py``)."""
-        first, former = not self.net, self.net or self.last
+        first, former = not self.net, self.before(net)
         place, here = self._nets.pop(net, None), self.stands.last(former)
         if place is None:                              # new here, or its file could not be read
             self._without_keys(net)

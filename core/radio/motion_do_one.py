@@ -379,9 +379,8 @@ class OneOrders(Orders):
         try:
             device_bonds.load(config).undone(undo.before, undo.after)          # may it be?
             if undo.room and places.rooms(config).get(undo.lead, ("",))[0] == undo.room:
-                places.forget(config, [undo.lead])     # unless he has given it another room by now
-                if undo.stood:
-                    places.put_back(config, undo.stood)
+                # Unless he has given it another room by now. In one write: it never stands nowhere.
+                places.put_back(config, {undo.lead: None, **undo.stood})
             device_bonds.change(config, Bonds.undone, undo.before, undo.after)
         except OSError:
             return Answer(False, words.NOT_SAVED)
@@ -439,8 +438,9 @@ class OneOrders(Orders):
             if room_ := things.shown(k):
                 stand.setdefault(room_, things.called(k, self._known_as(k)))
         try:
+            bonds.bind(entries)                        # can it be at all? Else no room is made for it
             to = self._meant(room) if isinstance(room, str) and room else ""
-        except room_book.NotDone as no:
+        except (ValueError, room_book.NotDone) as no:
             return Answer(False, str(no))
         if len(stand) > 1 and not to:
             book = room_book.load(config)

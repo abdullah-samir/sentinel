@@ -7,11 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.radio import files, motion_math, motion_words as words, room_book
+from core.radio import files, motion_math, motion_stands, motion_words as words, room_book
 from core.radio.motion_place import PLACE, WISH
 from core.radio.motion_run import TAUGHT
 from core.radio.motion_stands import FILE as STANDS
-from tests.radio.simstands import HOME, HOME_2, LATE, MINUTE, OFFICE, SOON, Carried, quick
+from tests.radio.simstands import HOME, HOME_2, LATE, MINUTE, OFFICE, SOON, SPOTS, Carried, quick
 
 KNOWN = MINUTE + 6                         # by then the strengths are known, and it has looked once more
 MOVED = MINUTE + 9                         # by then it knows that it was carried
@@ -284,6 +284,66 @@ def test_who_says_little_is_written_down_later(box, monkeypatch):
     box.ask("on")
     box.run(AWHILE).ask("off")
     assert lamps < set(box.stand.stood)
+
+
+OTHERS = (1, 2, 4, 5)                      # lamps that arrive quite differently there, and nobody else does
+
+
+def carried_without_power(make, wait=0.0):
+    """It is another place, but the router and two lamps arrive there as they did in the study, and nobody else is heard yet.
+    So it seems to be the study."""
+    box = make(devices=6).learns()
+    box.learned = box.has()
+    box.until(lambda: len(box.stand.stood) == 7)
+    for n in OTHERS:
+        box.lab.air.radios[box.macs[n]].rssi += 20 if n % 4 in SPOTS["Kitchen"] else -20
+    return box.silent(*OTHERS).restart(power=True).run(wait)
+
+
+@pytest.mark.parametrize("wait", [0, LATE + 4])
+def test_who_is_known_one_after_the_other_still_shows_that_it_was_carried(make, wait):
+    """The others say something else, but each of them becomes known by itself, in the first minutes or an hour later, when a
+    scan has met them. That must not be taken, one by one, for what is usual in the study."""
+    box = carried_without_power(make, wait)
+    study = box.stand
+    box.silent(2, 4, 5).run(3).silent(4, 5).run(3).silent(5).until(lambda: not box.part.run.stood, 12)
+    assert box.stand is study, "it was compared, and one of those who were known by then is not enough"
+    box.until(lambda: box.stand.moved, 70)
+    assert box.stand.moved and box.run(1).question["id"] == "moved", "three of six"
+    assert box.answer("moved", False).ok and box.stand.id == study.id and whole(box)
+
+
+def test_switched_off_before_it_was_noticed_the_place_keeps_its_own_strengths(make):
+    """Else the next start would find that all is as it was."""
+    box = carried_without_power(make, LATE + 4)
+    study, was = box.stand, dict(box.stand.stood)
+    box.part._place_due = box.lab.steady + 1000            # it looks once a minute, and the minute is not over
+    box.silent().run(MINUTE + 8)
+    assert box.stand is study and not study.moved and len(box.part._strengths(box.part.run)) == 7
+    box.ask("off")
+    assert box.stand.stood == was
+    box.restart().ask("on")
+    box.until(lambda: box.stand.moved)
+    assert box.question["id"] == "moved" and box.answer("moved", False).ok and box.stand.id == study.id and whole(box)
+
+
+def test_where_it_stands_is_not_forgotten_when_hardly_anybody_is_heard_for_hours(make):
+    """Behind a new router nobody knows an address of the lamps, so they cannot be asked before a scan has met them."""
+    box = make(devices=6).learns()
+    box.learned = box.has()
+    box.until(lambda: len(box.stand.stood) == 7)
+    box.silent(0, 1, 2, 3, 4, 5).restart(power=True).run(LATE + 4)
+    was = box.stand.stood.keys()
+    assert len(box.part._strengths(box.part.run)) < 2 and len(was) == 7
+    box.part._stands_so(box.part.run)                      # as every half hour
+    assert box.stand.stood.keys() == was
+    box.silent(0).until(lambda: len(box.part._strengths(box.part.run)) == 6)
+    box.part._stands_so(box.part.run)
+    assert was - box.stand.stood.keys() == {box.macs[0].lower()}, "most are heard, and who is not has gone"
+    now = box.stand.stood
+    box.stand.stood = {**now, **{f"00:00:5e:00:57:{n:02x}": -60 for n in range(20)}}       # lamps that were all thrown away
+    box.part._stands_so(box.part.run)
+    assert box.stand.stood.keys() == now.keys(), "or the list would grow for years"
 
 
 def test_one_metre_aside_it_is_the_same_place_and_small_moves_lose_nothing(box):
@@ -561,6 +621,30 @@ def test_a_new_router_and_the_box_was_carried_as_well(box):
     assert box.stand is study                              # as after a start
     box.until(lambda: box.stand is not study).run(1)
     assert box.stand is not study and box.question["id"] == "moved" and set(box.rooms()) == {"Study"}
+
+
+@pytest.mark.parametrize("learned", [False, True], ids=["nothing learned there", "something learned there"])
+def test_with_two_routers_in_turn_it_stands_where_it_was_put_and_not_where_it_came_from(box, learned):
+    """The box was carried out of the study, and nobody has touched it since. So the place where it stands goes along behind
+    each of the two, the study has nothing of it, and nobody is asked a second time. He may call both spots one room."""
+    study = box.stand
+    box.behind(HOME_2)
+    joins(box)
+    box.until(lambda: not study.twin).leaves("Kitchen").answer("moved")
+    spot, was = box.stand, {k: v for k, v in motion_stands._written(study).items() if k != "net"}
+    if learned:
+        assert box.ask("box_room", id=box.room("Study")).ok
+        spot.looked({box.macs[1].lower(): 30.0}, 99.0)
+        spot.tests["two"] = (1, 2)
+        assert box.part._keep_stand()
+    box.run(MINUTE)
+    for net in (HOME, HOME_2, HOME):
+        box.behind(net)
+        assert box.stand is spot and not spot.moved and bool(spot.tests) == bool(spot.in_) == learned
+        box.until(lambda: not box.part.run.stood).run(1)
+        assert box.stand is spot and not spot.moved and (box.question or {"id": ""})["id"] not in ("moved", "faces")
+        assert {k: v for k, v in motion_stands._written(study).items() if k != "net"} == was
+    assert study in box.part.stands.list and box.to("Study").until(lambda: box.stand is study).stand is study
 
 
 def test_as_soon_as_the_strengths_say_so_it_is_one_place_only(box):

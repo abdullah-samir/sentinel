@@ -223,13 +223,13 @@ def _put_back(config, before: Mapping[str, Optional[dict]]) -> None:
         log.warning("the ear's place could not be put back: %s", error)
 
 
-def write_down(config, key: str, text: str, now: float = 0.0) -> str:
+def write_down(config, key: str, text: str, now: float = 0.0, met: str = "") -> str:
     """``places.set_place`` for whoever does not ask whether this device is an extra ear: the room of an ear
     stands here, too, and it always has one. Raises as that does."""
     ear = load(config).with_mac(key)
     if ear is not None and not places.room_of(device_names.clean(text)):
         raise ValueError(NEEDS_ROOM)
-    text = places.set_place(config, key, text, now)
+    text = places.set_place(config, key, text, now, met)
     if ear is not None:
         try:
             follow(config)

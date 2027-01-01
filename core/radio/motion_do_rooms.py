@@ -124,6 +124,7 @@ class RoomOrders(HomeOrders):
         mono = self.box.mono()
         if self.things.stamp != self._rooms_seen or self._rooms_again and mono >= self._rooms_again:
             self._rooms_again = 0.0
+            self.extra.changed()                       # one may have been set up a moment ago
             if self.extra.there:
                 try:
                     outpost_book.follow(self.box.config)
