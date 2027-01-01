@@ -82,6 +82,7 @@ class Device:
     here: Optional[bool] = None            # was it found behind the router we are behind now?
     #                                        None: that scan did not say. The box is portable
     air: Optional[Heard] = None
+    net: str = ""                          # the hardware address of the router behind which that scan was
 
 
 @dataclass(frozen=True)
@@ -266,8 +267,8 @@ class _Book:
 
     def read(self, config, router: Tuple[str, str]) -> Known:
         folder = Path(config.results_dir)
-        signature = (router, *(_changed(p) for p in (folder, device_names.path(config),
-                                                     _places.path(config))))
+        signature = (router, *(_changed(p) for p in (folder, device_names.path(config))),
+                     _places.stamp(config))            # a room may have got another name
         with self.lock:
             if signature != self.signature:
                 self.runs = self._read(folder)
@@ -343,7 +344,7 @@ def _join(runs: Sequence[Digest], names: Dict[str, str], stand: Dict[str, dict],
         for host in run.hosts:
             row = rows.setdefault(host["key"], {
                 "at": run.at, "runs": set(), "here": _same_lan(run.lan, router), **host,
-                "air": None})
+                "air": None, "net": run.lan[1]})
             row["first"] = run.at
             row["runs"].add(run.id)
             if row["air"] is None and host["air"]:
@@ -361,7 +362,7 @@ def _join(runs: Sequence[Digest], names: Dict[str, str], stand: Dict[str, dict],
         devices.append(Device(key, r["mac"], r["ip"], name or r["host"]
                               or called(r["kind"], r["vendor"]), r["kind"], r["vendor"],
                               stand.get(key, {}).get("place", ""), r["first"], r["at"], last,
-                              r["answered"], bool(name), r["here"], r["air"]))
+                              r["answered"], bool(name), r["here"], r["air"], r["net"]))
     devices.sort(key=lambda d: (-d.last_seen, d.name.lower(), d.key))
     return Known(tuple(devices), _about(newest), _about(census), tuple(radios.values()), True,
                  channels)
@@ -442,6 +443,8 @@ class Point(_Placed):
     channel: Optional[int] = None          # on either band; None: not known
     how: str = "linked"
     mhz: Optional[int] = None              # only where no channel says it: 6 GHz
+    since: float = 0.0                     # epoch: when it was noted here first; 0: long ago
+    wps: str = ""                          # the number of the box that it is a radio of, "" when it never said
 
     @property
     def linked(self) -> bool:
@@ -568,7 +571,8 @@ def _remembered(config, now: float) -> dict:
     MAC}``: the own access points of the last weeks, also when the runs that found them are gone,
     each with the router they belong to; and the adapter that last carried the Pi's connection.
     ``heard``: when the connection or a search has told the channel. Files of before 5 GHz have
-    neither this nor ``mhz``, and there an access point on 5 GHz has no channel."""
+    neither this nor ``mhz``, and there an access point on 5 GHz has no channel. ``since``: when it was noted
+    first, missing for one that was there before anybody asked; ``wps``: the number of its box."""
     data = files.read_json(points_path(config), {})
     data = data if isinstance(data, dict) else {}
     points = data.get("points") if isinstance(data.get("points"), dict) else {}
@@ -606,15 +610,23 @@ def learn(config, found: Iterable, now: float, book: Optional[Known] = None,
             continue
         before, how = points.get(bssid, {}), ours.get(bssid, "router")
         ssid = protocol.text(row.ssid) or str(before.get("ssid") or "")
-        out.append(Point(bssid, ssid, row.channel, how, row.mhz))
-        if (before.get("ssid"), before.get("channel"), before.get("mhz")) != (
-                ssid, row.channel, row.mhz) \
+        more = _about_it(before, now, getattr(row, "uuid", ""))
+        out.append(Point(bssid, ssid, row.channel, how, row.mhz, more.get("since", 0.0), more.get("wps", "")))
+        if (before.get("ssid"), before.get("channel"), before.get("mhz"), before.get("wps", "")) != (
+                ssid, row.channel, row.mhz, more.get("wps", "")) \
                 or now - files.number(before.get("heard"), 0.0) > 86400:
             points[bssid], new = {"ssid": ssid, "channel": row.channel, "mhz": row.mhz, "how": how,
-                                  "at": now, "lan": mac, "heard": now}, True
+                                  "at": now, "lan": mac, "heard": now, **more}, True
     if new:
         _keep(config, points, old["uplink"])
     return out
+
+
+def _about_it(before: Mapping[str, object], now: float, wps: str = "") -> dict:
+    """What is written once about an access point and then stays: since when it is known here, and the number of
+    its box. One that was noted before anybody asked has been here for long."""
+    since, wps = files.number(before.get("since")) if before else now, wps or protocol.text(before.get("wps"), 40)
+    return {**({} if since is None else {"since": since}), **({"wps": wps} if wps else {})}
 
 
 def _keep(config, points: Dict[str, dict], uplink: str) -> None:
@@ -643,7 +655,7 @@ def remember(config, home_: Home, now: float) -> None:
             points[bssid], new = {
                 "ssid": p.ssid, "channel": p.channel, "mhz": bands.mhz(p.channel) or p.mhz,
                 "how": how, "at": now, "lan": lan,
-                "heard": now if p.linked else files.number(before.get("heard"), 0.0)}, True
+                "heard": now if p.linked else files.number(before.get("heard"), 0.0), **_about_it(before, now)}, True
     uplink = old["uplink"]
     if home_.link and home_.link.uplink:
         uplink = stable_mac(home_.link.iface).upper() or uplink
@@ -708,6 +720,10 @@ def home(config, book: Optional[Known] = None, *, now: Optional[float] = None,
         if b in points and not points[b].linked and channel \
                 and files.number(v.get("heard"), 0.0) > book.channels.get(b, (0.0, 0))[0]:
             points[b] = replace(points[b], channel=channel, mhz=None)
+    for b, p in points.items():
+        v = before.get(b)                      # what is not written down yet has just been found
+        since = files.number(v.get("since"), 0.0) if v else 0.0 if p.how in ("marked", "listed") else now
+        points[b] = replace(p, since=since, wps=protocol.text(v.get("wps"), 40) if v else "")
     return Home(points, frozenset(names), (ip, mac),
                 frozenset(own_macs() if own is None else own),
                 connected[0] if connected else None, True,

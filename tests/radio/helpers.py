@@ -23,7 +23,9 @@ from core.radio.engine import Engine, NoAdapter
 from core.radio.known import Device, Home, Known, Link, Point
 from core.radio.link import Reading
 from core.radio.motion_ask import Pace
+from core.radio.motion_more import Seen
 from core.radio.motion_ears import Ears
+from core.radio.outposts import Outposts
 from core.radio.parts import NO_BOARD, Answer, Part
 from tests.radio import simboard as sim
 from tests.radio.simfar import HIGH, SimFar
@@ -123,6 +125,7 @@ class SimAsker:
         self.lab, self.broken = lab, ""
         self.pace, self.wishes, self.looked = Pace(), [], []
         self._until = 0.0
+        self.how: dict = {}                    # key -> how it answers, when not at once
 
     def plan(self, wishes, harm: str = "") -> None:
         self.wishes, self._until = list(wishes), self.lab.steady + 3
@@ -161,6 +164,18 @@ class SimAsker:
                if by_mac.get(mac)]
         board.answered = []
         return out
+
+    def suffers(self, but=()) -> bool:
+        return False
+
+    def rates(self) -> dict:
+        return {k: rate for k, _, rate in self.wishes}
+
+    def seen(self) -> dict:
+        return {k: replace(self.how.get(k, Seen(1.0)), asked=r) for k, _, r in self.wishes}
+
+    def usual(self) -> dict:
+        return {k: self.how[k].usual if k in self.how else None for k, _, _ in self.wishes}
 
     def answers(self, key: str) -> Optional[float]:
         return 1.0 if any(k == key for k, _, _ in self.wishes) else None
@@ -243,11 +258,14 @@ class Lab:
             engine.parts["motion"].reached = lambda: {ip: "wlan9" for ip in self.table}
             engine.parts["motion"].make_ears = self.make_ears
         engine._allowed = ["192.0.2.0/24"]
+        engine.clock_set = self.config.root         # the time of day is right, whatever this machine says
         return engine
 
     def make_ears(self, box) -> Ears:
-        """The extra ears of the radar: none, and no helper that could write a board."""
-        return Ears(box, path=str(self.config.root / "no-kit.sock"))
+        """The extra ears of the radar: none, and no helper that could write a board. Should a test write one into the
+        list, nobody listens for it: no thread that outlives the test, no port, and no look at this machine's network."""
+        silent = Outposts(box.config, box.mono, box.now, around=lambda: None, thread=False)
+        return Ears(box, silent, path=str(self.config.root / "no-kit.sock"))
 
     def finish(self, name: str) -> None:
         """A job that was held open runs now and comes to its end."""

@@ -1,0 +1,216 @@
+/* Sentinel - © 2026 Abdullah Samir. All rights reserved.
+   The plan of the home on the page Radar and everything that lies on the large picture: 0 colours, 1 the plan, 2 the word,
+   the question and what happened, 3 the cards, 4 editing, 5 off and looking back, 6 a phone, 7 a low window, 8 forced
+   colours. Loaded after radar.css and radar-shared.css; the row of buttons and the place of the picture are in radar.css.
+   Green (--moves) is movement and nothing else; amber is looking back; red only deletes; no transition and no blur on the plan. */
+
+/* ---- 0. colours ---- */
+.rd-live,.rd-replay{--pl-room:#18263f;--pl-dim:#101b2f;--pl-well:#1a435d;--pl-weakly:#19354e;--pl-wall:rgba(132,176,214,.40);--pl-name:#C6D2E3;--pl-sub:#8E9DB4;--pl-way:rgba(126,172,208,.24);--pl-halo:#0b1322;
+  --lit:var(--moves);--lit-ink:#b6fbcf;--then:var(--warn);--then-ink:#fde3a1;--card:#101726}
+.rd-live.is-back{--lit:var(--then);--lit-ink:var(--then-ink)}
+
+/* ---- 1. the plan (js/radar/house-draw.js): an SVG that is drawn once, then only its classes change ---- */
+.rd-house{outline:none} .rd-house text{font-family:var(--font-sans);pointer-events:none}
+.rd-live .rd-stage>.rd-house.is-edit{touch-action:none}
+.pl-room{cursor:pointer;outline:none} .pl-room .body{fill:var(--pl-room);stroke:var(--pl-wall);stroke-width:1.3} .pl-room :is(.light,.aura){fill:none;stroke:none;pointer-events:none}
+@media (hover:hover){.pl-room:hover .body{stroke:rgba(132,176,214,.75)}}
+/* likely: bright, a thick edge and the word "likely". or here: faint, a thin edge, the words "or here". Never colour alone */
+.pl-room.is-lit .light{fill:var(--lit);fill-opacity:.27;stroke:var(--lit);stroke-width:2.8} .pl-room.is-lit .aura{stroke:var(--lit);stroke-opacity:.17;stroke-width:9}
+.pl-room.is-also .light{fill:var(--lit);fill-opacity:.075;stroke:var(--lit);stroke-opacity:.62;stroke-width:1.4}
+.pl-room.is-few .body{fill:url(#pl-hatch)} .pl-hatch-a{fill:var(--pl-room)} .pl-hatch-b{fill:rgba(132,176,214,.20)}                        /* few lines pass here, before a walk */
+.pl-room.is-watched .body{stroke:var(--cyan);stroke-width:2} .is-watching .pl-room:not(.is-watched) .body{fill:var(--pl-dim);stroke-opacity:.55} .is-watching .pl-name:not(.is-watched):not(.is-lit){fill-opacity:.7}
+.is-watching .pl-room.is-lit:not(.is-watched) .light{fill-opacity:.13;stroke-width:1.8;stroke-opacity:.8}                                     /* movement elsewhere: said, but quieter */
+.pl-room.is-sel .body{stroke:var(--cyan-2);stroke-width:2.4} .pl-room:focus-visible .body{stroke:var(--cyan);stroke-width:3}
+.is-guess .pl-room .body{stroke-dasharray:7 6}                                                                                                  /* laid out by the box, not by the owner */
+.is-pick .pl-room .body{stroke:var(--cyan);stroke-width:1.8;stroke-dasharray:2 5;stroke-linecap:round}                                       /* every room can be tapped now */
+.pl-room.ghost{pointer-events:none} .pl-room.ghost .body{fill:none;stroke:rgba(132,176,214,.18);stroke-dasharray:3 4}                         /* the floor below shines through */
+/* a line may cross a name: its halo keeps it readable */
+.pl-name,.pl-sub{paint-order:stroke;stroke:var(--pl-room);stroke-width:5px;stroke-opacity:.9;stroke-linejoin:round} .pl-name{font-family:var(--font-display)!important;font-weight:500;fill:var(--pl-name)}
+.pl-name.is-lit{font-weight:700;fill:#fff} .pl-name:is(.is-also,.is-watched){fill:var(--ink)} .pl-sub{fill:var(--pl-sub);font-weight:500} .pl-sub.is-lit{fill:var(--lit-ink);font-weight:600} .pl-sub.is-also{fill:var(--lit-ink);fill-opacity:.85}
+:is(.pl-name,.pl-sub).is-lit{stroke:#143a35} .is-back :is(.pl-name,.pl-sub).is-lit{stroke:#3a3320}
+.pl-eye{display:none;fill:none;stroke:var(--cyan-2);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round} .pl-eye.is-on{display:inline} .pl-none{font:500 15px var(--font-sans);fill:var(--ink-dim)}
+/* several floors in a wide window: one is large, all stand small on its left, the highest above. A lit room is lit there as well */
+.pl-mini{cursor:pointer;outline:none} .pl-mini .hit{fill:transparent;stroke:none} .pl-mini rect:not(.hit){fill:var(--pl-room);stroke:var(--pl-wall);stroke-width:1}
+.pl-mini rect.is-lit{fill:var(--lit);fill-opacity:.55;stroke:var(--lit)} .pl-mini rect.is-also{fill:var(--lit);fill-opacity:.2;stroke:var(--lit);stroke-opacity:.6}
+.pl-mini text{font:600 12.5px var(--font-sans);fill:var(--ink-dim)} .pl-mini.is-on text{fill:var(--cyan-2)} .pl-mini.is-on .hit{fill:rgba(34,211,238,.08);stroke:rgba(34,211,238,.45);stroke-width:1.2}
+@media (hover:hover){.pl-mini:hover .hit{fill:rgba(34,211,238,.06)}} .pl-mini:focus-visible .hit{stroke:var(--cyan);stroke-width:2.4}
+/* lines: from who sends to who hears. Calm ones hardly visible, restless ones bright and thicker */
+.pl-way{stroke:var(--pl-way);stroke-width:1;stroke-linecap:round;pointer-events:none} .pl-way.is-hot{stroke:var(--lit);stroke-opacity:.9} .pl-way.is-hot2{stroke:var(--lit-ink)} .pl-way.is-away{display:none}
+/* things: the box a cyan hexagon, the router an amber diamond, an ear a violet square, a device a dot, one without a line an open dashed one */
+.pl-thing,.pl-dot{cursor:pointer;outline:none} :is(.pl-thing,.pl-dot,.pl-handle) .hit{fill:transparent} :is(.pl-thing,.pl-dot) .ring{fill:none;stroke:none}
+:is(.pl-thing,.pl-dot).is-hot .ring{stroke:var(--lit);stroke-width:2} @media (hover:hover){:is(.pl-thing,.pl-dot):not(.is-hot):hover .ring{stroke:rgba(174,188,208,.45);stroke-width:1.4}}
+.pl-thing.is-sel .ring{stroke:var(--cyan-2)!important;stroke-width:2.2} :is(.pl-thing,.pl-dot):focus-visible .ring{stroke:var(--cyan)!important;stroke-width:2.6}
+.pl-thing .sign{fill:#AEBCD0;stroke:var(--pl-halo);stroke-width:2} .pl-thing.k-router .sign{fill:var(--warn)} .pl-thing.k-ear .sign{fill:var(--violet)}
+.pl-thing.k-box .sign{stroke:none} .k-box .core{fill:var(--cyan);stroke:var(--pl-halo);stroke-width:1.5} .k-box .halo{fill:var(--cyan);fill-opacity:.14;stroke:var(--cyan);stroke-opacity:.55;stroke-width:1}
+.pl-thing.k-none .sign{fill:none;stroke:var(--pl-name);stroke-width:1.6;stroke-dasharray:2.2 2.6} .pl-thing.is-out .sign{fill-opacity:.35}
+.pl-label{fill:var(--ink);font-weight:600;paint-order:stroke;stroke:var(--pl-halo);stroke-width:3.5px;stroke-linejoin:round} .pl-thing:is(.k-none,.is-out) .pl-label{fill:var(--ink-dim)}
+.is-choosing .is-choice .ring{stroke:var(--cyan);stroke-width:1.4;stroke-dasharray:2 4} .is-choosing .is-chosen .ring{fill:rgba(34,211,238,.22);stroke:var(--cyan-2);stroke-width:2.4;stroke-dasharray:none} .is-choosing .pl-thing:not(.is-choice){opacity:.4}      /* devices are being chosen (choose.js) */
+.is-edit .pl-thing.is-auto .ring{stroke:var(--pl-sub);stroke-width:1;stroke-dasharray:2 3}                                                      /* somewhere in this room: only whoever edits needs to know */
+.pl-dot .sign{fill:var(--surface-3);stroke:var(--ink-dim);stroke-width:1.5} .pl-dot text{font:600 12.5px var(--font-sans);fill:var(--ink)}
+.pl-handle{cursor:nwse-resize} .pl-handle.b{cursor:nesw-resize} .pl-handle circle{fill:var(--cyan);stroke:var(--pl-halo);stroke-width:2.5} .pl-step{fill:rgba(132,176,214,.22)}
+.is-quiet .pl-room .body{fill:var(--pl-dim)} .is-quiet .pl-thing:not(.is-sel){opacity:.72} .is-quiet .pl-name{fill-opacity:.85}                /* the radar is off */
+/* (colours that are quieter are solid ones, too: one room may lie over another) */
+/* the box was tapped: every room says how well the box notices it. Bars and a word, cyan, never green */
+.pl-bars{display:none} .pl-bars.is-on{display:inline} .pl-bars rect{fill:rgba(132,176,214,.3)} .pl-bars.is-well rect,.pl-bars.is-weakly rect:nth-child(-n+2),.pl-bars.is-hardly rect:nth-child(1){fill:var(--cyan-2)}
+.pl-bars:is(.is-unknown,.is-not-walked) rect{fill:none;stroke:var(--pl-sub);stroke-width:1;stroke-dasharray:2 2} .pl-sub.is-word{fill:var(--ink);font-weight:600}
+.is-words .pl-room.is-here .body{stroke:var(--cyan);stroke-width:2} .is-words .pl-room.is-well .body{fill:var(--pl-well)} .is-words .pl-room.is-weakly .body{fill:var(--pl-weakly)} .is-words .pl-room.is-not-walked .body{fill:url(#pl-hatch)}
+.is-words .pl-thing:not(.k-box):not(.k-ear):not(.is-sel){opacity:.3} .is-words .pl-thing:not(.k-box):not(.k-ear) .pl-label{display:none} .is-words .pl-dot{opacity:.4} .is-words .pl-way{stroke-opacity:.5}
+/* the floors as pills: a phone, and beside an open drawer. A dot: something moves there */
+.rd-floors{gap:4px;padding:4px;border-radius:var(--r-pill);background:rgba(10,16,27,.72);border:1px solid rgba(126,172,208,.18)} .rd-floors:not([hidden]){display:flex} .rd-floors .rd-tab{display:inline-flex;align-items:center;gap:6px;overflow:hidden} .rd-floors .rd-tab .ic{flex:none;width:15px;height:15px;vertical-align:0}
+.rd-floors .is-lit::after{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--lit)}
+.rd-live:not([data-tab=sonar]) .rd-tips{display:none}                                                                                                /* the three sentences of the first visit explain the Sonar */
+.rd-wide-only{display:none} @media (min-width:901px){.rd-wide-only{display:inline}}
+
+/* ---- 2. the word, the question, what happened ---- */
+.rd-toldnow{display:flex;align-items:center;gap:8px;margin:0;padding-left:16px;font:600 13.5px/1.35 var(--font-sans);color:var(--ink)} .rd-toldnow .ic{flex:none;width:18px;height:18px;color:var(--cyan-2);vertical-align:0} .rd-toldnow span{flex:0 1 auto;min-width:0;overflow-wrap:anywhere}
+.rd-toldnow .rd-more{flex:none;min-height:32px;margin-left:auto;padding:2px 10px;font-size:12px}
+.rd-live.has-ask [data-mo=hint]{display:none}                                                                                                     /* one thing at a time: the question first, what else would help afterwards */
+.rd-live .mo-tile:not(.is-moving) .r-big{color:var(--ink)} .rd-live .mo-tile .r-big{overflow-wrap:anywhere}
+.rd-live .is-calm .rd-sure:not([hidden]){grid-template-columns:auto 84px minmax(0,1fr)} @media (min-width:1101px){.rd-live .is-moving .rd-sure:not([hidden]){grid-template-columns:auto 84px minmax(0,1fr)}}
+/* "No line is disturbed now" and "Nothing to count now" say "Quiet now" twice more */
+.rd-live .is-calm .rd-first dd:is([data-mo=named],:has(>[data-mo=many])){display:none}
+/* the ONE question of the box: the shared .rd-ask, a little smaller */
+.rd-last{display:grid;gap:14px} .rd-one{gap:10px;padding:13px 14px 14px;background:rgba(17,25,40,.94)} .rd-one>p b{font-size:16px;line-height:1.3;overflow-wrap:anywhere} .rd-one>p+p{margin-top:-7px;font-size:13.5px;line-height:1.45}
+.rd-one .r-acts{margin:2px 0 0} .rd-one .r-acts .btn{flex:0 1 auto;min-height:38px;margin:0;padding-inline:16px}
+/* what happened: the room first (em.rd-in; radar.css has another .rd-in, the line of the save form) */
+@media (min-width:901px){.rd-live .rd-last .rd-event{margin-inline:-8px;padding-inline:8px}}
+.rd-last .rd-event .rd-in{display:inline;min-height:0;font:inherit;font-weight:600;color:var(--ink)} .rd-last .rd-events li.is-watched .rd-in{color:var(--cyan-2)}
+.rd-pick .rd-beside-it{display:inline} @media (max-width:900px){.rd-pick .rd-beside-it{display:none}}
+
+/* ---- 3. the cards of a room, a device, the box; the list under a dot. One place for all of them ---- */
+.rd-card{display:grid;gap:10px;padding:14px 16px;border:1px solid var(--border-strong);border-radius:var(--r-lg);background:var(--card);box-shadow:var(--shadow-2);font-size:14px;line-height:1.45;color:var(--ink-dim)}
+.rd-card>header{display:flex;align-items:center;gap:10px;min-height:32px;margin:-2px -6px 0 0} .rd-card h3{flex:1 1 auto;min-width:0;margin:0;font:700 20px/1.2 var(--font-display);color:var(--ink);overflow-wrap:anywhere} .rd-card h3:focus{outline:none}
+.rd-card h3.is-long{font-size:16px} .rd-x{flex:none;display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:none;color:var(--ink-dim);cursor:pointer} .rd-x .ic{width:18px;height:18px;vertical-align:0} .rd-x:hover{background:var(--surface-3);color:var(--ink)} .rd-x:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px}
+.rd-sign{flex:none;width:14px;height:14px;border-radius:3px} .rd-sign.is-room{border:1.6px solid rgba(132,176,214,.8);background:var(--pl-room)} .rd-sign.is-box{width:16px;height:18px;border-radius:0;background:var(--cyan);clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}
+.rd-card-body{display:grid;gap:8px} .rd-card-body p{margin:0;overflow-wrap:anywhere} .rd-seen{display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;align-items:center;color:var(--ink)}
+.rd-card>footer{display:grid;gap:8px;margin-top:2px} .rd-card .rd-watch{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:42px;margin:0;font-weight:600} .rd-watch .ic{width:18px;height:18px;vertical-align:0} .rd-watch[aria-pressed=true]{border-color:var(--cyan);background:var(--glow-soft);color:var(--cyan-2)}
+/* the quiet buttons of a card, and what "More" opens */
+.rd-quiet{display:flex;gap:6px} .rd-quiet button{flex:1 1 auto;white-space:nowrap} :is(.rd-quiet,.rd-card-more) button{min-height:36px;padding:2px 8px;border:1px solid var(--border);border-radius:var(--r-sm);background:none;color:var(--ink-dim);font:600 13px/1.2 var(--font-sans);cursor:pointer}
+:is(.rd-quiet,.rd-card-more) button:hover{border-color:var(--border-strong);color:var(--ink)} :is(.rd-quiet,.rd-card-more) button:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px} .rd-quiet [data-mo=room-delete]:hover{border-color:#5b2330;color:#ffb0b8}
+.rd-card-more{display:grid;gap:6px} [aria-expanded=true]:is([data-mo=room-more-go],[data-mo=card-rest-go]){border-color:var(--cyan-600);color:var(--cyan-2)} .rd-card-more button{text-align:left;padding-inline:12px} .rd-card-more p{margin:2px 0 0;font-size:13px;line-height:1.45;color:var(--muted)} .rd-card-more p:empty{display:none}
+.rd-card .rd-ask{padding:12px 14px} .rd-card .rd-ask .r-acts{flex-wrap:wrap;gap:8px;margin:0} .rd-card .rd-ask .btn{flex:1 1 auto;width:auto;min-height:40px;margin:0;padding-inline:12px;justify-content:center} .rd-ask>p:empty,.rd-ask>p:has(>b:only-child:empty){display:none}
+.rd-card .rd-rename{flex:1 1 auto;flex-wrap:nowrap;min-width:0} .rd-card .rd-rename input{flex:1 1 60px;width:60px;min-height:40px;padding:0 10px;border:1px solid var(--cyan-600);border-radius:var(--r-sm);background:var(--surface-1);color:var(--ink);font:600 16px var(--font-sans)} .rd-card .rd-rename .btn{min-height:40px;margin:0}
+.rd-into{display:grid;gap:8px;padding-top:10px;border-top:1px solid var(--hairline)} .rd-into p{margin:0;color:var(--ink)} .rd-into .rd-at,.rd-stands .rd-at{margin:0}
+.rd-print{flex:none;width:44px;height:44px;margin:-6px 0 -6px -4px} .rd-print.is-bare{margin:-6px -12px -6px -14px} .rd-where{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px} .rd-where .rd-at{margin:0;max-width:100%;overflow-wrap:anywhere} .rd-at.is-none{border-style:dashed}
+.rd-card-lines{list-style:none;margin:0;padding:0;border-top:1px solid var(--hairline)} .rd-card-lines li{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px;padding:6px 0;border-bottom:1px solid var(--hairline);font-size:13px} .rd-card-lines b{flex:none;min-width:58px;font-weight:600;color:var(--ink)} .rd-card-lines em{margin-left:auto;font-style:normal;font-weight:600;color:var(--cyan-2)}
+.rd-more-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 12px} .rd-more-row small{font-size:13px;color:var(--ink-dim)} .rd-more-row .rd-switch{font-weight:600} .rd-cannot{font-size:13px;color:var(--muted)}
+.rd-stands{display:grid;gap:8px;color:var(--ink)} .rd-stands .rd-chips{gap:6px} .rd-at[aria-pressed=true]{border-color:var(--cyan);background:var(--glow-soft);color:var(--cyan-2)}
+.rd-dotlist{list-style:none;margin:0;padding:0} .rd-dotlist .rd-dev{grid-template-columns:minmax(0,1fr)} .rd-dotlist .rd-dev-head{width:100%;min-height:48px} .rd-dev.is-hot .rd-dev-mark{box-shadow:0 0 0 3px rgba(74,222,128,.35)}
+/* a wide window: lower left, as wide as the column of the word, so a card never lies on the plan; it takes the place of the question and of what happened */
+@media screen and (min-width:901px) and (min-height:600px){
+  .rd-live[data-view] .rd-cards{z-index:2;grid-area:1/1;align-self:end;justify-self:start;width:calc(var(--left) + 14px);max-height:calc(100% - 200px);margin:0 0 12px var(--gap);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent;border-radius:var(--r-lg)}
+  .rd-live[data-view].has-card .rd-last{display:none} .rd-live[data-view].has-card .rd-notes{display:none}
+  .rd-live[data-view].has-ask .rd-last li~li{display:none}                                                                                      /* a question stands there: only the newest thing that happened */
+  .rd-live[data-size=wide] .rd-cards{display:none}
+}
+
+/* ---- 4. editing: a mode of the same picture ---- */
+.rd-live[data-mode=edit] :is(.rd-left,.rd-time,.rd-last,.rd-cards,.rd-off,.rd-pick,.mo-chip,.rd-tips,.rd-top){display:none!important} .rd-live[data-mode=edit][data-view] .rd-view{grid-template-rows:minmax(0,1fr)}
+.rd-live[data-mode=edit] .rd-stage>canvas{display:none} .rd-live[data-mode=edit] .rd-stage>.rd-house:not([hidden]){display:block}
+.rd-edit{position:absolute;z-index:3;left:10px;right:10px;top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px} .rd-edit>b{margin:0 6px;font:700 20px/1.2 var(--font-display);color:var(--ink)}
+.rd-ebtn{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 13px;border:1px solid rgba(126,172,208,.18);border-radius:var(--r-pill);background:rgba(10,16,27,.72);color:var(--ink);font:600 13px var(--font-sans);cursor:pointer} .rd-ebtn .ic{width:17px;height:17px;vertical-align:0}
+.rd-ebtn:disabled{color:var(--muted);opacity:.6;cursor:default;filter:none} .rd-ebtn:not(:disabled):hover{border-color:var(--cyan)} .rd-ebtn:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+.rd-edit-saved{margin-left:4px;font-size:13px;color:var(--muted)} .rd-edit-saved.is-bad{color:var(--warn)} .rd-edit-told{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)} .rd-edit .rd-floors{margin-left:auto;min-width:0} .rd-edit .rd-edit-done{width:auto;min-height:40px;margin:0;padding:0 22px;border-radius:var(--r-pill)}
+.rd-menu{position:absolute;z-index:4;left:150px;top:48px;display:grid;gap:2px;width:270px;padding:6px;border:1px solid var(--border-strong);border-radius:var(--r);background:var(--surface-2);box-shadow:var(--shadow-2)}
+.rd-menu button{min-height:40px;padding:0 12px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font:500 14px var(--font-sans);text-align:left;cursor:pointer} .rd-menu button:hover{background:var(--surface-3)} .rd-menu button:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px} .rd-menu button:disabled{color:var(--muted)} .rd-menu p{margin:4px 12px 6px;font-size:12.5px;line-height:1.4;color:var(--muted)}
+.rd-edit-hint{position:absolute;z-index:1;left:0;right:0;bottom:calc(var(--low,74px) + 32px);margin:0;padding:0 16px;font-size:14px;text-align:center;color:var(--ink-dim);pointer-events:none}
+/* the bar of what is chosen: above the tray, never on a room */
+.rd-sel{position:absolute;z-index:2;left:50%;bottom:calc(var(--low,74px) + 18px);transform:translateX(-50%);display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 24px);padding:8px 8px 8px 16px;border:1px solid var(--border-strong);border-radius:var(--r-lg);background:var(--card);box-shadow:var(--shadow-2)}
+.rd-sel-name{margin-right:4px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 16px var(--font-display);color:var(--ink)} .rd-sel-ask{font-size:14px;color:var(--ink-dim)} .rd-sel.is-asking .rd-x{margin-left:auto} .rd-sel .rd-ask{flex:1 1 100%;max-width:440px;padding:8px 14px;border-width:0 0 0 3px;border-radius:0;background:none} .rd-sel .rd-ask .r-acts{margin:0} .rd-sel .rd-ask .btn{flex:0 1 auto;width:auto;min-height:40px;margin:0}
+.rd-sel>button:not(.rd-x),.rd-sel-more>button:not(.rd-at){min-height:40px;padding:0 14px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface-2);color:var(--ink);font:600 13px var(--font-sans);cursor:pointer}
+.rd-sel button:hover{border-color:var(--cyan)} .rd-sel button:focus-visible{outline:2px solid var(--cyan);outline-offset:1px} .rd-sel button.is-gone{color:#ffb0b8;border-color:#5b2330} .rd-sel>button[aria-expanded=true]{border-color:var(--cyan);color:var(--cyan-2)}
+.rd-pad{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface-2);overflow:hidden} .rd-pad>span{padding:0 10px 0 12px;font:600 12px var(--font-sans);color:var(--muted)}
+.rd-pad button{display:grid;place-items:center;width:42px;height:38px;padding:0;border:0;border-left:1px solid var(--border);background:none;color:var(--ink);cursor:pointer} .rd-pad .ic{width:18px;height:18px;vertical-align:0} .rd-pad button:hover{background:var(--surface-3)} .rd-pad button:focus-visible{outline-offset:-2px} .rd-sel>[data-mo=sel-arrows]{display:none}
+.rd-sel-more{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:8px;padding:4px 0 2px;max-height:150px;overflow:auto;scrollbar-width:thin} .rd-sel .rd-at{margin:0;min-height:36px} .rd-sel .rd-rename{flex:0 1 auto;flex-wrap:nowrap} .rd-sel .rd-rename input{flex:0 1 200px;min-height:40px;padding:0 10px;border:1px solid var(--border-strong);border-radius:var(--r-sm);background:var(--surface-1);color:var(--ink);font:500 14px var(--font-sans)} .rd-sel .rd-rename .btn{min-height:40px;margin:0}
+/* the tray: what is not on the plan yet */
+.rd-tray{position:absolute;z-index:2;left:10px;right:10px;bottom:10px;display:flex;align-items:center;gap:6px 22px;padding:10px 14px;overflow-x:auto;scrollbar-width:none;border:1px solid var(--soft);border-radius:var(--r-lg);background:rgba(12,18,30,.9)}
+.rd-tray section{display:flex;align-items:center;gap:8px;flex:none} .rd-tray h2{margin:0 4px 0 0;font:600 12px/1.2 var(--font-sans);letter-spacing:.02em;text-transform:none;color:var(--muted)} .rd-tray-say{flex:none;font-size:13px;color:var(--ink-dim)}
+.rd-tray .rd-chip{flex:none;display:inline-flex;align-items:center;gap:8px;min-height:42px;max-width:240px;padding:0 15px 0 12px;font:600 13.5px var(--font-sans);cursor:grab;touch-action:pan-x} .rd-tray .rd-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rd-chip>i{flex:none;width:10px;height:10px;border-radius:50%;background:#AEBCD0} .rd-chip.k-room>i{width:14px;height:11px;border-radius:2.5px;background:none;border:1.6px solid var(--cyan)} .rd-chip.k-router>i{border-radius:1px;background:var(--warn);transform:rotate(45deg)} .rd-chip.k-ear>i{border-radius:2px;background:var(--violet)} .rd-chip.k-none>i{background:none;border:1.5px dashed var(--ink-dim)}
+.rd-chip.k-box>i{width:12px;height:14px;border-radius:0;background:var(--cyan);clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)} .rd-chip.is-add{border-style:dashed;background:none;color:var(--ink-dim);cursor:pointer} .rd-chip .ic{width:15px;height:15px;vertical-align:0} .rd-tray .rd-chip:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+.rd-pulled{position:fixed;z-index:80;pointer-events:none;transform:translate(-50%,-135%);display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 13px;border:1px solid var(--cyan);border-radius:var(--r-pill);background:var(--surface-3);box-shadow:var(--shadow-2);color:var(--ink);font:600 13.5px var(--font-sans)}      /* a chip on its way from the tray to the plan */
+/* the same plan without a picture */
+.rd-aslist{position:absolute;z-index:1;inset:66px 10px 10px;overflow:auto;padding:4px 18px 18px;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface-1);font-size:14px;color:var(--ink-dim)}
+.rd-aslist h2{margin:18px 0 6px;font:600 15px var(--font-sans);letter-spacing:0;text-transform:none;color:var(--ink)} .rd-aslist ul{list-style:none;margin:0;padding:0} .rd-aslist li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-height:48px;padding:4px 0;border-top:1px solid var(--hairline)} .rd-aslist li b{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.rd-aslist select{min-height:38px;max-width:100%;padding:0 8px;border:1px solid var(--border-strong);border-radius:var(--r-sm);background:var(--surface-2);color:var(--ink);font:inherit}
+.rd-live[data-mode=edit] .rd-said{left:50%;right:auto;bottom:auto;top:76px;width:max-content;max-width:min(560px,calc(100% - 24px));transform:translateX(-50%)}
+@media screen and (min-width:901px) and (min-height:460px) and (max-height:599px){.rd-live[data-view][data-mode=edit] .rd-view{grid-template-columns:minmax(0,1fr)} .rd-live[data-view][data-mode=edit] .rd-picture{grid-column:1/-1;grid-row:1/-1;height:100%} .rd-edit{flex-wrap:nowrap}}          /* a low window: over the whole width as well */
+@media screen and (min-width:901px) and (max-width:1160px){.rd-edit{gap:6px} .rd-edit>b{margin:0 2px;font-size:17px;white-space:nowrap} .rd-ebtn:is([data-mo=edit-undo],[data-mo=edit-redo]) span,.rd-pad>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)} .rd-pad{position:relative}}
+@media screen and (min-width:901px) and (min-height:600px){.rd-live[data-view] .rd-top:has(>.rd-floors:not([hidden])){flex-wrap:wrap;justify-content:flex-end} .rd-top:has(>.rd-floors:not([hidden])) .rd-wide-only{display:none}}                         /* the floors as pills: a row of their own where all do not fit in one */
+@media screen and (min-width:901px) and (min-height:600px){.rd-live[data-view][data-mode=edit] .rd-stage>.rd-house{left:0;top:0;width:100%;height:100%} .rd-edit{left:var(--gap);right:14px;top:var(--gap);flex-wrap:nowrap} .rd-tray{left:var(--gap);right:14px;bottom:14px} .rd-aslist{inset:76px 14px 14px var(--gap)}
+  .rd-live[data-size=narrow][data-mode=edit] :is(.rd-edit>b,.rd-edit-saved,.rd-ebtn[data-mo=edit-undo] span,.rd-ebtn[data-mo=edit-redo] span){display:none}}
+
+/* ---- 5. off, and looking back ---- */
+/* off: the plan stays, quiet; that it is off stands where the word always stands */
+@media screen and (min-width:901px) and (min-height:600px){
+  .rd-live.is-off.has-house[data-view] .rd-off{grid-area:1/1;place-self:start;z-index:1;width:calc(var(--left) + 2*var(--gap));max-width:none;max-height:calc(100% - 24px);margin:0;padding:calc(var(--gap) + 25px) var(--gap) 8px;border:0;border-radius:0;background:none;box-shadow:none}
+  .rd-live.is-off.has-house .rd-off .r-big{font-size:36px;line-height:1.08} .rd-live.is-off.has-house[data-view]:not([data-size=wide]) .rd-stage>.rd-house{left:calc(var(--left) + var(--gap));width:calc(100% - var(--left) - var(--gap))}
+  .rd-live.is-off.has-house .rd-left .mo-lead{display:none}
+}
+.rd-live.is-off.has-house .rd-off .r-big{padding:2px 0 6px 16px;border-left:4px solid var(--border-strong);color:var(--ink)} .rd-live.is-off.has-house .rd-off :is(.r-why,.mo-say,.mo-hint,.btn){margin-left:20px} .rd-live.is-off.has-house .rd-off :is(.mo-steps,.r-why:has(+.mo-steps:not([hidden]))){display:none}     /* what to do the first time, and that it is off until it is switched on, are known here */
+/* looking back: amber, also what the plan shows, so that nobody takes it for now */
+.rd-live .rd-then{border-color:var(--then)} .rd-live .rd-then .r-big,.rd-live .rd-then.is-moving .r-big{color:var(--then);text-shadow:none} .rd-then [data-mo=then-lines]{margin-top:8px;font-size:15px;color:var(--ink)} .rd-then [data-mo=then-lines].is-room{font:600 21px/1.25 var(--font-display)}
+.rd-live.is-back .rd-stage{box-shadow:none} .rd-live.is-back .rd-back .btn.primary{border-color:var(--then);background:rgba(251,191,36,.16);color:var(--then-ink);box-shadow:none} .rd-live.is-back .rd-back .btn{margin:0}
+
+/* a saved record: the plan of now behind it, when it was made in this home (radar_record.html) */
+.rd-replay[data-tab=plan] .rd-stage>canvas,.rd-replay:not([data-tab=plan]) .rd-house{display:none} .rd-replay .rd-top .rd-floors{margin-right:auto} .rd-replay [data-mo=lines].is-room{margin-top:6px;font:600 21px/1.25 var(--font-display);color:var(--ink)} .rd-replay .rd-event .rd-in{display:inline;min-height:0;font:inherit;font-weight:600;color:var(--ink)}
+@media (max-width:900px){.rd-replay .rd-top{left:8px;right:8px;top:8px} .rd-replay .rd-top .rd-tab{min-height:44px} .rd-replay .rd-tool>span:not(.rd-less){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+
+/* ---- 6. a phone: the plan as high as it needs (--house-h at the picture, --house-b at the cards: house.js), then the time, then what happened or the question; a card is a sheet above the bar ---- */
+@media screen and (max-width:900px) and (min-width:320px) and (min-height:600px){
+  .rd-live.has-house[data-tab=plan][data-view=""]:not([data-mode=edit]) .rd-picture{flex:0 1 var(--house-h,3000px)} .rd-live.is-tight[data-tab=plan][data-view=""]:not([data-mode=edit]) .rd-picture{flex-shrink:0}
+  .rd-live.has-house[data-tab=plan][data-view=""] .rd-last{flex:1 1 44px;overflow:hidden} .rd-live.has-house[data-tab=plan] .rd-what{height:100%;min-height:44px} .rd-live.has-house[data-tab=plan] .rd-last .rd-events{height:100%;max-height:132px;display:flex;flex-flow:column wrap;overflow:hidden}
+  .rd-live.has-house[data-tab=plan] .rd-last .rd-events li:not(.rd-day):not(:nth-child(n+4)){display:flex!important;width:100%}
+  .rd-top .rd-floors{order:3;max-width:100%;overflow-x:auto;scrollbar-width:none} .rd-live .rd-floors .rd-tab{flex:none;min-height:44px} .rd-live .rd-top .rd-tool{padding-inline:15px}
+  .rd-live .rd-last{display:block} .rd-live .rd-one{margin:6px -6px 6px;padding:10px 12px 11px;gap:8px} .rd-one>p b{font-size:15.5px} .rd-one .r-acts .btn{flex:1 1 0;min-height:44px}
+  /* while a question stands there, how far to look back and what happened wait in History; the last ten minutes stay */
+  .rd-live.has-ask .rd-time>.rd-far,.rd-live.has-ask .rd-last .rd-what{display:none} .rd-live.has-ask[data-tab][data-view=""] .rd-last,.rd-live.has-house.has-ask[data-tab=plan][data-view=""] .rd-last{flex:none;overflow:visible}
+  .rd-live [data-mo=told-note]{display:none}                                                                                                     /* the figures of the walk stand in Rooms, beside the switch */
+  .rd-cards{position:absolute;z-index:5;left:8px;right:8px;bottom:8px;max-height:max(min(330px,52%),calc(100% - var(--house-b,8px)));overflow:auto;overscroll-behavior:contain;border-radius:var(--r-lg)} .rd-cards[data-of=box]{max-height:max(200px,calc(100% - var(--house-b,8px)))}          /* whoever taps the box wants to see every room with its word */
+  .rd-live[data-view] .rd-view{position:relative} .rd-card{gap:7px;padding:10px 14px 12px} .rd-card-body{gap:6px} .rd-card-lines li{padding:4px 0}
+  .rd-card-lines li{gap:0 7px;font-size:12.5px} .rd-card-lines b{min-width:50px} .rd-live.has-card :is(.rd-time,.rd-last){visibility:hidden} .rd-live:not([data-view=""]) .rd-cards{display:none}
+  .rd-x{width:44px;height:44px;margin:-6px -4px -6px 0} .rd-card .rd-rename :is(input,.btn),:is(.rd-quiet,.rd-card-more) button,.rd-card .rd-watch,.rd-card .rd-ask .btn{min-height:44px}
+  .rd-toldnow{padding-left:14px;min-height:30px} .rd-toldnow .rd-more{position:relative;min-height:30px;margin-left:4px} .rd-toldnow .rd-more::before{content:"";position:absolute;inset:-8px -6px}          /* as high as a finger needs, and the row stays low */
+  /* editing */
+  .rd-edit{gap:6px} .rd-edit>b{margin:0 2px;font-size:17px} .rd-ebtn{min-height:44px;padding:0 13px} .rd-ebtn:is([data-mo=edit-undo],[data-mo=edit-redo]) span{display:none} .rd-edit-saved:not(.is-bad){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)} .rd-edit .rd-edit-done{min-height:44px;margin-left:auto;padding:0 18px}
+  .rd-edit .rd-floors{order:9;margin:0;max-width:100%;overflow-x:auto;scrollbar-width:none} .rd-edit-saved.is-bad{order:8;flex:1 1 100%;margin:0 6px} .rd-menu{left:10px;top:54px} .rd-menu button{min-height:44px}
+  .rd-tray{bottom:8px;gap:6px 8px;padding:8px 10px} .rd-tray .rd-chip{min-height:44px} .rd-tray h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .rd-sel{left:10px;right:10px;bottom:calc(var(--low,60px) + 14px);transform:none;width:auto;max-width:none;padding:8px 8px 8px 14px} .rd-sel>button:not(.rd-x),.rd-sel-more>button:not(.rd-at){min-height:44px;padding:0 12px} .rd-sel{gap:6px} .rd-sel>button:not(.rd-x){padding:0 10px} .rd-sel .rd-x{margin:0 0 0 -2px} .rd-sel-name{flex:1 1 40px;min-width:40px;max-width:none;margin:0}
+  .rd-sel>[data-mo=sel-arrows]{display:inline-block} .rd-sel:not(.has-arrows) .rd-pad{display:none} .rd-pad{order:5} .rd-pad button{width:44px;height:44px} .rd-pad>span{padding:0 8px 0 10px}
+  .rd-sel.is-thing .rd-sel-name{flex:1 1 calc(100% - 70px);max-width:none} .rd-sel:is(.is-asking,.is-thing) .rd-x{order:1} .rd-sel:is(.is-asking,.is-thing)>:not(.rd-x):not(.rd-sel-name){order:2} .rd-sel.is-thing>.rd-pad{order:5} .rd-sel.is-asking .rd-sel-ask{flex:1 1 100%} .rd-sel .rd-rename{flex:1 1 100%} .rd-sel .rd-rename input{flex:1 1 60px;width:60px;min-height:44px} .rd-sel .rd-rename .btn,.rd-sel .rd-at{min-height:44px} .rd-sel .rd-at{padding-inline:11px} .rd-sel-more{order:9;gap:6px;max-height:196px}
+  .rd-aslist{inset:112px 8px 8px;padding-inline:14px} .rd-aslist select{min-height:44px} .rd-live[data-mode=edit] .rd-said{position:fixed;left:10px;right:10px;top:calc(168px + env(safe-area-inset-top));bottom:auto;width:auto;max-width:none;transform:none}
+  /* off: the word and its button in one row, then the plan */
+  .rd-live.is-off[data-view=""]:is(.has-house,[data-mode=edit]) .rd-view{display:flex} .rd-live.is-off.has-house .rd-left{display:none}
+  .rd-live.is-off.has-house[data-view] .rd-off{order:-1;flex:none;align-self:stretch;width:auto;max-width:none;margin:0;padding:12px 16px 6px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;border:0;background:none;box-shadow:none}
+  .rd-live.is-off.has-house .rd-off .r-big{padding:4px 0 4px 14px;font-size:26px} .rd-live.is-off.has-house .rd-off .btn.primary{margin:0;min-height:44px} .rd-live.is-off.has-house .rd-off :is(.r-why,.mo-say,.mo-hint,.btn:not(.primary)){grid-column:1/3;margin:0;font-size:13px}
+  .rd-live.is-back .mo-ends[data-mo=ends] .mo-above{flex:4 1 auto;text-align:right;white-space:nowrap}
+  .rd-live .mo-tile [data-mo=then-lines].is-room{font-size:18px} .rd-live .mo-tile [data-mo=then-lines]{margin-top:2px}
+}
+/* the smallest phone (360 x 640): the facts move together, so the plan keeps its place */
+@media screen and (max-width:900px) and (min-height:600px) and (max-height:700px){.rd-live[data-tab=plan] .rd-left{padding-top:8px} .rd-live[data-tab=plan] .rd-first dd:has(>[data-mo=many]){display:none}
+  .rd-live .rd-cards:not([data-of=box]){max-height:max(320px,calc(100% - var(--house-b,8px)))}
+  .rd-live.is-back[data-view=""] .rd-time>.rd-far{visibility:hidden} .rd-live.is-back[data-view=""] .rd-back{top:8px;right:8px}                       /* looking back: its buttons stand where the time spans stood, so nothing moves and nothing lies under the bar */
+  .rd-live[data-tab=plan][data-view=""]:not(.has-ask):has(.rd-floors:not([hidden])) .rd-last,.rd-live.has-ask[data-tab=plan][data-view=""]:not(.is-back) .rd-time{display:none}}             /* a house with floors: what happened waits in History; a question: the last ten minutes wait until it is answered */
+
+@media (min-width:901px){.rd-live[data-size=narrow] .rd-tips{display:none}}                                     /* the three words for the first visit wait until no drawer makes the picture narrow */
+/* where a card lies at the lower edge, the message of the page stands above it, so "Undo" and the buttons of the card are all free */
+@media (max-width:900px),(max-height:599px){.rd-live.has-card[data-view=""]:not([data-mode=edit]) .rd-said{bottom:calc(84px + var(--card-h,240px) + env(safe-area-inset-bottom))}}
+@media (max-width:900px){.rd-live.has-ask[data-view=""]:not([data-mode=edit]):not(.has-card) .rd-said{bottom:calc(84px + var(--ask-h,130px) + env(safe-area-inset-bottom))}}           /* an answer is told above the next question, never on its buttons */
+@media screen and (max-width:380px){.rd-sel>button:not(.rd-x){padding:0 8px} .rd-sel-name{font-size:15px}}
+
+/* ---- 7. a low window: a card lies on the picture ---- */
+@media screen and (max-height:599px){.rd-live .rd-view{position:relative} .rd-live .rd-cards{position:absolute;z-index:3;left:0;bottom:0;width:min(340px,100%);max-height:100%;overflow:auto;scrollbar-width:thin;border-radius:var(--r-lg)} .rd-live.has-card .rd-last{visibility:hidden}}
+/* ... and the column beside the plan is too low for everything: the word, the question and what is watched first; what happened waits in History */
+@media screen and (min-width:901px) and (min-height:460px) and (max-height:599px){.rd-live:is(.has-ask,:has([data-mo=told]:not([hidden])))[data-view=""] .rd-what,.rd-live:is(.has-ask,.has-card)[data-view=""] :is(.rd-sure,.rd-first dd:has(>[data-mo=many])){display:none}
+  .rd-live.has-ask[data-view=""] .mo-tile .r-big{font-size:26px} .rd-live.has-ask[data-view=""] .mo-tile{gap:4px}
+  .rd-live.has-house:not(.has-ask)[data-view=""]:not([data-mode=edit]) .rd-view{grid-template-rows:auto minmax(0,1fr) auto} .rd-live.has-house:not(.has-ask) .rd-last{align-self:end;max-height:100%;overflow:hidden}          /* the word is never cut, rather what happened */
+  .rd-live.is-off.has-house[data-view] .rd-off{grid-area:1/1/3/2;place-self:start stretch;width:auto;max-width:none;margin:0;padding:25px 0 0;border:0;background:none;box-shadow:none} .rd-live.is-off.has-house .rd-off .r-big{font-size:26px} .rd-live.is-off.has-house .rd-left .mo-lead{display:none}}
+.rd-view:fullscreen :is(.rd-cards,.rd-toldnow .rd-more,.rd-ask,[data-mo=house-edit]){display:none!important}
+
+/* ---- 8. forced colours. Nothing on the plan moves by itself, so less motion has nothing to switch off ---- */
+@media (forced-colors:active){
+  .pl-room .body,.is-words .pl-room[class] .body{fill:Canvas;stroke:CanvasText} .is-words .pl-room.is-here[class] .body{stroke:Highlight;stroke-width:3} .pl-room.is-lit .light{fill:none;stroke:Highlight;stroke-width:5} .pl-room.is-also .light{fill:none;stroke:Highlight;stroke-width:2;stroke-dasharray:1 5;stroke-linecap:round} .pl-room:is(.is-sel,.is-watched) .body,.is-pick .pl-room .body{stroke:Highlight}
+  .pl-name,.pl-sub,.pl-label{fill:CanvasText!important;fill-opacity:1!important;stroke:Canvas!important} .pl-way{stroke:GrayText} .pl-way:is(.is-hot,.is-hot2){stroke:Highlight} .pl-thing .sign{fill:CanvasText;stroke:Canvas} .pl-thing.k-none .sign{fill:none;stroke:CanvasText} .k-box .core{fill:Highlight} :is(.pl-thing,.pl-dot):is(.is-hot,.is-sel) .ring{stroke:Highlight!important} .pl-bars[class] rect{fill:Canvas;stroke:CanvasText;stroke-width:.8} .pl-bars.is-well[class] rect,.pl-bars.is-weakly[class] rect:nth-child(-n+2),.pl-bars.is-hardly[class] rect:nth-child(1){fill:CanvasText}
+  .rd-card,.rd-sel,.rd-tray,.rd-tray .rd-chip,.rd-ebtn,.rd-menu{border:1px solid CanvasText} .rd-chip[aria-pressed=true],.rd-watch[aria-pressed=true],.rd-at[aria-pressed=true]{border:2px solid Highlight} .rd-chip>i,.rd-sign,.rd-floors .is-lit::after{forced-color-adjust:none}
+}
+@media print{.rd-live :is(.rd-edit,.rd-sel,.rd-tray,.rd-cards,.rd-ask){display:none!important}}

@@ -4,29 +4,36 @@
    js/radar/player.js feeds them with the seconds of the record. What nobody may do here is left out: no button of
    this page changes the radar.
 
+   `home`: the rooms and the plan of the home of NOW, {} without one (dashboard/radio.py: home_of). They stand behind the record
+   only when it was made in this home: a record has never a plan in it.
    `about` is what the list of the saved records has of this one. Times are written by the script, in the time
    zone of the browser. #}
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "radar/house.html" as house %}
 {% block title %}{{ about.name or "Saved record" }}{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="/static/css/radio.css?v={{ asset_v }}">
 <link rel="stylesheet" href="/static/css/radar.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/css/radar-house.css?v={{ asset_v }}">
 {% endblock %}
 {% block content %}
 {% set words = {
   "speed": {"slow": "slowly", "walk": "walking", "quick": "quickly"},
-  "caption": {"sonar": "The same picture as on the page Radar, at the moment that is marked below. A line that trembles was disturbed: something moved near it. The green fog is a hint around such lines, not a place and not a person. Where a phone was then is not known, so it is shown faintly.",
+  "caption": {"plan": "The plan of today, the rooms of that moment. Green was the likeliest room, not a certain one. No line is a path that somebody took.",
+              "sonar": "The same picture as on the page Radar, at the moment that is marked below. A line that trembles was disturbed: something moved near it. The green fog is a hint around such lines, not a place and not a person. Where a phone was then is not known, so it is shown faintly.",
               "room": "The same place, seen from the side. Drag to turn it. Where a line was disturbed, it trembles and the floor below it rises."},
-  "look": {"sonar": "A disc with the box in the middle and the devices around it", "room": "The same devices on a floor, seen from the side"},
+  "look": {"plan": "", "sonar": "A disc with the box in the middle and the devices around it", "room": "The same devices on a floor, seen from the side"},
   "stage": {"reading": "", "paused": "", "restart": "", "silent": "", "begins": ""},
   "kind": {"router": "Access point", "fixed": "Device that stands still", "phone": "Phone, tablet or laptop", "light": "Sender of another network"},
   "ring": {"1": "near", "2": "middle", "3": "far"},
   "device": {"none": "Not measured at this moment.", "disturbed": "Something moved near its line.", "calm": "Its line was calm.", "carried": "", "unknown": "Its direction was not known.", "rate": "", "rate_1": ""},
   "replay": {"reading": "Reading", "lost": "The box does not answer", "broken": "This record cannot be read", "gap": "Nothing was noted", "paused": "Paused", "unknown": "Not known", "moved": "Movement", "much": "Much movement",
-             "quiet": "Quiet", "kept": "Somebody kept still", "trembled": "Near the line to {to}.", "more": " and {n} more", "room": "{room}, likely", "near": "near the line to {to}", "play": "Play", "stop": "Stop",
+             "quiet": "Quiet", "kept": "Somebody kept still", "trembled": "Near the line to {to}.", "more": " and {n} more", "near": "near the line to {to}", "play": "Play", "stop": "Stop",
+             "likely": "{room}, likely.", "also": "Or {rooms}.", "unsure": "Not sure: {rooms}.", "or": "or", "event_likely": "likely", "unnoted": "In which room was not noted then.", "elsewhere": "This was at another place, so the plan of now does not fit.",
              "event": "1 movement", "events": "{n} movements", "whole": "measured all the time", "part": "measured {n} % of the time"}} %}
 <section class="radar rd-replay" id="replay" aria-label="Saved record of the radar" data-id="{{ about.id }}" data-name="{{ about.name }}" data-from="{{ about.from }}" data-to="{{ about.to }}"
-  data-events="{{ about.events }}" data-measured="{{ about.measured }}">
+  data-events="{{ about.events }}" data-measured="{{ about.measured }}"{% if home %} data-home='{{ home | tojson }}'{% endif %}>
 <div class="rd-head">
   <p class="rd-way"><a href="/radar">Back to the radar</a></p>
   <h1 data-mo="name">{{ about.name or "Saved record" }}</h1>
@@ -37,10 +44,13 @@
   <div class="rd-picture" data-mo="pictures" hidden>
     <div class="rd-stage" data-mo="stage">
       <canvas data-mo="canvas" role="img" aria-label=""></canvas>
-      <div class="rd-tabs" data-mo="tabs" role="group" aria-label="Which picture">
-        <button type="button" class="rd-tab" data-tab="sonar" aria-pressed="true">Sonar</button><button type="button" class="rd-tab" data-tab="room" aria-pressed="false">Room</button>
+      {% if home %}{{ house.plan() }}{% endif %}
+      <div class="rd-top" data-mo="house-top"{% if home %} data-words='{{ house.words.plan | tojson }}'{% endif %}>
+        {% if home %}<div class="rd-floors" data-mo="floors" role="group" aria-label="Floor" hidden></div>
+        {# the plan and the Sonar: shown when the record was made in this home (js/radar/player.js) #}
+        <div class="rd-tabs" data-mo="tabs" role="group" aria-label="Which picture" hidden><button type="button" class="rd-tab" data-tab="plan" aria-pressed="false">Plan</button><button type="button" class="rd-tab" data-tab="sonar" aria-pressed="false">Sonar</button></div>{% endif %}
+        <div class="rd-tools"><button type="button" class="rd-tab rd-tool" data-mo="from-side" aria-pressed="false" title="From the side">{{ icon("tilt") }}<span>From the side</span></button><button type="button" class="rd-tab rd-tool" title="The picture alone, large" data-mo="large" hidden><span>Large</span><span class="rd-less">Smaller</span>{{ icon("large") }}</button></div>
       </div>
-      <div class="rd-tools"><button type="button" class="rd-tab" data-mo="large" hidden><span>Large</span><span class="rd-less">Smaller</span></button></div>
       <span class="mo-chip" data-mo="chip" hidden></span>
       <div class="mo-card" data-mo="card" hidden>
         <canvas data-mo="card-print" aria-hidden="true" hidden></canvas>
@@ -53,6 +63,7 @@
     <div class="mo-tile" data-mo="tile">
       <b class="r-big" data-mo="word">Reading</b><span class="mo-small" data-mo="when"></span><span class="mo-say" data-mo="lines"></span>
     </div>
+    <p class="mo-say" data-mo="elsewhere" hidden></p>
   </div>
   <div class="rd-what" data-mo="what">
     <div class="rd-what-head"><h2>What happened</h2></div>
@@ -85,6 +96,6 @@
 </section>
 {# In the order in which they need each other; feed.js first, instead of js/radio/core.js. #}
 <script src="/static/js/radio/air_draw.js?v={{ asset_v }}" defer></script>
-{% for name in ("draw", "scene", "ground", "round", "disc", "feed", "log", "show", "player") %}<script src="/static/js/radar/{{ name }}.js?v={{ asset_v }}" defer></script>
+{% for name in ("draw", "scene", "ground", "round", "disc", "feed", "log", "show", "house-draw", "player") %}<script src="/static/js/radar/{{ name }}.js?v={{ asset_v }}" defer></script>
 {% endfor %}
 {% endblock %}

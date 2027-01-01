@@ -85,7 +85,7 @@
              {{ 'checked' if cfg.authorized_lab }}
              {{ 'disabled' if pins.authorized_lab }}>
       Lab authorization — allow offensive modules {% if pins.authorized_lab %}<span class="muted">(env-pinned)</span>{% endif %}
-      <span class="muted" style="font-size:12px">Confirms this appliance runs only against networks you own or are authorized to test. When on (the default), offensive modules (intrusive NSE/nuclei templates, Wi-Fi attacks, nRF) may run from the dashboard; turn off to block them. Scope-lock and per-run bounds still apply. Scheduling offensive workflows stays disabled regardless.</span></label>
+      <span class="muted" style="font-size:12px">Confirms this appliance runs only against networks you own or are authorized to test. When on (the default), intrusive checks (some of Nmap’s scripts and of nuclei’s templates) and modules marked as offensive may run from the dashboard; turn off to block them. Scope-lock and per-run bounds still apply. Scheduling offensive workflows stays disabled regardless.</span></label>
     <button class="btn primary" type="submit" style="align-self:flex-start">Save config</button>
   </form>
 </div>
@@ -157,7 +157,7 @@
     Pi's main connection, nor one that somebody is logged in over. If the chosen adapter is
     on another network, that link ends only when no other adapter is free. It never uses one
     adapter for the hotspot and for the Pi's own network at the same time. When joining a
-    network fails, the hotspot comes back. Now and then it pauses for about a minute, so that
+    network fails, the hotspot comes back. Now and then it pauses for less than a minute, so that
     the Pi can rejoin a network it knows. If there is still no internet then, it comes back.
     Configure it here <b>while online</b>; it activates on a future offline event. Nothing
     here changes the Pi until you turn it on.
@@ -347,7 +347,7 @@
       Share internet to hotspot clients
       <span class="muted" style="font-size:12px">Off by default (management only — your phone keeps its own data and just reaches the Pi; anything it sends further is dropped). Tick to NAT hotspot clients out through the Pi's current uplink.</span></label>
 
-    <p class="muted" style="font-size:12px">The dashboard is offered on this hotspot by <span class="mono">sentinel-mgmt-proxy.socket</span>, which has to be installed too. The “Expose the dashboard” box in the provisioning section above is for the setup hotspot only.</p>
+    <p class="muted" style="font-size:12px">Where the dashboard is offered in your network, it answers on this hotspot by itself, at <span class="mono">http://sentinel.local</span>. Without that, <span class="mono">sentinel-mgmt-proxy.socket</span> offers it here, which has to be installed too. The “Expose the dashboard” box in the provisioning section above is for the setup hotspot only.</p>
 
     {% if readonly %}<p class="muted" style="font-size:12px">Read-only mode — management hotspot settings are locked.</p>{% endif %}
     <button class="btn primary" type="submit" style="align-self:flex-start" {{ 'disabled' if moff }}>Save management hotspot</button>

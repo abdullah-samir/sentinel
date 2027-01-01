@@ -1,14 +1,15 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
-   Three guided dialogues of the movement radar (the walk through the rooms is in rooms.js): "Look round" (turn once with the box in the hands,
+   Three guided dialogues of the movement radar (the walk through the rooms has rooms.js): "Look round" (turn once with the box in the hands,
    so that the directions of the devices are known), "Teach" (a minute with 0, 1, 2 or 3 people,
    twice, so that it may say how many there are) and "Test it" (how often it is right here). What happens is decided by the box: here stand only
-   the step it is at and what a person has to do now. Closing the dialogue also ends it on the box. */
+   the step it is at and what a person has to do now. Closing the dialogue also ends it on the box; Escape and the back
+   gesture close it, too. Other scripts open "Look round" with the event look-open. */
 (function () {
   "use strict";
   var R = window.Radio;
   if (!R) return;
   var el, f = {}, words, v = {}, quick = null, open = "", most = 3, cells = {}, tries = {}, busy = false;
-  var read = false, closed = { round: false, teach: false, test: false };   /* here; the box may still show it for a moment */
+  var read = false, step_ = false, closed = { round: false, teach: false, test: false };   /* here; the box may still show it for a moment */
 
   function show(e, yes) { if (e) e.hidden = !yes; }
   function turns(r) { return ["ready", "first", "second"].indexOf(r.step) >= 0; }
@@ -24,11 +25,17 @@
   function teaching(t) { return t.step === "walk" || t.step === "rest"; }
   function has(done, n, turn) { return (Array.isArray(done) ? done : []).some(function (d) { return Array.isArray(d) && d[0] === n && d[1] === turn; }); }
 
+  function lies() {                              /* a step of the browser, as long as Set up shows it */
+    var S = window.RadarSteps, yes = !!open && el.dataset.view === "setup";
+    if (!S || step_ === yes) return;
+    step_ = yes;
+    if (yes) S.over("guide", function () { step_ = false; close(); }, true); else S.done("guide");
+  }
   function set(name) {
     if (open === name) return;
     open = name; if (name || el.dataset.guide !== "walk") el.dataset.guide = name;
     el.dispatchEvent(new CustomEvent("guide"));
-    draw();
+    lies(); draw();
     if (name) { f.guide.focus({ preventScroll: true }); if (f.guide.scrollIntoView && f.guide.getBoundingClientRect().top < 0) f.guide.scrollIntoView({ block: "start" }); }
   }
   function ask(verb, args, then) {
@@ -67,7 +74,7 @@
     clock(turning && q ? q.left : null, step === "ready" ? 8 : 40);
     show(f["guide-go"], !r || ends); R.text(f["guide-go"], ends ? words.round.again : words.round.go);
     f["guide-go"].disabled = busy;
-    R.text(f["guide-end"], ends ? words.close : words.stop);
+    R.text(f["guide-end"], !r || ends ? words.close : words.stop);                      /* before it has begun there is nothing to stop */
   }
 
   /* --- teach ------------------------------------------------------------------------------------------------ */
@@ -143,16 +150,17 @@
       R.each(el.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       if (!f.guide) { el = null; return; }
       words = JSON.parse(f.top.dataset.words).guide;
-      [f.look, f.look2].forEach(function (b) { b.disabled = false; b.addEventListener("click", function () { set("round"); }); });
+      f.look.disabled = false; f.look.addEventListener("click", function () { set("round"); }); el.addEventListener("look-open", function () { set("round"); });
       f.teach.disabled = false; f.teach.addEventListener("click", function () { set("teach"); });
       R.each([f.test, f["exact-test"]].filter(Boolean), function (b) { b.disabled = false; b.addEventListener("click", function () { set("test"); }); });
       f["guide-end"].addEventListener("click", close);
       f["guide-go"].addEventListener("click", function () { ask("round"); });
       f["numbers-more"].addEventListener("click", function () { most = 6; draw(); });
-      f["teach-rooms"].addEventListener("click", function () { close(); el.dispatchEvent(new CustomEvent("walk-open")); });
-      el.addEventListener("teach", function () { set("teach"); }); el.addEventListener("walk", function () { if (open) set(""); });
-      f.forget.addEventListener("click", function () { if (window.confirm(words.teach.sure)) ask("teach_forget"); });
-      f.guide.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.preventDefault(); close(); } });
+      el.addEventListener("walk", function () { if (open) set(""); }); el.addEventListener("view", lies);
+      f.forget.addEventListener("click", function () {
+        var sure = words.teach.sure;
+        window.RadarRooms.question({ at: f["guide-asks"], title: sure[0], say: sure[1], gone: true, from: f.forget, buttons: [[sure[2], function () { ask("teach_forget"); }, "danger"], [sure[3]]] });
+      });
     },
     view: function (view) {
       if (!el) return;

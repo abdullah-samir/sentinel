@@ -9,6 +9,9 @@ the strength of the whole wave, in dB. Measured on a stranger's recording of one
 2026): with this number the place of a walker was found clearly better than by always naming the middle
 of the room, with that of ``movers.py`` it was not.
 
+What is told comes from the last 1.5 seconds where a line has waves enough in them; what is learned comes
+always from 2.5 (tried in invented flats: the right room in 4 of 100 seconds more with extra ears).
+
 Every line is loud in its own way, so a shift says something only beside what is usual. Nobody
 teaches that. Two memories learn it by themselves, second by second:
 
@@ -44,6 +47,8 @@ from core.radio.signals.rows import CARRIERS
 from core.radio.signals.shelf import BOARD, ODD, Shelf, Thing
 
 WINDOW_S, WAVES_MIN = 2.5, 5               # of so many seconds; with fewer waves nothing is said
+QUICK_S, QUICK_MIN = 1.5, 4                # what is told, where a line has so many waves in it: it names
+#                                            the room sooner after somebody went into another one
 UNDER = 4.0                                # dB below its noise a line could not show anything
 SHOWS = 4.0                                # dB above its noise: it shows something
 LEAST = 1e-6                               # of the whole wave: less is nothing
@@ -84,7 +89,7 @@ def _power(x: np.ndarray) -> float:
     return float(np.vdot(x, x).real)
 
 
-def shift(s: Stream) -> Optional[Now]:
+def shift(s: Stream, seconds: float = WINDOW_S, least: int = WAVES_MIN) -> Optional[Now]:
     """All change within the window. Of a sender with two pictures both count, each around its own
     middle. None: too few waves."""
     size = noise = whole = 0.0
@@ -92,7 +97,7 @@ def shift(s: Stream) -> Optional[Now]:
     for one in (s, s.other):
         if one is None or one.a is None:
             continue
-        a = one.a[int(np.searchsorted(one.t, one.now - WINDOW_S, "right")):]
+        a = one.a[int(np.searchsorted(one.t, one.now - seconds, "right")):]
         bent, uneven = bend(a - one.still)
         good = uneven < one.most
         if not good.all():
@@ -104,7 +109,7 @@ def shift(s: Stream) -> Optional[Now]:
         noise += _power(bent) / (6 * bent.shape[1])                # 2 * rough(d), all waves together
         whole += len(a) * float(np.mean(np.abs(one.still) ** 2))
         waves, free = waves + len(a), free + len(a) - 1
-    if waves < WAVES_MIN or whole <= 0:
+    if waves < least or whole <= 0:
         return None
     size, noise, whole = size / free, noise / waves, whole / waves
     return Now(10 * math.log10(max((size - noise) / whole, LEAST)),
@@ -262,11 +267,12 @@ PLACE, DOUBT = "shift", "loud"             # how its things are called on the sh
 
 
 class Shift:
-    """All lines, once a second. ``ident``: as in ``front.py``."""
+    """All lines, at every look; what is usual learns once a second. ``ident``: as in ``front.py``."""
 
     def __init__(self, ident: Callable[[str], str] = lambda key: "") -> None:
         self.shelf, self.ident = Shelf(), ident
         self.now: Dict[str, Now] = {}
+        self._quick: Dict[str, Now] = {}   # of the shorter window
         self.loudest = Loudest()
         self._lines: Dict[str, _Line] = {}
         self._second: Optional[int] = None
@@ -281,11 +287,19 @@ class Shift:
             self.loudest.leave(key)
         for key, s in standing.items():
             self._same(key, s)
-        if int(now) == self._second:       # the window is 2.5 s: once a second is enough
+        # Told is always the newest, or a room would be named half a second later than it could be.
+        heard = {k: s for k, s in standing.items() if s.rate}
+        self._quick = {k: x for k, s in heard.items()
+                       if (x := shift(s, QUICK_S, QUICK_MIN)) is not None}
+        if int(now) == self._second:       # to learn, once a second is enough
             self.now = {k: x for k, x in self.now.items() if k in standing}
+            for k in heard.keys() - self._quick.keys():            # too few waves in the short window
+                self.now.pop(k, None)
+                if (x := shift(heard[k])) is not None:
+                    self.now[k] = x
             return
+        self.now = {k: x for k, s in heard.items() if (x := shift(s)) is not None}
         self._second = int(now)
-        self.now = {k: x for k, s in standing.items() if s.rate and (x := shift(s)) is not None}
         if not learns:
             return
         machines = set(machines)
@@ -338,7 +352,7 @@ class Shift:
     def told(self, key: str) -> Optional[Dict[str, Optional[float]]]:
         """One line in numbers, all in dB: its shift, what it can show, what is usual, the spread of
         that, and what is usual in the loudest seconds. None: too few waves now."""
-        now, line = self.now.get(key), self._lines.get(key)
+        now, line = self._quick.get(key) or self.now.get(key), self._lines.get(key)
         if now is None or line is None:
             return None
         return {k: None if v is None else round(v, 1) for k, v in (

@@ -1,17 +1,22 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Movement radar: what it says. Plain words, and never more than was measured: a cloud is where
-the waves change, not a person, and who keeps still is found only now and then, by their breath."""
+the waves change, not a person, and who keeps still is found only now and then, by their breath.
+
+A *device* is a row of the page, a *line* one way to it: a router with two radios has two."""
 from __future__ import annotations
 
 import math
-from typing import Dict, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Iterable, Mapping, Optional, Sequence, Tuple, Union
 
 from core.radio.motion_cloud import Cloud
 from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_map import Spot, angle_of, apart
 from core.radio.motion_people import Lesson, School
-from core.radio.motion_rooms import Guess, Proof
+from core.radio.motion_rooms import Proof
 from core.radio.motion_test import Trial
+
+if TYPE_CHECKING:
+    from core.radio.motion_one import Whole
 
 STARTED = "Switched on."
 OFF = "Switched off."
@@ -34,7 +39,7 @@ JAMMED = "The jamming alarm has found a disturbance. Until it is over, the radar
 IS_OFF = ("Switched off", "It is off until you switch it on.")
 # What is shown while it runs: state, headline, why, level.
 RUNNING = {
-    "begins": ("waiting", "Listening", "The first answer comes in a few seconds.", "none"),
+    "begins": ("waiting", "Listening", "The first answer usually comes within half a minute.", "none"),
     "still": ("ok", "Quiet now", "", "none"),
     "moving": ("ok", "Movement now", "", "note"),
     "unsure": ("waiting", "Cannot tell now",
@@ -112,6 +117,10 @@ def falls(n: int, share: int) -> str:
            f"listened {share} % of that time."
 
 
+def unread(files: Iterable[str]) -> str:
+    return " ".join(f"{LISTS[name]} could not be read. It was kept." for name in files if name in LISTS)
+
+
 def kept(knew: int, here: bool, saved: Optional[int]) -> str:
     """Of what the signal chain has learned about the devices."""
     if knew:
@@ -164,10 +173,7 @@ def people(n: int, most: bool) -> str:
 
 
 # --- which room --------------------------------------------------------------------------------
-WALK_INVITE = "Walk through your rooms once, and it can tell which one."
-WALK_MOVED = "The box was moved, so the walk through your rooms does not count any more. Walk " \
-             "through them once again."
-WALK_OTHER_LINES = "It names no room now: the walk was made with other lines than those you watch."
+WALK_OTHER_LINES = "It names no room now: the walk was made with other devices than those you watch."
 WALK_FIRST = "Stop the walk through the rooms first."
 NO_SUCH_ROOM = "That room is not part of this walk."
 NOT_BACK = "There is nothing to take back."
@@ -176,29 +182,16 @@ NO_ROOM_THERE = "Only a device that stands somewhere has a room."
 WALK_NO_LINES = "It needs at least two devices that stand somewhere and are heard now."
 NO_WALK = "No walk is going on."
 WALK_FORGOTTEN = "What it learned on the walks is forgotten. The rooms of the devices stay."
-UNSURE = "Not sure which room."
-MANY_VISITS = 20                           # so many had the invented walks of which two of three passed;
-#                                            with 7 only 8 of 44 did (box alone, 8 devices)
-CLOSE = .25                                # the second room is told from here on
+# The room that is named was right in 89 of 100 looks of the walk, and in 65 of 100 seconds of somebody who lived
+# there afterwards, who rests, too, and goes where he likes (6 invented flats, the box alone).
+HARDER = "Daily life is harder: in invented flats it was right 65 times in 100, not 89."
+MANY_VISITS = 20                           # of walks with so many 30 of 36 passed, with about 13 visits 12 of 18,
+#                                            with 6 short ones 3 of 10 (invented flats, box alone, 12 devices)
 
 
-def stands_in(name: str, room: str) -> str:
-    return f"{name}: {room}." if room else f"{name} has no room now."
-
-
-def close(guess: Optional[Guess]) -> str:
-    """The second likely room when it is nearly as likely, else ""."""
-    return guess.second if guess and guess.second_sure >= CLOSE else ""
-
-
-def likely(guess: Guess) -> str:
-    other = close(guess)
-    return f"{guess.room}, likely, or {other}." if other else f"{guess.room}, likely."
-
-
-def walk(here: str, waits: bool, paused: bool, enough: bool, missed: str) -> str:
+def walk(here: str, waits: bool, paused: bool, enough: bool, missed: str, long: bool = False) -> str:
     """What to do now. ``here``: the room that was tapped; ``waits``: a visit was ended by a pause;
-    ``missed``: the last visit was in this room, and too little was noticed there."""
+    ``missed``: the last visit was in this room, and too little was noticed there; ``long``: half a minute is over."""
     if paused:
         return "The radar is paused. When it goes on, tap the room that you are in."
     if missed:
@@ -207,6 +200,8 @@ def walk(here: str, waits: bool, paused: bool, enough: bool, missed: str) -> str
         return "Paused. Tap the room that you are in, and it goes on."
     if not here:
         return "Tap the room that you are in."
+    if long:
+        return f"Long enough in {here}. Go on into the next room{', or press Done' if enough else ''}."
     return "You can press Done now. Three visits of each room or more are better." if enough else \
         "Walk about as usual. Tap the room when you go in."
 
@@ -228,15 +223,14 @@ def proved(proof: Proof) -> Tuple[str, str]:
                      "added to this one and may help. It goes on showing what is near."
     if proof.limit is None:
         return said, "The box alone cannot tell your rooms apart. It goes on showing what is near."
-    return said, f"From now on it names a room when it is sure, {often(proof.speaks / proof.of)}."
+    return said, f"When something moves it now names a room {often(proof.speaks / proof.of)}. {HARDER}"
 
 
 def when_sure(proof: Proof) -> str:
-    few = "After so few visits perhaps much less: another walk is added to this one." \
-        if proof.visits < MANY_VISITS else ""
-    return "" if proof.limit is None else (
-        f"When it was sure enough to name a room, it was right in {proof.speaks_right} of "
-        f"{proof.speaks} looks. On other days it is right less often. {few}").strip()
+    if proof.limit is None:
+        return ""
+    more = " Another walk helps." if proof.visits < MANY_VISITS else ""
+    return f"When it named a room, it was right in {proof.speaks_right} of {proof.speaks} looks.{more}"
 
 
 def proved_short(proof: Proof) -> str:
@@ -266,12 +260,12 @@ NO_BREATH = "No breathing found near the lines. Somebody may still be there."
 NO_BREATH_WATCHED = "No breathing found near the lines you watch. Somebody may still be there."
 
 
-def keeps_still(rate: float, near: Line) -> str:
+def keeps_still(rate: float, near: Union[Line, "Whole"]) -> str:
     return f"Somebody keeps still near the line to {named(near)}, about {rate:.0f} breaths a " \
            "minute."
 
 
-def turns(near: Sequence[Line]) -> str:
+def turns(near: Sequence[Union[Line, "Whole"]]) -> str:
     """Something that only turns or swings steadily is no movement."""
     if not near:
         return ""
@@ -320,10 +314,19 @@ def tested(trial: Trial) -> str:
     return f"Right {', '.join(said)}." if said else ""
 
 
-# --- the choice of lines -----------------------------------------------------------------------
+# --- the choice of devices ---------------------------------------------------------------------
 SIMPLE_ON = "The board's simple measure helps out again. That brings more false movement."
 SIMPLE_OFF = "Only the signal processing decides now."
 NOT_SAVED = "That could not be saved."
+# Files that could not be read when they were to be written: they were put aside (``files.spare``).
+LISTS = {"device_names": "The list of names", "places": "The list of places", "rooms": "The list of rooms",
+         "device_bonds": "The list of devices with several entries", "outposts": "The list of extra ears",
+         "floor-plan": "The plan", "motion-place": "What was known of the place of the box",
+         "motion-stands": "The list of places of the box", "motion-watch": "Your choice of devices",
+         "motion-more": "Your choice of rooms and devices", "draft": "Your interrupted walk",
+         "motion-teach": "What you taught it", "motion-on": "Whether the radar was on"}
+ANSWERED = "That question is gone."
+NO_ANSWER = "Answer it with one of its buttons."
 # Without the simple score, for as long as nothing can be said:
 LEARNING = ("Still learning, {n} %", "The signal processing gets to know the noise of each line "
             "first, for a minute or two. A line counts as soon as it is known.")
@@ -333,26 +336,117 @@ NO_CHAIN = {
               "Until then nothing is said about movement."),
     "cannot": ("The signal processing is not running", "It does not run on this box. The old "
                "simple measure can be switched on instead, under Set up.")}
-NO_CHOICE = "That is no choice of lines."
+NO_CHOICE = "That is no choice of devices."
 NOTHING_LEFT = "No line is left"
 CHOOSE_ONE = "Choose at least one."
 ONLY_PHONES = "What is carried about says nothing about the place. Choose a device that stands."
 NOT_HEARD = "What you chose is not heard now. It counts again as soon as it is."
-OTHER_LINES = "The examples were made with other lines. Watch those again, or forget the examples."
+OTHER_LINES = "The examples were made with other devices. Watch those again, or forget the examples."
+
+
+# --- several entries that are one device (motion_one) --------------------------------------
+STRANGER = "This belongs to another network."
+NOT_ONE = "That is no device of several entries."
+APART, OUT = "Taken apart. Each has its old name and room again.", "Taken out. It has its old name and room again."
+NOT_AGAIN = "Good. The box will not ask again."
+TOO_LATE = "That was too long ago."
+BOTH_BUTTONS = ("Make them one", "No")
+TWO_BUTTONS = ("Take apart", "Leave them together")
+
+
+def and_(names: Sequence[str]) -> str:
+    return " and ".join(filter(None, (", ".join(names[:-1]), names[-1]))) if names else ""
+
+
+def are_one(name: str, lines: int) -> str:
+    return f"{name} is one device now, with {lines} line{'s' * (lines != 1)}."
+
+
+def look_like_one(names: Sequence[str], why: str) -> str:
+    return f"{and_(names)} look like one device. {why}"
+
+
+def stand_apart(names: Sequence[str], rooms: Sequence[str]) -> str:
+    """Before they are put together: ``names[i]`` stands in ``rooms[i]``."""
+    first, *others = [f"{name} is in {room}" for name, room in zip(names, rooms)]
+    return f"{and_([first, *others])}. One device has one room."
+
+
+def may_be_two(name: str, why: str) -> str:
+    """Of a device that a person has put together. The first sentence is the question."""
+    return f"{name} may be two boxes. {why}"
+
+
+def is_called(name: str) -> str:
+    return f"It is called {name} now."
+
+
+# --- devices that are asked more often (motion_more) -------------------------------------
+MORE_OUT = "{name} is left out now. Take it back first."
+MORE_ROUTER = "The router sends with every question to anybody, so it is heard most of all already."
+MORE_ELSEWHERE = "The box is connected to another access point, so it cannot ask this one more often."
+MORE_NO_IP = "{name} has no known address, so it cannot be asked."
+MORE_ALONE = "{name} is on the list of devices to leave alone, so it gets no questions."
+MORE_MANY = "{n} devices are asked more often already. Set one of them back to usual first."
+MORE_WARN = {
+    "phone": "This one runs on a battery. Being asked often keeps it awake and empties it sooner. "
+             "Ask it more often all the same?",
+    "sleeps": "It sleeps between its answers. More questions may bring little, and if it runs on a "
+              "battery they empty it sooner."}
+MORE_WHY = {
+    "late": "Its answers came late, so it is asked as usual again. Next try in {left}.",
+    "away": "Some of its answers stayed away, so it is asked as usual again. Next try in {left}.",
+    "silent": "It stopped answering, so it is asked as usual again. Next try in {left}.",
+    "fall": "The sensor board has just restarted, so everybody is asked as usual. Goes on in "
+            "{left}.",
+    "full": "The air is very full, so everybody is asked as usual until it is calmer."}
+
+
+def asked_more(name: str, on: bool, phone: bool) -> str:
+    if not on:
+        return f"{name} is asked as usual again."
+    return f"{name} is asked more often from now on." + (
+        " It is carried about and runs on a battery, so only a little more." if phone else "")
+
+
+def more_now(state: str, why: str, left: float, heard: int) -> str:
+    """One sentence for the card of a device. ``state`` "off": it is asked as everybody is."""
+    if state == "off":
+        return f"{heard} answer{'s' * (heard != 1)} a second now."
+    if why in MORE_WHY:
+        return MORE_WHY[why].format(left=lasts(left))
+    if state == "up":
+        return f"Going up step by step. {heard} answers a second now."
+    if state == "little":
+        return f"No more than {heard} answers a second arrive, so it is not asked more than that."
+    if state == "bears":
+        return f"{heard} answers a second now. When it was asked more than that, it answered badly."
+    if state == "fewer":
+        return f"{heard} answers a second now. There is no room for more while the others get theirs."
+    if state == "more":
+        return f"Asked more often. {heard} answers a second now."
+    return f"{heard} answers a second now. That is what everybody gets here."
+
+
+def lasts(seconds: float) -> str:
+    if seconds < 90:
+        return f"{max(1, round(seconds))} s"
+    return f"{round(seconds / 60)} min" if seconds < 5400 else f"{round(seconds / 3600)} h"
 
 
 def watching(on: int, of: int) -> str:
-    return f"Watching all {of} lines" if on == of and of != 1 else \
-        f"Watching {on} of {of} line{'s' * (of != 1)}"
+    """How many devices count."""
+    return f"Watching all {of} devices" if on == of and of != 1 else \
+        f"Watching {on} of {of} device{'s' * (of != 1)}"
 
 
 def quiet_on(measured: int, watched: int) -> str:
     """Never "Quiet now" when somebody watches only a part of the place."""
     if watched == 1:
-        return "Quiet on the line you watch"
+        return "Quiet on the device you watch"
     if measured < watched:
-        return f"Quiet on {measured} of the {watched} lines you watch"
-    return f"Quiet on the {watched} lines you watch"
+        return f"Quiet on {measured} of the {watched} devices you watch"
+    return f"Quiet on the {watched} devices you watch"
 
 
 def chosen(on: int, of: int, hand: int, none: str) -> str:
@@ -367,17 +461,17 @@ def side(angle: float) -> str:
     return _SIDES[round(angle / 45) % 8]
 
 
-def named(x: Line) -> str:
+def named(x: Union[Line, "Whole"]) -> str:
     """"lamp (Kitchen)"."""
-    name = "the router" if x.key == ROUTER else x.name
+    name = "the router" if x.key == ROUTER and x.name in ("", "Router", "Access point") else x.name
     return f"{name} ({x.room})" if x.room else name
 
 
-def direction(clouds: Sequence[Cloud], fixed: Mapping[str, Tuple[Line, Spot]]) -> str:
+def direction(clouds: Sequence[Cloud], fixed: Mapping[str, Tuple[Union[Line, "Whole"], Spot]]) -> str:
     """Which lines are disturbed most, in one sentence. Left and right only when somebody has turned
     round with the box. It is said of the lines and not of who moves: walls throw the waves back, so
     in invented rooms the cloud lay on the side of whoever walked in only 54 to 63 of 100 seconds."""
-    known: Dict[str, Tuple[Line, Spot]] = {k: v for k, v in fixed.items() if v[1].known}
+    known = {k: v for k, v in fixed.items() if v[1].known}
     if not known:
         hot = sorted((v[0] for v in fixed.values() if v[0].share and v[0].share > 1 / 3),
                      key=lambda x: -(x.share or 0))[:2]

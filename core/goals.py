@@ -76,8 +76,8 @@ GOALS: Dict[str, Goal] = {
                       "(Kismet + adapter scan + ESP sensor), observe-only."),
     "quick": Goal(
         key="quick", title="Quick look",
-        description="Fast recon of the target — live hosts, open ports, basic "
-                    "service detection. Minimal chaining.",
+        description="Fast recon of the target — live hosts and the most common open ports, "
+                    "with versions on a single device or a small range. No follow-up checks.",
         icon="zap", workflow="quick_recon", profile="quick"),
     "everything": Goal(
         key="everything", title="Everything (maximum strength)",

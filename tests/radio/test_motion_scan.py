@@ -6,14 +6,15 @@ from __future__ import annotations
 
 import random
 from pathlib import Path
+from statistics import median
 
 import pytest
 
 from core import readiness, registry
 from core.config import Config
 from core.radio import motion_math as maths
-from core.radio.motion_math import Fit, Hour, Judge, Seconds, second
-from core.radio.part_motion import MotionPart
+from core.radio.motion_math import FIT_S, KNOWN_FROM, Fit, Hour, Judge, Seconds, second
+from core.radio.part_motion import MotionPart, _hour
 from core.workflows import load_workflows
 from reporting import radio
 from tests.radio.helpers import Lab, sim
@@ -169,6 +170,19 @@ def test_it_knows_the_place_after_a_calm_minute_and_not_while_somebody_walks():
     assert not radar(ABOUT * 20)[2].known
 
 
+def test_the_usual_strength_is_the_middle_of_the_last_minutes_and_follows_each_second():
+    """It is asked for many times between two seconds, so it is worked out once for each of them."""
+    fit, all_ = Fit(), []
+    for n in range(500):
+        rssi = None if n % 9 == 0 else -50 - n % 7 - (20 if n > 250 else 0)
+        fit.second(5, rssi)
+        all_ = [*all_, rssi][-FIT_S:]
+        heard = sorted(x for x in all_ if x is not None)
+        assert fit.rssi == fit.rssi == (int(median(heard)) if len(heard) >= KNOWN_FROM else None), n
+        fit.second(None, -90)                              # a second that was not measured is none
+    assert fit.rssi < -60
+
+
 def test_the_usual_strength_is_the_middle_of_the_last_minutes():
     fit = Fit()
     for rssi in [-50, -53, None, -80, -53, -52] * 12:
@@ -296,6 +310,29 @@ def test_a_minute_is_the_share_of_the_seconds_that_have_an_answer():
     hour.second(True)
     assert len(hour.minutes()) == 2                            # a minute that is not over
 
+
+def test_the_minute_that_goes_on_counts_as_soon_as_something_has_moved_in_it():
+    """"No movement noticed in the 3 minutes it measured" stood there some seconds after a movement of half a minute."""
+    hour = Hour()
+    for _ in range(180):
+        hour.second(False)
+    for _ in range(5):
+        hour.second(None)
+        hour.second(False)
+    assert hour.running() == 0 and _hour(hour) == [None] * 57 + [0, 0, 0], "a calm one waits until it is over"
+    said = []
+    for moving in [True] * 15 + [False] * 30:
+        hour.second(moving)
+        said.append(_hour(hour)[-1])
+    assert said[0] == 25 and said[-1] in (25, 50) and len([1 for a, b in zip(said, said[1:]) if a != b]) <= 4, "in steps, not another one in every second"
+    assert _hour(hour)[:-1] == [None] * 56 + [0, 0, 0]
+    for _ in range(5):
+        hour.second(False)
+    assert hour.running() == 0 and _hour(hour) == [None] * 56 + [0, 0, 0, round(100 * 15 / 55)], "over: what it was"
+    for _ in range(60 * 60):
+        hour.second(False)
+    hour.second(True)
+    assert len(_hour(hour)) == 60 and _hour(hour)[-1] == 100
 
 # --- scans -----------------------------------------------------------------------------------
 def test_it_pauses_for_a_real_scan_and_goes_on_afterwards(tmp_path):

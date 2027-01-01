@@ -51,11 +51,23 @@ def test_limits(tmp_path, monkeypatch):
 def test_a_failed_write_keeps_the_old_names(tmp_path, monkeypatch):
     cfg = Cfg(tmp_path)
     names.save(cfg, "a", "old")
-    monkeypatch.setattr(names.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("full")))
+    monkeypatch.setattr(names.files.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("full")))
     with pytest.raises(OSError):
         names.save(cfg, "a", "new")
     assert names.load(cfg) == {"a": "old"}
     assert [p.name for p in names.path(cfg).parent.iterdir()] == ["device_names.json"]
+
+
+def test_a_list_that_cannot_be_read_is_kept_beside_the_new_one(tmp_path):
+    """Cut off in the middle of a name: before, the next name that somebody gave cost all the others."""
+    cfg = Cfg(tmp_path)
+    names.save(cfg, "a", "Lamp"), names.save(cfg, "b", "Printer")
+    whole = names.path(cfg).read_text()
+    names.path(cfg).write_text(whole[:-9])
+    assert names.load(cfg) == {}
+    names.save(cfg, "c", "Clock")
+    assert names.load(cfg) == {"c": "Clock"}
+    assert names.path(cfg).with_name("device_names.damaged").read_text() == whole[:-9]
 
 
 def test_two_people_naming_at_once_lose_nothing(tmp_path):
@@ -74,7 +86,7 @@ def test_a_name_moves_with_its_device(tmp_path, monkeypatch):
     assert names.follow(names.load(cfg), moves) == now            # the name of the MAC counts
     assert "192.0.2.7" in names.load(cfg)
     with monkeypatch.context() as m:                               # a full disk loses nothing
-        m.setattr(names.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("full")))
+        m.setattr(names.files.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("full")))
         assert names.move(cfg, moves) == now
     assert "192.0.2.7" in names.load(cfg)
     assert names.move(cfg, moves) == now == names.load(cfg)

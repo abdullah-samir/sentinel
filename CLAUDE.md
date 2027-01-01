@@ -3,8 +3,8 @@
 Portable, battery-powered **network-security assessment appliance** on a Raspberry Pi 4
 (8 GB). Mature tools + engineered layers: **orchestration** (one-press workflows),
 **intelligence** (ML wireless-attack detection, inference on-device), **reporting**
-(auto findings reports). Headless, 1.8" screen + 5 buttons. University Seminar + PBL
-(CSE 315) — the grade is the **platform engineering**, not the tools.
+(auto findings reports). Headless, 1.8" screen + 5 buttons. The work is the **platform
+engineering**, not the tools.
 
 ## ⚠️ CURRENT STATE
 - **The hardware is here** (December 2026): Raspberry Pi 4, 2× USB Wi-Fi adapters (one of them,

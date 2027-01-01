@@ -1,0 +1,113 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Pieces of the page Radar (radar.html): the view Rooms of its drawer, the seven questions of Help, and the sheet
+   "More" of a phone. radar.html only says where each piece stands. Styles: radar-rooms.css; scripts: js/radar/roomlist.js
+   (lens "Now"), hour.js (lens "Last hour"), one.js (the rows of the devices), rooms.js (the walk, "in which room").
+
+   All words of these pieces stand in `words` and go to the scripts with the view Rooms; the walk, "in which room", the
+   ears and what happened have theirs in radar.html. The names (data-mo) of this file begin with rooms- or hour-. #}
+{% from "_icons.html" import icon, icon_symbol %}
+
+{# --- all words, for the scripts: JSON.parse(f["rooms-page"].dataset.words) ------------------------------- #}
+{% set words = {
+  "none": ["No rooms yet", "Add the rooms of this place. You do not need a plan."],
+  "none_here": ["No rooms here yet", "Or add the rooms of this place. You do not need a plan."],
+  "grade": {"here": "The box stands here", "well": "Noticed well", "weakly": "Noticed weakly", "hardly": "Hardly noticed",
+            "unknown": "Not known yet", "not walked": "Not on your walk"},
+  "guess": {"well": "Probably noticed", "hardly": "Probably often missed"},
+  "now": {"named": "likely", "also": "or here", "ago": "{n} min ago", "just": "just now"},
+  "says": {"named": "Movement, likely.", "also": "Or the movement is here.", "ago": "Movement {t}."},
+  "nothing": "nothing stands here", "more": "{names} and {n} more", "and": " and ",
+  "watch": "Watch", "watching": "Watching", "watch_only": "Watch only {room}", "whole": "The whole home is told.",
+  "told": "Only {room} is told.", "told_more": "Only {room} are told.", "picked": "{room} is chosen.", "picked_more": "{room} are chosen.", "alarm": "It is no alarm system.",
+  "likely": "Then more is told from there, and much from elsewhere: \"perhaps in {room}\" was right in 22 of 100 seconds (invented flats).",
+  "rename": "Rename", "join": "Join with", "gone": "Delete", "up": "Move {room} up", "down": "Move {room} down",
+  "save": "Save", "named": "The name of this room", "cancel": "Cancel",
+  "gone_ask": "Delete {room}?", "gone_yes": "Delete {room}", "gone_no": "Keep it",
+  "into": "Put {room} into which room?", "join_ask": "Put {room} into {other}?", "join_yes": "Put together", "join_no": "Keep both",
+  "taken": ["There is a room {room} already.", "Put the two together? They become one room."],
+  "shut": "The radar names a room only after a walk through it.", "shut_yes": "Walk once more", "shut_no": "Not now",
+  "twelve": "A walk takes twelve rooms.", "again": "Walk once more",
+  "back": "Bring back", "apart": "Take apart", "deleted": "deleted today, {t}", "deleted_on": "deleted {t}", "part": "part of {room} now", "rest": "{n} more deleted rooms", "rest_1": "1 more deleted room",
+  "other": ["Is this another place?", "It gets rooms of its own. The rooms of your home wait until the box is back there."], "other_yes": "Another place", "other_no": "Keep it", "forget_yes": "Forget that place", "forget_no": "Keep it",
+  "walk": {"busy": ["One moment", "The box works out whether it can tell your rooms apart."],
+           "run": ["The walk goes on", "Tap each room when you go in."], "run_in": "You are in {room}.",
+           "draft": "Your walk was interrupted", "none": ["Walk through the rooms", "Then the radar can say in which room something moves."],
+           "off": ["Walk through the rooms", "Switch the radar on first."], "proof": "Your walk: right in {r} of {n} looks",
+           "of": "Of {day}. In daily life it is right less often.", "of_left": "Of {day}. Too little was noticed in {rooms}.", "of_not": "Of {day}. That is not enough to tell your rooms apart.",
+           "one": "With one room the lines say where it moves.", "open": "Open", "begin": "Begin"},
+  "hour": {"most": "Most in {room}", "moved": "Movement in {n} of the last 60 minutes.", "moved_1": "Movement in 1 of the last 60 minutes.",
+           "quiet": ["Quiet", "No movement in the last hour."], "somewhere": "Movement", "nothing": ["Nothing was noted", "The box noted nothing in the last hour."],
+           "gap": "not measured, {n} min", "reading": ["One moment.", "The box reads the last hour."],
+           "lost": ["The box did not answer.", "It is asked again in a minute."],
+           "min": "{n} min", "none": "quiet", "unknown": "Room not known", "said": "{room}: named in {n} of 60 minutes", "said_unknown": "Movement, room not known: in {n} of 60 minutes"},
+  "devices": {
+    "box": ["This box", "it listens to all the others"], "box_say": "Everything is measured on the way to this box. What it learned of your rooms counts where it stands now.",
+    "nameless": "Access point, {b}", "kind": {"router": "access point", "fixed": "", "phone": "phone, tablet or laptop", "light": "another network", "ear": "extra ear"},
+    "ring": {"1": "near", "2": "middle", "3": "far"}, "band": {"2.4": "2.4 GHz", "5": "5 GHz"}, "lines": "{n} lines: {b}", "battery": "runs on a battery", "hears": "hears {n} devices", "hears_1": "hears 1 device",
+    "no_line": "no line now", "no_line_say": "It is not heard now, so it cannot help. It keeps its room and its place on the plan.",
+    "off": "left out", "out": "not watched", "waits": "waits for its turn", "carried": "is being carried",
+    "leave": "Leave out", "use": "Use again", "rename": "Rename", "save": "Save", "named": "The name of this device", "room": "Which room?",
+    "ear_say": "It listens from its room and tells the box.", "phone_say": "It is carried about, so it stands in no room.", "light_say": "It belongs to another network. Its waves help, too.",
+    "more": "Ask more often", "asked": "Asked more often", "a_second": "{n}/s", "warn_yes": "Ask more often", "warn_no": "Leave it",
+    "line": "{dbm} dBm, {n} waves a second", "line_1": "{dbm} dBm, about 1 wave a second", "stands": "speaks for it now", "by_you": "Put together by you.", "silent": "The others are not heard now.", "by_box": "Put together by the box: their addresses follow each other.",
+    "apart": "Take apart", "out_of": "Take out",
+    "alike": ["Looks like one device: ", " and ", "."], "alike_yes": "Yes, one device", "alike_no": "No",
+    "tap": "Tap the devices you mean.", "chosen": "{n} chosen", "strange": "it belongs to another network",
+    "rooms": "Where does it stand?", "two": "These look like two boxes.", "two_yes": "Put together all the same", "two_no": "Leave them", "cancel": "Cancel"}} %}
+
+{# The signs that the scripts put into their rows: <use href="#ic-eye"> #}
+{% macro signs() %}<svg class="rd-signs" aria-hidden="true" focusable="false">{% for name in ("eye", "door", "up", "down", "faster") %}{{ icon_symbol(name) }}{% endfor %}</svg>{% endmacro %}
+
+{# The view Rooms: two lenses of one list. What the server writes is what stands there without scripts: the names and
+   how each room is noticed. `rooms`: view.rooms #}
+{% macro page(rooms) %}{% set all = rooms.list if rooms.list is sequence and rooms.list is not string else [] %}
+<section class="rd-page" data-name="rooms" data-mo="rooms-page" data-words='{{ words | tojson }}' aria-labelledby="rd-rooms">
+  {{ signs() }}
+  <div class="rd-titles"><h2 class="rd-title" id="rd-rooms" tabindex="-1">Rooms</h2>
+    <div class="rd-far" data-mo="rooms-lens" role="group" aria-label="What the list shows" hidden><button type="button" class="rd-tab" data-lens="now" aria-pressed="true">Now</button><button type="button" class="rd-tab" data-lens="hour" aria-pressed="false">Last hour</button></div></div>
+
+  {# --- the lens "Now" (js/radar/roomlist.js) --- #}
+  <div data-mo="rooms-now">
+    <div class="rd-told" data-mo="rooms-told" hidden>{{ icon("eye") }}<b data-mo="rooms-told-word" aria-live="polite"></b><button type="button" class="btn sm" data-mo="rooms-told-all">Whole home</button>
+      <p data-mo="rooms-told-say"></p>
+      <button type="button" class="rd-switch" role="switch" aria-checked="false" data-mo="rooms-told-likely"><i></i>Also when it is only likely</button>
+      <p class="rd-told-then" data-mo="rooms-told-then" hidden></p></div>
+    <div data-mo="rooms-asks"></div>
+    <div class="rd-empty" data-mo="rooms-none"{{ " hidden" if all }}><i aria-hidden="true">{{ icon("rooms") }}</i><b data-mo="rooms-none-word">{{ words.none[0] }}</b><p data-mo="rooms-none-say">{{ words.none[1] }}</p></div>
+    <p class="rd-boxline" data-mo="box-line"{{ " hidden" if not all }}>This box stands in <button type="button" class="rd-at{{ ' is-none' if not (rooms.box is string and rooms.box) }}" data-mo="box-room" disabled>{{ rooms.box if rooms.box is string and rooms.box else "Which room?" }}</button></p>
+    <ul class="rd-rooms" data-mo="rooms">{% for r in all if r is mapping %}<li class="rd-rm" data-id="{{ r.id }}"><b>{{ r.name }}</b> <span class="rd-rm-in">{{ r.say if r.say is string }}</span></li>{% endfor %}</ul>
+    <form class="rd-add" data-mo="rooms-add" hidden><i aria-hidden="true">{{ icon("plus") }}</i><input type="text" maxlength="40" autocomplete="off" aria-label="Add a room" placeholder="Add a room" data-mo="rooms-new"><button type="submit" class="btn sm primary" data-mo="rooms-add-go">Add</button></form>
+    <p class="rd-chips rd-ready" data-mo="rooms-ready" role="group" aria-label="Rooms that many homes have" hidden></p>
+    <div class="rd-group" data-mo="rooms-walk" hidden>
+      <div class="rd-walkcard" data-mo="rooms-walk-card"><i aria-hidden="true">{{ icon("door") }}</i><b data-mo="rooms-walk-word"></b><p data-mo="rooms-walk-say"></p><button type="button" class="btn sm" data-mo="rooms-walk-go"></button></div>
+      <p class="mo-say" data-mo="rooms-walk-one" hidden>{{ words.walk.one }}</p>
+    </div>
+    <p class="rd-other" data-mo="rooms-other" hidden>Is this not your home? <button type="button" class="rd-link" data-mo="rooms-other-go">This is another place</button></p>
+  </div>
+
+  {# --- the lens "Last hour" (js/radar/hour.js, GET /api/radar/rooms) --- #}
+  <div data-mo="rooms-hour" hidden>
+    <p class="rd-hour-top" aria-live="polite"><b data-mo="hour-word"></b><span data-mo="hour-say"></span></p>
+    <ul class="rd-hour" data-mo="hour-rows"></ul>
+    <p class="rd-hour-ends" aria-hidden="true"><span>1 h ago</span><span>30 min</span><span>now</span></p>
+    <p class="rd-hour-key"><span><i></i>named in that minute</span><span><i class="k2"></i>for a part of it</span><span><i class="k3"></i>movement, room not known</span><span data-mo="hour-key-gap" hidden><i class="k4"></i><b data-mo="hour-gap"></b></span></p>
+  </div>
+</section>{% endmacro %}
+
+{# Help: seven questions that open. The first sentence, the key of the picture and the note stand in radar.html #}
+{% macro question(sign, title, open=False, id="") %}<details class="rd-faq"{% if id %} id="{{ id }}" tabindex="-1"{% endif %}{{ " open" if open }}><summary>{{ icon(sign) }}<span>{{ title }}</span></summary><div>{{ caller() }}</div></details>{% endmacro %}
+{% macro questions() %}
+  {% call question("rooms", "Rooms") %}<p>Add the rooms of your home under <b>Rooms</b> and give each device its room. Then walk through the rooms once. After that the radar can say in which room something moves.</p><p>A green room is the likeliest one, not a certain one. In invented flats it was right in 65 of 100 seconds; that one or one that says "or here" in 85. Which of them it is, it cannot say.</p>{% endcall %}
+  {% call question("eye", "Watch only one room") %}<p>Tap <b>Watch</b> at a room. Then only movement in that room is told brightly; the rest says "Movement elsewhere".</p><p>It misses some, and now and then it says it wrongly: in invented flats somebody was really there in 67 of 100 such seconds. It is no alarm system.</p>{% endcall %}
+  {% call question("door", "The walk") %}<p>Go through all rooms twice, better three times, half a minute each. Tap the room when you go in. The box learns how the waves change in each room.</p><p>Carry the box to another place, and what it learned waits until it is back.</p>{% endcall %}
+  {% call question("map", "The plan") %}<p>The plan is your drawing. A rough sketch is enough, nothing has to be measured. Lines show between which two devices something moved, not where somebody went.</p><p>The radar works without a plan, too.</p>{% endcall %}
+  {% call question("link", "One device, several entries") %}<p>A router often shows up two or three times, once for each band. Tap <b>Choose</b> under <b>Devices</b>, tick the entries and tap <b>These are one device</b>. They become one row with one name and one room. <b>Take apart</b> undoes it.</p><p>Two boxes that call the same name on the same channel are most likely a router and a repeater. In two rooms they are better left as two.</p>{% endcall %}
+  {% call question("faster", "Ask more often") %}<p>The box asks a device more often, so that a weak line shows more. A strong line shows everything already. The box goes back by itself when the device or the Wi-Fi cannot take it.</p><p>A device on a battery empties sooner.</p>{% endcall %}
+  {% call question("tested", "How exact it is") %}<p>It shows which lines are disturbed, not who is there. Who keeps still is found only now and then. What it says about your rooms comes from your own walk.</p><p><a href="#exact">What is known about each thing it says</a></p>{% endcall %}{% endmacro %}
+
+{# "More" at the end of the bar of a phone. drawer.js opens and closes it #}
+{% macro sheet(runs) %}<div class="rd-sheet" id="rd-sheet" data-mo="more-sheet" role="group" aria-label="More" hidden>
+  <button type="button" data-open="details">{{ icon("bars") }}<span>Details</span></button>
+  <button type="button" data-open="help">{{ icon("question") }}<span>Help</span></button>
+  <button type="button" class="rd-sheet-off" data-do="off" data-mo="sheet-off"{{ " hidden" if not runs }} disabled>{{ icon("power") }}<span>Switch the radar off</span></button>
+</div>{% endmacro %}

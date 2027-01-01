@@ -13,7 +13,14 @@ how quickly somebody goes, what is only a fan), ``motion_people`` how many peopl
 was taught and examined, and ``motion_rooms`` in which room, after somebody has walked through them
 once (``motion_walk``). ``motion_ears`` are small boards in other rooms, where somebody has set some
 up. With ``motion_test`` a person can try how often all this is right,
-and with ``motion_watch`` he chooses which lines count.
+and with ``motion_watch`` he chooses which lines count. ``motion_things`` knows the devices, also those
+without a line, and in which room each stands; ``motion_one`` which lines are one device. Which rooms are
+said, drawn and noted in each second ``motion_lit`` decides alone, and the plan that somebody draws of his home
+(``floor_plan``) takes no part in any judgement.
+
+What a person can ask of it, and what belongs to one subject (the rooms, the places of the box, the walk,
+the plan, one device, asking more), stands in the files ``motion_do_*``. ``motion_run`` says what these share
+and when each of them has its say.
 
 It needs no preparation and no certain network: a person switches it on, and whatever can be heard
 joins by itself. What would give more is said in one sentence, the ``hint``. It stays on until it is
@@ -22,144 +29,70 @@ chip's own Wi-Fi falls now and then while waves are measured): some seconds late
 all that it knew. After a restart of the program or of the box it goes on by itself, too.
 
 What stays on the card: what happened (``motion_record``: the days, for as long as somebody wants,
-and nothing of the devices of other networks), who had which key and where he stands
-(``motion_place``), what the waves of each device look like (``signals/shelf``), which lines
-somebody has chosen (``motion_watch``) and the examples of "Teach" and of the walk through the rooms,
-as numbers without a time. A person's breath is never written down, and no event is raised.
+and nothing of the devices of other networks), who had which key (``motion_place``), the places where
+the box stands and stood with all that was learned there (``motion_stands``), what the waves of each
+device look like (``signals/shelf``), the rooms (``room_book``) and the plan, which lines
+somebody has chosen (``motion_watch``), whom it asks more often, which rooms he watches and which questions wait
+(``motion_kept``), and the examples of "Teach" and of the walks through the rooms (``motion_walks``), as numbers
+without a time. A person's breath is never written down, and no event is raised.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
-import math
-import time
-from collections import deque
-from dataclasses import dataclass, field
-from typing import Deque, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from core import device_names
 from core.bands import BANDS
 from core.device_kinds import same_device
 from core.oui import mac_key, maker_for
-from core.radio import files, motion_math as maths, motion_plan as plan, protocol, settings
+from core.radio import (files, motion_math as maths, motion_plan as plan, protocol, room_book, room_first,
+                        settings)
 from core.radio.files import number
 from core.radio.known import Device
 from core.radio.measure import Measurer
 from core.radio.motion_ask import Asker
-from core.radio.motion_cloud import Ray, Sky
+from core.radio.motion_cloud import Ray
+from core.radio.motion_do_more import MoreOrders
+from core.radio.motion_do_one import OneOrders
+from core.radio.motion_do_plan import PlanOrders
+from core.radio.motion_do_rooms import RoomOrders
+from core.radio.motion_do_stands import StandOrders
+from core.radio.motion_do_walk import WalkOrders
 from core.radio.motion_ears import Ears
 from core.radio.motion_five import FiveEar
-from core.radio.motion_help import EAR_REST_S, PASSES, Disturber, SecondEar
+from core.radio.motion_help import EAR_REST_S, PASSES, SecondEar
+from core.radio.motion_kept import Kept
 from core.radio.motion_lines import EDGE, ROUTER, TOP as TOP_SHARE, Line, Lines
-from core.radio.motion_map import MOVED_DB, Directions, Moved, Spot, angle_of, places, point
-from core.radio.motion_move import Dots
-from core.radio.motion_past import MUCH, STATES, Past
+from core.radio.motion_map import MOVED_DB, Spot, angle_of, places, point
+from core.radio.motion_more import More
+from core.radio.motion_one import as_one
+from core.radio.motion_past import MUCH, STATES
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
 from core.radio.motion_place import LASTED_S, PLACE, WISH, Place, Places, Wish
 from core.radio.motion_record import Records
-from core.radio.motion_rooms import Guess
-from core.radio.motion_round import SHOWN_S, LookRound
-from core.radio.motion_shape import Shapes
+from core.radio.motion_rooms import likeliest, merged
+from core.radio.motion_round import SHOWN_S
+from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, FIND_S, FIVE_S, LEASE_S, LEFT_S, LINES_S,
+                                   MISSED, MISSED_OF, MISSED_TIMES, NAMES_S, PLACE_S, PLAN_S, RATE,
+                                   REPAIR_S, ROUTER_S, SHORT_S, SKIPS, SLOWLY_S, SURELY, TAUGHT, TOP,
+                                   TRIES, TURN_RATE, CALLED, LATER, Question, Run, join)
 from core.radio.motion_signals import Signals
-from core.radio.motion_sure import Sure
+from core.radio.motion_stands import ENOUGH, FILE as STANDS, LATE_S, Stands, carried
 from core.radio.motion_test import STEPS, Said, Trial
-from core.radio.motion_walk import FILE as WALK, Homes, RoomWalk, seconds_ago
-from core.radio.motion_watch import FILE as CHOSEN, Watch
-from core.radio import motion_words as words
+from core.radio.motion_things import Things
+from core.radio.motion_walk import RoomWalk
+from core.radio.motion_watch import FILE as CHOSEN, Choice, Watch
+from core.radio import motion_room_words as room_words, motion_stand_words as stand_words, motion_words as words
 from core.radio.motion_words import HINTS, NOT_NOW, PAUSED, RUNNING
 from core.radio.parts import Answer, Part, part
-from core.radio.places import room_of
 from core.radio.signals.worker import Worker
 
 log = logging.getLogger("sentinel.radio")
 
-BEGINS_S = 10                              # so long it may listen before it says "cannot tell"
-RATE = 20                                  # pings a second to the router when it is asked alone
-# The addition skips frames that come in one bunch, which costs nobody anything: on the real board
-# one of 900. At this share the pings become fewer. Only when it misses the second one, in two
-# reports (a minute) on end, it cannot keep up.
-SKIPS, MISSED, MISSED_OF, MISSED_TIMES = .05, .10, 200, 2
-REPAIR_S = 8.0                             # the board answers a command within 3 s
-LEASE_S = 7.0                              # its lines about everybody end after 20 s
-TRIES = 4                                  # so often it is asked for them in vain
-TOP = 2.5                                  # the curve's upper edge, in limits: limit = 0.4
-PLAN_S, LINES_S = 1.0, 5.0                 # the pings are planned, the lines of the view renewed
-FIND_S = 5.0                               # between two looks into the kernel's table
-TURN_RATE = 1.5                            # pings a second for each while somebody turns round
-SURELY = 1.05                              # limits: movement, but nobody knows how much
-BEAM_S = 4.0                               # the board holds a beam for 5 s
-TAUGHT = "motion-teach"                    # the file of the examples
-SCENE = ("key", "name", "kind", "x", "y", "known", "ring", "band")   # what the card has of a device
-SHORT_S = 20.0                             # a restart that took no longer changes no answer
-PLACE_S, SLOWLY_S = 300.0, 1800.0          # the place is written: when somebody new has come, else
-ROUTER_S = 60.0                            # so long after a start it waits for the router's address
-BROKEN_S = 60.0                            # it goes on so long after something went wrong
-FIVE_S = .2                                # what the ear for 5 GHz has is fetched at every turn
-NAMES_S = 5.0                              # ... and what the networks are called is looked up
-BOARD = ("board", "restart")               # pauses in which only the board is missing
-
-
-@dataclass
-class _Run:
-    """From "on" to "off". Times are steady seconds."""
-    began: float
-    restarts: int                                      # of the board, as far as it has seen them
-    said: protocol.Status                              # the addition's report that was judged last
-    at: float                                          # of the newest line or turn
-    since: float                                       # when ``now`` became so
-    listens: float                                     # when it began, or went on after a pause
-    lines: Lines
-    link: Tuple[str, Optional[int]] = ("", None)       # the access point and channel of the box, if
-    #                                                    the board hears it ...
-    router: Tuple[str, Optional[int]] = ("", None)     # ... or if one of the two ears does
-    asks: bool = False                                 # may there be pings: does somebody hear?
-    now: str = "begins"
-    second: int = -1                                   # the last one that was judged as a whole
-    noted: int = -1                                    # ... and that was noted for who looks back
-    judge: maths.Judge = field(default_factory=maths.Judge)
-    hour: maths.Hour = field(default_factory=maths.Hour)
-    curve: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))
-    moved: Optional[float] = None                      # the last second with movement
-    told: float = -1e9                                 # ... and the last one that was measured
-    past: Past = field(default_factory=Past)
-    sure: Sure = field(default_factory=Sure)
-    sky: Sky = field(default_factory=Sky)
-    carried_off: Moved = field(default_factory=Moved)
-    turns: plan.Turns = field(default_factory=plan.Turns)
-    spots: Dict[str, Spot] = field(default_factory=dict)
-    missed: int = 0                                    # reports on end with too many frames missed
-    skips: bool = False                                # ... or with so many that pings must go
-    lost: Optional[int] = None                         # frames of the board at the last plan
-    asked: int = 0                                     # for the lines of everybody, in vain
-    lines_at: float = -1e9                             # when a line about everybody came last
-    shapes: Shapes = field(default_factory=Shapes)
-    dots: Dots = field(default_factory=Dots)
-    ear: SecondEar = field(default_factory=SecondEar)
-    ear_wanted: bool = False                           # may the USB adapter go on listening?
-    air: Disturber = field(default_factory=Disturber)
-    round: Optional[LookRound] = None
-    was_moved: bool = False                            # the box, and nobody has turned since
-    found: float = -1e9                                # when the network was last asked through
-    shown: List[dict] = field(default_factory=list)    # the view's lines
-    due: Dict[str, float] = field(default_factory=dict)
-    back: bool = False                                 # the board has begun again and measures nothing yet
-    stood: Dict[str, int] = field(default_factory=dict)            # ``Place.stood``, until compared
-    falls: Deque[float] = field(default_factory=lambda: deque(maxlen=1000))        # restarts of it
-    bands: str = "both"                                # as in settings.radar_bands
-    names: Dict[str, str] = field(default_factory=dict)            # of the networks around
-    heard: Deque[bool] = field(default_factory=lambda: deque(maxlen=3600))         # each second: did
-    #                                                    it listen, or was it paused?
-
-    def is_due(self, what: str, mono: float, every: float) -> bool:
-        if mono < self.due.get(what, 0.0):
-            return False
-        self.due[what] = mono + every
-        return True
-
 
 @part
-class MotionPart(Part):
+class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, MoreOrders, Part):
     key, title, order = "motion", "Movement radar", 100
 
     make_asker = staticmethod(Asker)
@@ -170,7 +103,8 @@ class MotionPart(Part):
     reached = staticmethod(plan.reached)
 
     def start(self) -> None:
-        self.run: Optional[_Run] = None
+        room_first.begin(self.box.config)              # words of before are rooms of the list from now on
+        self.run: Optional[Run] = None
         self.broken = False                            # did it end because something went wrong?
         self._asked = ""                               # whose waves the board was told to measure
         self._asked_at, self._repaired = self.box.mono(), False
@@ -181,35 +115,51 @@ class MotionPart(Part):
         self.extra = self.make_ears(self.box)           # they outlive "off", too
         self._with_ears = False                        # does the signal chain know of any?
         self.trial = Trial()
-        self.places = Places(self.box.load(PLACE))     # they outlive "off": the box still stands
-        self._written = ""                             # what the card has of them
+        kept = {name: self.box.load(name) for name in (STANDS, PLACE)}
+        self.stands = Stands(kept[STANDS])             # they outlive "off": the box still stands
+        self.places = Places(kept[PLACE], self.stands, self._meant_behind)
+        self._written = {name: (json.dumps(said), "") for name, said in kept.items()}      # see _keep_place
+        self._router_at = self._home_due = self.box.mono()     # when a router was there last; see _follow_net
         self.wish = Wish(self.box.load(WISH))
         self._again_at = self.box.mono() + self.wish.wait
         self._makers: Dict[str, str] = {}
         self.watch = Watch(self.box.load(CHOSEN))
+        self.kept = Kept(self.box)
+        self.more = More()                             # who is asked more often now
         taught = self.box.load(TAUGHT)
         self.teacher = Teacher(taught)
         self._taught_by = taught.get("by", "") if isinstance(taught, dict) else ""     # see _by
-        self.walk = RoomWalk(self.box.load(WALK))
-        self.homes = Homes(self.box)
+        self.walk = RoomWalk()                         # what a walk has taught is fetched beside: motion_do_walk
+        self.things = Things(self.box, lambda: self.place.keys, lambda: self.place.rows)
         self._router = ""                              # of the network that the box was on last
         self._seen_at: Dict[str, str] = {}             # address -> who had it, by the kernel
         self._unable = ""                              # why the kernel cannot be told of the lost
         self.records = Records(self.box)               # what it notes on the card
         self.records.start()
+        self._second_due = self._look_due = 0.0        # the next _tick_*, the next look at the files
+        self._each("start")
 
     @property
     def place(self) -> Place:
         return self.places.now
+
+    def _each(self, hook: str, *args: Any) -> List[Any]:
+        """One hook of all subjects, always in the same order (``motion_run.py``)."""
+        return [getattr(self, name)(*args) for name in CALLED[hook]]
 
     # --- asked by a person ----------------------------------------------------
     def act(self, verb: str, args: dict, by: str) -> Answer:
         if verb.startswith("record_"):
             return self.records.act(verb, args, by)
         if verb.startswith("ears_"):
-            return self.extra.act(verb, args)
+            answer = self.extra.act(verb, args)
+            self._rooms_changed()                      # one may stand in another room now
+            return answer
         do = getattr(self, f"_do_{verb}", None)
-        return do(args) if do is not None else super().act(verb, args, by)
+        if do is None:
+            return super().act(verb, args, by)
+        self._rooms_changed()                          # who asks may have written something a moment ago
+        return do(args)
 
     def _do_off(self, _args: dict) -> Answer:
         self._want(False)
@@ -230,7 +180,7 @@ class MotionPart(Part):
         """That somebody wants it on outlasts a restart."""
         if (on, tries) != (self.wish.on, self.wish.tries):
             self.wish.on, self.wish.tries = on, tries
-            self.box.store(WISH, self.wish.written())
+            self._keep_soon(WISH, self.wish.written)
 
     def _again(self, mono: float) -> None:
         """Somebody had switched it on. Then the power went, the program was started again, or
@@ -244,30 +194,32 @@ class MotionPart(Part):
         log.info("movement radar: it was on, so it goes on by itself")
 
     def _do_anew(self, _args: dict) -> Answer:
-        """"Begin anew": the box stands somewhere else, or a fan runs that is part of the place."""
+        """"Begin anew": what is usual on each line is learned again, because a fan runs that is part of the place, for
+        example. All else stays; whether the box still stands there the strengths say, as after a start."""
         run = self.run
         if run is None or self._pause():
             return Answer(False, words.FIRST_ON)
+        if self.walk.walking:
+            return Answer(False, words.WALK_FIRST)
         run.ear_wanted = False
         self.teacher.elsewhere()
-        self.walk.stop()
-        self.walk.elsewhere()
-        self.trial.forget()
-        self.place.moved()
-        self._keep_place()
+        self.trial.stop()
         self.signals.end()
         return self._begin(fresh=True)
 
     def _begin(self, fresh: bool = False) -> Answer:
         """``fresh``: what was learned of the waves counts no more either."""
         board, mono = self.box.board, self.box.mono()
+        self._follow_net(None, mono)
+        self._listens_here()
         self.place.directions = self.place.directions.without_strangers()
         lines = Lines("", self._maker, self.place.keys)
         lines.simple, lines.named = self.box.settings.radar_simple, self.extra.names
+        lines.bonds = lambda: self.things.bonds
         self.watch.now.without_strangers()
         lines.choose(self.watch.now.takes, self.watch.now.off)
-        self.run = _Run(mono, board.restarts, board.addition, at=mono, since=mono, listens=mono,
-                        lines=lines, ear=SecondEar(self.box.mono), stood=self.place.stood,
+        self.run = Run(mono, board.restarts, board.addition, at=mono, since=mono, listens=mono,
+                        lines=lines, ear=SecondEar(self.box.mono), stood=dict(self.place.stood),
                         bands=self.box.settings.radar_bands)
         self._follow_link(self.run)
         self.signals.begin(self._learned(), fresh)
@@ -277,16 +229,27 @@ class MotionPart(Part):
                                                    RUNNING["begins"][2]))
 
     def _do_device(self, args: dict) -> Answer:
-        """Leave a device out, or take it back."""
-        line, on = self._line(args), args.get("on")
+        """Leave a device out with all its lines, or take it back."""
+        line, on, choice = self._line(args), args.get("on"), self.watch.now
         if line is None or not isinstance(on, bool):
             return Answer(False, NOT_NOW)
-        line.on = on
-        if line.kind != "light":                       # a light is somebody else the next time
-            (self.watch.now.off.discard if on else self.watch.now.off.add)(line.ident)
-            self.box.store(CHOSEN, self.watch.written())
+        if line.kind == "light":                       # somebody else the next time: for this run only
+            line.on = on
+        else:
+            before = choice.copy()
+            choice.leave_out(self.things.bonds.of(line.ident), not on)
+            if not self._keep_choice(before):
+                return Answer(False, words.NOT_SAVED)
         self._other_lines(self.run)
-        return Answer(True, f"{line.name} {'helps again' if on else 'is left out'}.")
+        return Answer(True, f"{self._called(line.key)} {'helps again' if on else 'is left out'}.")
+
+    def _keep_choice(self, before: Choice) -> bool:
+        """Which lines count was changed: is it on the card? If not, all is as it was."""
+        kept = self.box.store(CHOSEN, self.watch.written())
+        if not kept:
+            self.watch.now.put_back(before)
+        self.run.lines.choose(self.watch.now.takes, self.watch.now.off)
+        return kept
 
     def _do_simple(self, args: dict) -> Answer:
         """May the board's simple score help out where the signal processing cannot judge?"""
@@ -312,7 +275,7 @@ class MotionPart(Part):
             return Answer(False, words.NOT_SAVED)
         return Answer(True, words.BANDS[of])
 
-    def _as_set(self, run: _Run) -> None:
+    def _as_set(self, run: Run) -> None:
         """The owner may have changed it, here or in the settings."""
         now = self.box.settings
         if (run.lines.simple, run.bands) == (now.radar_simple, now.radar_bands):
@@ -333,24 +296,26 @@ class MotionPart(Part):
         run, choice = self.run, self.watch.now
         if run is None:
             return Answer(False, words.FIRST_ON)
-        if not choice.ask(args, run.lines.all):
+        before = choice.copy()
+        if not choice.ask(args, run.lines.all, self.things.bonds.of):
             return Answer(False, NOT_NOW if args.get("only") else words.NO_CHOICE)
-        run.lines.choose(choice.takes, choice.off)
+        if not self._keep_choice(before):
+            return Answer(False, words.NOT_SAVED)
         for x in run.lines.all.values():
             x.on = x.on or args.get("hand") == []      # also the lights, which nobody writes down
-        self.box.store(CHOSEN, self.watch.written())
         self._other_lines(run)
         w = self._watched(run)
         return Answer(True, words.chosen(w["on"], w["of"], w["hand"], w["none"]))
 
-    def _other_lines(self, run: _Run) -> None:
+    def _other_lines(self, run: Run) -> None:
         """What is said from now on is as if these lines had been the only ones all the time: the
         answer, the curve of the last minute and the last movement. Nobody has to wait for them,
         and nothing stays of a line that does not count any more. The hour is what it was."""
-        telling = [x for x in run.lines.all.values() if x.counts]
+        self.rows.rows(run.lines)
+        telling = self._witnesses((x.key, x.values) for x in run.lines.all.values() if x.counts)
         judge, run.moved = maths.Judge(), None
         for ago in range(len(run.curve) - 1, -1, -1):
-            rows = [list(x.values)[:len(x.values) - ago] for x in telling if len(x.values) > ago]
+            rows = [x[:len(x) - ago] for x in telling if len(x) > ago]
             rows = [r for r in rows if r[-1] is not None]
             level = maths.together(rows) if run.curve[-1 - ago] is not None else None
             moving = judge.second(level, 1.0, at_once=len(rows) < 3)
@@ -372,22 +337,32 @@ class MotionPart(Part):
             run.due.pop(what, None)
         self._show(run, self.box.mono(), self._pause())
 
-    def _watched(self, run: _Run) -> dict:
-        """The choice, as it is shown. ``none``: what to do when no line is left, else ""."""
-        lines, choice = run.lines.all, self.watch.now
-        watched = [x for x in lines.values() if x.watched]
-        there = sum(x.ident in choice.chosen for x in lines.values())
+    def _witnesses(self, seconds: Iterable[Tuple[str, Iterable[Optional[float]]]]) -> List[List[Optional[float]]]:
+        """The last seconds of each device, from those of its lines. For whatever asks how MANY are restless: all
+        lines of one device are one witness."""
+        if not self.rows.bound:
+            return [list(values) for _, values in seconds]
+        of: Dict[str, List[list]] = {}
+        for key, values in seconds:
+            of.setdefault(self.rows.row_of(key), []).append(list(values))
+        return [x[0] if len(x) == 1 else as_one(x) for x in of.values()]
+
+    def _watched(self, run: Run) -> dict:
+        """The choice, as it is shown, in devices. ``none``: what to do when none is left, else ""."""
+        lines, choice, rows = run.lines.all, self.watch.now, self.rows.rows(run.lines)
+        watched = [r for r in rows if lines[r.key].watched]    # all lines of a device are, or none
+        there = len(self._devices(k for k, x in lines.items() if x.ident in choice.chosen)) if choice.chosen else 0
         waits = run.at - run.listens < BEGINS_S and any(
             x.on and x.waits and x.stands for x in lines.values())
-        none = "" if waits or any(x.stands for x in watched) or not lines else \
+        none = "" if waits or any(x.stands and x.watched for x in lines.values()) or not lines else \
             words.NOT_HEARD if choice.only and not there else \
             words.ONLY_PHONES if watched else words.CHOOSE_ONE
-        part_ = len(watched) < len(lines)
-        measured = sum(x.stands and x.lately for x in watched)
+        part_ = len(watched) < len(rows)
+        measured = len(self._devices(k for k, x in lines.items() if x.watched and x.stands and x.lately))
         return {"rings": sorted(choice.rings), "only": choice.only, "every": choice.every,
-                "chosen": there, "on": len(watched), "of": len(lines),
-                "hand": sum(not x.on for x in lines.values()), "none": none,
-                "say": words.watching(len(watched), len(lines)),
+                "chosen": there, "on": len(watched), "of": len(rows),
+                "hand": sum(not lines[r.key].on for r in rows), "none": none,
+                "say": words.watching(len(watched), len(rows)),
                 "quiet": words.quiet_on(measured, len(watched)) if part_ and watched else ""}
 
     def _do_put(self, args: dict) -> Answer:
@@ -395,27 +370,17 @@ class MotionPart(Part):
         line, where = self._line(args), point(args.get("x"), args.get("y"))
         if line is None or where is None:
             return Answer(False, NOT_NOW)
-        self.place.directions.hand[line.ident] = where
-        self._keep_place()
+        kept = line.kind != "light"                    # nobody can find a light again: it is for this run only
+        if kept and not self.places.net:
+            return Answer(False, room_book.NO_NET)
+        hand = self.place.directions.hand
+        before = dict(hand)
+        hand[self.things.lead(line.ident) if kept else line.ident] = where
+        if kept and not self._keep_place():            # what is not on the card does not count
+            self.place.directions.hand = before
+            return Answer(False, words.NOT_SAVED)
         self.run.past.moved()
-        return Answer(True, f"{line.name} stands there now.")
-
-    def _do_round(self, _args: dict) -> Answer:
-        """"Look round": somebody turns with the box."""
-        run = self.run
-        if run is None or self._pause():
-            return Answer(False, words.FIRST_ON)
-        if self.walk.walking:
-            return Answer(False, words.WALK_FIRST)
-        run.round = LookRound(run.at)
-        self.teacher.lesson = None
-        self.trial.stop()
-        return Answer(True, run.round.say)
-
-    def _do_round_stop(self, _args: dict) -> Answer:
-        if self.run and self.run.round:
-            self.run.round.stop(self.run.at)
-        return Answer(True, "")
+        return Answer(True, f"{self._called(line.key)} stands there now.")
 
     def _do_teach(self, args: dict) -> Answer:
         run = self.run
@@ -444,95 +409,19 @@ class MotionPart(Part):
         return Answer(True, "")
 
     def _do_teach_forget(self, _args: dict) -> Answer:
+        if not self.box.store(TAUGHT, {}):
+            return Answer(False, words.NOT_SAVED)
         self.teacher.forget()
-        self.box.store(TAUGHT, {})
         return Answer(True, words.FORGOTTEN)
 
-    # --- the rooms --------------------------------------------------------------------
-    def _do_room(self, args: dict) -> Answer:
-        """In which room a device stands, or the box itself (``key`` "box"). "" forgets it."""
-        run, room = self.run, args.get("room")
-        if run is None or not isinstance(room, str):
-            return Answer(False, words.FIRST_ON if run is None else NOT_NOW)
-        room = room_of(device_names.clean(room))
-        if args.get("key") == "box":
-            self.place.room = room
-            self._keep_place()
-            return Answer(True, words.stands_in("The box", room))
-        line = self._line(args)
-        if line is None or line.kind not in ("router", "fixed"):
-            return Answer(False, NOT_NOW if line is None else words.NO_ROOM_THERE)
-        try:
-            self.homes.put(line.ident, room)
-        except (OSError, ValueError):
-            return Answer(False, words.NOT_SAVED)
-        return Answer(True, words.stands_in(line.name, room))
-
-    def _do_walk(self, args: dict) -> Answer:
-        """The walk through these ``rooms`` begins."""
-        run, rooms = self.run, args.get("rooms")
-        if run is None or self._pause() or self._turning(run):
-            return Answer(False, words.FIRST_ON)
-        if not self._can_walk(run):
-            return Answer(False, words.WALK_NO_LINES)
-        why = self.walk.begin(rooms if isinstance(rooms, list) else [], run.at, self._walk_by(run))
-        if not why:
-            self.teacher.lesson = None
-            self.trial.stop()
-        return Answer(not why, why)
-
-    def _do_walk_in(self, args: dict) -> Answer:
-        """He goes into this ``room``, or did ``ago`` seconds ago: the phone's Wi-Fi may be weak."""
-        run = self.run
-        if run is None or not self.walk.walking:
-            return Answer(False, words.NO_WALK)
-        if self._pause():
-            return Answer(False, words.WAIT_PAUSED)
-        good = self.walk.enter(args.get("room"), run.at, seconds_ago(args.get("ago")))
-        return Answer(good, "" if good else words.NO_SUCH_ROOM)
-
-    def _do_walk_back(self, _args: dict) -> Answer:
-        good = self.run is not None and self.walk.back(self.run.at)
-        return Answer(good, "" if good else words.NOT_BACK)
-
-    def _do_walk_pause(self, _args: dict) -> Answer:
-        if self.run is not None:
-            self.walk.pause(self.run.at)
-        return Answer(True, "")
-
-    def _do_walk_done(self, _args: dict) -> Answer:
-        why = words.NO_WALK if self.run is None or not self.walk.walking else \
-            self._walked(self.run)
-        return Answer(not why, why)
-
-    def _do_walk_stop(self, _args: dict) -> Answer:
-        self.walk.stop()
-        return Answer(True, "")
-
-    def _do_walk_forget(self, _args: dict) -> Answer:
-        self.walk.forget()
-        self.box.store(WALK, {})
-        return Answer(True, words.WALK_FORGOTTEN)
-
-    def _walked(self, run: _Run) -> str:
-        """The walk is over: it is examined and kept. Else what is still missing."""
-        why = self.walk.finish(run.at, self.box.now(), self.places.net, self._strengths(run))
-        if not why:
-            self.box.store(WALK, self.walk.written())
-        return why
-
-    def _walk_by(self, run: _Run) -> str:
-        """The lines that count now, in one word: also a band that is left out changes them."""
-        return " ".join(filter(None, (self._by(), "" if run.bands == "both" else
-                                      f"{run.bands} GHz")))
-
-    def _can_walk(self, run: _Run) -> bool:
+    # --- the walk and the test --------------------------------------------------------
+    def _can_walk(self, run: Run) -> bool:
         """Two lines at least that stand somewhere, and the signal chain, which measures them."""
         return sum(x.counts and x.kind in ("router", "fixed") for x in run.lines.all.values()) > 1 \
             and self.signals.state(run.at)["state"] in ("learns", "on")
 
     @staticmethod
-    def _strengths(run: _Run) -> Dict[str, int]:
+    def _strengths(run: Run) -> Dict[str, int]:
         """How strong everybody arrives who stands somewhere: by that a place is known again."""
         return {x.ident: x.fit.rssi for x in run.lines.all.values()
                 if x.kind in ("router", "fixed") and x.fit.rssi is not None}
@@ -555,7 +444,12 @@ class MotionPart(Part):
         return Answer(True, "")
 
     def _do_test_forget(self, _args: dict) -> Answer:
+        self.trial.stop()
+        had = dict(self.trial.results)
         self.trial.forget()
+        if self.places.net and not self._keep_place():
+            self.trial.results.update(had)
+            return Answer(False, words.NOT_SAVED)
         return Answer(True, "")
 
     def _steps(self) -> List[str]:
@@ -583,9 +477,7 @@ class MotionPart(Part):
     def _do_past(self, args: dict) -> Answer:
         """The last ten minutes, for a page that was opened just now; with ``events`` only the list
         of what happened."""
-        run = self.run
-        return Answer(True, "", {} if run is None else {"events": run.past.events()}
-                      if args.get("events") else run.past.shown(run.lines.order()))
+        return Answer(True, "", self._card_past(self.run, bool(args.get("events"))) if self.run else {})
 
     def _do_heading(self, args: dict) -> Answer:
         """A phone with the page open says which way it goes. ``ip`` is what the server saw, never
@@ -601,11 +493,12 @@ class MotionPart(Part):
                                          if ip and x.ip == ip), None)
         if line is None or line.kind != "phone":
             return Answer(False, NOT_NOW)
-        run.dots.step(line, deg, int(steps), self.place.north, run.at)
+        row = self.rows.of(line.key)                   # it may have two addresses, and it is one dot
+        run.dots.step(run.lines.all[row.stands] if row else line, deg, int(steps), self.place.north, run.at)
         return Answer(True, "")
 
     @staticmethod
-    def _turning(run: _Run) -> bool:
+    def _turning(run: Run) -> bool:
         return run.round is not None and run.round.turning
 
     def _line(self, args: dict) -> Optional[Line]:
@@ -641,6 +534,7 @@ class MotionPart(Part):
     def _hint(self) -> str:
         """The one thing that would give more, "" when nothing is missing."""
         box, link, on, run = self.box, self.box.home().link, self.box.board.channel, self.run
+        waits = self.stand.moved or self.stand.faces   # the owner is asked: then "Look round" may not be needed
         name = "none" if link is None else "cable" if not link.uplink else \
             "five" if link.high and not self.five.hears else \
             "channel" if on and link.low and link.low != on else \
@@ -648,7 +542,7 @@ class MotionPart(Part):
         if on is None:
             return ""                                  # the board has not said where it listens
         if not name and run:
-            here = run.lines.all.values()
+            here = [run.lines.all[ROUTER if ROUTER in r.lines else r.stands] for r in self.rows.rows(run.lines)]
             helping = [x for x in here if x.counts and x.key != ROUTER]
             alone = not any(x.stands and x.key != ROUTER for x in here)
             name = "pings" if self.asker.broken else \
@@ -656,11 +550,14 @@ class MotionPart(Part):
                 "moved" if run.was_moved else \
                 "ears" if self._hears_badly() else \
                 "alone" if alone and run.at - run.began > 60 else \
-                "round" if len(helping) > 1 and not self._facing(run) else ""
+                "round" if len(helping) > 1 and not waits and not self._facing(run) \
+                    and not self.kept.rests("look") else ""        # the question says the same, and "Not now" was the answer
+        if name == "moved" and waits:
+            return stand_words.SEEMS_MOVED
         return HINTS[name].format(on=on, own=link.channel if link else "") if name else ""
 
     @staticmethod
-    def _facing(run: _Run) -> bool:
+    def _facing(run: Run) -> bool:
         """Is the direction of anything known that is here now? Directions of another place say
         nothing, and a phone has its own from a cloud."""
         return any(s.known and k in run.lines.all and run.lines.all[k].kind != "phone"
@@ -701,7 +598,7 @@ class MotionPart(Part):
             run.air.frame(f, self.box.board.channel, run.at)       # else it hears itself
         if isinstance(said, protocol.Who):
             self._time(run, at)
-            run.lines.who(said, self.box.known(), self.box.home(), self._names(), run.at)
+            self._lines_gone(run, run.lines.who(said, self.box.known(), self.box.home(), self._names(), run.at))
         elif isinstance(said, protocol.Waves):
             self._time(run, at)
             run.lines_at, run.asked = run.at, 0
@@ -723,7 +620,7 @@ class MotionPart(Part):
                 run.round.hear(ROUTER, said.rssi, run.at)
 
     @staticmethod
-    def _hear_round(run: _Run, said: protocol.Waves) -> None:
+    def _hear_round(run: Run, said: protocol.Waves) -> None:
         for wave in said.rows:
             line = run.lines.with_number(wave.number)
             if line is not None and wave.samples and line.kind != "phone" and line.on:
@@ -732,6 +629,16 @@ class MotionPart(Part):
     def tick(self, now: float) -> None:
         run, mono = self.run, self.box.mono()
         self.extra.look()
+        self._follow_net(run, mono)
+        if mono >= self._second_due:
+            self._second_due = mono + 1.0
+            if run or mono >= self._look_due or self.box.watched(self.key):
+                self._look_due = mono + AGAIN_S        # while nobody uses it, a day has to cost nothing
+                self.things.look()
+            self._each("tick", run)
+            if run is None and self.things.gave:       # else it is written with the place, every few minutes
+                self.things.gave = False
+                self._keep_place(slowly=True)
         if run:
             self._time(run, now)
             self._hear_five(run, mono)
@@ -746,7 +653,7 @@ class MotionPart(Part):
         self._measure(mono)
         self.records.tick(now)
 
-    def _hear_five(self, run: _Run, mono: float) -> None:
+    def _hear_five(self, run: Run, mono: float) -> None:
         """What the ear for 5 GHz has measured since the last turn. A scan gets the chip back; while
         the box is carried it only keeps quiet, because the chip needs seconds to begin."""
         if not run.is_due("five", mono, FIVE_S):
@@ -765,7 +672,7 @@ class MotionPart(Part):
                 if line.kind != "phone" and line.on:
                     run.round.hear(key, row.dbm, run.at)
 
-    def _hear_ears(self, run: _Run, mono: float) -> None:
+    def _hear_ears(self, run: Run, mono: float) -> None:
         """What the extra ears in other rooms have heard since the last turn."""
         if not (self.extra.there or self._with_ears) or not run.is_due("ears", mono, FIVE_S):
             return
@@ -777,14 +684,17 @@ class MotionPart(Part):
                                 self.signals.ear_beams(run.lines))
         self.signals.hear_ears(heard, self.extra.ids, run.at)
 
-    def _go_on(self, run: _Run, mono: float) -> None:
+    def _go_on(self, run: Run, mono: float) -> None:
         paused = self._pause()
         self._follow_link(run)
         self._as_set(run)
         run.lines.follow()
         if run.is_due("leave", mono, 10):
-            for key in run.lines.leave(run.at):
-                run.shapes.forget(key)                 # with his place he may come back
+            self._lines_gone(run, run.lines.leave(run.at))
+        who = tuple((x.key, x.ident, x.kind) for x in run.lines.all.values())
+        if who != run.who:
+            run.who = who
+            self._each("lines", run)
         if run.round is not None:
             self._look_round(run, paused)
         if paused:
@@ -792,11 +702,12 @@ class MotionPart(Part):
             self.trial.stop()
             self.walk.pause(run.at)
         if self.walk.left_alone(run.at) and self._walked(run):
-            self.walk.stop(gave_up=True)
+            self._interrupt(gave_up=True)
         self.signals.answered(self.asker.told(), mono)
         self.signals.turn(run.lines, run.at, not paused and not self._turning(run),
                           learns=not self._disturbed(run))
-        if int(run.at) > run.second:
+        another = int(run.at) > run.second             # one more second has ended
+        if another:
             run.second = int(run.at)
             run.heard.append(not paused)
             if paused:                                 # a hole, not "no movement"
@@ -810,6 +721,8 @@ class MotionPart(Part):
         self._picture(run)
         self._show(run, mono, paused)
         self._how_sure(run)
+        if another:
+            self._each("second", run, run.now == "moving")
         self._remember(run)
         self._ask(run, mono, paused)
         self._ask_beam(run, mono)
@@ -823,32 +736,58 @@ class MotionPart(Part):
         if self.wish.tries and mono - run.began > LASTED_S:
             self._want(True)                           # this time it lasts
 
-    def _look_round(self, run: _Run, paused: str) -> None:
+    @staticmethod
+    def _lines_gone(run: Run, keys: Iterable[str]) -> None:
+        for key in keys:
+            run.shapes.forget(key)                     # with his place he may come back
+
+    def _look_round(self, run: Run, paused: str) -> None:
         turn = run.round
         if paused:
             turn.stop(run.at)
         if turn.go(run.at) and turn.sure:
             all_ = run.lines.all
-            stood = self.place.stood
-            self.place.moved()
-            self.place.directions = Directions({all_[k].ident: a for k, a in turn.sure.items()
-                                                if k in all_}, looked=True)
-            self.place.north, self.place.stood, run.was_moved = turn.north, stood, False
-            self._keep_place()
+            self.stand.looked({all_[k].ident: a for k, a in turn.sure.items() if k in all_}, turn.north)
+            run.was_moved = False
+            self._keep_or_tell()
             run.dots.forget()
             run.past.moved()
             log.info("movement radar: %d of %d directions are sure", len(turn.sure), turn.of)
         elif turn.ended is not None and run.at - turn.ended > SHOWN_S:
             run.round = None
 
-    def _time(self, run: _Run, at: float) -> None:
+    def _time(self, run: Run, at: float) -> None:
         """Go on to ``at``, a time of day, on the steady clock. A line counts for the second in
         which it came: when the engine is late for once, that must not look like a silence.
         Never backwards, also when somebody sets the clock meanwhile."""
         late = max(0.0, self.box.now() - at)
         run.at = max(run.at, self.box.mono() - late)
 
-    def _follow_link(self, run: _Run) -> None:
+    def _follow_net(self, run: Optional[Run], mono: float) -> None:
+        """In which network is the box? Its place there and its home count as soon as the router is known, or
+        is another one, whether the radar is on or not. Where there is no router for a minute (the hotspot of
+        the box, no network at all) the network counts that was used last."""
+        net = self.box.home().router[1]
+        if net:
+            self._router_at = mono
+        elif not self.places.net and mono - self._router_at >= ROUTER_S:
+            net = room_book.load(self.box.config).net or self.places.last
+        if net and net != self.places.net:
+            self._enter(run, net)
+        elif self.places.net and mono >= self._home_due:
+            self._enter_home()
+
+    def _enter_home(self) -> None:
+        """The list of rooms shows those of the home behind this router. Said again now and then: somebody may
+        have put back an older list. And soon, when it could not be written."""
+        self._home_due = self.box.mono() + PLACE_S
+        try:
+            room_book.enter(self.box.config, self.places.net)
+        except room_book.NotDone as why:
+            self._home_due = self.box.mono() + AGAIN_S
+            log.warning("movement radar: the network of now is not in the list of rooms: %s", why)
+
+    def _follow_link(self, run: Run) -> None:
         """The box may be carried to another network while the radar is on: then the router is
         another one, and everything else goes on."""
         home, five = self.box.home(), self.five.channel
@@ -861,15 +800,9 @@ class MotionPart(Part):
             run.router = here
             run.lines.moved_on(here[0])
             self.teacher.elsewhere()                   # perhaps: the strengths will tell
-            self.walk.elsewhere()
         run.link = here if low else ("", None)
         run.asks = bool(here[0]) or link is not None and self._others_hear
-        net = home.router[1] or here[0]
-        if self.watch.net is None or net and net != self.watch.net:
-            self.watch.enter(net)
-            run.lines.choose(self.watch.now.takes, self.watch.now.off)
-        if home.router[1] and home.router[1] != self.places.net:
-            self._enter(run, home.router[1])
+        self._choice_of(run, self.places.net or here[0])
         if here[0] and home.router[1] and home.router[1] != self._router:
             if self._router:                           # another network, so another place
                 self._other_place(run)
@@ -878,17 +811,47 @@ class MotionPart(Part):
             run.lines.router(run.at, "Router" if self._to() == "your router" else "Access point",
                              home.router[0], link.signal)
 
-    def _enter(self, run: _Run, router: str) -> None:
-        """What is known of the place in this network."""
+    def _choice_of(self, run: Run, net: str) -> None:
+        """Which lines count was chosen for each network."""
+        if self.watch.net is None or net and net != self.watch.net:
+            self.watch.enter(net)
+            run.lines.choose(self.watch.now.takes, self.watch.now.off)
+
+    def _enter(self, run: Optional[Run], net: str) -> None:
+        """What is known of the home in this network, and where the box stands there: at the place of the last time when it
+        is the network of the last time, else at a new one until it has found out more."""
         if self.places.net:
+            self._last_strengths(run)
             self._keep_place()
-            self.walk.stop()
-            self.walk.elsewhere()
-        run.lines.keys, run.stood = self.places.enter(router).keys, self.place.stood
-        for x in run.lines.all.values():               # who is there already keeps his key
-            if x.kind != "light" and x.key != ROUTER:
-                run.lines.keys[x.ident] = x.key
-        if self.signals.worker.state != "off":         # else begin() tells it
+        left = self.stand if self.places.net else self.stands.last(self.places.before(net))
+        if left and not self.places.net:
+            self._lessons_of_before(left)
+        self._lessons_rest(left)
+        if run:
+            # A line stays for ten silent minutes. But whoever was left behind is not here: he gets no key, and says nothing
+            # of what home this is.
+            self._lines_gone(run, run.lines.leave(run.at, LEFT_S))
+            self._lines_gone(run, run.lines.leave_for(self.places.keys(net)))
+        place = self.places.enter(net, self._home, {
+            x.ident: x.key for x in run.lines.all.values() if x.kind != "light" and x.key != ROUTER} if run else {})
+        self.stands.trim(self._home)
+        self._enter_home()
+        place.room_id = place.room_id or self._room_meant(place.room)
+        self.stand.at = self.stand.at or self.box.now()
+        self._lessons_of(self.stand)
+        if self.stand.worth or left and left.worth or self.teacher.taught:     # else nothing can be lost yet
+            self._keep_or_tell()
+        self._perhaps, self._carried_from = "", None
+        self._new = "" if self.stand is left else self.stand.id
+        self._listens_here()
+        if run:
+            run.lines.keys, run.stood = place.keys, dict(place.stood)
+            if self.stand is not left:
+                self._measure_anew(run)
+            self._choice_of(run, net)
+        self._each("enter", run, net)
+        self._each("moved", run)
+        if run and self.signals.worker.state != "off":         # else begin() tells it
             self.signals.enter(self._learned())
             self._note(run)
 
@@ -900,39 +863,33 @@ class MotionPart(Part):
         return {"file": str(files.folder(self.box.config) / "learned" / f"{name}.npz"),
                 "net": net} if net else None
 
-    def _note(self, run: _Run) -> None:
+    def _note(self, run: Run) -> None:
         """From now on it is noted on the card what happens here; and what the card still knows of
-        the last ten minutes comes back, for who opens the page now."""
-        net, link, now = self.watch.net or "", self.box.home().link, self.box.now()
-        self.records.begin(net, link.ssid if link else "")
+        the last ten minutes comes back (``_card_recall``), for who opens the page now."""
+        link = self.box.home().link
+        self.records.begin(self.watch.net or "", link.ssid if link else "")
+        self._card_waits = True
 
-        def bring(got: Optional[dict], error: Optional[Exception]) -> None:
-            if error or not got or self.run is not run:
-                return
-            key_of = {k: ROUTER if k == ROUTER else run.lines.keep(ident, k[:1], k)
-                      for k in got["keys"] if (ident := got["ids"].get(k)) or k == ROUTER}
-            keys = [key_of.get(k, "") for k in got["keys"]]
-            to = self.box.mono() - self.box.now()
-            run.past.restore(keys, [(math.floor(at + to), [*row[:4], *(
-                [[key_of[k] for k in row[4] if k in key_of]] if len(row) > 4 else [])])
-                for at, row in got["rows"]], [{**e, "at": math.floor(e["at"] + to), "lines": [
-                    key_of[k] for k in e["lines"] if k in key_of]} for e in got["events"]])
-        self.box.job("motion-past", lambda: self.records.recent(net, now), bring)
-
-    def _keep_place(self, slowly: bool = False) -> None:
-        """Onto the card, if it is not there yet. ``slowly``: only when somebody has come or was
-        put somewhere. How strong all arrive changes all the time, and that can wait."""
+    def _keep_place(self, slowly: bool = False) -> bool:
+        """The places of the box and the networks with the keys onto the card, as far as they are not there yet.
+        First the places: the other file names one of them. ``slowly``: only when somebody has come or was
+        put somewhere. How strong all arrive changes all the time, and that can wait. True: it is there.
+        False: nobody knows yet of which network this is the place, or it could not be saved."""
         if not self.places.net:
-            return
-        now = self.places.written()
-        mark = json.dumps([[p[k] for k in ("keys", "north", "angles", "hand", "room")]
-                           for p in now["nets"].values()], sort_keys=True)
-        if slowly and mark == self._written:
-            return
-        if self.box.store(PLACE, now):
-            self._written = mark
+            return False
+        for name, said in ((STANDS, self.stands.written()), (PLACE, self.places.written())):
+            rows = said["list"] if name == STANDS else said["nets"].values()
+            lasts = json.dumps([*said.get("now", said.get("nets", ())),
+                                *({k: v for k, v in row.items() if k not in ("stood", "beside")} for row in rows)])
+            if slowly and lasts == self._written[name][1]:
+                continue
+            all_ = json.dumps(said)
+            if all_ != self._written[name][0] and not self.box.store(name, said):
+                return False
+            self._written[name] = all_, lasts
+        return True
 
-    def _other_place(self, run: _Run) -> None:
+    def _other_place(self, run: Run) -> None:
         """No address that a device had in the old network holds any more: here somebody else has
         it. The pings begin gently again."""
         self.asker.end()
@@ -943,15 +900,17 @@ class MotionPart(Part):
             if x.key != ROUTER:
                 x.ip = ""
 
-    def _second(self, run: _Run) -> None:
+    def _second(self, run: Run) -> None:
         """One second of all lines has ended."""
-        every = list(run.lines.all.values())
+        every, row_of = list(run.lines.all.values()), self.rows.row_of
+        self.rows.rows(run.lines)
         run.ear.second(run.at)
         for x in every:
             x.gain = run.shapes.second(x.key, x.judge.moving, run.at)
         run.shapes.choose(ROUTER, {x.key for x in every if x.watched})
         telling = [x for x in every if x.counts and x.level is not None]
         levels = [x.level * run.ear.says(x.ident) for x in telling]
+        witnesses = self._witnesses((x.key, (*list(x.values)[:-1], v)) for x, v in zip(telling, levels))
         run.air.second(levels, run.at)
         # When 2.4 GHz is disturbed, 5 GHz is not: then those lines go on without the others.
         low = bool(self._low_disturbed(run))
@@ -961,10 +920,10 @@ class MotionPart(Part):
         if self._turning(run) or self._disturbed(run):
             level = None
         else:
-            level = maths.together([[*list(x.values)[:-1], v] for x, v in zip(telling, levels)])
+            level = maths.together(witnesses)
             if self.signals.moving:
                 level = max(level or 0.0, SURELY)
-        moving = run.judge.second(level, 1.0, at_once=len(telling) < 3)
+        moving = run.judge.second(level, 1.0, at_once=len(witnesses) < 3)
         run.told = run.told if level is None else run.at
         # "Movement" stays for some calm seconds: the hour counts only those above the limit.
         moves = moving and level is not None and level > 1
@@ -972,97 +931,50 @@ class MotionPart(Part):
         run.curve.append(None if level is None else round(min(1.0, level / TOP), 2))
         if moves:
             run.moved = run.at
-            self.place.beside.second([x.key for x, v in zip(telling, levels) if v > 1])
-        phones = [x for x in every if x.kind == "phone" and x.watched]
+            self.place.beside.second(list(dict.fromkeys(row_of(x.key) for x, v in zip(telling, levels) if v > 1)))
+        phones = [x for x in every if x.kind == "phone" and x.watched and self.rows.of(x.key).stands == x.key]
         run.dots.second(phones, run.sky.now, self._facing(run), run.at)
         self._teach(run, telling)
         self._in_rooms(run, bool(moving) and level is not None)
         if self.trial.now:
             self._try_out(run)
-        if not self._turning(run) and (run.carried_off.second(every) or self._moved_while_off(run)):
+        if not self._turning(run) and (run.carried_off.second(every, row_of) or self._moved_while_off(run)):
             self._box_moved(run)
 
-    def _moved_while_off(self, run: _Run) -> bool:
-        """Directions outlive "off", and so does the room of the box. When most arrive quite
-        differently now than before it, the box was put somewhere else meanwhile."""
-        stood = run.stood
-        both = [abs(x.fit.rssi - stood[x.ident]) for x in run.lines.all.values()
-                if x.ident in stood and x.kind != "phone" and x.fit.rssi is not None]
-        if not both or len(both) < min(2, len(stood)):
-            return False                               # not enough of them are known yet
-        run.stood = {}
-        return (self.place.directions.any or bool(self.place.room)) \
-            and 2 * sum(d >= MOVED_DB for d in both) >= len(both)
-
-    def _teach(self, run: _Run, telling: List[Line]) -> None:
+    def _teach(self, run: Run, telling: List[Line]) -> None:
         if self._taught_by != self._by():
             return
         strengths = {x.ident: x.fit.rssi for x in telling
                      if x.kind != "light" and x.fit.rssi is not None}
-        now = Second({x.ident: min(1.0, x.level / TOP_SHARE) for x in telling},
-                     self._phones(run) or 0)
-        if self.teacher.second(now, strengths, run.at) == "learned" or \
-                self.teacher.check(strengths):
-            by = {"by": self._taught_by} if self._taught_by else {}
-            self.box.store(TAUGHT, {**self.teacher.written(), **by})
+        shares: Dict[str, float] = {}                  # of each device, not of each line
+        for x in telling:
+            lead = self.things.lead(x.ident)
+            shares[lead] = max(shares.get(lead, 0.0), min(1.0, x.level / TOP_SHARE))
+        now = Second(shares, self._phones(run) or 0)
+        if self.teacher.second(now, strengths, run.at) == "learned":
+            self._keep_soon(TAUGHT, self._lessons_now)
+        else:
+            self.teacher.check(strengths)
 
-    def _in_rooms(self, run: _Run, moves: bool) -> None:
-        """One more second for "which room", and for the walk."""
-        if run.is_due("homes", self.box.mono(), LINES_S):
-            self.homes.look()
-        found = self.walk.check(self.places.net, self._strengths(run))
-        if found == "same":
-            self.place.room = self.place.room or self.walk.box_room
-        elif found:
-            self.box.store(WALK, {})
-        if self.walk.follow(self.extra.rooms) and self.walk.taught and not self.walk.walking:
-            self.box.store(WALK, self.walk.written())
-        levels = self.signals.levels(run.lines.all)
-        self.walk.second(run.at, moves, levels,
-                         {x.ident: self.homes.of(x.ident) for x in run.lines.all.values()
-                          if x.kind in ("router", "fixed")},
-                         self.place.room, [x.ident for x in run.lines.all.values()
-                                           if x.kind == "phone" and x.ident])
-
-    def _room(self, run: _Run) -> Optional[Guess]:
-        """Where something moves now, when that may be said."""
-        return self.walk.guess(self._walk_by(run)) if run.now == "moving" else None
-
-    def _try_out(self, run: _Run) -> None:
+    def _try_out(self, run: Run) -> None:
         """One more second of "Test it"."""
         said = None if run.judge.moving is None else Said(
             run.judge.moving, len(self.signals.breaths(run.lines.all)), self._least(run))
-        self.trial.second(said, run.at)
+        if self.trial.second(said, run.at):
+            self._keep_or_tell()                       # a result belongs to the place where the box stands
 
-    def _box_moved(self, run: _Run) -> None:
-        log.info("movement radar: the box stands somewhere else now")
-        run.was_moved = run.was_moved or self.place.directions.any
-        self.place.moved()
-        self._keep_place()
-        run.dots.forget()
-        run.past.moved()
-        self.trial.forget()
-        for x in run.lines.all.values():
-            x.fit, x.hour = maths.Fit(), maths.Hour()  # its way through the room is another one
-            x.strengths.clear()
-        if self.teacher.taught:
-            self.teacher.forget()
-            self.box.store(TAUGHT, {})
-        if self.walk.box_moved():
-            self.box.store(WALK, {})
-
-    def _disturbed(self, run: _Run) -> str:
+    def _disturbed(self, run: Run) -> str:
         """Why the waves say nothing now, in a sentence, "" when they do."""
         deaf = any(x.deaf for x in run.lines.all.values())
         return "" if deaf or run.bands == "5" else self._low_disturbed(run)
 
-    def _low_disturbed(self, run: _Run) -> str:
+    def _low_disturbed(self, run: Run) -> str:
         """The same for 2.4 GHz alone: the two small radios hear nothing else."""
         if self.box.view_of("jam").get("verdict") in ("strong", "reserved"):
             return words.JAMMED
         return words.DISTURBED if run.air.disturbed(run.at) else ""
 
-    def _look_at_board(self, run: _Run) -> None:
+    def _look_at_board(self, run: Run) -> None:
         """Nothing about the board ends the radar. When it has begun again, all goes on with what is
         known of the lines; when it cannot keep up, there are fewer pings."""
         board = self.box.board
@@ -1070,6 +982,7 @@ class MotionPart(Part):
             lived = self.box.mono() - run.listens
             run.restarts, run.back = board.restarts, True
             run.falls.append(run.at)
+            self._each("fell", run)
             run.asked = run.missed = 0
             run.due.pop("waves", None)
             run.lines.numbers_anew()
@@ -1094,7 +1007,7 @@ class MotionPart(Part):
         if self._misses(run) >= MISSED_TIMES:
             run.skips = True
 
-    def _misses(self, run: _Run) -> int:
+    def _misses(self, run: Run) -> int:
         """In how many reports on end has the addition missed too many frames?"""
         said, before = self.box.board.addition, run.said
         if said is None or before is None:             # it began without the board
@@ -1109,22 +1022,26 @@ class MotionPart(Part):
             run.said = said
         return run.missed
 
-    def _picture(self, run: _Run) -> None:
-        """Where everybody stands now, and over whom something moves."""
-        lines = run.lines
-        lines.note(run.at)
-        run.spots = places([lines.all[k] for k in lines.order()], self.place.directions,
+    def _picture(self, run: Run) -> None:
+        """Where every device stands now, and over whom something moves. One point and one ray for each: that
+        of the line that speaks for it."""
+        lines, all_ = run.lines, run.lines.all
+        self.rows.rows(lines)
+        rows = self.rows.speak(all_, self.signals.said.get("lines") or {})
+        whole, speaks = {r.key: self._whole(run, r) for r in self.rows.bound}, {r.stands: r.key for r in rows}
+        lines.note(run.at, speaks)
+        run.spots = places([whole.get(r.key) or all_[r.key] for r in rows], self.place.directions,
                            self.place.beside, run.at)
-        telling = lines.telling()
-        shares = {x.key: x.loud for x in telling}
+        telling = {speaks[x.key]: x for x in lines.telling() if x.key in speaks}
+        shares = {k: x.loud for k, x in telling.items()}
         if self.signals.moving and not any(v > EDGE for v in shares.values() if v is not None):
-            shares = {x.key: x.share for x in telling}     # only the signal chain has noticed it
+            shares = {k: x.share for k, x in telling.items()}      # only the signal chain has noticed it
         rays = [Ray(k, *run.spots[k][:2], v, run.spots[k].known)
                 for k, v in shares.items() if v is not None]
         run.sky.turn(rays, bool(run.judge.moving), run.at)
-        run.spots = run.dots.spots(run.spots)
+        run.spots = run.dots.spots(run.spots, self.rows.row_of)
 
-    def _show(self, run: _Run, mono: float, paused: str) -> None:
+    def _show(self, run: Run, mono: float, paused: str) -> None:
         if paused:
             now, run.listens = "paused", mono
             if paused not in ("restart", "board") or \
@@ -1137,7 +1054,7 @@ class MotionPart(Part):
         if now != run.now:
             run.now, run.since = now, mono
 
-    def _how_sure(self, run: _Run) -> None:
+    def _how_sure(self, run: Run) -> None:
         """In percent, for what it says now. Without the signal chain nothing is known of that."""
         signals, sure = self.signals, run.sure
         now, all_ = "" if self._turning(run) or self._disturbed(run) or not signals.said \
@@ -1148,11 +1065,11 @@ class MotionPart(Part):
                    if not b.ears and any(all_[k].band == "2.4" for k in b.keys)]
             count = {x.band for x in all_.values() if x.counts and x.share is not None}
             five = signals.moving and not signals.shows if now == "moving" else count == {"5"}
-            sure.second(now, signals.seen_by(all_), len(low), self._least(run),
+            sure.second(now, signals.seen_by(all_, self.rows.row_of), len(low), self._least(run),
                         self.trial.results, five, self.extra.instead(
                             now, signals.shown_at, all_, signals.by_ear) if self.extra.there else "")
 
-    def _remember(self, run: _Run) -> None:
+    def _remember(self, run: Run) -> None:
         """This second, for who looks back: ten minutes in memory, days on the card. There nothing is
         noted of the devices of other networks."""
         if int(run.at) <= run.noted:
@@ -1163,34 +1080,46 @@ class MotionPart(Part):
         shares = {k: x.share for k, x in lines.items() if x.counts}
         clouds = [c.shown() for c in run.sky.now] if moves else []
         speed, kept = self.signals.speed if moves else None, [b.keys[0] for b in still]
-        guess = self._room(run)
-        room = guess.room if guess else ""
-        run.past.second(run.noted, run.now, run.judge.much, shares, clouds, speed, kept, room)
+        rooms = (self.lit.named, *self.lit.also)
+        run.past.second(run.noted, run.now, run.judge.much, shares, clouds, speed, kept, rooms)
         ours = {k for k, x in lines.items() if x.kind != "light"}
         self.records.second(self.box.now() - (self.box.mono() - run.noted),
                             MUCH if moves and run.judge.much else STATES[run.now],
                             {k: v for k, v in shares.items() if k in ours}, clouds, speed,
-                            [k for k in kept if k in ours], room)
+                            [k for k in kept if k in ours], rooms, self._card_bound(ours))
         if run.is_due("scene", self.box.mono(), LINES_S):
-            self.records.scene([{**{n: p[n] for n in SCENE}, "id": lines[p["key"]].ident}
-                                for p in self._points(run) if p["key"] in ours])
+            self.records.scene(self._card_scene(run))
 
-    def _stands_so(self, run: _Run) -> None:
-        """How strong all arrive where the box stands now."""
-        self.place.stood = self._strengths(run) or self.place.stood
+    def _stands_so(self, run: Run, anew: bool = True) -> None:
+        """How strong all arrive where the box stands now. When most arrive quite differently than is known of this place
+        it is another one, and that is found out in a moment or after the next start: nothing is written over. They become
+        known one after the other, so what is known from before of a single one who does stays as well. And what is known
+        of who has not said enough yet stays for ten minutes, then until it is written down ``anew`` with enough of them
+        to tell the place by, or most of those who were known here."""
+        now, before, late = self._strengths(run), self.stand.stood, self.box.mono() - self._since >= LATE_S
+        if not now or carried(before, now, self.things.lead):
+            return
+        if anew and late and (len(now) > ENOUGH or 2 * len(now.keys() & before.keys()) > len(before)):
+            self._of_now = set(now)
+        else:
+            now = {k: dbm for k, dbm in now.items()
+                   if late and k in self._of_now or abs(dbm - before.get(k, dbm)) < MOVED_DB}
+            self._of_now.update(now)
+            now = {**before, **now}
+        self.stand.stood, self.stand.router = now, self._router_line(run)
 
     def _end(self, why: str) -> None:
         """``why``, for the card: "off", "broken", or "stop" when the program ends."""
         if self.run:
+            self._each("end", self.run)
             self.run.ear_wanted = False                # the adapter goes back within a second
-            self._stands_so(self.run)
+            if not self.run.stood:                     # else nobody has found out yet whether it is that place
+                self._stands_so(self.run)
             self._keep_place()
         self.records.end(why)
         self.run, self.broken = None, why == "broken"
         self.teacher.pause()
-        self.walk.stop()
-        self.walk.elsewhere()
-        self.trial.forget()
+        self.trial.stop()
         self.signals.end()
         self.box.quick(self.key, False)
         self.box.need_addition(self.key, False)
@@ -1226,7 +1155,7 @@ class MotionPart(Part):
         return any(mac and mac not in seen and not ((d := book.exact(mac)) and d.ip)
                    for mac in map(mac_key, self.box.settings.leave_alone))
 
-    def _ask(self, run: _Run, mono: float, paused: str) -> None:
+    def _ask(self, run: Run, mono: float, paused: str) -> None:
         lines, asker = run.lines, self.asker
         if paused or not run.asks:
             if asker.busy:
@@ -1241,26 +1170,28 @@ class MotionPart(Part):
             ip = lines.all[ROUTER].ip if ROUTER in lines.all else ""
             self.box.ping(self.key, ip if self._may(ip) else "", RATE)
             return
-        angles = {k: angle_of(s.x, s.y) for k, s in run.spots.items()}
+        angles = {k: angle_of(s.x, s.y) for r in self.rows.rows(lines) if (s := run.spots.get(r.key)) is not None
+                  for k in r.lines}
         lost, run.lost = run.lost, self.box.board.dropped
         harm = "the addition skips frames" if run.skips else \
             "the board loses frames" if None not in (lost, run.lost) and run.lost > lost else ""
         run.skips = False
+        more = self._more(run, mono)
         asker.plan(run.turns.share_out({k: x for k, x in lines.all.items()
                                         if not self._is_alone(x.ident)},
                                        self._may, asker.pace.now, angles, mono,
                                        TURN_RATE if self._turning(run) else plan.FULL,
                                        self.signals.wants, bool(self.signals.said),
-                                       self.extra.hears), harm)
+                                       self.extra.hears, more), harm)
 
-    def _ask_beam(self, run: _Run, mono: float) -> None:
+    def _ask_beam(self, run: Run, mono: float) -> None:
         """The board thins every line out to 33 waves a second. Not those that the signal chain
         wants to see closely."""
         numbers = self.signals.beams(run.lines)
         if numbers and run.is_due("beam", mono, BEAM_S):
             self.box.board.send(protocol.command("beam", ",".join(map(str, numbers))))
 
-    def _ask_helpers(self, run: _Run, mono: float, paused: str) -> None:
+    def _ask_helpers(self, run: Run, mono: float, paused: str) -> None:
         """The USB adapter only while somebody looks, the two small radios now and then. The quick
         cable all the time: raw waves come over no other, and a breath takes a minute to find."""
         looks = not paused and self.box.watched(self.key)
@@ -1281,7 +1212,7 @@ class MotionPart(Part):
             else:
                 run.air.refused(mono)
 
-    def _find(self, run: _Run, mono: float) -> None:
+    def _find(self, run: Run, mono: float) -> None:
         """Devices that are heard but were never scanned have no address yet."""
         seen = self.neighbours()
         self._seen_at.update(seen)
@@ -1300,7 +1231,7 @@ class MotionPart(Part):
             self.asker.look([ip for ip in plan.addresses(self.box.home().router[0])
                              if ip not in known and self._may(ip)])
 
-    def _remind(self, run: _Run, mono: float) -> None:
+    def _remind(self, run: Run, mono: float) -> None:
         """Devices that are heard but that the kernel has lost are asked directly."""
         reached = self.reached()
         adapter = reached.get(self.box.home().router[0], "")
@@ -1345,14 +1276,15 @@ class MotionPart(Part):
 
     def _everybody(self, wanted: bool, said: protocol.Status, mono: float) -> None:
         """The lines of everybody are lent for 20 seconds at a time. An older addition answers
-        such a command with its status and nothing else: after some tries it is left alone."""
+        such a command with its status and nothing else: after some tries it is left alone. One that
+        has given them before only hears nobody now."""
         run = self.run
         if not wanted:
             if self._waves_on:
                 self._waves_on = False
                 self.box.board.send(protocol.command("waves", "off"))
             return
-        if run.asked < TRIES and run.is_due("waves", mono, LEASE_S):
+        if (run.asked < TRIES or run.lines.many) and run.is_due("waves", mono, LEASE_S):
             self._waves_on = True
             run.asked += 1
             limit = self.signals.loudest                       # above it there is only the box
@@ -1365,10 +1297,12 @@ class MotionPart(Part):
 
     def stop(self) -> None:
         self._end("stop")
+        self._stop_walk()
         self.extra.stop()
 
     def clock_moved(self, seconds: float) -> None:
         self.records.clock_moved(seconds)
+        self._card_waits = True                        # what came back from the card is of another time than it seemed
 
     # --- names ------------------------------------------------------------------------
     def _names(self) -> Dict[str, str]:
@@ -1392,6 +1326,9 @@ class MotionPart(Part):
 
     # --- shown --------------------------------------------------------------------
     def view(self, now: float) -> dict:
+        return self._as_told(self._view(now))          # the word is about the rooms that somebody watches
+
+    def _view(self, now: float) -> dict:
         run, to = self.run, self._to()
         own = {"now": "off", "can": False, "ended": False, "to": to, "hour": [], "place": "",
                "returns": not run and self.wish.on,       # it goes on by itself
@@ -1401,13 +1338,14 @@ class MotionPart(Part):
                "people": None, "carried": None, "round": None, "teach": None, "exam": None,
                "many": "", "still": [], "still_say": "", "turning": [], "turning_say": "",
                "speed": None, "signals": None, "test": None, "watch": None,
-               "rooms": self.walk.rest(self.places.net),
+               "rooms": {},
                "sure": None, "sure_say": "",
                "simple": self.box.settings.radar_simple, "bands": self._bands(run),
                "records": self.records.view(now), "ears": self._ears(),
                "kept": {"say": ""}, "falls": {"n": 0, "last": None, "measured": None, "say": ""}}
         if run:
             return self._running(run, own, to)
+        self._joined(own, None)
         way = self._in_the_way()
         if way:
             own["hint"] = self._hint() if way["state"] == "not_installed" and self._ready() else ""
@@ -1420,69 +1358,103 @@ class MotionPart(Part):
         headline, why = words.IS_OFF
         return self.short("off", why, headline, "none", **own)
 
-    def _running(self, run: _Run, own: dict, to: str) -> dict:
+    def _running(self, run: Run, own: dict, to: str) -> dict:
+        disturbed, watch = self._disturbed(run), self._watched(run)
+        state, headline, why, level = self._words(run, disturbed, watch)
+        own.update(self._shown(run, disturbed, watch))
+        return self.short(state, why.format(to=to), headline, level, **self._joined(own, run))
+
+    def _joined(self, own: dict, run: Optional[Run]) -> dict:
+        """The view with what all subjects have for it, and the one question of now."""
+        question = self._question(run)
+        own["question"] = question.shown() if question else None
+        own["unread"] = " ".join(filter(None, (words.unread(files.unread(self.box.config)), self._news_now())))
+        return join(own, self._each("view", run))
+
+    def _question(self, run: Optional[Run]) -> Optional[Question]:
+        """Many things could be asked at once. The box asks one: the first by its rank that nobody has put
+        away."""
+        asked = [x for each in self._each("question", run) for x in each if not self.kept.rests(x[1].rests_as)]
+        return min(asked, key=lambda x: x[0])[1] if asked else None
+
+    def _do_answer(self, args: dict) -> Answer:
+        """The answer to that question: its ``id`` and ``yes`` true, false or "later". Another page may have
+        answered it meanwhile, and then something else is asked."""
+        question, yes = self._question(self.run), args.get("yes")
+        if question is None or question.id != args.get("id"):
+            return Answer(False, words.ANSWERED)
+        if question.no == LATER and yes in (False, "later") or question.later and yes == "later":
+            kept = self.kept.put_away(question.rests_as)
+            return Answer(kept, "" if kept else words.NOT_SAVED)
+        if yes is True and question.yes or yes is False and question.no:
+            return question.answer(yes)
+        return Answer(False, words.NO_ANSWER)
+
+    def _words(self, run: Run, disturbed: str, watch: dict) -> Tuple[str, str, str, str]:
+        """What is said in large letters, and why: state, headline, why, level."""
         state, headline, why, level = RUNNING[run.now]
-        lines, mono = run.lines, self.box.mono()
-        disturbed, places_ = self._disturbed(run), None
         if run.now == "paused":
             headline, why = PAUSED[self._pause() or "scan"]
         elif self._turning(run):
             headline, why = words.TURNS, run.round.say
         elif disturbed:
             headline, why, level = words.DISTURBED_WORD, disturbed, "note"
-        elif run.now in ("moving", "still"):
-            places_ = run.sky.places
-        watch = self._watched(run)
         if watch["none"] and run.now in ("begins", "still", "unsure") and not disturbed:
             state, headline, why, level = "waiting", words.NOTHING_LEFT, watch["none"], "note"
         elif run.now == "still" and watch["quiet"] and not self._turning(run):
             headline = watch["quiet"]
-        elif not lines.simple and run.now in ("begins", "unsure") and not self._turning(run) \
+        elif not run.lines.simple and run.now in ("begins", "unsure") and not self._turning(run) \
                 and not disturbed:
             headline, why, level = self._not_yet(run, headline, why, level)
+        return state, headline, why, level
+
+    def _shown(self, run: Run, disturbed: str, watch: dict) -> dict:
+        """All other fields of the view while it runs."""
+        lines, mono = run.lines, self.box.mono()
+        places_ = run.sky.places if run.now in ("moving", "still") and not disturbed \
+            and not self._turning(run) else None
         phones = self._phones(run)
-        telling = lines.telling()
+        telling, rows = lines.telling(), self.rows.rows(lines)
         breaths, turning = [], []
         if run.now in ("moving", "still") and not disturbed:
-            breaths, turning = self.signals.breaths(lines.all), self.signals.turning(lines.all)
+            breaths, turning = self.signals.breaths(lines.all), self._devices(self.signals.turning(lines.all))
         speed = self.signals.speed if run.now == "moving" else None
         chain = self.signals.state(run.at)
         least = None if places_ is None else self._least(run)
         if run.is_due("lines", mono, LINES_S):
-            run.shown = [self._row(lines.all[k]) for k in lines.order() if lines.all[k].watched]
+            run.shown = [self._row(r.key, lines.all[r.stands]) for r in rows if lines.all[r.key].watched]
         pinging = self.asker.busy or bool(self.box.pinging(self.key))
-        own.update(
+        out = dict(
             now=run.now, hour=_hour(run.hour), pinging=pinging, hint=self._hint(),
             fitted=any(x.fit.known for x in telling),
             map={"points": self._points(run), "n": run.past.map},
             looked=self._facing(run), lines=run.shown,
             beside=not self._facing(run) and self.place.beside.told,
-            found=len(lines.all), using=len(telling), waits=run.turns.waits if pinging else 0,
+            found=len(rows), using=len(self._devices(x.key for x in telling)),
+            waits=self._waiting(run) if pinging else 0,
             helping=self._helping(run, pinging), where=self._where(run),
             disturbed=disturbed, places=places_, carried=phones,
             least=least, many="" if least is None else words.many(
                 least, run.now == "moving", len(breaths), phones or 0, speed),
-            still=[{"key": b.keys[0], "keys": b.keys, "rate": round(b.rate),
-                    "near": words.named(lines.all[b.keys[0]])} for b in breaths],
-            still_say=self._still_say(run, breaths, chain, lines),
-            turning=turning, turning_say=words.turns([lines.all[k] for k in turning]),
+            still=[{"key": keys[0], "keys": keys, "rate": round(b.rate),
+                    "near": words.named(self._device(run, keys[0]))} for b in breaths if (keys := self._devices(b.keys))],
+            still_say=self._still_say(run, breaths, chain),
+            turning=turning, turning_say=words.turns([self._device(run, k) for k in turning]),
             speed=speed, watch=watch, signals={**chain, "say": words.signals(
                 chain["state"], chain["breath_in"])}, test=self._test(run),
             people=self._people(run), round=run.round.view() if run.round else None,
             teach=self._lessons(run, phones), exam=self._exam(), sure=dict(run.sure.said),
-            sure_say=run.sure.say, falls=self._falls(run), rooms=self._rooms(run),
+            sure_say=run.sure.say, falls=self._falls(run),
             kept={"say": words.kept(**self.signals.kept)})
         if self.extra.there:
-            own["ears"] = self._ears(lines, self.signals.heard_by())
-        return self.short(state, why.format(to=to), headline, level, **own)
+            out["ears"] = self._ears(lines, self.signals.heard_by())
+        return out
 
     def _ears(self, *more) -> dict:
-        def used() -> list:
-            self.homes.look()
-            return self.homes.used()
-        return self.extra.view(self.place.room, used, *more)
+        book = room_book.load(self.box.config)
+        return self.extra.view(book, book.name(self._room_of_box()), *more)
 
-    def _bands(self, run: Optional[_Run]) -> dict:
+    def _bands(self, run: Optional[Run]) -> dict:
         """Which bands count, how many lines each has, and how the ear for 5 GHz is."""
         of = self.box.settings.radar_bands
         out = {"of": of, "say": "", "five": self.five.view(run is not None and of != "2.4"),
@@ -1495,7 +1467,7 @@ class MotionPart(Part):
                 out["say"] = words.LOW_DISTURBED
         return out
 
-    def _falls(self, run: _Run) -> dict:
+    def _falls(self, run: Run) -> dict:
         """The restarts of the board in the last hour, and how much of it the radar listened."""
         last = [at for at in run.falls if run.at - at < 3600]
         share = round(100 * sum(run.heard) / len(run.heard)) if run.heard else None
@@ -1503,7 +1475,7 @@ class MotionPart(Part):
         return {"n": len(last), "last": at, "measured": share,
                 "say": words.falls(len(last), share) if last and share is not None else ""}
 
-    def _not_yet(self, run: _Run, headline: str, why: str, level: str) -> Tuple[str, str, str]:
+    def _not_yet(self, run: Run, headline: str, why: str, level: str) -> Tuple[str, str, str]:
         """Only the signal chain decides, and it says nothing. Is it not there, or does it learn?"""
         chain = self.signals.state(run.at)
         state = chain["state"]
@@ -1514,20 +1486,20 @@ class MotionPart(Part):
             return words.LEARNING[0].format(n=learned), words.LEARNING[1], "none"
         return headline, why, level
 
-    def _least(self, run: _Run) -> int:
+    def _least(self, run: Run) -> int:
         """So many people at least. Not by the clouds: one person who walks is two of them now and
         then, because walls send his waves to lines on the other side."""
         return max(int(run.now == "moving"), self._phones(run) or 0, self.signals.least,
                    len(self.signals.breaths(run.lines.all)))
 
-    def _still_say(self, run: _Run, breaths: list, chain: dict, lines: Lines) -> str:
+    def _still_say(self, run: Run, breaths: list, chain: dict) -> str:
         """Who keeps still, or why nobody is said to. "" where nobody can be found by breath."""
         if breaths:
-            return " ".join(words.keeps_still(b.rate, lines.all[b.keys[0]]) for b in breaths)
+            return " ".join(words.keeps_still(b.rate, self._device(run, b.keys[0])) for b in breaths)
         none = words.NO_BREATH if self.watch.now.every else words.NO_BREATH_WATCHED
         return none if chain["state"] == "on" and run.now == "still" else ""
 
-    def _test(self, run: _Run) -> Optional[dict]:
+    def _test(self, run: Run) -> Optional[dict]:
         trial = self.trial
         if not trial.now and not trial.results:
             return None
@@ -1537,39 +1509,45 @@ class MotionPart(Part):
                 "done": [[what, right, of] for what, (right, of) in trial.results.items()],
                 "total": list(trial.total) if trial.total else None}
 
-    def _points(self, run: _Run) -> List[dict]:
-        out = []
-        for key in run.lines.order():
-            x, s = run.lines.all[key], run.spots.get(key)
+    def _points(self, run: Run) -> List[dict]:
+        """One entry for each device. What is measured is that of the line that speaks for it."""
+        out, all_, wished = [], run.lines.all, self._wished()
+        more = [getattr(self, name) for name in CALLED["point"]]
+        chosen, asked, ears = self.watch.now.chosen, run.turns.asked, self.extra.there
+        usual, rates = self.asker.usual(), self.asker.rates()
+        if run.is_due("more", self.box.mono(), LINES_S):
+            self._more_anew()
+        for row in self.rows.rows(run.lines):
+            x, s = all_[row.stands], run.spots.get(row.key)
             if s is None:                              # it came a moment ago
                 s = Spot(0.0, 1.0, False)
-            out.append({"key": key, "name": x.name, "kind": x.kind, "band": x.band,
+            device = self._whole(run, row)
+            stands = device.kind in ("router", "fixed")
+            out.append({"key": row.key, "name": device.name, "kind": device.kind, "band": x.band,
                         "x": s.x, "y": s.y,
-                        "known": s.known, "ring": x.ring or 3, "on": x.on, "watched": x.watched,
-                        "picked": x.ident in self.watch.now.chosen,
-                        "used": x.watched and (x.share is not None or key in run.turns.asked),
-                        "carried": x.carried() if x.kind == "phone" else None, "near": x.room,
-                        "room": self.homes.of(x.ident) if x.kind in ("router", "fixed") else None})
-            letter = self.extra.letter_of(x.ident)
-            if letter:
+                        "known": s.known, "ring": device.ring or 3, "on": x.on, "watched": x.watched,
+                        "picked": bool(chosen) and any(all_[k].ident in chosen for k in row.lines),
+                        "used": x.watched and (x.share is not None or row.key in asked or any(
+                            all_[k].share is not None or k in asked for k in row.lines[1:])),
+                        "more": self._asked_more(run, row, usual, rates, wished),
+                        "carried": x.carried() if device.kind == "phone" else None, "near": device.room,
+                        "room": self.things.word(x.ident) if stands else None,
+                        "in": self.things.shown(x.ident) if stands else None})
+            if ears and (letter := "".join(self.extra.letter_of(all_[k].ident) for k in row.lines)[:1]):
                 out[-1]["ear"] = letter                # it has a sign of its own
+            for fields in more:                        # mostly nobody has anything to add
+                if given := fields(run, row):
+                    join(out[-1], (given,))
         return out
 
-    def _rooms(self, run: _Run) -> dict:
-        """Where the devices stand, what the walk has shown, and the walk itself."""
-        stand = {x.key: self.homes.of(x.ident) for x in run.lines.all.values()
-                 if x.kind in ("router", "fixed")}
-        return self.walk.view(self.place.room, stand, self.homes.used(), self._walk_by(run),
-                              run.now == "moving", bool(self._pause()), self._can_walk(run),
-                              self.places.net)
-
     @staticmethod
-    def _row(x: Line) -> dict:
-        return {"key": x.key, "share": None if x.share is None else round(x.share, 2),
+    def _row(key: str, x: Line) -> dict:
+        """The device ``key`` in numbers: those of the line that speaks for it."""
+        return {"key": key, "share": None if x.share is None else round(x.share, 2),
                 "samples": round(x.measured), "limit": round(x.fit.limit), "fitted": x.fit.known,
                 "hour": _hour(x.hour)}
 
-    def _helping(self, run: _Run, pinging: bool) -> List[str]:
+    def _helping(self, run: Run, pinging: bool) -> List[str]:
         """Who helps now, in words that can stand on the page."""
         book, low = self.box.known(), run.bands != "5"             # these two hear 2.4 GHz only
         return [name for name, helps in (
@@ -1582,7 +1560,7 @@ class MotionPart(Part):
             ("Address book", any(book.by_key(x.ident) for x in run.lines.all.values())),
             ("Phone compass", run.dots.helps(run.at))) if helps]
 
-    def _people(self, run: _Run) -> Optional[dict]:
+    def _people(self, run: Run) -> Optional[dict]:
         """How many people move. Only from a model that has passed its examination here."""
         school = self.teacher.schools["people"]
         n = school.now if run.now == "moving" and self._knows() else None
@@ -1595,7 +1573,7 @@ class MotionPart(Part):
         """Do the examples say something about what is watched here?"""
         return bool(self.teacher.here) and self._taught_by == self._by()
 
-    def _lessons(self, run: _Run, phones: Optional[int]) -> Optional[dict]:
+    def _lessons(self, run: Run, phones: Optional[int]) -> Optional[dict]:
         teacher = self.teacher
         lesson, school = teacher.lesson, teacher.schools[teacher.last]
         if lesson is None and not school.rounds[0] and not teacher.short:
@@ -1616,30 +1594,34 @@ class MotionPart(Part):
         return {"ok": school.model is not None, "say": words.exam(school),
                 "right": school.exam.right, "of": school.exam.of}
 
-    @staticmethod
-    def _phones(run: _Run) -> Optional[int]:
-        """How many phones are being carried now. None: there is none that could tell."""
-        told = [x.carried() for x in run.lines.all.values()
-                if x.kind == "phone" and x.watched and not x.laptop]
-        told = [t for t in told if t is not None]
-        return sum(told) if told else None
+    def _phones(self, run: Run) -> Optional[int]:
+        """How many phones are being carried now. None: there is none that could tell. One with two addresses is
+        one phone."""
+        told: Dict[str, bool] = {}
+        for x in run.lines.all.values():
+            if x.kind == "phone" and x.watched and not x.laptop and (t := x.carried()) is not None:
+                key = self.rows.row_of(x.key)
+                told[key] = told.get(key, False) or t
+        return sum(told.values()) if told else None
 
-    def _where(self, run: _Run) -> str:
-        """In which room, when a walk has shown that this can be told here; else on which side."""
-        guess = self._room(run)
-        if guess:
-            return words.likely(guess)
+    def _where(self, run: Run) -> str:
+        """In which rooms, as far as they are lit; else on which side. That it is not sure is only said where the
+        walk has shown that rooms can be told apart, and not when it is likely in one that was deleted."""
         if run.now != "moving":
             return ""
-        side = self._side(run)
-        return f"{words.UNSURE} {side}".strip() if self.walk.speaks(self._walk_by(run)) else side
+        name, rooms = self._rooms_book.name, self.walk.rooms
+        said = room_words.where(name(self.lit.named), [name(r) for r in self.lit.also])
+        if said:
+            return said
+        nowhere = likeliest(merged(rooms.all_chances, rooms.into))[0] == ""
+        unsure = self._tells_apart(run) and not nowhere
+        return " ".join(filter(None, (room_words.NOT_SURE if unsure else "", self._side(run))))
 
-    @staticmethod
-    def _side(run: _Run) -> str:
+    def _side(self, run: Run) -> str:
         if not run.sky.now:
             return ""
-        fixed = {k: (run.lines.all[k], s) for k, s in run.spots.items()
-                 if k in run.lines.all and run.lines.all[k].kind in ("router", "fixed")}
+        fixed = {r.key: (self._whole(run, r), run.spots[r.key]) for r in self.rows.rows(run.lines)
+                 if r.key in run.spots and run.lines.all[r.stands].kind in ("router", "fixed")}
         return words.direction(run.sky.now, fixed)
 
     def pulse(self, now: float) -> Optional[dict]:
@@ -1650,43 +1632,50 @@ class MotionPart(Part):
 
         def ago(at: Optional[float]) -> Optional[int]:     # no older than the curve of the hour
             return None if at is None else min(3600, max(0, int(mono - at)))
-        clouds = [c.shown() for c in run.sky.now]
-        return {"now": run.now, "lasts": ago(run.since), "much": run.judge.much,
-                "moved": ago(run.moved),
-                "series": [None] * (60 - len(run.curve)) + list(run.curve),
-                "waves": run.lines.rows.shown(run.lines.order()),
-                "beam": self.asker.beam or None,
-                "cloud": clouds[0] if clouds else None, "clouds": clouds,
-                "trail": run.sky.trail(run.at), "moves": [list(m) for m in run.dots.moving()],
-                "shape": run.shapes.shown(run.at),
-                "round": run.round.pulse(run.at) if run.round else None,
-                "teach": {"left": self.teacher.left(run.at), "of": AWAY + MINUTE}
-                if self.teacher.lesson else None,
-                **self._chain(run)}
+        clouds, rows = [c.shown() for c in run.sky.now], self.rows.rows(run.lines)
+        own = {"now": run.now, "lasts": ago(run.since), "much": run.judge.much,
+               "moved": ago(run.moved),
+               "series": [None] * (60 - len(run.curve)) + list(run.curve),
+               "waves": run.lines.rows.shown([r.key for r in rows]),
+               "beam": self.rows.row_of(self.asker.beam) or None,
+               "cloud": clouds[0] if clouds else None, "clouds": clouds,
+               "trail": run.sky.trail(run.at), "moves": self._dots(run),
+               "shape": run.shapes.shown(run.at),
+               "round": self._turns_round(run),
+               "teach": {"left": self.teacher.left(run.at), "of": AWAY + MINUTE}
+               if self.teacher.lesson else None,
+               **self._chain(run)}
+        return join(own, self._each("pulse", run))
 
-    def _chain(self, run: _Run) -> dict:
+    def _chain(self, run: Run) -> dict:
         """What the signal chain hears, twice a second."""
         signals, sure = self.signals, run.sure
         left = self.trial.left(run.at) if self.trial.now else None
-        return {"still": [{"key": b.keys[0], "keys": b.keys, "rate": b.rate, "sure": b.sure,
-                           "swing": b.swing} for b in signals.breaths(run.lines.all)]
+        return {"still": [{"key": keys[0], "keys": keys, "rate": b.rate, "sure": b.sure,
+                           "swing": b.swing} for b in signals.breaths(run.lines.all) if (keys := self._devices(b.keys))]
                 if run.now in ("moving", "still") else [],
                 "speed": signals.speed if run.now == "moving" else None,
-                "chain": signals.shown(), "asks": signals.wants, "inside": signals.inside,
-                "prints": signals.prints, "whose": signals.owners, "rooms": self._heard_in(run),
+                "chain": self._by_device(signals.shown()), "asks": self._by_device(signals.wants, max),
+                "inside": signals.inside,
+                "prints": self._by_device(signals.prints), "whose": signals.owners, "rooms": self._heard_in(run),
                 "doubt": signals.doubt,
                 "sure": dict(sure.said), "sure_say": sure.say, "evidence": sure.evidence,
                 "test": {"left": left[0], "of": left[1]} if left else None,
                 **(self.extra.pulse(signals.by_ear, signals.heard_by()) if self.extra.there else {})}
 
-    def _heard_in(self, run: _Run) -> dict:
-        """How loud every line is beside what is usual on it, in dB, and what follows for the rooms."""
-        rooms = self.walk.rooms
-        return {"in": rooms.room if self.walk.walking else None,
+    def _heard_in(self, run: Run) -> dict:
+        """How loud every line is beside what is usual on it, in dB, and what follows for the rooms: the chances
+        of the model as they are, for "How it calculates". Which rooms are lit is ``self.lit``."""
+        rooms, chances = self.walk.rooms, {}
+        for room, p in rooms.all_chances.items() if run.now == "moving" and self._lit_walked() \
+                and not self.walk.walking else ():
+            id_ = self._plan_room(room)
+            if id_:
+                chances[id_] = chances.get(id_, 0.0) + p
+        return {"in": self._plan_room(rooms.room) or None if self.walk.walking else None,
                 "lines": {k: [_tenth(x["now"]), _tenth(x["usual"])]
                           for k, x in self.signals.shifts().items()},
-                "chances": {room: round(p, 2) for room, p in rooms.chances.items()}
-                if run.now == "moving" and self.walk.here and not self.walk.walking else {}}
+                "chances": {room: round(p, 2) for room, p in sorted(chances.items(), key=lambda x: -x[1])}}
 
 
 def _tenth(value: Optional[float]) -> Optional[float]:
@@ -1695,4 +1684,5 @@ def _tenth(value: Optional[float]) -> Optional[float]:
 
 def _hour(hour: maths.Hour) -> List[Optional[int]]:
     minutes = [None if m is None else round(100 * m) for m in hour.minutes()]
+    minutes = (minutes + [round(100 * hour.running())] if hour.running() else minutes)[-60:]
     return [None] * (60 - len(minutes)) + minutes

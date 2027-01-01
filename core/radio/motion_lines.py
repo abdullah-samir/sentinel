@@ -22,13 +22,20 @@ which it was heard last; an access point has an address, and so a line, for each
 An extra ear in another room (``motion_ears.py``) hears the same devices. What it hears belongs to the
 same line, and whom only an ear hears becomes a line, too: of its strength at the box nothing is
 known, so it lies far off.
+
+Several lines may be one device (``core/device_bonds.py``): a router with two radios. Each stays a line with
+everything that was learned of it. Only whether it counts is decided for all of them at once, because a
+person chooses devices (``motion_watch.Choice``): it is watched with all of them, and left out only when all of
+them are.
 """
 from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Callable, Container, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from core.device_bonds import Bonds
 from core.device_kinds import called
 from core.oui import is_private_mac
 from core.radio import motion_math as maths, protocol
@@ -108,6 +115,11 @@ class Line:
     _last: Deque[Optional[int]] = field(default_factory=lambda: deque(maxlen=20))     # seconds
 
     @property
+    def idents(self) -> Tuple[str, ...]:
+        """Under which addresses something may stand about it. A device of several has more (``Whole``)."""
+        return (self.ident,)
+
+    @property
     def samples(self) -> float:
         """A second, over the last three."""
         return round(4 * sum(self.got) / len(self.got), 1) if self.got else 0.0
@@ -140,8 +152,12 @@ class Line:
 
     @property
     def lately(self) -> bool:
-        """Was it measured just now? A second that is missing changes nothing."""
-        return any(v is not None for v in list(self.values)[-LATELY_S:])
+        """Was it measured just now? A second that is missing changes nothing. Asked for each line, some times a
+        second: the newest one is looked at first."""
+        for value in islice(reversed(self.values), LATELY_S):
+            if value is not None:
+                return True
+        return False
 
     def steady(self) -> Optional[bool]:
         """Has it kept its strength for minutes? None: not known, or between the two."""
@@ -267,7 +283,8 @@ class Line:
                 self.ring = ring
 
 
-Takes = Callable[[Line], Optional[bool]]   # does it count? None: not known before it has a ring
+Takes = Callable[..., Optional[bool]]      # given all lines of a device: does it count? None: not known
+#                                            before one of them has a ring
 
 
 class Rows:
@@ -320,7 +337,8 @@ class Lines:
         self.rows = Rows()
         self.many = False                  # does the board tell the lines of everybody?
         self.off: set = set()              # idents that somebody has left out by hand
-        self.takes: Takes = lambda x: True                         # the choice of lines
+        self.takes: Takes = lambda *device: True                   # the choice of lines
+        self.bonds: Callable[[], Bonds] = Bonds                    # gives what is one device now
         self.own: Optional[int] = None     # the number of the box itself
         self.simple = True                 # for all lines: ``Line.simple``
         self.keys = {} if keys is None else keys
@@ -339,19 +357,29 @@ class Lines:
         self.takes, self.off = takes, off
         for x in self.all.values():
             x.lies, x._other = x.ring, 0
-            if x.kind != "light":                              # nobody can find it again
-                x.on = x.ident not in off
         self.follow()
 
     def follow(self) -> None:
-        """A device has come nearer, or its strength is known now."""
+        """A device has come nearer, or its strength is known now, or somebody has put two together."""
+        bonds = self.bonds()
         for x in self.all.values():
             x.simple = self.simple
-            self._take(x)
+            self._take(x, bonds)
 
-    def _take(self, x: Line) -> None:
-        said = self.takes(x)
+    def _take(self, x: Line, bonds: Optional[Bonds] = None) -> None:
+        """Who is one device is chosen as one, with all its lines."""
+        bond = (bonds or self.bonds()).bond(x.ident)
+        said = self.takes(x) if bond is None else self.takes(*(y for y in self.all.values() if y.ident in bond.of))
         x.chosen, x.waits = said is True, said is None
+        if x.kind != "light":                                  # nobody can find it again
+            x.on = x.ident not in self.off if bond is None else not self.left_out(x.ident)
+
+    def left_out(self, ident: str) -> bool:
+        """Did somebody leave this device out by hand? Of several lines only when all of them are, also those
+        that are not heard now."""
+        bond = self.bonds().bond(ident)
+        return ident in self.off and (bond is None or all(
+            k in self.off for k in bond.of if k in self.keys or any(x.ident == k for x in self.all.values())))
 
     # --- the two bands ------------------------------------------------------------
     def only(self, band: str) -> None:
@@ -397,17 +425,26 @@ class Lines:
         self.own = None
 
     def who(self, said: protocol.Who, book: Known, home: Home, names: Mapping[str, str],
-            at: float) -> None:
+            at: float) -> List[str]:
         """The board says who has which number. ``names``: of the networks, by the address of
-        their access point. A list may come in several parts, so who is missing is not gone."""
+        their access point. A list may come in several parts, so who is missing is not gone; and
+        a device may stand in it before its access point. Gives the keys of those who have no line
+        any more, because that one is at another place."""
         for row in said.rows:
             before = self._rows_of.get(row.number)
             if before is not None and (before.mac, before.point, before.own) != (
                     row.mac, row.point, row.own):
-                old = self._by_number.pop(row.number, "")      # it is somebody else's now
-                if old in self.all and self.all[old].kind == "light":
-                    del self.all[old]                          # nobody can find it again
+                self._no_light(row.number)                     # nobody can find it again
+                self._by_number.pop(row.number, None)          # it is somebody else's now
             self._rows_of[row.number] = row
+        away = {row.number for row in said.rows if row.ap and row.mac in home.elsewhere}
+        gone = {n: k for n, k in self._by_number.items() if k in self.all and self.all[k].kind != "light"
+                and n in self._rows_of and self._rows_of[n].point in away}
+        for number, key in gone.items():
+            del self._by_number[number], self.all[key]
+        for row in said.rows:
+            if row.mac and (row.mac in home.own or self._ours(row, home)):
+                self._no_light(row.number)                     # as long as the network was not known he was a stranger
             if row.mac and row.mac in home.own:
                 self.own = row.number
                 continue                                       # the Pi itself
@@ -424,6 +461,12 @@ class Lines:
         for key, line in list(self.all.items()):
             if line.number is not None and self._by_number.get(line.number) != key:
                 line.number = None
+        return [key for key in gone.values() if key not in self.all]
+
+    def _no_light(self, number: int) -> None:
+        old = self._by_number.get(number, "")
+        if old in self.all and self.all[old].kind == "light":
+            del self.all[old], self._by_number[number]
 
     def _join(self, row: protocol.Sender, book: Known, home: Home, names: Mapping[str, str],
               at: float) -> str:
@@ -443,7 +486,6 @@ class Lines:
             phone = not row.ap and row.mac not in self.named and self._carried(d, row.mac, None)
             line = self._new("p" if phone else "d", ident, at)
             line.kind, line.band = "phone" if phone else "fixed", band
-            line.on = ident not in self.off
             self._take(line)
             line.name = self._name(row, d, names, phone, int(line.key[1:]))
         elif d is not None and not (d.kind == "phone" and not d.named):
@@ -458,6 +500,11 @@ class Lines:
         return line.key
 
     def _ours(self, row: protocol.Sender, home: Home) -> bool:
+        """The board remembers four access points that it was told are ours, also those of the place where the box was
+        before: who stands in its list with them is not here."""
+        point = row if row.ap else self._rows_of.get(row.point)
+        if point is not None and point.mac in home.elsewhere:
+            return False
         if row.ap:
             return row.own or home.is_own(row.mac)
         return row.own or row.point is not None and self._by_number.get(row.point) == ROUTER
@@ -480,7 +527,6 @@ class Lines:
     def _router(self, at: float) -> Line:
         line = self.all[ROUTER] = Line(ROUTER, self.bssid.lower(), at, kind="router", point=True,
                                        heard=at, simple=self.simple)
-        line.on = line.ident not in self.off
         self._take(line)
         return line
 
@@ -490,8 +536,10 @@ class Lines:
         return line
 
     def keep(self, ident: str, letter: str, wish: str = "") -> str:
-        """The key of this device: his old one, else ``wish`` if nobody has it, else a new one."""
-        key, taken = self.keys.pop(ident, ""), {*self.keys.values(), *self.all}
+        """The key of this device: that of its line when it has one now, else his old one, else ``wish`` if nobody has
+        it, else a new one."""
+        old, there = self.keys.pop(ident, ""), next((k for k, x in self.all.items() if x.ident == ident), "")
+        key, taken = there or old, {*self.keys.values(), *self.all} - {there}
         if key[:1] != letter or key in taken:
             key = wish if wish[:1] == letter and wish not in taken else self._unused(letter)
         self.keys[ident] = key                         # the one that came last is the last one
@@ -546,8 +594,19 @@ class Lines:
             if line.lies is None:                              # it is new
                 self._take(line)
 
-    def leave(self, at: float) -> List[str]:
-        gone = [k for k, x in self.all.items() if at - x.heard > LEAVE_S and k != ROUTER]
+    def leave(self, at: float, silent: Optional[float] = None) -> List[str]:
+        """Who was not heard for so many seconds (``LEAVE_S``) has no line any more. His key stays his."""
+        most = LEAVE_S if silent is None else silent
+        return self._without([k for k, x in self.all.items() if at - x.heard > most and k != ROUTER])
+
+    def leave_for(self, keys: Mapping[str, str]) -> List[str]:
+        """The box comes into another network, in which the devices have these ``keys``. Whose line has another one than
+        there, or one that is somebody else's there, has no line any more: he comes back with his own."""
+        whose = {key: ident for ident, key in keys.items()}
+        return self._without([k for k, x in self.all.items() if k != ROUTER and x.kind != "light"
+                              and (keys.get(x.ident, k) != k or whose.get(k, x.ident) != x.ident)])
+
+    def _without(self, gone: List[str]) -> List[str]:
         for key in gone:
             number = self.all.pop(key).number
             if number is not None:
@@ -659,10 +718,11 @@ class Lines:
             line.second(value, rssi)
         return [(line, second, value) for second, value, _ in seconds]
 
-    def note(self, at: float) -> None:
+    def note(self, at: float, speaks: Mapping[str, str]) -> None:
         """One more row for the picture. Of the lines that count only: a phone that is carried
-        changes his own waves, and the page would say that a line trembles there."""
-        self.rows.add({k: x.share for k, x in self.all.items() if x.counts}, at)
+        changes his own waves, and the page would say that a line trembles there. ``speaks``: the lines that
+        speak for a device now -> its key on the page."""
+        self.rows.add({speaks[k]: x.share for k, x in self.all.items() if k in speaks and x.counts}, at)
 
     # --- what they say about the place ----------------------------------------------
     def telling(self) -> List[Line]:

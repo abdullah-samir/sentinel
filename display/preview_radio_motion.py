@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import replace
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 from core.radio.motion_words import (CHOOSE_ONE, DISTURBED, GOES_ON, HINTS, IS_OFF, PAUSED,
                                      RUNNING, TEST, goes_on_in, watching)
@@ -177,6 +177,21 @@ def rooms(walk: Optional[dict] = None) -> dict:
     return {"proof": {"ok": True, "short": said}, "walk": walk}
 
 
+# A home of four rooms; nobody has walked through the last one.
+HOME = [{"id": "r0c4d1e", "name": "Study", "word": "here"}, {"id": "r5b2c3d", "name": "Kitchen", "word": "weakly"},
+        {"id": "r77aa01", "name": "Hall", "word": "well"}, {"id": "r9e8d7c", "name": "Pantry", "word": "not walked"}]
+LONG = "The large kitchen with the round table b"          # 40 letters
+
+
+def told(tells: str = "", word: str = "Quiet", small: str = "", likely: bool = False,
+         watched: Sequence[str] = ("r0c4d1e",), names: Optional[dict] = None) -> dict:
+    """The rooms of a home of which only some are told, and what the box says of them (SPEC 5.5)."""
+    home = [{**r, "name": (names or {}).get(r["id"], r["name"])} for r in HOME]
+    return {"rooms": {**rooms(), "list": home, "watched": list(watched), "likely": likely, "tells": tells,
+                      "tells_say": {"word": word, "small": small, "note": ""} if watched else
+                      {"word": "", "small": "", "note": ""}}}
+
+
 BREATH = [{"key": "d1", "keys": ["d1"], "rate": 14.6, "sure": .97, "swing": [0.0] * 80}]
 
 # name: the view and the quick values. The tests go through all of them.
@@ -206,6 +221,25 @@ STATES = {
     "room": (running("moving", where="Kitchen, likely, or Living room.", rooms=rooms()),
              pulse("moving", 12, 0, True)),
     "walk": (running("moving", rooms=rooms({"in": "Kitchen"})), pulse("moving", 12, 0, True)),
+    "home": (running("moving", where="Kitchen, likely. Or Hall.", **told(watched=())), pulse("moving", 12, 0, True)),
+    "told-quiet": (running("still", **told()), pulse("still", 40, 200)),
+    "told-here": (running("moving", where="Study, likely.", **told("here", "Movement in Study")),
+                  pulse("moving", 12, 0, True)),
+    "told-elsewhere": (running("moving", where="Kitchen, likely.", **told(
+        "elsewhere", "Movement elsewhere", "Kitchen, likely")), pulse("moving", 12, 0, True)),
+    "told-likely": (running("moving", **told("likely", "Movement", "Not sure in which room. It may be Study.")),
+                    pulse("moving", 5, 0, kind="little")),
+    "told-likely-on": (running("moving", **told("likely", "Movement, perhaps in Study", likely=True)),
+                       pulse("moving", 5, 0, True)),
+    "told-unsure": (running("moving", **told("unsure", "Movement", "It cannot say in which room.")),
+                    pulse("moving", 5, 0, kind="little")),
+    "told-blind": (running("moving", **told("all", "Movement now", "It cannot tell your rooms apart yet, so "
+                                            "every movement is told.")), pulse("moving", 12, 0, True)),
+    "told-late": (running("still", **told()), pulse("moving", 0, 0)),
+    "told-long": (running("moving", **told("here", f"Movement in {LONG}", watched=("r5b2c3d",),
+                                           names={"r5b2c3d": LONG})), pulse("moving", 12, 0, True)),
+    "told-two": (running("moving", **told("elsewhere", "Movement elsewhere", "Hall, likely",
+                                          watched=("r0c4d1e", "r5b2c3d"))), pulse("moving", 12, 0, True)),
     "part": (running("still", watch=watch([1, 2], 6, quiet="Quiet on the 6 lines you watch"),
                      map=only(6), found=8, using=6),
              pulse("still", 40, 200)),
@@ -278,6 +312,9 @@ def add(show, over) -> None:
     one("still-more", "still", down=9)
     one("paused-rows", "paused", down=1)
     one("ears-rows", "ears", down=2)
+    one("home-rows", "home", down=1)
+    one("told-rows", "told-elsewhere", down=1)
+    one("told-long-rows", "told-long", down=1)
     one("moving-read-only", "moving", readonly=True, down=1)
     one("minute", "still", show="minute")
     one("minute-moving", "moving", show="minute")

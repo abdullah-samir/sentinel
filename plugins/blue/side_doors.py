@@ -44,7 +44,7 @@ class SideDoors(Module):
         name="blue.side_doors", category="blue", title="Side doors", display="Side doors",
         description="Compares the hotspots that were heard with your known devices. Sends "
                     "nothing.",
-        consumes=["wifi_ap", "host"], provides=["side_doors"])
+        consumes=["wifi_ap", "host"], provides=["side_doors"], phase="R")
 
     def is_available(self, ctx) -> Tuple[bool, str]:
         if getattr(getattr(ctx, "config", None), "radio_enabled", True) is False:

@@ -178,6 +178,13 @@ def test_readme_lists_the_steps_of_every_workflow():
                 assert [words[w] for w in listed.split(", ")] == actual[name], name
 
 
+def test_every_module_says_of_which_phase_it_is():
+    """The page Modules shows it, and a "?" there tells nobody anything."""
+    import core.registry as registry
+    registry.discover()
+    assert [n for n, c in registry.all_modules().items() if not c.manifest.phase] == []
+
+
 def test_readme_describes_the_depths_there_are():
     from core.enrichment import PROFILE_PRESETS
     section = _readme().split("The **depth** decides", 1)[1]

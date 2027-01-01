@@ -30,13 +30,12 @@ from fastapi.responses import (
     FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
     Response, StreamingResponse,
 )
-from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import escape
 
-from core import device_names, orchestrator, registry
+from core import device_bonds, device_names, orchestrator, registry
 from core.config import Config
 from core.events import EventBus
 from core import readiness as readiness_mod
@@ -45,8 +44,9 @@ from core import tools as tools_mod
 from core import updates as updates_mod
 from core.device_match import device_count
 from core import notify
-from core.radio import (KEYS, NAMES, air_five_words, air_record, doors_words, link, motion_book,
-                        motion_ear_words, motion_sure, notices, places)
+from core.radio import (KEYS, NAMES, air_five_words, air_record, doors_words, floor_plan, link, motion_book,
+                        motion_ear_words, motion_sure, notices, outpost_book, places, room_book)
+from core.radio import known as known_mod
 from core.radio import settings as radio_settings
 from core.radio.about import ABOUT
 from core.schema import (host_counts, is_recheck, make_run_id, moment, run_end, run_order,
@@ -77,6 +77,7 @@ from dashboard.esp_bridge import EspBridge
 from dashboard.forms import STRANGER_BYTES, moved_switch, read_form as _parse_form, ticked
 from dashboard.live import RUN_MARKS, attach_log_capture, detach_log_capture, run_facts, sse
 from dashboard.manage import safe_path
+from dashboard.packed import PackedFiles
 from dashboard.run_sampler import ResourceSampler
 from dashboard.schedule import Scheduler, local_text, why_not_saved
 from dashboard.state import RunState, is_running
@@ -284,7 +285,7 @@ def create_app(core_config: Optional[Config] = None,
     # Offline static assets (vendored xterm.js for the terminal, etc.).
     _static = Path(__file__).parent / "static"
     if _static.is_dir():
-        app.mount("/static", StaticFiles(directory=str(_static)), name="static")
+        app.mount("/static", PackedFiles(directory=str(_static)), name="static")
 
     # --- who is asking ----------------------------------------------------
     # Bound to the dashboard password: change it, by any route, and every session signed
@@ -903,10 +904,10 @@ def create_app(core_config: Optional[Config] = None,
     def _pdf_report(run_id: str, result: Path) -> tuple:
         """(the run's PDF, ""), or (None, why there is none). Rendering takes the Pi a
         while, so an existing file is reused until the run, its extras, the names of the
-        devices or the report code change."""
+        devices or of the rooms, or the report code change."""
         pdf = manage.safe_path(core_config.reports_dir, f"{run_id}.pdf")
         inputs = [result, device_names.path(core_config), places.path(core_config),
-                  Path(report_engine.__file__)]
+                  room_book.path(core_config), Path(report_engine.__file__)]
         inputs += [Path(core_config.reports_dir) / f"{run_id}{s}"
                    for s in (".launch.json", ".console.txt", ".resources.json")]
         inputs += list((Path(report_engine.__file__).parent / "templates").glob("**/*"))
@@ -1726,9 +1727,10 @@ def create_app(core_config: Optional[Config] = None,
             return login_redirect()
         live = radio_now()
         live["parts"] = {k: v for k, v in live["parts"].items() if k == "motion"}
-        return render("radar.html", request, nav_active="radar", live=live, about=ABOUT["motion"],
-                      exact=motion_sure, curve=motion_sure.CURVE, ears_guide=motion_ear_words.GUIDE,
-                      v=radio_mod.view_of(live, "motion"), scripts=radio_mod.RADAR)
+        return _packed(request, render(
+            "radar.html", request, nav_active="radar", live=live, about=ABOUT["motion"], exact=motion_sure,
+            curve=motion_sure.CURVE, ears_guide=motion_ear_words.GUIDE, v=radio_mod.view_of(live, "motion"),
+            scripts=radio_mod.RADAR), store=True)          # 130 KB with all that its drawers can show
 
     @app.get("/api/radio")
     def radio_api(request: Request):
@@ -1736,14 +1738,16 @@ def create_app(core_config: Optional[Config] = None,
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return JSONResponse(radio_now())
 
-    def _packed(request: Request, resp: Response) -> Response:
-        """Ten minutes of looks are 600 KB of text, and a fifth of that when packed."""
+    def _packed(request: Request, resp: Response, store: bool = False) -> Response:
+        """Ten minutes of looks are 600 KB of text, and a fifth of that when packed. ``store``: a browser may
+        keep it, as it may keep any page."""
         if "gzip" in request.headers.get("accept-encoding", ""):
             resp.body = gzip.compress(resp.body, 1)
             resp.headers["Content-Encoding"] = "gzip"
             resp.headers["Content-Length"] = str(len(resp.body))
         resp.headers["Vary"] = "Accept-Encoding"
-        resp.headers["Cache-Control"] = "no-store"
+        if not store:
+            resp.headers["Cache-Control"] = "no-store"
         return resp
 
     def _no_recording(request: Request) -> HTMLResponse:
@@ -1850,6 +1854,11 @@ def create_app(core_config: Optional[Config] = None,
         return _packed(request, JSONResponse(
             radar_record.log(core_config, *span, request.query_params.get("slots"))))
 
+    @app.get("/api/radar/rooms")
+    def radar_rooms(request: Request):
+        """In which rooms something moved in the last hour, for the page's list of rooms."""
+        return _radar_refused(request) or _packed(request, JSONResponse(radar_record.rooms(core_config)))
+
     @app.get("/radar/log/events.csv")
     def radar_log_events(request: Request):
         refused = _radar_refused(request)
@@ -1870,7 +1879,8 @@ def create_app(core_config: Optional[Config] = None,
         about = motion_book.shown(core_config, rec_id)
         if about is None:
             return _no_record(request)
-        return render("radar_record.html", request, nav_active="radar", about=about)
+        return render("radar_record.html", request, nav_active="radar", about=about,
+                      home=radio_mod.home_of(app.state.radio))
 
     @app.get("/api/radar/record/{rec_id}")
     def radar_record_api(rec_id: str, request: Request):
@@ -1890,7 +1900,7 @@ def create_app(core_config: Optional[Config] = None,
         rec = motion_book.load(core_config, rec_id) if file in radar_record.TYPES else None
         if rec is None:
             return _no_record(request)
-        return _as_file(radar_record.download(rec, file), file,
+        return _as_file(radar_record.download(core_config, rec, file), file,
                         radar_record.file_name(rec["from"], file, rec["zone"]))
 
     @app.get("/api/radio/stream")
@@ -1925,7 +1935,7 @@ def create_app(core_config: Optional[Config] = None,
             return JSONResponse({"ok": False, "words": "That request was damaged."},
                                 status_code=400)
         quiet = key == "motion" and verb in ("heading", "inside", "past",      # by itself, often
-                                             "record_flush")
+                                             "record_flush", "plan", "plan_put")
         if quiet and verb == "heading":        # whose phone it is says the connection, not the page
             args["ip"] = "" if request.scope.get(FORWARDED) else _address(request)
         said = await asyncio.to_thread(radio_mod.ask, app.state.radio, key, verb, args,
@@ -2269,6 +2279,16 @@ def create_app(core_config: Optional[Config] = None,
             workflow, target, run_config, run_state, *rest)))
 
     # --- assets inventory -------------------------------------------------
+    def follow_key(moves: dict) -> None:
+        """A device that was known by its network address has a hardware address now. All that a person has said of
+        it goes along with its name and its place: what it is one device with, where it stands on the plan, and
+        in the movement radar whether it counts and is asked more often."""
+        device_bonds.move(core_config, moves)
+        for old, new in moves.items():
+            floor_plan.key_moved(core_config, old, new)
+        if app.state.radio is not None:
+            app.state.radio.tell("motion", "entries_moved", moves)
+
     def known_here(inv: dict) -> dict:
         """What no scan can tell: which addresses are the appliance's own, and what the
         owner calls a device."""
@@ -2278,6 +2298,8 @@ def create_app(core_config: Optional[Config] = None,
         else:
             names = device_names.move(core_config, inv["moved"])
             stands = places.move(core_config, inv["moved"])
+            if inv["moved"]:
+                follow_key(inv["moved"])
         live, engine = radio_now(), app.state.radio
         return {"current_ips": sorted(scope_mod.local_ips()),
                 "own_macs": interfaces_mod.own_macs(), "names": names, "stands": stands,
@@ -2325,8 +2347,9 @@ def create_app(core_config: Optional[Config] = None,
         row = assets_mod.find(assets_mod.inventory(core_config, assets_cache), form.get("key", ""))
         if row is None or row["kind"] != "host":
             return error_page(request, 404, "Asset not found", "No saved scan has seen this device.")
+        device = known_mod.known(core_config).by_key(row["key"])
         try:
-            places.set_place(core_config, row["key"], form.get("place", ""))
+            outpost_book.write_down(core_config, row["key"], form.get("place", ""), met=device.net if device else "")
         except (OSError, ValueError) as e:
             return error_page(request, 500, "Place not saved", str(e))
         return RedirectResponse(row["href"], status_code=303)
@@ -2343,7 +2366,7 @@ def create_app(core_config: Optional[Config] = None,
         shown, live = asset_view.detail(host, inv, **known_here(inv)), radio_now()
         dev = shown["dev"] or {}
         return render("asset_detail.html", request, nav_active="assets", host=host,
-                      service_word=asset_view.service_word, rooms=places.ROOMS,
+                      service_word=asset_view.service_word, rooms=places.offered(core_config),
                       can_place=core_config.radio_enabled or bool(dev.get("place")),
                       written=doors_words.day(dev["place_at"]) if dev.get("place_at") else "",
                       about=radio_shown.about(live, dev, dev.get("place", "")),

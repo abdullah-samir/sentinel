@@ -122,7 +122,7 @@ ABOUT: Dict[str, About] = {
     "air": About(
         "Shows live what is sending around you: Wi-Fi, Bluetooth or a microwave oven on 2.4 GHz, "
         "and Wi-Fi on 5 GHz.",
-        "Two small radios listen to about 80 channels one after the other, up to ten times a second, "
+        "Two small radios listen to about 80 channels one after the other, three to nine times a second, "
         "and say for each one whether there is a strong signal. From shape and rhythm the box tells "
         "what is probably sending. The graph counts the Wi-Fi traffic that the big antenna hears. A "
         "recording keeps every look, and the box then studies it: how busy each channel was, what "
@@ -192,11 +192,11 @@ ABOUT: Dict[str, About] = {
          "A phone with this page open, for its compass and steps",
          "Extra ears, if you want: ESP32-S3 boards in other rooms, not tried on a real board yet"),
         ("Put the box where it is to stay and press \"Switch on\". Nothing has to be prepared: whatever "
-         "can be heard joins by itself, on any Wi-Fi. The first answer comes within seconds.",
+         "can be heard joins by itself, on any Wi-Fi. The first answer usually comes within half a minute.",
          "Press \"Look round\" and turn with the box at your chest, once round and once back. Then the "
          "picture knows left and right.",
-         "Watch only a part of the place if you want: switch Near, Middle or Far off, or press "
-         "\"Choose lines\" and tap the devices. One that does not count is neither asked nor shown as "
+         "Watch only a part of the place if you want: under Devices press \"Choose\" and tick them, or "
+         "switch Near, Middle or Far off. One that does not count is neither asked nor shown as "
          "movement, and its pings go to the others. With an ear for 5 GHz there is a switch for the "
          "bands, too: both, or one of them.",
          "Walk through the room: a cloud appears over the lines that are disturbed. Then keep still "
@@ -206,13 +206,14 @@ ABOUT: Dict[str, About] = {
          "without it stands under \"How exact is it?\".",
          "If you want numbers, press \"Teach\": one minute for each number of people, and all of it "
          "twice. The second round is an examination, and only what passes it is ever shown.",
-         "If it is to name rooms, press \"Walk through the rooms\" and take your phone along: tap each "
-         "room when you go in, three visits each. Then it says in how many looks it was right, and "
-         "names a room only when that was often enough.",
+         "If it is to name rooms, press \"Walk through the rooms\" and take your phone along: go through "
+         "all of them twice, better three times, half a minute each, and tap each room when you go in. "
+         "Then it says in how many looks it was right, and names a room only when that was often enough.",
          "Tell the people there that it is on. It stays on until you switch it off."),
         "The cloud is where waves change, not a person, and whoever walks is often on another side of "
         "the box. Who keeps still is found only now and then, and two who walk look like one. One box "
-        "alone often cannot tell rooms apart, and then it names none. A "
+        "alone sometimes cannot tell rooms apart, and then it names none. A room that it names was "
+        "the right one in about two of three cases, in invented flats. A "
         "pet counts too, and a fan until it is known. How often it is right was measured on 2.4 GHz "
         "only, for 5 GHz there are no figures yet. It is no alarm system.",
         ""),

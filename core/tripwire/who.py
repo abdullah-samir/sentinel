@@ -20,17 +20,17 @@ UNKNOWN = "An unknown device"
 
 def who(config, book: Optional[Any], ip: str, mac: str) -> dict:
     """``name``: for the page; ``plain``: for a message that leaves the box, without a name that
-    the device has given itself; ``key``: of its page in Assets, "" without one; ``hint``: a
-    sentence, or ""; ``known``: a scan has met it; ``router``."""
+    the device has given itself; ``key``: of its page in Assets, "" without one; ``about``: where it
+    stands, and what it is; ``hint``: a sentence, or ""; ``known``: a scan has met it; ``router``."""
     mac = mac_key(mac)
     device = book.exact(mac) if book and mac else None
     if device is not None:
         called_ = called(device.kind, device.vendor)
         return {"name": text(device.name, 60) or called_, "key": device.key, "known": True,
                 "plain": text(device.name, 60) if device.named else called_, "hint": "",
-                "about": ", ".join(filter(None, (
+                "about": " · ".join(filter(None, (text(device.place, 60), ", ".join(filter(None, (
                     "" if device.kind == "unknown" else describe(device.kind).label,
-                    maker(device.vendor)))),
+                    maker(device.vendor))))))),
                 "router": device.kind in ROUTERS}
     made, hint = maker(maker_for(mac, config)) if mac else "", ""
     given = device_names.load(config).get(mac.lower(), "") if mac else ""

@@ -1,12 +1,12 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
-   Two lists of the page Radar: "Last hour", with a strip for each line to a device, and all the
-   devices, each with a switch; while somebody chooses lines, a tap on a row chooses it. Both say in words and lengths what the pictures show with light. */
+   "Last hour" in the view History of the page Radar: a strip for each line to a device, and in words what a minute
+   was. It says in lengths and words what the pictures show with light. The rows of the devices are in one.js. */
 (function () {
   "use strict";
   var R = window.Radio, D = window.RadarDraw;
   if (!R) return;
-  var SVG = "http://www.w3.org/2000/svg", LIMIT = 1 / 3;
-  var el, f = {}, words, v = {}, strips = {}, rows = {}, last = 0, picks = null;          /* picks: while somebody chooses lines (choose.js) */
+  var SVG = "http://www.w3.org/2000/svg";
+  var el, f = {}, words, v = {}, strips = {};
 
   function list(x) { return Array.isArray(x) ? x : []; }
   function path(e, d) { if (e.getAttribute("d") !== d) e.setAttribute("d", d); }
@@ -64,70 +64,15 @@
   }
   function left() { f.cross.hidden = true; R.text(f.minuteof, words.pointing); }
 
-  /* --- all devices ------------------------------------------------------------------------------------- */
-  function row(key) {
-    var li = R.make("li"), name = R.make("b"), line = R.make("span", "mo-dev-about"), about = R.make("span"), meter = R.make("span", "mo-meter"), fill = R.make("i"), b = R.make("button", "btn sm"), room = R.make("button", "rd-at");
-    room.type = "button"; line.appendChild(about); line.appendChild(room);
-    room.addEventListener("click", function () { el.dispatchEvent(new CustomEvent("room", { detail: { key: key, name: name.textContent } })); });
-    b.type = "button"; meter.setAttribute("aria-hidden", "true"); meter.appendChild(fill);
-    function pick() { if (rows[key].on) el.dispatchEvent(new CustomEvent("pick", { detail: String(key) })); }
-    li.addEventListener("click", function (e) { if (picks && !b.contains(e.target) && !room.contains(e.target)) pick(); });
-    b.addEventListener("click", function () {
-      if (picks) { pick(); return; }
-      b.disabled = true;
-      R.ask("motion", "device", { key: key, on: !rows[key].on }).then(function () { b.disabled = false; });
-    });
-    [name, line, meter, b].forEach(function (e) { li.appendChild(e); });
-    return { li: li, name: name, about: about, room: room, fill: fill, button: b, on: true };
-  }
-  function open() { return el.dataset.view === "devices"; }                /* drawer.js */
-  function devices() {
-    var all = points(), keep = {}, before = null;
-    R.text(f["list-title"], words.devices.replace("{n}", all.length));
-    if (!open()) return;
-    all.forEach(function (p, i) {
-      var key = String(p.key), r = rows[key] = rows[key] || row(p.key), ring = { near: 1, middle: 2, far: 3 }[p.ring] || p.ring;
-      keep[key] = true; r.on = p.on !== false; r.at = i;
-      R.text(r.name, nameOf(p));
-      R.text(r.about, [p.kind === "light" ? "" : words.kind[p.ear ? "ear" : p.kind], words.ring[ring], words.band[p.band], p.near && p.near !== p.room ? "near " + p.near : "", !r.on ? words.device.off : p.watched === false ? words.device.out : p.used === false ? words.device.waits : p.carried === true ? words.device.carried : ""]
-        .filter(Boolean).join(", "));
-      r.room.hidden = typeof p.room !== "string"; R.text(r.room, p.room || words.room); r.room.classList.toggle("is-none", !p.room);
-      r.room.setAttribute("aria-label", nameOf(p) + ", " + (p.room || words.room));
-      var look = "mo-dev k-" + (p.ear ? "ear" : /^(router|phone|light)$/.test(p.kind) ? p.kind : "fixed") + (picks ? picks[key] && r.on ? " is-picked" : "" : r.on && p.watched !== false ? "" : " is-off");
-      if (r.li.className !== look) r.li.className = look;
-      R.text(r.button, picks ? picks[key] && r.on ? words.picked : words.pick : r.on ? words.off : words.use); r.button.hidden = picks ? !r.on : p.kind === "router";
-      if (picks) r.button.setAttribute("aria-pressed", String(!!picks[key])); else if (r.button.getAttribute("aria-pressed")) r.button.removeAttribute("aria-pressed");
-      if (r.li.parentNode !== f.devices || r.li.previousSibling !== before) f.devices.insertBefore(r.li, before ? before.nextSibling : f.devices.firstChild);
-      before = r.li;
-    });
-    Object.keys(rows).forEach(function (key) { if (!keep[key]) { if (rows[key].li.parentNode) rows[key].li.parentNode.removeChild(rows[key].li); delete rows[key]; } });
-  }
-  function meters(p) {                           /* how disturbed each one is at this moment */
-    var flow = p && p.waves && Array.isArray(p.waves.rows) ? p.waves.rows[0] : null;
-    Object.keys(rows).forEach(function (key) {
-      var x = Array.isArray(flow) ? flow[rows[key].at] : null, wide = typeof x === "number" ? Math.round(100 * Math.min(1, Math.max(.02, x))) : 0, fill = rows[key].fill;
-      if (fill.dataset.wide === String(wide)) return;
-      fill.dataset.wide = String(wide); fill.style.width = wide + "%"; fill.className = x > LIMIT ? "moves" : "";
-    });
-  }
-
   R.part("motion", {
     init: function (section) {
       el = section;
       R.each(el.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       if (!f.strips) { el = null; return; }
       words = JSON.parse(f.top.dataset.words).list;
-      el.addEventListener("choosing", function (e) {
-        picks = e.detail.picks; f.list.classList.toggle("is-choosing", !!picks);
-        devices();
-      });
-      el.addEventListener("view", function () { hours(); devices(); }); el.addEventListener("hours", hours);
+      el.addEventListener("view", hours); el.addEventListener("hours", hours);
       f.hours.addEventListener("pointermove", pointed); f.hours.addEventListener("pointerdown", pointed); f.hours.addEventListener("pointerleave", left);
     },
-    view: function (view) { if (!el) return; v = view; hours(); devices(); },
-    pulse: function (p) {
-      if (!el || !open() || Date.now() - last < 240 && p) return;
-      last = Date.now(); meters(p);
-    }
+    view: function (view) { if (!el) return; v = view; hours(); }
   });
 })();

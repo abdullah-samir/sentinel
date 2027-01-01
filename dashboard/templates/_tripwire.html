@@ -137,7 +137,7 @@
   <ul class="tw-about">
     <li>An alarm stands on every page of the dashboard and wakes the box's screen.
       {% if v.ways %}{{ 'Messages go out by ' ~ v.ways|join(' and ') ~ ', three a day at most.' if v.notify else 'You have switched its messages off.' }}
-      {% else %}Messages to your phone or mailbox need <a href="/settings">alerts</a> to be set up.{% endif %}</li>
+      {% else %}Messages to your phone or mailbox need a webhook or a mail server, named in <span class="mono">deploy/sentinel.env</span>.{% endif %}</li>
     {% if v.state == 'on' %}<li>{% if v.askers %}In the last hour it heard {{ v.askers }} {{ 'device' if v.askers == 1 else 'devices' }} ask for others, so a search would be heard.{% else %}It has not heard any device ask for others yet. If that stays so, this Wi-Fi keeps its devices apart, and only the false doors can notice somebody.{% endif %}</li>{% endif %}
     <li>It does not see an attack on another device that needs no search. Whoever looks closely knows that the doors are false.</li>
     <li>Only that a name or a password was typed is kept, never what it was.</li>

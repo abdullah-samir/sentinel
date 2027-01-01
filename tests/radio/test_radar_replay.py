@@ -156,6 +156,21 @@ def test_a_whole_day_does_not_fill_the_memory(replay):
 
 
 @needs_node
+def test_a_room_that_comes_only_in_a_later_hour_has_its_name_too(replay):
+    """Each hour brings the names of its own rooms: one that was deleted since, or is of another home, the page knows from nowhere else."""
+    def change(hours):
+        for hour, id_, name in zip(hours, ("r000001", "r000002"), ("Kitchen", "Attic")):
+            part = hour["parts"][0]
+            part["in"], part["who"], hour["names"] = [id_], "0" * len(part["rows"]), {id_: name}
+            for row in part["rows"]:
+                row[0] = "m"
+    out = replay("""
+      await box(); const out = [say()[1]]; for (let i = 0; i < 60; i++) key("PageDown"); await box(); key("End"); await box(); key("ArrowLeft"); await box(); out.push(say()[1]);
+      key("Home"); await box(); out.push(say()[1]); return out;""", rows(2 * 3600 - 60), change=change)
+    assert out == ["Kitchen, likely.", "Attic, likely.", "Kitchen, likely."]
+
+
+@needs_node
 def test_a_box_that_does_not_answer_is_asked_again_but_not_at_once(replay):
     out = replay("""
       lost = true; await box(); await wait(1); const out = [say()[0], asked.length, mo(el, "play").disabled]; timers(); await box(); out.push(asked.length);

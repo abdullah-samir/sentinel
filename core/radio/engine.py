@@ -55,7 +55,7 @@ from core.radio.asking import Pinger
 from core.radio import known as known_
 from core.radio.adapter import NoAdapter
 from core.radio.far_ear import BAND as FAR, KEY as FAR_KEY, Ear, FarEar
-from core.radio.parts import NO_BOARD, Answer, Part, complete, discover
+from core.radio.parts import CLOCK_SET, NO_BOARD, Answer, Part, complete, discover
 from core.radio.presence import Both, Presence
 from core.radio.singles import Singles
 from core.readiness import active_run
@@ -107,6 +107,7 @@ CARRIED = 600.0                            # after a walk with the box, until al
 EVENTS_HOUR = 20                           # of one part; the rest becomes one line
 PASSING_BY = ("last", "temp", "frames_s")  # of the board: a new number there is no news
 _CLOCK_STEP = 5.0                          # seconds that the time of day jumps by
+CLOCK_WAITS = 600.0                        # so long after a start somebody may still set it
 _VERB = re.compile(r"[a-z_]{1,20}")
 _REQUEST = re.compile(r"[0-9]{13}-[0-9a-f]{8}\.json")
 
@@ -288,6 +289,12 @@ class Box:
     def mono(self) -> float:
         return self._e.mono()
 
+    def clock_ok(self) -> bool:
+        """Is the time of day right? This Pi has no clock of its own: after a start it goes on with the time
+        at which it was switched off, until the network has set it. Before that nothing that comes from the
+        card has an age."""
+        return self._e.clock_ok()
+
     @property
     def said(self) -> Optional[protocol.Line]:
         """In ``frame``: this line, parsed, if it is one of the addition's."""
@@ -401,10 +408,10 @@ class Box:
 
     def store(self, name: str, value: Any) -> bool:
         """Keep a small file through a power cut. Every few minutes at most, or when
-        something happened: it goes to the SD card."""
+        something happened: it goes to the SD card. False when that was not possible; what
+        could not be read there is put aside, never written over (``files.keep``)."""
         try:
-            files.write_json(files.folder(self.config) / f"{_name(name)}.json", value,
-                             durable=True)
+            files.keep(files.folder(self.config) / f"{_name(name)}.json", value)
             return True
         except OSError as e:
             self._e.complain(f"{name} could not be saved: {e}")
@@ -504,6 +511,7 @@ class Engine:
         self._singles = Singles()
         self._single: Optional[dict] = None            # the last answer that is one pass
         self._asked: "queue.SimpleQueue[tuple]" = queue.SimpleQueue()
+        self._to_do: "queue.SimpleQueue[tuple]" = queue.SimpleQueue()      # see tell
         self._finished: "queue.SimpleQueue[tuple]" = queue.SimpleQueue()
         self._jobs: Dict[str, bool] = {}
         self._lent: List[threading.Thread] = []        # jobs with a borrowed adapter
@@ -530,6 +538,8 @@ class Engine:
         self._refused: Dict[str, float] = {}           # ... and was refused, when
         self._quiet_line = 0.0                         # until then the board sends proofs
         self._offset: Optional[float] = None           # the time of day against the steady clock
+        self.clock_set, self._clock_ok = Path(CLOCK_SET), False                # see clock_ok
+        self._made = mono()
         self._told: Dict[str, List[float]] = {}        # part -> when its last events were
         self._folder: Optional[Path] = None
         self.far = FarEar(self)                        # the ear for 5 GHz
@@ -590,6 +600,11 @@ class Engine:
         except queue.Empty:
             return Answer(False, "No answer in time. Try again.")
 
+    def tell(self, key: str, what: str, *args: Any) -> None:
+        """Have a part do something at the engine's next turn. For the dashboard itself: nobody waits for it, and
+        nobody can ask for it from outside, as with :meth:`ask`."""
+        self._to_do.put((key, what, args))
+
     def watch(self, key: str) -> None:
         """Somebody looks at this part; say it again every few seconds."""
         if key in KEYS:
@@ -641,6 +656,10 @@ class Engine:
             key, verb, args, by, until, answer = self._asked.get()
             if mono <= until:                          # else nobody waits for it any more
                 answer(self._answer(key, verb, args, by))
+        for _ in range(self._to_do.qsize()):
+            key, what, args = self._to_do.get()
+            if key in self.parts:
+                self._run(self.parts[key], what, *args)
         for p in self.parts.values():
             self._run(p, "tick", now)
         self._publish(now, mono)
@@ -782,10 +801,16 @@ class Engine:
         self._offset = offset
         if before is not None and abs(offset - before) > _CLOCK_STEP:
             log.info("radio: the clock was set by %+.0f s", offset - before)
+            self._clock_ok = True
             self.diary.clock_moved()
             self.diary_far.clock_moved()
             for p in self.parts.values():
                 self._run(p, "clock_moved", offset - before)
+
+    def clock_ok(self) -> bool:
+        """systemd says so, somebody has set it just now, or nobody has for ten minutes."""
+        self._clock_ok = self._clock_ok or self.mono() - self._made >= CLOCK_WAITS or self.clock_set.exists()
+        return self._clock_ok
 
     def need(self, key: str, needed: bool) -> None:
         (self._needs.add if needed else self._needs.discard)(key)

@@ -1,0 +1,191 @@
+/* Sentinel - © 2026 Abdullah Samir. All rights reserved.
+   What the drawer of the page Radar shows of rooms and devices: the view Rooms with its two lenses, the rows of the
+   devices, several entries that are one device, what happened, the walk, Help. Loaded after radar.css, radar-shared.css and
+   radar-house.css, only on that page. Green (--moves) is movement and nothing else; red only for deleting; cyan is what
+   somebody has chosen. The edge, the bar of the phone and the sheet "More" are in radar.css.
+
+   Mind .rd-in, .rd-n and .rd-rename: radar.css has them, too (the save form, "How it calculates", the saved records), so
+   here they are always written with the row that they stand in. */
+
+/* ================= every view of the drawer ================= */
+.rd-signs{position:absolute;width:0;height:0;overflow:hidden}
+@media (min-width:901px){.rd-titles .rd-far .rd-tab{min-height:32px}}
+/* a title with a lens beside it stays in sight like the others: only where the drawer itself scrolls */
+@media screen and (min-width:901px) and (min-height:600px){.rd-page>.rd-titles{position:sticky;top:0;z-index:2;margin:0 -22px;padding:0 60px 10px 22px;background:linear-gradient(#0f1623 86%,transparent)}}
+@media screen and (max-width:900px) and (min-width:320px) and (min-height:600px){.rd-page>.rd-titles{position:sticky;top:0;z-index:2;margin:0 -16px;padding:0 60px 8px 16px;background:linear-gradient(#0f1623 86%,transparent)} .rd-page>.rd-titles .rd-title{padding:13px 0 8px}}
+@media (max-width:900px){.rd-titles .rd-far .rd-tab{padding:4px 14px} .rd-rings .rd-tab{min-width:48px}}
+.rd-link{padding:0;border:0;background:none;color:var(--cyan);font:inherit;text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:3px} .rd-link:hover{color:var(--cyan-2)} .rd-link:focus-visible{outline:2px solid var(--cyan);outline-offset:3px;border-radius:3px}
+/* the keyboard: a ring round what has the focus, everywhere the same; radar.css gives chips only another colour of their edge */
+.rd-live :is(.rd-chip,.rd-at):focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+@media (forced-colors:active){.rd-live :focus-visible{outline:2px solid Highlight!important;outline-offset:2px}}
+/* while a question is open the rest of its view steps back: one thing at a time */
+.rd-page.is-asking :is(.rd-rm,.rd-dev,.rd-group,.rd-told,.rd-boxline,.rd-add,.rd-ready,.rd-other,.rd-choice,.rd-offer,.rd-empty,.rd-titles .rd-far,.rd-ear,.rd-ear-add,.rd-visits,.rd-res,.rd-how,.rd-doors,.mo-teach,.rd-chosen-row):not(.is-asked){opacity:.36;pointer-events:none}
+.rd-page.is-asking .mo-guide>:is(.r-acts,.rd-drop){display:none}                    /* the buttons of a dialogue wait: the question has its own */
+.rd-ask.is-in{animation:rd-in var(--dur) var(--ease-out)}
+/* what the view Rooms says of the watched rooms, and of a home of one room, is not said beside the picture at the same time */
+.rd-live[data-view=rooms]:has([data-mo=rooms-now]:not([hidden])) :is([data-mo=told],[data-mo=told-note],[data-mo=one-room]){display:none}
+/* on a phone both lines below "The radar is off" are to be seen beside an open drawer */
+@media screen and (max-width:900px){.rd-live.is-off[data-view]:not([data-view=""]) .rd-off{max-height:none}}
+/* the message of the page lies over the lower edge of an open drawer: what is behind it is held back */
+.rd-live[data-view]:not([data-view=""]) .rd-said{box-shadow:0 0 0 8px rgba(15,22,35,.92),0 -20px 28px 10px rgba(15,22,35,.8),var(--shadow-2)}
+
+/* ================= Rooms ================= */
+.rd-empty{display:grid;justify-items:center;gap:4px;margin:10px 0 6px;padding:26px 20px 22px;border:1px dashed var(--border-strong);border-radius:var(--r-lg);text-align:center} .rd-ask+.rd-empty{margin-top:14px}
+.rd-empty>i{display:grid;place-items:center;width:56px;height:56px;margin-bottom:8px;border-radius:50%;background:rgba(34,211,238,.1);color:var(--cyan-2)} .rd-empty>i .ic{width:28px;height:28px}
+.rd-empty b{font:700 19px/1.3 var(--font-display)} .rd-empty p{margin:0;max-width:30ch;font-size:14.5px;line-height:1.45;color:var(--ink-dim)}
+.rd-boxline{display:flex;align-items:center;gap:8px;margin:2px 0 6px;font-size:13.5px;color:var(--ink-dim)} .rd-boxline .rd-at{font-size:13px}
+/* what is told: only while a room is watched */
+.rd-told{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:4px 12px;align-items:center;margin:4px 0 10px;padding:12px 14px;border:1px solid var(--cyan-600);border-radius:var(--r);background:var(--glow-soft)}
+.rd-told>.ic{width:20px;height:20px;color:var(--cyan-2)} .rd-told b{font:600 15.5px/1.3 var(--font-sans);overflow-wrap:anywhere} .rd-told>p{grid-column:2/4;margin:0;font-size:13px;line-height:1.4;color:var(--ink-dim)} .rd-told .rd-switch{grid-column:2/4;font-size:13.5px}
+
+.rd-rooms{list-style:none;margin:0;padding:0}
+.rd-rm{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 8px;border-top:1px solid var(--hairline)} .rd-rm:first-child{border-top:0} .rd-live:not([data-view]) .rd-rm{display:block;padding:10px 0}
+.rd-rm-head{position:relative;display:grid;grid-template-columns:34px minmax(0,1fr) 14px;gap:0 12px;align-items:center;min-height:62px;padding:9px 0;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.rd-rm-head:focus-visible{outline:2px solid var(--cyan);outline-offset:2px} .rd-rm-head>.rd-grade{grid-row:1/3}
+.rd-rm-name{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 9px;min-width:0} .rd-rm-name b{font:600 16px/1.3 var(--font-sans);overflow-wrap:anywhere}
+.rd-rm-now{font:600 12.5px/1.3 var(--font-sans);color:var(--muted);white-space:nowrap}
+.rd-rm-in{grid-column:2;font-size:13px;line-height:1.35;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .rd-rm.is-open .rd-rm-in{white-space:normal}
+.rd-rm-head::after{content:"";grid-area:1/3/3/4;width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg) translate(-2px,-2px);transition:transform var(--dur)} .rd-rm-head:hover::after{border-color:var(--ink)}
+.rd-rm.is-open>.rd-rm-head::after{transform:rotate(-135deg) translate(-2px,-2px)}
+/* the room that is likely now is lit like on the plan: the tile, a dot and the word */
+.rd-rm.is-lit .rd-grade{border-color:var(--moves);background:rgba(74,222,128,.2);box-shadow:0 0 14px -4px rgba(74,222,128,.6)}
+.rd-rm.is-lit .rd-rm-now{color:var(--moves)} .rd-rm.is-lit .rd-rm-now::before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:var(--moves)}
+.rd-rm.is-also .rd-grade{border:1px dashed rgba(74,222,128,.65);background:rgba(74,222,128,.07)}
+.rd-rm.is-also .rd-rm-now{color:var(--ink-dim)} .rd-rm.is-also .rd-rm-now::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border:1.5px solid var(--moves);border-radius:50%}
+
+.rd-rm-watch{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:4px 12px 4px 10px;border:1px solid var(--border);border-radius:var(--r-pill);background:none;color:var(--ink-dim);font:600 12.5px var(--font-sans);cursor:pointer;transition:border-color var(--dur),color var(--dur)}
+.rd-rm-watch .ic{width:16px;height:16px} .rd-rm-watch:is(:hover,:focus-visible){border-color:var(--cyan);color:var(--ink)} .rd-rm-watch:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+.rd-rm-watch[aria-pressed=true]{border-color:var(--cyan);background:var(--glow-soft);color:var(--cyan-2)} .rd-rm-watch.is-shut{border-style:dashed;color:var(--muted)}
+
+.rd-rm-more{grid-column:1/-1;display:grid;gap:10px;margin:-2px 0 14px 46px} .rd-rm-more>p{margin:0} .rd-rm-say{font-size:14.5px;line-height:1.45;color:var(--ink)} .rd-rm-say+.mo-say{margin-top:-6px}
+.rd-rm-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px} .rd-rm-acts .btn{min-height:36px} .rd-rm-acts .rd-order{margin-left:auto;display:inline-flex;gap:4px}
+.rd-order button{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--border);border-radius:50%;background:none;color:var(--ink-dim);cursor:pointer} .rd-order button:is(:hover,:focus-visible){border-color:var(--cyan);color:var(--ink)} .rd-order button:focus-visible{outline:2px solid var(--cyan);outline-offset:1px} .rd-order button:disabled{opacity:.35;cursor:default;border-color:var(--border)} .rd-order .ic{width:16px;height:16px}
+:is(.rd-rm,.rd-dev) .rd-rename{display:flex;flex-wrap:nowrap;gap:8px} :is(.rd-rm,.rd-dev) .rd-rename input{flex:1 1 0;min-width:0;min-height:40px;font-size:15px} :is(.rd-rm,.rd-dev) .rd-rename .btn{min-height:40px} .rd-rename input[aria-invalid=true]{border-color:var(--warn)}
+.rd-rm-more>.rd-ask{margin-left:-46px}
+
+/* a new room: the last row of the list, and names that many homes have */
+.rd-add{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:0 12px;align-items:center;min-height:58px;padding:8px 0;border-top:1px solid var(--hairline)} .rd-rooms:empty+.rd-add{border-top:0}
+.rd-add>i{display:grid;place-items:center;width:34px;height:34px;border:1px dashed var(--border-strong);border-radius:var(--r-sm);color:var(--ink-dim)} .rd-add>i .ic{width:16px;height:16px} .rd-add:focus-within>i{border-color:var(--cyan);color:var(--cyan-2)}
+.rd-add input{min-width:0;min-height:40px;padding:6px 2px;border:0;border-bottom:1px solid transparent;border-radius:0;background:none;color:var(--ink);font:500 15px var(--font-sans)} .rd-add input::placeholder{color:var(--ink-dim);opacity:1} .rd-add input:focus{outline:none;box-shadow:none;border-bottom-color:var(--cyan)}
+.rd-add .btn{min-height:36px} .rd-add:not(:focus-within):not(.is-typed) .btn{display:none}
+.rd-ready{margin:0 0 10px 46px} .rd-chip.is-ready,.rd-ready .rd-chip{min-height:34px;padding:4px 13px;border-style:dashed;background:none;color:var(--ink-dim);font-size:13px} .rd-chip.is-ready[aria-pressed=true]{border-style:solid;background:var(--glow-soft);color:var(--cyan-2)}
+
+/* the walk: one card */
+.rd-walkcard{display:grid;grid-template-columns:42px minmax(0,1fr) auto;gap:2px 14px;align-items:center;padding:12px 14px 12px 12px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface-2)}
+.rd-walkcard>i{grid-row:1/3;display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:rgba(34,211,238,.1);color:var(--cyan-2)} .rd-walkcard>i .ic{width:22px;height:22px}
+.rd-walkcard b{font:600 15px/1.35 var(--font-sans)} .rd-walkcard p{grid-column:2;margin:0;font-size:13px;line-height:1.4;color:var(--ink-dim)} .rd-walkcard .btn{grid-area:1/3/3/4;min-height:38px}
+.rd-walkcard.is-first{border-color:var(--cyan-600);background:var(--glow-soft)}
+/* deleted rooms rest at the end of the list; and another place */
+.rd-rm.is-gone>.rd-rm-head{cursor:default;min-height:52px;padding:5px 0} .rd-rm.is-gone>.rd-rm-head::after{content:none} .rd-rm.is-gone b{font-weight:500;color:var(--ink-dim);text-decoration:line-through;text-decoration-color:var(--muted)}
+.rd-rm.is-gone .rd-grade{border-style:dashed;background:none} .rd-rm.is-gone .rd-grade>i{display:none} .rd-rm.is-gone .btn{min-height:34px} .rd-rm.is-gone>.rd-link{grid-column:1/-1;justify-self:start;min-height:40px;margin-left:46px}
+.rd-rm.is-gone.is-into b{text-decoration:none}
+.rd-other{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0;padding:14px 0 4px;border-top:1px solid var(--hairline);font-size:13.5px;color:var(--muted)}
+
+/* ================= the last hour by room: the same rooms, each with its strip ================= */
+.rd-hour-top{margin:6px 0 16px;font-size:17px;line-height:1.4;color:var(--ink-dim)} .rd-hour-top b{display:block;font:700 22px/1.25 var(--font-display);color:var(--ink);overflow-wrap:anywhere}
+.rd-hour{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.rd-hour li{display:grid;grid-template-columns:124px minmax(0,1fr) 46px;gap:0 12px;align-items:center;min-height:56px;border-top:1px solid var(--hairline)} .rd-hour li:first-child{border-top:0}
+.rd-hour b{font:600 15px/1.25 var(--font-sans);overflow-wrap:anywhere} .rd-hour small{font-size:12.5px;text-align:right;color:var(--ink-dim);font-variant-numeric:tabular-nums}
+.rd-hour svg{display:block;width:100%;height:32px;border-radius:6px;background:var(--deep)} .rd-hour .h-on{fill:var(--moves)} .rd-hour .h-hole{fill:var(--surface-4);opacity:.5} .rd-hour .h-tick{fill:none;stroke:rgba(126,172,208,.14);stroke-width:1;vector-effect:non-scaling-stroke}
+.rd-hour li.is-unknown b{font-weight:400;color:var(--ink-dim)} .rd-hour li.is-unknown .h-on{fill:var(--ink-dim)} .rd-hour li.is-quiet b{font-weight:500;color:var(--ink-dim)} .rd-hour li.is-quiet small{color:var(--muted)}
+.rd-hour.is-many li{min-height:42px} .rd-hour.is-many svg{height:26px}
+.rd-hour-ends{display:flex;justify-content:space-between;margin:6px 58px 0 136px;font-size:12px;color:var(--muted)}
+.rd-hour-key{display:flex;flex-wrap:wrap;gap:6px 18px;margin:16px 0 0;font-size:12.5px;color:var(--ink-dim)} .rd-hour-key span{display:inline-flex;align-items:flex-end;gap:7px} .rd-hour-key b{font-weight:400} .rd-hour-key i{flex:none;width:5px;height:15px;margin-bottom:2px;border-radius:2px;background:var(--moves)} .rd-hour-key i.k2{height:8px} .rd-hour-key i.k3{background:var(--ink-dim)} .rd-hour-key i.k4{width:12px;height:12px;border-radius:3px;background:var(--surface-4);opacity:.7}
+
+/* ================= Devices ================= */
+.rd-drawer .rd-choice{align-items:center;gap:10px;padding:0 0 10px;border-bottom:0} .rd-drawer .rd-watching{order:-1;display:flex;flex:1 1 100%;align-items:center;justify-content:space-between;gap:12px;min-height:40px;margin:0} .rd-drawer .rd-watching b{font-size:14.5px} .rd-drawer .rd-watching .btn{min-height:34px}
+.rd-drawer .rd-choice>.mo-say{flex:1 1 100%;margin-top:-4px;font-size:12.5px;color:var(--muted)}
+.rd-offer-row{display:grid;gap:8px} .rd-offer{margin:2px 0 6px;padding:12px 16px 14px;border:1px solid var(--cyan-600);border-radius:var(--r);background:var(--glow-soft)}
+.rd-offer p{margin:0;font-size:13.5px;line-height:1.45;color:var(--ink-dim)} .rd-offer p:first-child{font-size:15px;color:var(--ink);overflow-wrap:anywhere} .rd-offer p:first-child b{font-weight:600}
+.rd-offer .r-acts{display:flex;flex-wrap:wrap;gap:8px;margin:0} .rd-offer .btn{min-height:38px}
+.rd-drawer .mo-list{padding-top:0;border-top:0}
+.rd-devs{list-style:none;margin:6px 0 0;padding:0} .rd-devs>.rd-dev:first-child{border-top:0}
+/* the chips of the rooms stand in one column, so the small arrows of the rows stand below each other */
+.rd-devs>.rd-dev{grid-template-columns:minmax(0,1fr) 112px} .rd-devs>.rd-dev>.rd-at{justify-self:end}
+.rd-devs .rd-dev-head{position:relative;grid-template-columns:22px minmax(0,1fr) 14px} .rd-devs .rd-dev-head>b{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.rd-devs .rd-dev-head::after{content:"";grid-area:1/3/3/4;width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg) translate(-2px,-2px);transition:transform var(--dur)} .rd-devs .rd-dev-head:hover::after{border-color:var(--ink)} .rd-dev.is-open>.rd-dev-head::after{transform:rotate(-135deg) translate(-2px,-2px)}
+.k-phone>.rd-dev-head .rd-dev-mark{width:7px;height:12px;border-radius:1px} .k-light>.rd-dev-head .rd-dev-mark{width:5px;height:5px}
+.rd-dev .rd-n{display:inline-flex;align-items:center;gap:4px;margin:0;padding:1px 7px;border:1px solid var(--cyan-600);border-radius:var(--r-pill);font:600 11px/1.5 var(--font-sans);color:var(--cyan-2);font-variant-numeric:tabular-nums} .rd-dev .rd-n.is-rests{border-color:var(--border-strong);color:var(--muted)} .rd-dev .rd-n .ic{width:11px;height:11px}
+.rd-devs .rd-dev-head{align-content:center} .rd-devs .rd-dev-head>span:not([class]):empty{display:none}                                /* a name alone stands in the middle of its row */
+.rd-devs .mo-meter{position:absolute;grid-area:auto;left:32px;bottom:3px;width:150px;max-width:calc(100% - 60px);height:3px;visibility:hidden} .rd-devs .mo-meter.is-on{visibility:visible}                /* only while a line is restless, and no row grows by it */
+.rd-dev.is-off .rd-dev-head{opacity:.55}
+.rd-dev-more{grid-column:1/-1;display:grid;gap:12px;margin:0 0 16px 32px} .rd-dev-more>p{margin:0} .rd-dev-more .mo-say{font-size:13px}
+.rd-lines{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:var(--r);background:var(--surface-1)}
+.rd-lines li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:center;padding:9px 8px 9px 14px} .rd-lines li+li{border-top:1px solid var(--hairline)}
+.rd-lines b{font:600 14px/1.3 var(--font-sans);overflow-wrap:anywhere} .rd-lines span{grid-column:1;font-size:12.5px;color:var(--muted)} .rd-lines em{font-style:normal;color:var(--cyan-2)} .rd-lines .btn{grid-area:1/2/3/3;min-height:34px}
+.rd-dev-acts{display:flex;align-items:center;justify-content:space-between;gap:8px 12px} .rd-dev-acts .btn{flex:none;min-height:36px} .rd-dev-acts>:first-child{margin-right:auto} .rd-dev-acts+.mo-say{margin-top:-8px}
+/* choosing: the mark becomes a box to tick, and the bar at the lower edge of the drawer says what becomes of the ticked ones */
+.rd-devs.is-choosing>.rd-dev{grid-template-columns:minmax(0,1fr)} .rd-devs.is-choosing :is(.rd-at,.rd-dev.k-box,.rd-dev-more){display:none} .rd-devs.is-choosing .rd-dev-head::after{content:none}
+.rd-devs.is-choosing .rd-dev-head .rd-dev-mark{width:20px;height:20px;border:1.5px solid var(--border-strong);border-radius:6px;background:none;transform:none;clip-path:none}
+.rd-devs.is-choosing .rd-dev.is-chosen .rd-dev-mark{border-color:var(--cyan);background:var(--cyan) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2304121a' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 10.5l3.4 3.2L15 6.8'/%3E%3C/svg%3E") center/16px no-repeat}
+.rd-devs.is-choosing .rd-dev.is-chosen{background:linear-gradient(90deg,rgba(34,211,238,.08),transparent 70%)} .rd-devs.is-choosing .rd-dev-head[aria-disabled=true]{cursor:default;opacity:.45}
+.rd-page:has(>.rd-chosen:not([hidden])){padding-bottom:0}
+.rd-chosen{position:sticky;z-index:3;bottom:0;display:grid;gap:10px;margin:14px -22px 0;padding:12px 22px 16px;border-top:1px solid var(--border-strong);background:#121b2b;box-shadow:0 -18px 30px -18px rgba(0,0,0,.7)}
+.rd-chosen-row{display:grid;gap:10px} .rd-chosen-row>p:first-child{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0;font-size:14px;color:var(--ink-dim);overflow-wrap:anywhere} .rd-chosen-row>p b{margin-right:6px;color:var(--ink);font-weight:600}
+.rd-chosen .r-acts{display:flex;flex-wrap:wrap;gap:8px;margin:0} .rd-chosen .btn{flex:1 1 auto;min-height:42px;justify-content:center}
+.rd-chosen .rd-ask{border:0;border-radius:0;padding:0;background:none}
+@media (max-width:900px){.rd-chosen{margin:14px -16px 0;padding:12px 16px 14px} .rd-chosen .btn{min-height:46px}}
+@media (max-height:599px),(max-width:319px){.rd-chosen{bottom:calc(59px + max(4px,env(safe-area-inset-bottom)));padding-block:8px 10px;gap:6px}} @media (max-height:599px) and (min-width:320px){.rd-chosen{margin-inline:-20px;padding-inline:20px}}      /* here the page scrolls and not the drawer: the bar of the page lies at its lower edge */
+
+/* ================= History: today's rows, the room first (em.rd-in) ================= */
+.rd-event .rd-in{display:inline;min-height:0;margin:0;font:inherit;font-style:normal;color:var(--ink)} .rd-event i{font-style:normal} .rd-drawer .rd-event .rd-in+i,.rd-last .rd-event .rd-else,.rd-last li.is-unknown .rd-in,.rd-last li.is-unknown .rd-in+i{display:none}
+.rd-drawer .rd-events{max-height:none;overflow:visible} .rd-drawer .rd-events li{border-top:1px solid var(--hairline)} .rd-drawer .rd-events li:first-child{border-top:0}
+.rd-drawer .rd-event{grid-template-columns:66px minmax(0,1fr);align-items:center;row-gap:0;min-height:50px;padding:7px 0;font-size:13px;color:var(--muted)} .rd-drawer .rd-event b{font:500 13px var(--font-mono);color:var(--ink-dim)} .rd-drawer .rd-event:hover{background:none} .rd-drawer .rd-event:hover .rd-in{color:var(--cyan-2)}
+.rd-drawer .rd-event>span{display:block;line-height:1.35} .rd-drawer .rd-event .rd-in{display:block;font:600 15px/1.3 var(--font-sans);color:var(--ink);overflow-wrap:anywhere}
+.rd-drawer .rd-events li.is-unknown .rd-in{font-weight:400;color:var(--ink-dim)}
+/* a room is watched: its movements stand out, the others are quieter and say "Elsewhere" */
+.rd-drawer .rd-events li.is-watched{margin:0 -10px;padding:0 10px;border-radius:var(--r-sm);border-top-color:transparent;background:var(--glow-soft);box-shadow:inset 3px 0 0 var(--cyan)} .rd-drawer .rd-events li.is-watched+li{border-top-color:transparent}
+.rd-drawer .rd-events li.is-else .rd-in{font-weight:500;color:var(--ink-dim)}
+.rd-drawer .rd-events .rd-day{padding:14px 0 6px;border-top:0}
+
+/* ================= Set up, and the walk ================= */
+.rd-learn li.is-first{border-color:var(--cyan-600);background:var(--glow-soft)}
+.rd-visits{list-style:none;margin:16px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rd-visits li{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;padding:8px 14px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface-2);font:600 14.5px/1.25 var(--font-sans);overflow-wrap:anywhere} .rd-visits .mo-dots{flex:none}
+.rd-visits li.is-full{border-color:var(--cyan-600)} .rd-visits li.is-none{border-style:dashed;background:none;color:var(--ink-dim);font-weight:500}
+.rd-walk .rd-walk-big{margin:4px 0 0;font:700 30px/1.15 var(--font-display);color:var(--ink)} .rd-walk .rd-walk-then{margin:-4px 0 0;font:400 14.5px/1.45 var(--font-sans);color:var(--ink-dim)}
+.rd-walk .rd-walk-left{margin:0;padding:2px 0 2px 12px;border-left:3px solid var(--warn);font-size:14.5px;line-height:1.45;color:var(--ink)}
+.rd-res{list-style:none;margin:4px 0 0;padding:0} .rd-res li{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:0 12px;align-items:center;min-height:52px;border-top:1px solid var(--hairline)}
+.rd-res b{font:600 15px/1.3 var(--font-sans);overflow-wrap:anywhere} .rd-res span{display:block;font-size:12.5px;color:var(--muted)} .rd-res em{font-style:normal;font:600 14px var(--font-sans);font-variant-numeric:tabular-nums;color:var(--ink-dim)}
+.rd-how{margin:0;font-size:13px;color:var(--ink-dim)} .rd-how summary{min-height:30px;display:flex;align-items:center;gap:8px;width:max-content;cursor:pointer;color:var(--cyan);list-style:none} .rd-how summary::-webkit-details-marker{display:none} .rd-how summary::before{content:"";width:6px;height:6px;border:solid var(--cyan);border-width:0 2px 2px 0;transform:rotate(-45deg)} .rd-how[open] summary::before{transform:rotate(45deg)} .rd-how summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px;border-radius:3px} .rd-how p{margin:6px 0 0;line-height:1.5}
+.mo-guide .rd-drop{margin:14px 0 0;font-size:13.5px;color:var(--muted)}
+[data-mo=walk-asks]>.rd-ask,[data-mo=guide-asks]>.rd-ask,[data-mo=roomer-ask]>.rd-ask{margin-top:16px} .rd-walk .rd-boxline{margin:0}
+.rd-ear>.rd-ask{grid-column:1/-1;margin-top:8px}
+.rd-wait{height:4px;margin-top:18px;border-radius:2px;overflow:hidden;background:var(--surface-4)} .rd-wait::after{content:"";display:block;width:34%;height:100%;border-radius:2px;background:var(--cyan);animation:rd-wait 1.6s ease-in-out infinite alternate} @keyframes rd-wait{to{transform:translateX(194%)}}
+/* the room you are in and the visits are cyan, not green: green is movement alone */
+.rd-walk .rd-door.is-in{border-color:var(--cyan);background:var(--glow-soft);box-shadow:inset 0 0 0 1px var(--cyan)} .rd-walk .rd-door.is-in small{color:var(--cyan-2)} .rd-walk .rd-door.is-long{background:none} .rd-walk .rd-door.is-long small{font-weight:600}
+:is(.rd-walk,.rd-visits,.mo-teach) .mo-dots i.on{background:var(--cyan-2);border-color:var(--cyan-2)} .rd-walk .mo-dots i.now{border-color:var(--cyan-2);animation-name:rd-here} @keyframes rd-here{50%{background:var(--cyan-2)}}
+/* on a phone the walk fills the screen (as before): what it asks stands above, its buttons lie at the lower edge, in reach of the thumb */
+@media (max-width:700px),(max-height:500px){
+  .rd-walk.is-still{display:flex;flex-direction:column;min-height:100dvh} .rd-walk.is-still>[data-mo=walk-asks]:has(>.rd-ask){margin-top:auto} .rd-walk.is-still>.r-acts{margin-top:auto;padding-top:20px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px} .rd-walk.is-still>.r-acts .btn{min-height:48px;justify-content:center}
+  .rd-walk.is-still h3{font-size:24px} .rd-walk.is-still .rd-drop{margin-top:10px;text-align:center}
+}
+
+/* ================= Help ================= */
+.rd-first-say{margin:2px 0 14px;font-size:17px;line-height:1.45;color:var(--ink)}
+.rd-faq{border-top:1px solid var(--hairline)} .rd-faq:last-of-type{border-bottom:1px solid var(--hairline)}
+.rd-faq>summary{display:grid;grid-template-columns:28px minmax(0,1fr) 14px;gap:0 12px;align-items:center;min-height:52px;font:600 15px/1.3 var(--font-sans);cursor:pointer;list-style:none} .rd-faq>summary::-webkit-details-marker{display:none}
+.rd-faq>summary .ic{width:20px;height:20px;color:var(--cyan-2)} .rd-faq>summary::after{content:"";width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg) translate(-2px,-2px);transition:transform var(--dur)} .rd-faq[open]>summary::after{transform:rotate(-135deg) translate(-2px,-2px)}
+.rd-faq>summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px;border-radius:var(--r-sm)} .rd-faq:focus{outline:none}
+.rd-faq>div{margin:0 0 16px 40px;font-size:14.5px;line-height:1.55;color:var(--ink-dim)} .rd-faq>div p{margin:0 0 8px} .rd-faq>div b{color:var(--ink);font-weight:600}
+.rd-faq dl{margin:0} .rd-faq dt{margin-top:12px;font-weight:600;color:var(--ink)} .rd-faq dt:first-child{margin-top:0} .rd-faq dd{margin:2px 0 0} .rd-faq dd :is(ul,ol){margin:0;padding-left:20px}
+.rd-live .rd-faq .mo-key{margin-bottom:10px}
+
+/* ================= phones ================= */
+@media (max-width:900px){
+  .rd-rm-watch{min-height:44px;padding:4px 14px 4px 12px;font-size:13px} .rd-rm-head{min-height:64px}
+  :is(.rd-rm-acts,.rd-dev-acts,.rd-offer,.rd-lines,.rd-walkcard,.rd-add) .btn,.rd-drawer .rd-watching .btn{min-height:44px} .rd-order button{width:44px;height:44px}
+  .rd-rm-more{margin-left:0} .rd-rm-more>.rd-ask{margin-left:0} .rd-dev-more{margin-left:0}
+  .rd-hour li{grid-template-columns:104px minmax(0,1fr) 44px} .rd-hour-ends{margin:6px 56px 0 116px}
+  .rd-visits li{min-height:52px} .rd-rm.is-gone .btn{min-height:44px} .rd-link{min-height:44px} .rd-how summary{min-height:44px}
+  .rd-live :is(.rd-rm,.rd-dev) .rd-rename :is(input,.btn),.rd-live .mo-rooms :is(input,.btn),.rd-live .rd-roomer .btn{min-height:44px} .rd-ear-add .rd-link{display:flex;align-items:center}
+  .rd-chip.is-ready,.rd-ready .rd-chip{min-height:44px;padding:6px 15px;font-size:14px} .rd-ready{margin-left:0}
+}
+/* colours of the person's own (Windows' contrast themes): what is only a coloured mark elsewhere takes one of them */
+@media (forced-colors:active){
+  .rd-rm.is-lit .rd-grade,.rd-rm-watch[aria-pressed=true],.rd-drawer .rd-events li.is-watched,.rd-dev.is-chosen .rd-dev-mark,.rd-chip[aria-pressed=true],.rd-door.is-in{border:2px solid Highlight} .rd-ask,.rd-told,.rd-offer{border:1px solid}
+  .rd-grade[data-word=here]::after,.rd-rm.is-lit .rd-rm-now::before,.rd-dev:not(.k-none) .rd-dev-mark,.rd-switch>i::after,.mo-dots i.on,.mo-clock i i,.rd-wait::after{background:CanvasText} .rd-switch[aria-checked=true]>i::after{background:Canvas} .rd-devs .mo-meter{background:GrayText} .rd-devs .mo-meter>i{background:Highlight}
+  .rd-devs.is-choosing .rd-dev:not(.is-chosen) .rd-dev-mark{background:none} .rd-devs.is-choosing .rd-dev.is-chosen .rd-dev-mark{background:Highlight;forced-color-adjust:none}
+  .rd-hour svg{background:Canvas;outline:1px solid GrayText} .rd-hour .h-on{fill:Highlight} .rd-hour .h-hole,.rd-hour .h-tick{fill:GrayText} .rd-hour li.is-unknown .h-on{fill:CanvasText} .rd-hour-key i{background:Highlight} .rd-hour-key i.k3{background:CanvasText} .rd-hour-key i.k4{background:GrayText}
+}
+@media (prefers-reduced-motion:reduce){.rd-wait::after{width:100%;opacity:.5}}

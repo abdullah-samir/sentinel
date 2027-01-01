@@ -161,7 +161,7 @@ the name of your Pi, or `http://` and its number. If neither works, your backup 
 this way in: [The dashboard in your network](README.md#the-dashboard-in-your-network) says which
 line is missing. Until then take the public address, or from your computer
 `ssh -L 8000:127.0.0.1:8000 sentinel@<address of the Pi>` and then <http://127.0.0.1:8000>.
-The password is the one of the old Pi. Under *Reports* are its old reports.
+The password is the one of the old Pi. Under *Runs* are its old reports.
 
 ## When something does not work
 | What you see | What to do |
@@ -216,8 +216,11 @@ Copy that one to another computer.
 - Sign-ins: GitHub, Claude and its conversations, Tailscale, Raspberry Pi Connect.
 - In a small one: what `install.sh` downloads. `MANIFEST/left-out.txt` in the archive lists it.
 - In a small one also: what the [radio features](RADIO.md) noted by themselves (which device was new
-  when, attacks, walks through the rooms, hours). The switches, the places of your devices, which
-  lines the radar watches, and what you taught the radar and the live picture are in it.
+  when, attacks, hours). The switches, your rooms, the places of your devices and of the box, which
+  lines and rooms the radar watches, and what you taught the radar and the live picture are in it.
+- In a small one also: **the plan of the home** that you drew on the page *Radar*, and your walks through its
+  rooms. A small backup is made to be uploaded, and there everybody can read it. A full backup has both.
+  You can also save the plan as a file on the page itself, and read it there again.
 - The extra ears of the radar need nothing: which ear stands where, and its key, is in every backup,
   so the ears find the new Pi and go on. That key is as secret as the saved Wi-Fi passwords, which are
   in the backup as well. When you give away or publish a backup, change the Wi-Fi password, and set up

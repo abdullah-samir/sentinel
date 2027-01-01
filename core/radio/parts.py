@@ -33,6 +33,7 @@ log = logging.getLogger("sentinel.radio")
 STATES = ("ok", "learning", "waiting", "off", "not_installed", "unavailable", "error")
 LEVELS = ("good", "note", "warn", "bad", "none")
 HEADLINE_MAX = 34                          # letters; more does not fit on the panel
+CLOCK_SET = "/run/systemd/timesync/synchronized"       # there once the time of day is right
 NO_BOARD = "Plug the sensor board into a USB port of the Pi. It starts by itself then."
 SILENT = "The sensor board says nothing. Unplug it and plug it in again."
 

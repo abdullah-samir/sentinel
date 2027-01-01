@@ -207,6 +207,7 @@ def test_the_real_loop_counts_the_answers(monkeypatch):
         number += 1
     assert asker.busy and asker.beam in {"d0", "d1", "d2", "d3"} and asker.looking == 0
     assert asker.answers("d1") == 1.0 and asker.answers("d9") is None
+    assert set(asker.usual()) == set(asker.rates()) == set(asker.seen()) and all(2 < ms < 6 for ms in asker.usual().values())
     assert {ip for _, ip in net.sent} == {f"192.0.2.{i}" for i in (1, 2, 3, 4, 200, 201)}
     assert all(len(data) == 16 and data[0] == 8 for data, _ in net.sent)
     told = asker.told()                                # only of devices that are lines

@@ -115,7 +115,7 @@ def test_from_the_press_to_yes_and_no(lab):
     assert lab.watch("motion", 1) == [] and not pings(lab)
 
     answer = lab.ask("motion", "on")
-    assert answer.ok and answer.words == "Switched on. The first answer comes in a few seconds."
+    assert answer.ok and answer.words == "Switched on. The first answer usually comes within half a minute."
     p = pulse(lab)
     assert (p["now"], p["lasts"], p["moved"], p["much"]) == ("begins", 0, None, False)
     v = view(lab)
@@ -387,6 +387,17 @@ def test_a_silent_board_is_a_pause_and_never_calm(fitted):
     fitted.board.silent = False
     fitted.run(45)
     assert now(fitted) == "still" and pings(fitted) and view(fitted)["fitted"]
+
+
+def test_on_the_road_where_nobody_is_heard_it_does_not_give_up_asking(fitted):
+    """An older addition that knows nothing of everybody's waves is left alone after four tries. This one has told them."""
+    there = [r for r in fitted.air.radios.values() if r.on]
+    for r in there:
+        r.on = False
+    assert now(fitted.run(60)) != "still"
+    for r in there:
+        r.on = True
+    assert now(fitted.run(60)) == "still"
 
 
 def test_a_pulled_cable_ends_the_pings_at_once_and_it_goes_on_when_it_is_back(fitted):
@@ -892,16 +903,18 @@ def test_a_box_that_was_moved_while_it_was_off_forgets_its_directions(tmp_path, 
     assert part(lab).place.directions.any is kept
 
 
-def test_begin_anew_forgets_the_place_and_the_curve(fitted):
+def test_begin_anew_forgets_the_curve_and_not_the_place(fitted):
+    """What is usual on each line is learned again. The box has not been carried by that, so the directions stay."""
     fitted.air.scene("movement")
     fitted.run(5)
     p, before = turned(fitted), part(fitted).run
     fitted.air.scene("still")
     assert fitted.ask("motion", "anew").ok and p.run is not before
     v = view(fitted)
-    assert v["now"] == "begins" and not v["looked"] and p.teacher.here is None
+    assert v["now"] == "begins" and p.teacher.here is None
     fitted.run(10)
     assert now(fitted) == "still" and pulse(fitted)["moved"] is None and fitted.board.motion
+    assert view(fitted)["looked"] and p.place.north == 10.0
     fitted.ask("motion", "off")
     assert not fitted.ask("motion", "anew").ok                # it never starts it
 

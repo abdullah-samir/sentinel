@@ -222,6 +222,40 @@ def test_a_blade_has_no_memory_and_a_motor_one_tone():
     assert V.tone(seen(r, 640, move=walk(r, 1.0, ways=30))) == 0
 
 
+def loud(s, times):
+    """The same waves with the rest of the wave so much above its noise."""
+    s.rest = s.rest * times
+    return s
+
+
+def test_a_blade_that_is_a_little_alike_is_a_machine_after_four_seconds():
+    r, movers = np.random.default_rng(16), V.Movers()
+    some = lambda t: 1.6 * walk(r, 1.0)(t) + 5 * r.standard_normal((len(t), V.WIDTH))      # noqa: E731
+    first = V.Memory.of(seen(r, 720, move=some)).short
+    assert V.NO_MEMORY < first < V.HARDLY
+    said = [movers.judge(now, {"d1": seen(r, 720, now=now, move=some)}).lines["d1"].machine
+            for now in np.arange(8, 13, .5)]
+    assert not any(said[:V.TIMES_OF - 1]) and said[V.TIMES_OF - 1]
+
+
+def test_no_memory_proves_nothing_while_the_rest_of_the_wave_is_loud():
+    """So it is with a few wild waves."""
+    r, movers = np.random.default_rng(17), V.Movers()
+    for now in np.arange(8, 20, .5):
+        s = loud(seen(r, 720, now=now, move=walk(r, 40.0, much=9.0)), V.ALONE * 1.2)
+        assert V.Memory.of(s).short < V.HARDLY
+        assert not movers.judge(now, {"d1": s}).lines["d1"].machine
+
+
+def test_beside_a_sender_with_two_antennas_no_memory_proves_nothing():
+    """There real walkers had none either (a home router, twelve walks of strangers)."""
+    r, movers = np.random.default_rng(18), V.Movers()
+    for now in np.arange(8, 20, .5):
+        s = seen(r, 720, now=now, move=walk(r, 40.0, much=9.0))
+        s.first = V.TWO_LEVEL
+        assert not movers.judge(now, {"d1": s}).lines["d1"].machine
+
+
 # --- speed ------------------------------------------------------------------------------
 @pytest.mark.parametrize("metres,said", [(.3, "slow"), (1.1, "walk")])
 def test_the_speed_in_words(metres, said):

@@ -343,9 +343,9 @@ class Outposts:
                                                       key=lambda t: t.ear.letter)
                     if not t.ear.gone]
 
-    def place(self, letter: str, room: str) -> str:
-        """The ear stands in another room now. "" or why that could not be saved."""
-        why = book_.place(self._config, letter, room)
+    def place(self, letter: str, room: str = "", id_: str = "") -> str:
+        """The ear stands in another room now: by its name, or by its id. "" or why that could not be saved."""
+        why = book_.place(self._config, letter, room, id_)
         self.look()
         return why
 

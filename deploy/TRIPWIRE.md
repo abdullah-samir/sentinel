@@ -94,7 +94,7 @@ so, and says nothing.
 
 ## Being told
 
-- **The page** changes by itself, without a reload, and every other page shows a bar.
+- **The page** changes by itself, without a reload, and nearly every other page shows a bar.
 - **The front panel** lights up, names the device, and OK opens the story. On *System*, *Screen* you
   can choose that it stays dark. Somebody who is using the panel is not interrupted.
 - **A message** by the ways that you have set up for alerts (e-mail or a webhook), at most

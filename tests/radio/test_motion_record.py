@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from core.radio import files, motion_book as book, motion_record
+from core.radio import files, motion_book as book, motion_record, room_book
 from core.radio.motion_lines import EDGE
 from core.radio.motion_past import LETTERS, TREMBLES, Past
 from core.radio.motion_record import Records
@@ -99,6 +99,35 @@ def radar(tmp_path):
 
 def states(rec):
     return "".join(row[0] for part in rec["parts"] for row in part["rows"])
+
+
+# --------------------------------------------------------------------------- which rooms were lit
+KITCHEN, HALL = "r0c17c4", "r0a11aa"
+
+
+def test_the_rooms_of_a_movement_are_noted_second_for_second(radar):
+    room_book.make_again(radar.box.config, room_book.Book(tuple(
+        room_book.Room(i, n, "h1a2b3c") for i, n in ((KITCHEN, "Kitchen"), (HALL, "Hall"))), (room_book.Home("h1a2b3c", (NET,)),), NET))
+    radar.run(20).run(15, "m", rooms=(KITCHEN, HALL)).run(5, "m", rooms=("", HALL)).run(4, "m").run(80, rooms=(KITCHEN,))
+    part, = radar.all()["parts"]
+    said = book.lit(part, len(part["rows"]))
+    assert said[20:44] == [(KITCHEN, HALL)] * 15 + [("", HALL)] * 5 + [()] * 4 and not any(said[:20] + said[44:])      # calm: none
+    assert ["in" in x for x in radar.lines("rows") if x["sum"]["m"]] == [True] * sum(x["sum"]["m"] > 0 for x in radar.lines("rows"))
+    assert not any("in" in x for x in radar.lines("rows") if not x["sum"]["m"])
+    newest = radar.lines("event")[-1]
+    assert (newest["room"], newest["in"], newest["lasts"]) == ("Kitchen", KITCHEN, 24)      # named for more than half of it
+
+
+def test_a_movement_names_three_devices_and_not_three_lines_of_one(radar):
+    """The router is there three times; while it is one device on the page it is named once."""
+    radar.scene = points((*NAMES, "television"))
+    shares = {"router": .5, "d1": .9, "d2": .8, "d3": .6, "d4": .7}
+    radar.run(10).run(6, "m", shares=shares, of={"d1": "router", "d2": "router"}).run(10)
+    assert radar.lines("event")[-1]["lines"] == ["router", "d4", "d3"]
+    radar.run(6, "m", shares=shares).run(10)
+    assert radar.lines("event")[-1]["lines"] == ["d1", "d2", "d4"]
+    rows = [row for part in radar.all()["parts"] for row in part["rows"] if row[0] == "m"]
+    assert len(rows) == 12 and len({row[1] for row in rows}) == 1 and len(rows[0][1]) == 5         # every line, as it was
 
 
 # --------------------------------------------------------------------------- when it writes

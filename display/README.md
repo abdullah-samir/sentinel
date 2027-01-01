@@ -154,7 +154,7 @@ the radio addition on the board. *Wi-Fi heard* counts the Wi-Fi frames a second 
 channel and works without it. Both cards are only there once the board has said a number, and with
 the first one System has four small graphs, the two temperatures ("Pi" and "ESP") side by side.
 
-**The live picture** (page Radio) runs while the board looks at the band about ten times a second:
+**The live picture** (page Radio) runs while the board looks at the band several times a second:
 each row of pixels is a tenth of a second, the newest on top, four seconds in all. The bright bars
 are the last second, the faint ones behind them the last minute. While the board goes slower, a row
 is a second; the line below the names then says so, and what OK opens says why. The sheet draws up
@@ -246,7 +246,7 @@ contains it, as every Wi-Fi code does: whoever can photograph the screen can joi
 The panel keeps two records in `data/state`, whatever page is open, also while the screen is dark
 and on a read-only panel: the times without internet in `panel_dropouts.json`, and what the firmware
 has told of the power supply in `panel_supply.json`. (The radio features write their files in the
-dashboard's service, not here; nothing about movement is written down anywhere.) The two records
+dashboard's service, not here, the days of the movement radar too.) The two records
 hold when, how long or how often, and what it was, and no name or address of a network. Both are
 written in the same way, to spare the SD card: only when there is something new, once a minute at
 most, and always as a whole. What cannot be written is tried again. The Pi has no clock of its own,

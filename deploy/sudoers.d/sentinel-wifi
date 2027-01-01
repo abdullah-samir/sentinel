@@ -2,7 +2,7 @@
 #
 # The dashboard/app runs as the unprivileged `sentinel` user, but putting the
 # USB adapter into monitor mode (iw/ip) and capturing (airodump-ng) require root.
-# This grants ONLY those three binaries, passwordless — nothing broad. The module
+# This grants ONLY the four binaries named below, passwordless — nothing broad. The module
 # calls them via `sudo -n`, so a missing rule fails fast instead of hanging.
 #
 # Install:  sudo install -m 0440 deploy/sudoers.d/sentinel-wifi /etc/sudoers.d/sentinel-wifi

@@ -28,7 +28,9 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Collection, Deque, Dict, List, Optional, Sequence, Tuple
+
+from core.radio.motion_more import Seen, is_late
 
 log = logging.getLogger("sentinel.radio")
 
@@ -73,6 +75,7 @@ class _Row:
     judged: float = 0.0
     last: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))    # ms, None:
     usual: Optional[float] = None          # how quick it is here, ms                   no answer
+    since: Optional[float] = None          # the first question after its last answer
 
     @property
     def away(self) -> float:
@@ -91,6 +94,22 @@ class _Row:
         if now is not None:
             old = now if self.usual is None else self.usual
             self.usual = old + (.3 if now < old else .02) * (now - old)
+
+    def lost(self) -> int:
+        """So many of its last forty answers stayed away."""
+        return sum(ms is None for ms in list(self.last)[-40:])
+
+    def badly(self) -> Optional[bool]:
+        """Did it answer its last ten late, or three of them not at all? None: not known yet."""
+        last = list(self.last)[-10:]
+        good = sorted(ms for ms in last if ms is not None)
+        if len(last) < 10 or self.usual is None:
+            return None
+        if len(good) < 8:
+            return True
+        now = good[len(good) // 2]
+        return now > self.usual + SLACK_MS and is_late(Seen(now / max(1.0, self.usual),
+                                                            usual=self.usual))
 
     def slow(self) -> Optional[float]:
         """How many times slower it answers than usual. None: not known."""
@@ -188,6 +207,9 @@ class Round:
     def asked(self, number: int, key: str, mono: float) -> None:
         if key:
             self._open[number] = key, mono
+            row = self.rows.get(key)
+            if row is not None and row.since is None:
+                row.since = mono
 
     def answered(self, number: int, ip: str, mono: float) -> None:
         key, at = self._open.get(number, ("", 0.0))
@@ -195,6 +217,7 @@ class Round:
         if row is not None and row.ip == ip:
             del self._open[number]
             row.last.append(1000 * (mono - at))
+            row.since = None
             self.told.append((key, at, mono))
             self.sent += 1
 
@@ -219,6 +242,19 @@ class Round:
                 row.less = max(.05, row.less / 2)
             elif row.less < 1:
                 row.less = min(1.0, row.less * 1.5)
+
+    def seen(self, mono: float) -> Dict[str, Seen]:
+        """How each device answers now, for ``motion_more``."""
+        return {k: Seen(r.slow(), r.lost(), mono - r.since if r.since is not None else 0.0,
+                        0.0, r.usual, r.rate * r.less)
+                for k, r in self.rows.items()}
+
+    def suffers(self, but: Collection[str] = ()) -> bool:
+        """Does at least every second one answer badly now? Those in ``but`` are not counted: they
+        are asked more than others. Who is asleep or gone says nothing."""
+        all_ = [b for k, r in self.rows.items() if k not in but and r.away <= SILENT
+                and (b := r.badly()) is not None]
+        return len(all_) >= 3 and 2 * sum(all_) >= len(all_)
 
     def slower(self) -> float:
         """How many times slower the one in the middle answers than usual."""
@@ -333,6 +369,24 @@ class Asker:
         with self._lock:
             row = self._round.rows.get(key)
             return None if row is None or not row.last else 1 - row.away
+
+    def seen(self) -> Dict[str, Seen]:
+        with self._lock:
+            return self._round.seen(self._mono())
+
+    def suffers(self, but: Collection[str] = ()) -> bool:
+        with self._lock:
+            return self._round.suffers(but)
+
+    def rates(self) -> Dict[str, float]:
+        """Who is asked, and how many times a second."""
+        with self._lock:
+            return {k: r.rate * r.less for k, r in self._round.rows.items()}
+
+    def usual(self) -> Dict[str, Optional[float]]:
+        """After how many milliseconds each of them usually answers; None: not known yet."""
+        with self._lock:
+            return {k: r.usual for k, r in self._round.rows.items()}
 
     def told(self) -> List[Answer]:
         """Every answer since the last call. Between the question and the answer the device has

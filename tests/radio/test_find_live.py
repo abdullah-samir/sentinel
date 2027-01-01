@@ -10,7 +10,7 @@ from dataclasses import replace
 import pytest
 
 from core import adapters, ear
-from core.radio import adapter, find_words, part_find, places
+from core.radio import adapter, find_words, part_find, places, room_book
 from core.radio.find_math import NEAR, WORDS, Meter, step_of, usable
 from core.radio.known import Heard, Known, Point
 from core.radio.link import Reading as LinkReading
@@ -1003,16 +1003,18 @@ def test_what_it_says_when_nobody_searches(make):
 # --------------------------------------------------------------------------- #
 def test_a_place_is_written_down_and_shown_at_once(make):
     lab = make(addition=True)
+    room_book.enter(lab.config, sim.ROUTER)                # as the movement radar does it; it is not in this lab
     ask(lab, "start", key=LAMP)
     lab.watch("find", 2)
     assert ask(lab, "place", key=LAMP, text="  Kitchen,\n in a cupboard ").data == {
         "place": "Kitchen, in a cupboard"}
     view = lab.view("find")
     assert not view["active"] and view["ended"] is None and nothing_left(lab)
-    assert view["places"] == [{"key": LAMP, "name": "lamp", "place": "Kitchen, in a cupboard",
-                               "at": lab.time - 3}]
+    assert [{k: v for k, v in p.items() if k != "room"} for p in view["places"]] == [
+        {"key": LAMP, "name": "lamp", "place": "Kitchen, in a cupboard", "at": lab.time - 3}]
+    assert view["places"][0]["room"]                       # the id of the kitchen: another one every time
     assert view["headline"] == "1 device has a place" and view["used"] == [
-        "Kitchen, in a cupboard"]
+        "Kitchen", "Kitchen, in a cupboard"]           # the rooms of the home are offered before the places
     assert [r["place"] for r in view["candidates"] if r["key"] == LAMP] == [
         "Kitchen, in a cupboard"]
     part = part_of(lab)

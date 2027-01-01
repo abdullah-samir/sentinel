@@ -63,6 +63,51 @@ def test_a_device_of_an_own_access_point_is_ours_also_when_the_board_does_not_sa
     assert [x.name for x in all_.all.values()] == ["Router", "lamp"]
 
 
+def test_who_was_a_stranger_until_the_network_was_known_is_no_light_any_more():
+    """After a trip the board names nobody at first. Else the box would go on hearing itself as a sender of another network,
+    so near that it says nothing but "calm"."""
+    out = Lines("", lambda mac: "")
+    out.who(Who((Sender(0, "", 0, False), Sender(1, "", 0, False), Sender(2, "", 0, False))), BOOK, HOME, {}, 0.0)
+    assert [x.kind for x in out.all.values()] == ["light"] * 3
+    out.moved_on(ROUTER)
+    out.router(1.0, "Router", "192.0.2.1", -50)
+    out.who(Who((Sender(0, ROUTER, 0, True), Sender(1, LAMP, 0, True), Sender(2, PI, 0, True))), BOOK, HOME, {}, 1.0)
+    assert [x.name for x in out.all.values()] == ["Router", "lamp"]
+    says(out, 2, at=1.0)
+    assert out.with_number(2) is None, "what the box sends itself is no line"
+
+
+def test_an_access_point_of_another_place_is_none_of_ours_here_although_the_board_still_says_so():
+    """It remembers four that it was told. In the office those at home are still among them, with all whom it has heard
+    there, and nobody of them stands in the office."""
+    there, rows = replace(HOME, elsewhere=frozenset({THEIRS})), (Sender(0, ROUTER, 0, True), Sender(1, LAMP, 0, True),
+                                                                 Sender(7, THEIRS, 7, True), Sender(8, LAPTOP, 7, True))
+    out = Lines(ROUTER, lambda mac: "")
+    out.router(0.0, "Router", "192.0.2.1", -50)
+    out.who(Who(rows), BOOK, there, {}, 0.0)
+    assert [(x.name, x.kind) for x in out.all.values()] == [
+        ("Router", "router"), ("lamp", "fixed"), ("Light 1", "light"), ("Light 2", "light")]
+    assert set(out.keys) == {LAMP.lower()}, "and nobody else gets a key here"
+    out.who(Who(rows), BOOK, HOME, {}, 1.0)
+    assert LAPTOP.lower() in out.keys, "at home it is"
+
+
+@pytest.mark.parametrize("parts", [1, 2])
+def test_who_stands_in_the_list_before_that_access_point_is_not_here_either(parts):
+    """The board numbers them as it has heard them, and a long list comes in two parts. Until the second one is there nobody
+    knows where the access point of the first ones is."""
+    there, rows = replace(HOME, elsewhere=frozenset({THEIRS})), (
+        Sender(0, ROUTER, 0, True), Sender(2, LAPTOP, 8, True), Sender(3, LAMP, 0, True), Sender(8, THEIRS, 8, True))
+    out, gone = Lines(ROUTER, lambda mac: ""), []
+    out.router(0.0, "Router", "192.0.2.1", -50)
+    for part in (rows,) if parts == 1 else (rows[:3], rows[3:]):
+        gone += out.who(Who(part), BOOK, there, {}, 0.0)
+    assert [(x.name, x.kind) for x in out.all.values() if x.kind != "light"] == [("Router", "router"), ("lamp", "fixed")]
+    assert out.with_number(2) is None or out.with_number(2).kind == "light"
+    assert len(gone) == parts - 1, "whoever had a line until then is named, so that nobody asks him any more"
+    assert out.who(Who(rows), BOOK, there, {}, 1.0) == [] and [x.kind for x in out.all.values()].count("light") == 2
+
+
 def test_a_number_that_somebody_else_gets_does_not_take_over_what_was_measured():
     all_ = lines(Sender(1, LAMP, 0, True), Sender(2, "", 7, False))
     says(all_, 1, seconds=5)
@@ -89,6 +134,22 @@ def test_who_is_silent_for_ten_minutes_leaves_but_never_the_router():
     assert len(gone) == 1 and {x.name for x in all_.all.values()} == {"Router", "laptop"}
     all_.who(Who((Sender(1, LAMP, 0, True),)), BOOK, HOME, {}, LEAVE_S + 2)
     assert all_.with_number(1).name == "lamp" and [all_.with_number(1).key] == gone, "it is him"
+
+
+def test_when_the_box_comes_into_another_network_half_a_minute_is_enough():
+    all_ = lines(Sender(1, LAMP, 0, True), Sender(2, LAPTOP, 0, True))
+    says(all_, 2, at=100.0)
+    lamp = next(k for k, x in all_.all.items() if x.name == "lamp")
+    assert all_.leave(102.0) == [] and all_.leave(102.0, 30.0) == [lamp]
+    assert {x.name for x in all_.all.values()} == {"Router", "laptop"} and all_.keys[LAMP.lower()] == lamp
+
+
+def test_in_another_network_nobody_keeps_a_key_that_is_another_one_there():
+    all_ = lines(Sender(1, LAMP, 0, True), Sender(2, PLUG, 0, True), Sender(3, LAPTOP, 0, True))
+    lamp, plug, laptop = (all_.with_number(n).key for n in (1, 2, 3))
+    assert all_.leave_for({}) == [], "where nobody is known all keep theirs"
+    assert all_.leave_for({LAMP.lower(): plug, LAPTOP.lower(): laptop}) == [lamp, plug]
+    assert {x.name for x in all_.all.values()} == {"Router", "laptop"} and all_.with_number(1) is None
 
 
 def test_what_is_carried_about_is_a_dot_and_what_keeps_its_strength_a_line():
@@ -159,6 +220,18 @@ def test_devices_that_are_switched_off_stay_off_when_they_come_back():
     all_.who(Who((Sender(1, LAMP, 0, True),)), BOOK, HOME, {}, 0.0)
     says(all_, 1, seconds=3)
     assert not all_.with_number(1).on and not all_.telling()
+
+
+def test_who_has_a_line_now_keeps_its_key_whoever_asks_for_it():
+    """The card tells what was noted under which key before a restart, and by then the lines may be there again."""
+    all_ = lines(Sender(1, LAMP, 0, True), Sender(2, PLUG, 0, True))
+    before = dict(all_.keys)
+    assert sorted(before.values()) == ["d1", "d2"] and set(all_.all) == {"d1", "d2", "router"}
+    for ident, key in before.items():
+        assert all_.keep(ident, "d", key) == all_.keep(ident, "d", "d9") == all_.keep(ident, "d") == key
+    assert all_.keys == before
+    assert all_.keep("00:00:5e:00:53:77", "d", "d2") == "d3", "that key belongs to somebody"
+    assert all_.keep("00:00:5e:00:53:78", "d", "d9") == "d9"
 
 
 def test_a_device_of_another_place_keeps_its_name_but_not_its_address():

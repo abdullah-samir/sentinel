@@ -14,6 +14,7 @@ somebody was about, and 0 to 18, in the middle 7, when it was calm. On another d
 """
 from __future__ import annotations
 
+import math
 from collections import deque
 from statistics import median
 from typing import Deque, List, Optional, Sequence, Tuple
@@ -98,11 +99,13 @@ class Fit:
         self.limit = float(START)
         self.known = False                                 # has it seen what calm is here?
         self._seconds: Deque[Tuple[float, Optional[int]]] = deque(maxlen=FIT_S)
+        self._usual: Tuple[bool, Optional[int]] = (False, None)        # is ``rssi`` known since the last second, and what is it?
 
     def second(self, value: Optional[float], rssi: Optional[int] = None) -> None:
         if value is None:
             return
         self._seconds.append((value, rssi))
+        self._usual = (False, None)
         n = len(self._seconds)
         if n < FIT_FROM:
             return
@@ -119,9 +122,12 @@ class Fit:
 
     @property
     def rssi(self) -> Optional[int]:
-        """The usual strength, to notice a box that was moved. None: not known yet."""
-        heard = [rssi for _, rssi in self._seconds if rssi is not None]
-        return int(median(heard)) if len(heard) >= KNOWN_FROM else None
+        """The usual strength, to notice a box that was moved. None: not known yet. Several ask for it in each second, for every
+        line, and it is the middle of some minutes."""
+        if not self._usual[0]:
+            heard = [rssi for _, rssi in self._seconds if rssi is not None]
+            self._usual = True, int(median(heard)) if len(heard) >= KNOWN_FROM else None
+        return self._usual[1]
 
 
 class Judge:
@@ -214,3 +220,9 @@ class Hour:
     def minutes(self) -> List[Optional[float]]:
         """The minutes that are over, up to 60, the newest last: 0 to 1, None for a hole."""
         return list(self._minutes)
+
+    def running(self) -> float:
+        """The minute that goes on, as soon as something has moved in it, else 0: nobody is told that there was no movement
+        while it stands in the list beside it. In quarters, or it would be another one in every second."""
+        told = [x for x in self._now if x is not None]
+        return math.ceil(4 * sum(told) / len(told)) / 4 if any(told) else 0.0

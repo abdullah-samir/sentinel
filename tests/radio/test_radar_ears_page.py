@@ -3,6 +3,7 @@
 own scripts, run in node beside a box that only answers what a test tells it to."""
 from __future__ import annotations
 
+import re
 import shutil
 
 import pytest
@@ -12,12 +13,13 @@ from core.radio.outpost_kit import NO_CHOICE, Shown, carry
 from dashboard.radio import snapshot
 from tests.radio.test_radar_pictures import drawn
 from tests.radio.test_radar_page import (  # noqa: F401 - section and site are fixtures
-    EVIL, POINTS, find, in_browser, off, point, running, section, site, text)
+    EVIL, OFFER, POINTS, find, in_browser, off, point, running, section, site, text, STATIC)
 
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 CHAIN = running("still", signals={"state": "on", "breath_in": None, "learned": 100, "say": ""})
 GOOD = "It hears 6 of 9 devices that keep their place often enough. The place is good."
+TO_CHOOSE = ["Kitchen", "Office", *(word for word in OFFER if word != "Kitchen")]      # of the ears, then the ready words
 
 
 def ear(letter="b", room="Kitchen", **more) -> dict:
@@ -38,8 +40,8 @@ def step(name, say="", **more) -> dict:
 
 # `card`: the box says this of its ears; `ok` and `no`: it answers.
 PAGE = r"""
-let said = true, question = "", ticks = 1000;
-phone = { confirm: words => { question = words; return said; } };
+let ticks = 1000;
+phone = { confirm: () => { throw new Error("a window of the browser"); } };
 globalThis.performance.now = () => ticks;
 const el = load(D.page), at = n => mo(el, n), out = [];
 const shown = n => !at(n).closest("[hidden]");
@@ -84,11 +86,10 @@ def test_the_guide_says_what_to_buy_and_what_nobody_knows(section):
     part, _, page = section(running("still", ears=ears()))
     said = " ".join(t for pair in words.GUIDE for t in pair)
     for needed in ("WROOM-1", "N16R8", "WROOM-2", "4 MB", "Not one with", "not tried on a real board",
-                   "invented flats", "49 of 100 looks with the box alone", "68 with one ear",
-                   "one and a half seconds before", "67 of 100 looks instead of 84",
-                   "71 with two", "28, 50 and 57", "37 and in 32",
-                   "beside a fan", "in 42 with three"):
+                   "invented flats", "64 of 100 seconds with the box alone", "83 with one ear",
+                   "one second before", "86 with two", "36, 60 and 71", "37 and in 30", "beside a fan"):
         assert needed in said, needed
+    assert "three" not in said, "with three ears, and with ears beside a fan, nothing was measured with this program"
     assert "N16R8" in page
 
 
@@ -152,24 +153,52 @@ def test_an_ear_gets_another_room_also_while_the_radar_is_off(section):
       card(D.ears); out.push(shown("roomer"));
       chip("roomer-chips", "Office").click(); out.push(verbs(), shown("roomer"));
       return out;""", page=section({**off(), "ears": ears(ear())})[1], view=off(), ears=ears(ear()))
-    assert out[:4] == [True, "In which room is this ear now?", ["Kitchen", "Office"], False]
+    assert out[:4] == [True, "In which room is this ear now?", TO_CHOOSE, False]
     assert out[4:] == [True, ['ears_place {"letter":"b","room":"Office"}'], False]
+
+
+@needs_node
+def test_an_ear_is_put_into_a_room_of_the_home_by_its_id(section):
+    home = {"list": [{"id": "r5b2c3d", "name": "Kitchen"}, {"id": "r0c4d1e", "name": "Office"}], "ready": ["Attic"]}
+    here = running("still", rooms=home, ears=ears({**ear(), "in": "r5b2c3d"}))
+    out = in_browser(PAGE + """
+      live(D.view); button(1, "Room").click(); out.push(chips("roomer-chips")); chip("roomer-chips", "Office").click(); out.push(verbs().at(-1)); await ok("The ear stands in Office now."); out.push(at("said-words").textContent); at("said-undo").click(); out.push(verbs().at(-1));
+      live({ ...D.view, ears: D.choose }); out.push(chips("ears-rooms")); chip("ears-rooms", "Office").click(); at("ears-go").click(); out.push(verbs().at(-1)); return out;""", page=section(here)[1], view=here,
+                     choose=ears(set=step("choose", "This board can be an ear.", network="Lab-WiFi")))
+    assert out == [["Kitchen", "Office"], 'ears_place {"letter":"b","id":"r0c4d1e"}', "The ear stands in Office now.", 'ears_place {"letter":"b","id":"r5b2c3d"}',
+                   ["Kitchen", "Office"], 'ears_write {"id":"r0c4d1e"}']
 
 
 @needs_node
 def test_forget_asks_once_more_and_says_what_becomes_of_the_password(section):
     out = in_browser(PAGE + """
-      card(D.ears); said = false; button(1, "Forget").click(); out.push(asked.length, question);
-      said = true; button(1, "Forget").click(); out.push(verbs()); await ok("The ear in Kitchen is forgotten.");
-      return out;""", page=section(running("still", ears=ears()))[1], view=running("still"), ears=ears(ear()))
-    assert out[0] == 0 and out[1].startswith("Forget the ear in Kitchen?")
-    assert "password" in out[1] and "give your Wi-Fi a new password" in out[1]
-    assert out[2] == ['ears_forget {"letter":"b"}']
+      const open_ = () => el.querySelectorAll('[role="alertdialog"]').find(q => !q.closest("[hidden]")) || null;
+      const ask = () => { const q = open_(); return q && q.children.map(e => e.textContent); }, press = words => open_().all().find(b => b.tag === "button" && b.textContent === words).click();
+      card(D.ears); button(1, "Forget").click(); out.push(asked.length, ask()); card(D.other); out.push(ask() !== null); press("Keep it"); out.push(ask(), asked.length);
+      card(D.ears); button(1, "Forget").click(); press("Forget it"); out.push(verbs()); await ok("The ear in Kitchen is forgotten."); out.push(at("said-words").textContent);
+      return out;""", page=section(running("still", ears=ears()))[1], view=running("still"), ears=ears(ear()), other=ears(ear(waves=43)))
+    assert out[0] == 0 and out[1][0] == "Forget the ear in Kitchen?" and out[1][2] == "Forget itKeep it"
+    assert out[1][1] == "It is told to delete the password of your Wi-Fi. If the box cannot reach it now, it keeps the password until it is plugged in again."
+    assert "give your Wi-Fi a new password" in words.leaving("Kitchen"), "that stands there as long as the ear has not heard it"
+    assert out[2:5] == [True, None, 0], "new numbers of the ear do not take the question away"
+    assert out[5:] == [['ears_forget {"letter":"b"}'], "The ear in Kitchen is forgotten."]
 
 
 # --------------------------------------------------------------------------- #
 # the set-up
 # --------------------------------------------------------------------------- #
+@needs_node
+def test_who_sets_up_an_ear_sees_nothing_else_there_and_that_costs_no_time(section):
+    """What else stands in Set up steps aside. A rule with :has() did that, and a browser looked through the whole page for it at
+    every change: 30 ms on this Pi, three times a second, more than all scripts together."""
+    out = in_browser(PAGE + """const alone = () => el.className.split(" ").includes("has-ear-set"); card(D.none); out.push(alone()); card(D.plug); out.push(alone()); card(D.none); out.push(alone()); return out;""",
+                     page=section(running("still", ears=ears()))[1], view=running("still"), none=ears(), plug=ears(set=step("plug", "Plug the new board into a free USB socket of the box.")))
+    assert out == [False, True, False]
+    css = (STATIC / "css" / "radar.css").read_text(encoding="utf-8")
+    assert ".has-ear-set .rd-ears>:not(.rd-ear-set)" in css and ".rd-page>.mo-guide:not([hidden])~.rd-group" in css
+    assert not re.search(r":has\([^)]*(mo-guide|rd-ear-set)", css)
+
+
 @needs_node
 def test_the_steps_lead_from_the_button_to_the_room(section):
     out = in_browser(PAGE + """
@@ -193,10 +222,10 @@ def test_the_steps_lead_from_the_button_to_the_room(section):
     assert out[1:4] == [True, False, ["Plug the new board in", "Plug the new board into a free USB socket of the box.",
                                       False, "Cancel"]]
     assert out[4] == ["Choose its room", "This board can be an ear.", True, "Cancel"]
-    assert out[5:7] == ["Choose a room", True] and out[7] == ["Kitchen", "Office"]
+    assert out[5:7] == ["Choose a room", True] and out[7] == TO_CHOOSE
     assert out[8:11] == ["It will use the Wi-Fi Lab-WiFi, like this box.", False, "ESP32-S3, 16 MB"]
     assert out[11:13] == ["Write the board for Office", False]
-    assert out[13:15] == ["Write the board for My den", ["My den", "Kitchen", "Office"]]
+    assert out[13:15] == ["Write the board for My den", ["My den", *TO_CHOOSE]]
     assert out[15] == 'ears_write {"room":"My den"}'
     assert out[16:19] == [["Writing the board", "It is being written. Do not pull it out.", False, ""], "40", "40%"]
     assert out[19] == ["Carry it to its room", carry("My den"), False, "Close",
@@ -268,7 +297,7 @@ def test_how_it_calculates_lets_one_choose_whose_waves_are_shown(section):
         return (this.dataset.mo || "").startsWith("calc") ? () => ({}) : undefined; } });""" + PAGE + """
       const ear = () => at("calc-ear"), names = () => ear().children.map(o => o.textContent), last = () => verbs().filter(v => v.startsWith("inside")).at(-1);
       const beat = async p => { ticks += 1000; pulse({ now: "still", ...p }); if (reply) await ok(); };
-      live(D.view); el.querySelector('[data-open="details"]').click(); at("part-calc").click(); await ok();
+      live(D.view); edge(el, "details").click(); at("part-calc").click(); await ok();
       at("calc-line").value = "d1"; at("calc-line").send("change"); await ok(); out.push(last());
       await beat({}); out.push(shown("calc-by"));                                  // no ear
       await beat(D.two); out.push(shown("calc-by"), names(), ear().value);

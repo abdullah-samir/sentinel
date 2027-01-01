@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import random
 from collections import deque
+from dataclasses import replace
 
 import pytest
 
@@ -15,7 +16,9 @@ from core.radio.motion_lines import Lines
 from core.radio.motion_map import Directions, Together
 from core.radio.motion_place import (KEYS_MAX, LASTED_S, NETS_MAX, PLACE, WAITS, WISH, Places,
                                      Wish)
+from core.radio.motion_stands import Stands
 from core.radio.part_motion import BROKEN_S, MotionPart
+from tests.radio import helpers
 from tests.radio.helpers import sim
 from tests.radio.simsignals import SimWorker, answer, line
 from tests.radio.test_motion_live import facts, lab_, now, on, part, view
@@ -76,13 +79,19 @@ def test_a_place_comes_back_from_its_file_and_strangers_are_not_in_it():
 
 
 def test_who_comes_from_another_network_was_carried_so_only_the_keys_still_hold():
+    """And the place waits with all that is known of it, until the strengths say that the box is back there."""
     places = filled()
+    rests = places.now.stand
     there = places.enter(WORK)
     assert not there.keys and not there.directions.any
-    back = Places(json.loads(json.dumps(places.written()))).enter(HOME)
+    again = Places(json.loads(json.dumps(places.written())), Stands(json.loads(json.dumps(places.stands.written()))))
+    back = again.enter(HOME)
     assert back.keys == {"a": "d2", "b": "p1"}
     assert not back.directions.any and back.north is None and not back.stood and not back.beside.order
-    assert places.enter(WORK) is there                         # and the other way round
+    waits = again.stands.of(rests.id)
+    assert waits.directions.any and waits.north == 120.5 and waits.stood == {"a": -61} and waits.beside.order
+    places.enter(HOME)
+    assert places.stands.of(rests.id) is rests and places.now.stand is not rests
 
 
 def test_what_was_shown_before_the_network_was_known_belongs_to_it():
@@ -295,10 +304,12 @@ def test_another_network_is_another_place_for_it(tmp_path):
     assert [p and p["net"] for p in lab.signals.places] == [sim.ROUTER, sim.STRANGER]
 
 
-def test_without_a_known_router_nothing_is_kept_and_later_it_is(tmp_path):
-    lab = lab_(tmp_path)
-    facts(lab, router=("192.0.2.1", ""))
-    on(lab, 5)
+def test_without_a_known_router_nothing_is_kept_and_later_it_is(tmp_path, monkeypatch):
+    """It never was known since the start: a network that was known a moment ago goes on counting, also when the radar was
+    off then (``test_motion_net.py``)."""
+    here = helpers.home()
+    monkeypatch.setattr(helpers, "home", lambda *a, **k: replace(here, router=("192.0.2.1", "")))
+    lab = on(lab_(tmp_path), 5)
     assert lab.signals.place is None and not stored(lab, PLACE)
     was = names(lab)
     facts(lab, router=("192.0.2.1", sim.ROUTER))

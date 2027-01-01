@@ -10,7 +10,7 @@
 {% endblock %}
 {% block content %}
 <h1>Radio</h1>
-<p class="muted r-intro">What the box hears around it, all day. It only listens.</p>
+<p class="muted r-intro">What the box hears around it, all day. It listens; only Find it, Roll call and the Movement radar also ping your own devices.</p>
 
 <div class="panel r-board" id="radio-board" data-csrf="{{ csrf_token }}" data-readonly="{{ 'yes' if readonly }}">
   <span class="r-dot lv-{{ 'good' if live.board.talking else 'warn' }}" id="rb-dot" aria-hidden="true"></span>
