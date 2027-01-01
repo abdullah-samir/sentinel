@@ -736,8 +736,8 @@ def test_nothing_is_written_while_nothing_happens(box, monkeypatch):
 # --------------------------------------------------------------------------- what is asked
 def test_look_round_is_offered_last_and_only_when_it_would_help(make):
     box = make()
-    assert box.question == {"id": "look", "say": "Look round once, then the directions are right.", "yes": "Begin",
-                            "no": "Not now", "opens": "look"}
+    assert box.run(1).question == {"id": "look", "say": "Look round once, then the directions are right.", "yes": "Begin",
+                                   "no": "Not now", "opens": "look"}
     assert box.ask("answer", id="look", yes=False).ok and box.run(1).question is None
     box.restart().run(5)
     assert box.question is None                            # it was put away
