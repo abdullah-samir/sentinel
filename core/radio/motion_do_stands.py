@@ -31,6 +31,7 @@ from core.radio.parts import Answer
 log = logging.getLogger("sentinel.radio")
 
 SOON_EACH, LATE_EACH = 10.0, 60.0          # so often it looks whether it knows the place: at first, later on
+COMPARE_EACH = 3.0                         # ... and after a start whether it still stands at that of the last time
 UNDO_S = 10.0                              # so long "I carried it" can be taken back
 
 
@@ -358,7 +359,7 @@ class StandOrders(Orders):
     def _moved_while_off(self, run: Run) -> bool:
         """The place of the last time counts from the first second on. When most arrive quite differently than
         there, the box was put somewhere else meanwhile."""
-        if not run.stood:
+        if not run.stood or not run.is_due("stood", self.box.mono(), COMPARE_EACH):
             return False
         says = carried(run.stood, {x.ident: x.fit.rssi for x in run.lines.all.values() if x.ident in run.stood
                                    and x.kind != "phone" and x.fit.rssi is not None}, self.things.lead)
