@@ -178,12 +178,15 @@
         if (view && !(e.target && e.target.closest && e.target.closest("form, .mo-guide"))) close();
       });
       el.addEventListener("guide", guided);
+      el.addEventListener("walk-open", function () { open("setup", true); if (!f.walk.hidden) f.walk.focus({ preventScroll: true }); });       /* rooms.js has it open already, perhaps behind another view */
       el.addEventListener("ears", function () { open("setup", true); });                                /* ears.js: an ear is being set up */
       el.addEventListener("saving", function () { open("history", true); document.getElementById("rd-save-h").focus(); });      /* span.js */
       el.addEventListener("calc", function () { open("calc"); });                                       /* the card of a device */
       window.addEventListener("popstate", route); window.addEventListener("hashchange", function () { if (!going) route(); });
       window.RadarSteps = { over: lies, done: done };
       view = null; route();
+      /* The other scripts were here first: a walk goes on, somebody turns with the box, an ear is being set up. The page was loaded anew in the middle of it */
+      if (el.dataset.guide) guided(); else if (!f["ears-set"].hidden) open("setup", true);
     },
     view: function () { if (el && view && there(view) !== view) show(view); }                          /* switched off: the calculation has gone */
   });

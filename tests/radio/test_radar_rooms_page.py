@@ -209,6 +209,18 @@ def test_a_reload_or_another_phone_comes_back_into_the_walk_and_stop_asks_first(
 
 
 @needs_node
+@pytest.mark.parametrize("address", ["", "#rooms", "#devices"])
+def test_a_page_that_is_loaded_in_the_middle_of_a_walk_shows_the_doors(section, address):
+    """The phone had locked its screen, or another one is taken along. The server wrote the walk into the page already, and the
+    script of the drawer comes last: it has to see by itself that somebody walks. And from every other view a button leads back."""
+    v = running("still", rooms=home("Kitchen", "Hall", walk=walk("Kitchen", "Hall", inside="Hall", n=1)))
+    out = in_browser("""place = { hash: D.address, pathname: "/radar", search: "" };""" + PAGE + """
+      out.push(el.dataset.view, shown("walk"), doors().length); edge(el, "rooms").click(); out.push(el.dataset.view, at("rooms-walk-word").textContent);
+      at("rooms-walk-go").click(); out.push(el.dataset.view, shown("walk"), verbs()); return out;""", page=section(v)[1], still=v, id=ID, address=address)
+    assert out == ["setup", True, 2, "rooms", "The walk goes on", "setup", True, []]
+
+
+@needs_node
 def test_a_walk_without_a_visit_is_stopped_at_once_and_one_that_is_put_aside_goes_on(section):
     out = in_browser(PAGE + """
       const after = () => { const all = later; later = []; all.forEach(fn => fn && fn()); }, key = k => seen.keydown.forEach(fn => fn({ key: k, target: active, preventDefault() {} }));
