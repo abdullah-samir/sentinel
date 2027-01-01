@@ -582,7 +582,16 @@ class Lines:
     def leave(self, at: float, silent: Optional[float] = None) -> List[str]:
         """Who was not heard for so many seconds (``LEAVE_S``) has no line any more. His key stays his."""
         most = LEAVE_S if silent is None else silent
-        gone = [k for k, x in self.all.items() if at - x.heard > most and k != ROUTER]
+        return self._without([k for k, x in self.all.items() if at - x.heard > most and k != ROUTER])
+
+    def leave_for(self, keys: Mapping[str, str]) -> List[str]:
+        """The box comes into another network, in which the devices have these ``keys``. Whose line has another one than
+        there, or one that is somebody else's there, has no line any more: he comes back with his own."""
+        whose = {key: ident for ident, key in keys.items()}
+        return self._without([k for k, x in self.all.items() if k != ROUTER and x.kind != "light"
+                              and (keys.get(x.ident, k) != k or whose.get(k, x.ident) != x.ident)])
+
+    def _without(self, gone: List[str]) -> List[str]:
         for key in gone:
             number = self.all.pop(key).number
             if number is not None:

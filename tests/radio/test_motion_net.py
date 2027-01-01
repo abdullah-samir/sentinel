@@ -87,6 +87,28 @@ def test_a_network_that_changes_while_it_runs_changes_the_choice_and_the_record_
     assert [x["net"] for x in lines if x["k"] == "on"] == [HOME, OFFICE]
 
 
+def test_each_network_keeps_its_own_keys_when_the_box_goes_to_and_fro_with_the_radar_on(make):
+    """Two routers in one flat. "d1" is somebody else behind each of them, and all are heard all the time. Whoever brought
+    the key of the other network along would share it with a second device, and what is written down by the keys (who
+    stands beside whom, the days on the card) would be said of the wrong one."""
+    keys = {HOME: {LAMP: "d1", CAMERA: "d2"}, OFFICE: {CAMERA: "d1", LAMP: "d2"}}
+    lab = make(motion_place={"nets": {net: {"keys": of} for net, of in keys.items()}}).run(2)
+    assert lab.ask("motion", "on").ok
+    for router in (HOME, OFFICE, HOME, OFFICE):
+        at(lab, router).run(14)
+        run, table = part(lab).run, part(lab).place.keys
+        assert {x.ident: x.key for x in run.lines.all.values() if x.ident in (LAMP, CAMERA)} == keys[router]
+        assert keys[router].items() <= table.items() and len(set(table.values())) == len(table)
+
+
+def test_the_power_goes_between_the_two_files_when_the_box_is_back(make):
+    """The place where it stands is written first, and then the networks: they still say that it is in the office."""
+    place = {"id": "s000001", "net": HOME, "room": "", "in": "", "stood": {}, "walk": "w1a2b3c", "angles": {LAMP: 90.0}, "looked": True}
+    lab = make(motion_stands={"v": 1, "now": {HOME: "s000001"}, "list": [place]},
+               motion_place={"nets": {HOME: {"stand": "s000001"}, OFFICE: {"keys": {}}}}).run(2)
+    assert part(lab).stand.id == "s000001" and not part(lab).stand.faces and part(lab).stand.directions.angles == {LAMP: 90.0}
+
+
 def test_without_a_router_for_a_minute_the_network_used_last_counts(make):
     lab = make().run(2)
     room_book.add(lab.config, "Study")

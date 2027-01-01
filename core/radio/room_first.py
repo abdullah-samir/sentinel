@@ -19,6 +19,10 @@ changes nothing, and nothing that is shown changes by it.
 What a word means then says ``room_book.Book.meant``: a former name still leads to its room, and a deleted
 room stays deleted.
 
+**A power cut in the middle** of "It is the same home" or "This is another place" (``motion_do_homes.py``): the list of
+rooms is written first, and then the files that point into it. What is missing then is done at the next start
+(:func:`settle`).
+
 **A lost list** (:func:`begin`): the plan, the walks and the watched rooms are kept under ids that nobody
 could name any more. They come back with their ids, and with the best name that any file still has.
 """
@@ -29,7 +33,7 @@ from collections import Counter
 from typing import Any, Container, Dict, Iterable, List, Mapping
 
 from core import device_bonds, device_names
-from core.radio import files, floor_plan, outpost_book, places, room_book
+from core.radio import files, floor_plan, motion_kept, outpost_book, places, room_book
 from core.radio.room_book import Book, Home, Room, is_id, same_room
 
 log = logging.getLogger("sentinel.radio")
@@ -50,6 +54,7 @@ def begin(config) -> None:
         if room_book.lost(config):
             _make_again(config)
         take_over(config)
+        settle(config)
     except (OSError, room_book.NotDone, outpost_book.NotDone) as why:
         log.warning("the rooms of before could not be taken into the list: %s", why)
     except Exception:  # noqa: BLE001 - whatever stands in an odd file, the radar has to start
@@ -68,7 +73,7 @@ def take_over(config, net: str = "", here: Container[str] = ()) -> None:
     lost = [e for e in ears if e.network and e.room and not book.knows(e.room_id)]
     said = [*((n, word) for _, n, word in texts if n), *((e.network, e.room) for e in lost),
             *((n, place["room"]) for n, place in nets.items() if isinstance(place.get("room"), str)
-              and place["room"].strip())]
+              and place["room"].strip() and not book.knows(str(place.get("in"))))]        # else it is no word any more
     order = {n: i for i, n in enumerate(nets)}         # the homes stand in the order of use, too
     written = places.rooms(config)                     # with an id only when the list has lost that room
     had = {**{(n, place.get("room")): place.get("in") for n, place in nets.items()},
@@ -78,6 +83,60 @@ def take_over(config, net: str = "", here: Container[str] = ()) -> None:
     places.give_ids(config, {key: ids[n, word] for key, n, word in texts if (n, word) in ids})
     outpost_book.give_ids(config, {e.letter: ids[e.network, e.room] for e in lost
                                    if (e.network, e.room) in ids})
+
+
+def settle(config) -> None:
+    """Something may stand in a room of a home to which its router does not belong: then the power went while two places
+    became one home, or one home two. It gets the room that stands for that one in its own home, as it would have got it
+    then; and the watched rooms and the plans go where their rooms are. Where all is right nothing is written."""
+    book = room_book.load(config)
+    ears = {e.mac.lower(): e.network for e in outpost_book.load(config).ears if e.mac}
+
+    def own(net: Any, id_: Any) -> Any:
+        home = book.home_of(net) if isinstance(net, str) and is_id(id_) else None
+        if home is None or book.home(id_) in ("", home.id):
+            return id_
+        room = book.meant(book.name(id_), home.id)
+        return room.id if room else id_
+    places.give_ids(config, {k: to for k, (id_, net) in places.came_by(config).items()
+                             if (to := own(ears.get(k, net), id_)) != id_})
+    stands = _read(config, "motion-stands")
+    rows = [x for x in stands.get("list", ()) if isinstance(x, dict)] if isinstance(stands.get("list"), list) else []
+    rooms = {x.get("id"): x.get("in") for x in rows if isinstance(x.get("id"), str)}
+    moved = {n: to for n, x in enumerate(rows) if (to := own(x.get("net"), x.get("in"))) != x.get("in")
+             and rooms.get(x.get("twin")) != x.get("in")}     # a place that has only come along goes home by itself
+    if moved:
+        for n, to in moved.items():
+            rows[n]["in"] = to
+        files.keep(files.folder(config) / "motion-stands.json", {**stands, "list": rows})
+    _settle_watched(config, book)
+    _settle_plans(config, book)
+
+
+def _settle_watched(config, book: Book) -> None:
+    path = files.folder(config) / f"{motion_kept.FILE}.json"
+    said, homes = motion_kept.read(files.read_json(path)), {}
+    for home, w in said.homes.items():
+        for room in w.rooms:
+            at = book.home(room) or home
+            had = homes.get(at, motion_kept.Watched(likely=w.likely))
+            homes[at] = motion_kept.Watched(tuple(dict.fromkeys((*had.rooms, room))), had.likely or w.likely)
+        homes.setdefault(home, w) if not w.rooms else None
+    if homes != dict(said.homes):
+        files.keep(path, motion_kept.written(said._replace(homes=homes)))
+
+
+def _settle_plans(config, book: Book) -> None:
+    homes = [h.id for h in book.homes]
+    for home in floor_plan.load(config).homes:
+        if home not in homes:
+            plan = floor_plan.load(config).of(home)
+            most = Counter(at for room in plan.rooms if (at := book.home(room))).most_common(1)
+            if most:
+                floor_plan.home_moved(config, home, most[0][0])
+    for home in homes:
+        for other in floor_plan.load(config).homes if floor_plan.load(config).of(home) is None else ():
+            floor_plan.home_apart(config, other, home)
 
 
 def _nets(config) -> Dict[str, Dict[str, Any]]:
@@ -174,4 +233,4 @@ def _unused(name: str, taken: Container[str]) -> str:
     return name
 
 
-__all__ = ["begin", "take_over"]
+__all__ = ["begin", "settle", "take_over"]

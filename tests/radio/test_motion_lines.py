@@ -114,6 +114,14 @@ def test_when_the_box_comes_into_another_network_half_a_minute_is_enough():
     assert {x.name for x in all_.all.values()} == {"Router", "laptop"} and all_.keys[LAMP.lower()] == lamp
 
 
+def test_in_another_network_nobody_keeps_a_key_that_is_another_one_there():
+    all_ = lines(Sender(1, LAMP, 0, True), Sender(2, PLUG, 0, True), Sender(3, LAPTOP, 0, True))
+    lamp, plug, laptop = (all_.with_number(n).key for n in (1, 2, 3))
+    assert all_.leave_for({}) == [], "where nobody is known all keep theirs"
+    assert all_.leave_for({LAMP.lower(): plug, LAPTOP.lower(): laptop}) == [lamp, plug]
+    assert {x.name for x in all_.all.values()} == {"Router", "laptop"} and all_.with_number(1) is None
+
+
 def test_what_is_carried_about_is_a_dot_and_what_keeps_its_strength_a_line():
     all_ = lines(Sender(1, LAPTOP, 0, True), Sender(2, PLUG, 0, True), Sender(3, PHONE, 0, True))
     row = tuple(Sender(n, m, 0, True) for n, m in ((1, LAPTOP), (2, PLUG), (3, PHONE)))
