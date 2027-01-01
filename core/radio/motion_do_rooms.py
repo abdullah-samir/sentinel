@@ -240,7 +240,7 @@ class RoomOrders(HomeOrders):
             return refused
         said = room_book.is_back(room.name)
         if self.told.rooms != before:                  # it was watched when it was deleted, and is again
-            said += " " + words.only([self._rooms_book.name(r) for r in self.told.rooms])
+            said += " " + words.only([self._rooms_book.name(r) for r in self.told.rooms], bool(self._walked_rooms()))
         return Answer(True, said)
 
     def _do_room_order(self, args: dict) -> Answer:
@@ -264,7 +264,7 @@ class RoomOrders(HomeOrders):
         if book.here and not self.kept.watch(book.here, ids, likely):
             return Answer(False, room_book.NOT_SAVED)
         self._rooms_changed()
-        return Answer(True, words.only([book.name(r) for r in self.told.rooms]))
+        return Answer(True, words.only([book.name(r) for r in self.told.rooms], bool(walked)))
 
     def _tells_apart(self, run: Run) -> bool:
         """May the radar name rooms here, now, with the lines that count?"""
@@ -281,8 +281,8 @@ class RoomOrders(HomeOrders):
     def _note_of_walk(self) -> str:
         """How often the watched rooms were named on the walk of this home. Counted once for each change."""
         proof, into = self.walk.rooms.proof, self.walk.rooms.into
-        if proof is None or not self.walk.facts():
-            return ""
+        if proof is None or not self.walk.facts():         # while something moves the word beside it says so
+            return "" if self.told.state == ALL or self.walk.busy else words.NOT_APART
         of = self.told.rooms, dict(into)
         if proof is not self._rooms_noted[0] or of != self._rooms_noted[1]:
             found = states.on_walk(proof.looks, proof.limit, into, {into.get(r, r) for r in proof.by_room},
