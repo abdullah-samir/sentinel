@@ -111,6 +111,18 @@ def test_the_hooks_are_called_at_their_places(lab):
     assert called(lab, seen).count("end") == 1             # it was off by then
 
 
+def test_nothing_that_one_file_keeps_has_the_name_of_a_function_of_another(tmp_path):
+    """Then every call of that function would fail, and only from that moment on. Two parts that were built side by side
+    had one: a table of names, and "has it a name"."""
+    lab = Lab(tmp_path, MotionPart, addition=True)
+    given = set(vars(lab.engine.parts["motion"]))          # the laboratory puts its own makers there
+    lab.run(2)
+    assert lab.ask("motion", "on").ok
+    lab.run(5)
+    part = lab.engine.parts["motion"]
+    assert len(vars(part)) > 60 and not [n for n in vars(part).keys() - given if callable(getattr(MotionPart, n, None))]
+
+
 def test_a_second_is_told_before_it_is_noted(lab, monkeypatch):
     """Which rooms were lit in a second has to be known when the card gets it."""
     order = []

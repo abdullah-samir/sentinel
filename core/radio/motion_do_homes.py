@@ -116,7 +116,7 @@ class HomeOrders(Orders):
         before = self.watch.now
         self.kept.copy(last, net)
         self.watch.copy(last, net)
-        self.box.store(CHOSEN, self.watch.written())
+        self._keep_soon(CHOSEN, self.watch.written)
         if self.run and self.watch.now is not before:
             self.run.lines.choose(self.watch.now.takes, self.watch.now.off)
             self._other_lines(self.run)

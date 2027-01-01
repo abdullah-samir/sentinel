@@ -14,7 +14,9 @@ was taught and examined, and ``motion_rooms`` in which room, after somebody has 
 once (``motion_walk``). ``motion_ears`` are small boards in other rooms, where somebody has set some
 up. With ``motion_test`` a person can try how often all this is right,
 and with ``motion_watch`` he chooses which lines count. ``motion_things`` knows the devices, also those
-without a line, and in which room each stands.
+without a line, and in which room each stands; ``motion_one`` which lines are one device. Which rooms are
+said, drawn and noted in each second ``motion_lit`` decides alone, and the plan that somebody draws of his home
+(``floor_plan``) takes no part in any judgement.
 
 What a person can ask of it, and what belongs to one subject (the rooms, the places of the box, the walk,
 the plan, one device, asking more), stands in the files ``motion_do_*``. ``motion_run`` says what these share
@@ -29,10 +31,10 @@ all that it knew. After a restart of the program or of the box it goes on by its
 What stays on the card: what happened (``motion_record``: the days, for as long as somebody wants,
 and nothing of the devices of other networks), who had which key (``motion_place``), the places where
 the box stands and stood with all that was learned there (``motion_stands``), what the waves of each
-device look like (``signals/shelf``), which lines
-somebody has chosen (``motion_watch``), whom it asks more often and which questions wait
-(``motion_kept``), and the examples of "Teach" and of the walk through the rooms, as numbers without a
-time. A person's breath is never written down, and no event is raised.
+device look like (``signals/shelf``), the rooms (``room_book``) and the plan, which lines
+somebody has chosen (``motion_watch``), whom it asks more often, which rooms he watches and which questions wait
+(``motion_kept``), and the examples of "Teach" and of the walks through the rooms (``motion_walks``), as numbers
+without a time. A person's breath is never written down, and no event is raised.
 """
 from __future__ import annotations
 
@@ -178,7 +180,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         """That somebody wants it on outlasts a restart."""
         if (on, tries) != (self.wish.on, self.wish.tries):
             self.wish.on, self.wish.tries = on, tries
-            self.box.store(WISH, self.wish.written())
+            self._keep_soon(WISH, self.wish.written)
 
     def _again(self, mono: float) -> None:
         """Somebody had switched it on. Then the power went, the program was started again, or
@@ -407,8 +409,9 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         return Answer(True, "")
 
     def _do_teach_forget(self, _args: dict) -> Answer:
+        if not self.box.store(TAUGHT, {}):
+            return Answer(False, words.NOT_SAVED)
         self.teacher.forget()
-        self.box.store(TAUGHT, {})
         return Answer(True, words.FORGOTTEN)
 
     # --- the walk and the test --------------------------------------------------------
@@ -938,10 +941,10 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             lead = self.things.lead(x.ident)
             shares[lead] = max(shares.get(lead, 0.0), min(1.0, x.level / TOP_SHARE))
         now = Second(shares, self._phones(run) or 0)
-        if self.teacher.second(now, strengths, run.at) == "learned" or \
-                self.teacher.check(strengths):
-            by = {"by": self._taught_by} if self._taught_by else {}
-            self.box.store(TAUGHT, {**self.teacher.written(), **by})
+        if self.teacher.second(now, strengths, run.at) == "learned":
+            self._keep_soon(TAUGHT, self._lessons_now)
+        else:
+            self.teacher.check(strengths)
 
     def _try_out(self, run: Run) -> None:
         """One more second of "Test it"."""

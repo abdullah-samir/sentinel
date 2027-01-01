@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.radio import files, motion_math, motion_words as words, room_book
-from core.radio.motion_place import PLACE
+from core.radio.motion_place import PLACE, WISH
 from core.radio.motion_run import TAUGHT
 from core.radio.motion_stands import FILE as STANDS
 from tests.radio.simstands import HOME, HOME_2, LATE, MINUTE, OFFICE, SOON, Carried, quick
@@ -735,6 +735,36 @@ def test_what_the_box_could_not_save_by_itself_is_said_and_tried_again(box, monk
         assert "stands" in box.part.unsaved
     box.run(12)
     assert box.part.unsaved == {} and box.question["id"] == "moved"
+
+
+@pytest.mark.parametrize("what", ["the radar is switched on", "a lesson is over"])
+def test_what_nobody_waits_for_is_told_as_well_when_it_cannot_be_saved(box, monkeypatch, what):
+    """That the radar is wanted, and what somebody has taught it a moment ago: with the next power cut both would be gone."""
+    part = box.part
+    with monkeypatch.context() as patch:
+        full(patch)
+        if what == "a lesson is over":
+            box.teaches(9)
+            patch.setattr(part.teacher, "second", lambda now, strengths, at: "learned")
+            box.run(1)
+            patch.setattr(part.teacher, "second", lambda now, strengths, at: "")
+            want = json.loads(json.dumps(part._lessons_now()))
+        else:
+            box.ask("off")
+            assert box.part.wish.on is False
+        assert box.run(1).question["id"] == "unsaved"
+        assert box.card(WISH)["on"] is True
+    box.run(11)
+    assert box.part.unsaved == {} and not asks(box, "unsaved")
+    assert box.card(TAUGHT) == want if what == "a lesson is over" else box.card(WISH)["on"] is False
+
+
+def test_lessons_that_cannot_be_deleted_are_still_there(box, monkeypatch):
+    with monkeypatch.context() as patch:
+        full(patch)
+        said = box.ask("teach_forget")
+        assert not said.ok and "could not be saved" in said.words and box.part.teacher.taught
+    assert box.ask("teach_forget").ok and box.card(TAUGHT) == {} and not box.part.teacher.taught
 
 
 @pytest.mark.parametrize("stops_after", [0, 1, 2, 3])

@@ -390,7 +390,7 @@ class OneOrders(Orders):
         del self._undos[args["n"]]
         if undo.out and undo.net == self.watch.net:
             self.watch.now.leave_out(undo.out, False)
-            self.box.store(CHOSEN, self.watch.written())
+            self._keep_soon(CHOSEN, self.watch.written)
         self._looked = None                            # a question that was answered with it may come again
         self._several_changed()
         return Answer(True, "")
@@ -457,7 +457,7 @@ class OneOrders(Orders):
         if out:                                        # it is left out, because all of them were
             undo.out, undo.net = set(things.bonds.of(lead)) - self.watch.now.off, self.watch.net or ""
             self.watch.now.leave_out(undo.out, True)
-            self.box.store(CHOSEN, self.watch.written())
+            self._keep_soon(CHOSEN, self.watch.written)
         self._several_changed()
         row = self.rows.of_lead(lead) if self.run else None
         lines = len(row.lines) if row else sum(k in self.place.keys for k in things.bonds.of(lead)) or len(entries)
@@ -486,7 +486,7 @@ class OneOrders(Orders):
         moves = {str(k).lower(): str(v).lower() for k, v in moves.items()}
         self.kept.moved(moves)
         if self.watch.moved(moves):
-            self.box.store(CHOSEN, self.watch.written())
+            self._keep_soon(CHOSEN, self.watch.written)
         place = self.place
         for table in (place.keys, place.directions.hand, place.directions.angles):
             for old in [k for k in table if k in moves]:       # what stands under the new one already counts

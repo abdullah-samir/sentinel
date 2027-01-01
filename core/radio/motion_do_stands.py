@@ -133,8 +133,7 @@ class StandOrders(Orders):
     def _keep_all(self) -> bool:
         """The places with the lessons that rest there, then the file with those of now, and only then the place of now
         forgets its copy of them: whenever the power goes, they are somewhere."""
-        by = {"by": self._taught_by} if self._taught_by else {}
-        lessons = {**self.teacher.written(), **by} if self.teacher.taught else {}
+        lessons = self._lessons_now()
         if not self._keep_place() or (self.box.load(TAUGHT) or {}) != lessons and not self.box.store(TAUGHT, lessons):
             return False
         if self.stand.taught:
@@ -146,6 +145,17 @@ class StandOrders(Orders):
         """The box has changed something by itself. What cannot be saved is tried again, and the owner hears of it."""
         if self.places.net and not self._keep_all():
             self.unsaved["stands"] = self._keep_all
+
+    def _keep_soon(self, name: str, said: Callable[[], Any]) -> bool:
+        """What counts already, and no answer waits for it: that the radar is wanted, or which lines count since two of them
+        are one device. It is written now. When that is not possible it is tried again, and the owner hears of it."""
+        def keep() -> bool:
+            return self.box.store(name, said())
+        self.unsaved.pop(name, None)
+        if keep():
+            return True
+        self.unsaved[name] = keep
+        return False
 
     def _write_again(self) -> Optional[bool]:
         """As each of them says it; of all of them: False when one of them could not be saved, else None when one is
@@ -238,6 +248,11 @@ class StandOrders(Orders):
             self._stands_so(run)
 
     # --- the lessons of "Teach" and the results of "Test it" go with the place ---------------------------
+    def _lessons_now(self) -> Dict[str, Any]:
+        """Those of this place, as their file has them."""
+        by = {"by": self._taught_by} if self._taught_by else {}
+        return {**self.teacher.written(), **by} if self.teacher.taught else {}
+
     def _lessons_rest(self, stand: Optional[Stand]) -> None:
         """The box is carried away from there, or was."""
         self.trial.stop()
