@@ -91,7 +91,7 @@ def test_nonsense_does_nothing_and_says_so(house, on):
             if not good:
                 assert {k: v for k, v in h.says().items() if v != was[k]} == {}, verb
             done += good
-            h.run(.5)
+            h.run(1).until(lambda: not h.view["rooms"]["busy"], 20)    # another room for the box: its walk is made anew
         assert tried > 800 and done > 40
         h.run(3).until(lambda: not h.view["rooms"]["busy"])
         for _ in range(2):
@@ -143,7 +143,7 @@ def test_the_longest_request_of_the_page_is_taken_and_a_longer_one_changes_nothi
     rooms = {r: [f"f{n % 6 + 1}", -200 + n, -200 + n, 40, 40] for n, r in enumerate(ids)}
     rev = h.ask("plan").data["rev"]
     assert web("plan_put", {"rev": rev, "floors": floors, "rooms": rooms}).json()["ok"] is True
-    things = {"box": [h.view["rooms"]["box_id"], .123, .456]}
+    things = {"box": [h.view["rooms"]["box_id"] or ids[0], .123, .456]}        # the nonsense of before may have taken its room
     args = {"rev": rev + 1, "floors": floors, "rooms": {r: [f, x + 1, y, w, d] for r, (f, x, y, w, d) in rooms.items()}, "things": things,
             "was": {"floors": floors, "rooms": rooms}}
     spare = 60 * 2 * len('"d1234":["r000000",0.123,0.456],')
