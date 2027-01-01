@@ -7,7 +7,7 @@ import types
 import pytest
 
 from core import device_names
-from core.radio import files, outpost_book, places, room_book, room_first
+from core.radio import files, motion_words as words, outpost_book, places, room_book, room_first
 
 FLAT, SCHOOL = "02:00:00:00:00:01", "02:00:00:00:00:99"
 LAMP, PLUG, SPEAKER, CAMERA, SCREEN, EAR, HEATER = (f"00:00:5e:00:53:{n:02x}" for n in range(0x11, 0x18))
@@ -87,6 +87,16 @@ def test_what_cannot_be_read_is_told_at_the_start_and_put_aside_only_when_somebo
     names.write_bytes(b"{")
     device_names.save(config, LAMP, "Lamp")
     assert files.unread(config) == ["device_names", "motion-more"] and names.with_suffix(".damaged").read_bytes() == b"{"
+
+
+def test_the_page_has_a_sentence_for_each_of_them(config):
+    for path in (*(x.path(config) for x in room_first.LISTS), *(files.folder(config) / f"{name}.json" for name in room_first.NAMED),
+                 files.folder(config) / "walks" / "draft.json"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\x00" * 40)
+    room_first.begin(config)
+    said = words.unread(files.unread(config))
+    assert set(files.unread(config)) == set(words.LISTS) and said.count("could not be read. It was kept.") == len(words.LISTS)
 
 
 def test_every_word_becomes_a_room_of_its_own_home_and_nothing_that_is_shown_changes(config):

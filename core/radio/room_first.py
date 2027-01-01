@@ -37,7 +37,7 @@ log = logging.getLogger("sentinel.radio")
 # What somebody has said or chosen, and where the box stood: the files of which the page has a sentence when one of them
 # cannot be read (``motion_words.LISTS``).
 LISTS = (device_names, device_bonds, places, room_book, outpost_book, floor_plan)
-NAMED = ("motion-place", "motion-stands", "motion-watch", "motion-more")
+NAMED = ("motion-place", "motion-stands", "motion-watch", "motion-more", "motion-teach", "motion-on")
 
 
 def begin(config) -> None:

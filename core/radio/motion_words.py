@@ -319,7 +319,8 @@ LISTS = {"device_names": "The list of names", "places": "The list of places", "r
          "device_bonds": "The list of devices with several entries", "outposts": "The list of extra ears",
          "floor-plan": "The plan", "motion-place": "What was known of the place of the box",
          "motion-stands": "The list of places of the box", "motion-watch": "Your choice of devices",
-         "motion-more": "Your choice of rooms and devices", "draft": "Your interrupted walk"}
+         "motion-more": "Your choice of rooms and devices", "draft": "Your interrupted walk",
+         "motion-teach": "What you taught it", "motion-on": "Whether the radar was on"}
 ANSWERED = "That question is gone."
 NO_ANSWER = "Answer it with one of its buttons."
 # Without the simple score, for as long as nothing can be said:
