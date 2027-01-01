@@ -375,7 +375,7 @@ def test_the_home_used_longest_ago_can_be_forgotten_for_good(box):
     assert box.do("room_add", name="Lab").ok
     answer = box.do("home_gone")
     ask = "Forget the place used longest ago? It has 3 rooms: Kitchen, Hall and Study. This cannot be taken back."
-    assert not answer.ok and answer.data == {"ask": ask}
+    assert not answer.ok and answer.data == {"ask": ask, "home": room_book.load(box.config).homes[0].id}
     outpost_book.add(box.config, key_of(1), "Hall", mac="00:00:5E:00:53:71", network=HOME)
     box.part.extra.changed()
     assert outpost_book.load(box.config).ear("b").room_id == next(
@@ -390,6 +390,22 @@ def test_the_home_used_longest_ago_can_be_forgotten_for_good(box):
     box.run(12)
     assert box.names() == [] and [r.name for r in room_book.load(box.config).rooms] == ["Lab"]
     assert places.places(box.config) == {}
+
+
+def test_a_second_tap_or_another_page_never_forgets_a_second_home(box):
+    for n in range(3):
+        room_book.enter(box.config, f"02:00:00:00:98:{n:02X}")
+        room_book.add(box.config, f"Lab {n}")
+    goes(box, OFFICE, DESK)
+    asked = box.do("home_gone").data["home"]
+    for _page in range(2):
+        assert box.do("home_gone", sure=True, home=asked).words == "That place is forgotten."
+    left = [h.id for h in room_book.load(box.config).homes]
+    assert asked not in left and len(left) == 3
+    # The home that was named was used meanwhile, so another one is the oldest: he is asked anew, with its rooms.
+    answer = box.do("home_gone", sure=True, home=left[-1])
+    assert not answer.ok and answer.data["home"] == left[0] and room_book.load(box.config).shown(left[0])[0].name in answer.words
+    assert [h.id for h in room_book.load(box.config).homes] == left
 
 
 def test_twenty_four_homes_are_the_most(box):
