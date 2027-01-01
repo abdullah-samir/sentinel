@@ -528,6 +528,18 @@ def test_not_saved_is_no_longer_said_when_it_has_been_saved(edited):
 
 
 @needs_node
+def test_a_room_that_somebody_deletes_while_its_name_is_typed_takes_the_field_along(edited):
+    """The field stayed without a name above it, and "Save" did nothing and said nothing."""
+    h = House().scene("1")
+    gone = json.loads(json.dumps(h.view()))
+    gone["rooms"]["list"] = [r for r in gone["rooms"]["list"] if r["id"] != HALL]
+    out = edited(h, f"""
+      tapped(room("{HALL}")); press("sel-rename"); const out = [shown("sel-form"), at("sel-name").textContent];
+      for (let i = 0; i < 4; i++) await turn(D.gone); out.push(shown("edit-sel"), shown("sel-form")); return out;""", gone=gone)
+    assert out == [True, "Hall", False, False]
+
+
+@needs_node
 def test_what_hangs_on_the_finger_is_let_go_also_when_something_new_comes_into_the_tray(edited):
     """The tray was made anew below the finger, and what hung on it stayed in the picture for ever."""
     h = House().scene("1")

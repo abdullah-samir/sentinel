@@ -534,7 +534,8 @@
     now = take(); if (same(now, base)) return;
     base = now; S = clone(base);
     if (!S.floors.some(function (q) { return q[0] === V.floor; })) V.floor = S.floors[0][0];
-    if (V.sel && !S.rooms[V.sel] && !S.things[V.sel]) V.sel = ""; if (V.carry && !S.things[V.carry]) V.carry = "";
+    if (V.sel && !S.rooms[V.sel] && !S.things[V.sel]) { V.sel = ""; if (/^(name|more|arrows)$/.test(V.open)) V.open = ""; }                  /* somebody has deleted it: no field for its name either */
+    if (V.carry && !S.things[V.carry]) V.carry = "";
     draw();
   }
 
