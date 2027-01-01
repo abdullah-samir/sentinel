@@ -263,9 +263,12 @@ def test_the_three_sentences_of_the_first_visit_wait_on_a_phone_until_the_questi
 @needs_node
 def test_what_is_told_after_an_answer_stands_above_the_next_question(radar):
     """"Then this is a new place for the box." lay on the buttons of "In which room does this box stand?" on a phone."""
-    out = radar(House().scene("7"), """return [at("said").style.getPropertyValue("--ask-h")];""")
-    assert out[0].endswith("px"), "how tall the question is"
-    assert re.search(r"\.rd-live\.has-ask\[data-view=\"\"\][^{]*\.rd-said\{bottom:calc\([^}]*var\(--ask-h", CSS)
+    out = radar(House().scene("7"), """const out = [], low = () => at("said").style.getPropertyValue("--ask-h"); window.innerHeight = 844; let top = 595;
+      at("ask").getBoundingClientRect = () => ({ left: 10, top, width: 370, height: 99 });
+      at("said").hidden = false; await turn(D.view, D.pulse); out.push(low()); top = 900; await turn(D.view, D.pulse); out.push(low());
+      at("ask").getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0 }); await turn(D.view, D.pulse); out.push(low()); return out;""")
+    assert out == ["173px", "0px", "0px"], "above its upper edge, also where the page has free room below it; a question below the window moves nothing"
+    assert re.search(r"\.rd-live\.has-ask\[data-view=\"\"\][^{]*:not\(\.has-card\) \.rd-said\{bottom:calc\([^}]*var\(--ask-h", CSS), "a card takes the place of the question"
 
 
 def test_a_phone_keeps_the_plan_in_sight():

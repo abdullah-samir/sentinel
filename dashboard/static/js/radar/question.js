@@ -26,11 +26,16 @@
     show(f.ask, on); el.classList.toggle("has-ask", on);
     if (!on) { shown = ""; return; }
     part = picks ? [words.pick, ""] : H.halves(q.say);
-    if (shown === q.id + picks + q.say) return;
+    if (shown === q.id + picks + q.say) { if (f.said && !f.said.hidden) above(); return; }
     shown = q.id + picks + q.say; f.ask.dataset.ask = q.id;
     R.text(f["ask-say"], part[0]); R.text(f["ask-then"], part[1]); show(f["ask-then"], part[1]);
     R.text(f["ask-yes"], word(q.yes)); show(f["ask-yes"], !picks && word(q.yes)); R.text(f["ask-no"], picks ? words.cancel : word(q.no)); show(f["ask-no"], picks || word(q.no));
-    if (f.said) f.said.style.setProperty("--ask-h", Math.round(f.ask.getBoundingClientRect().height) + "px");                 /* on a phone a message stands above it */
+    above();
+  }
+  /* On a phone a message stands above the question, wherever that is: below it there may be free room. 76: the 84 of radar-house.css less a gap of 8 */
+  function above() {
+    var at = f.ask.getBoundingClientRect();
+    if (f.said && at.height) f.said.style.setProperty("--ask-h", Math.max(0, Math.round(window.innerHeight - at.top - 76)) + "px");          /* no height: a card lies there instead */
   }
   function answer(q, yes) {
     var again = function () { answer(q, yes); };

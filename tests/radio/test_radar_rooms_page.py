@@ -376,6 +376,22 @@ def test_how_it_calculates_has_the_line_beside_its_usual_and_a_doubt_that_only_c
     assert out[4] == out[5] == "Too few waves of this line just now"
 
 
+def test_what_the_card_keeps_names_the_rooms_too(section):
+    """Since the rooms are noted for every second the page has to say so."""
+    assert "in which room it probably was" in section(running("still"))[2]
+
+
+@needs_node
+def test_from_the_card_of_a_device_its_own_line_is_opened_also_the_first_time(section):
+    """It was the line to the router, until somebody came a second time."""
+    view = running("still", signals={"state": "on", "say": ""})
+    out = in_browser("""Object.defineProperty(Node.prototype, "getContext", { get() {
+        return (this.dataset.mo || "").startsWith("calc") ? () => ({}) : undefined; } });""" + PAGE + """
+      live(D.view); el.send("calc", { detail: "d1" }); out.push(at("calc-line").value); live(D.view); out.push(at("calc-line").value, el.dataset.view); return out;""",
+                     page=section(view)[1], still=view, view=view)
+    assert out == ["d1", "d1", "calc"]
+
+
 # --------------------------------------------------------------------------- #
 # in which room something stands
 # --------------------------------------------------------------------------- #

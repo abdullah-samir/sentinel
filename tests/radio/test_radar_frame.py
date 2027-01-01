@@ -71,6 +71,21 @@ CANVAS = """
 
 
 @needs_node
+def test_who_has_drawn_his_only_room_sees_it_after_done_and_the_next_time(section):  # noqa: F811
+    """A studio is a home as well: "Done" showed the Sonar, and so did every visit after it."""
+    none, one = of(House().scene("6")), of(House().scene("30"))
+    one["plan"] = {**one["plan"], "rooms": 1, "guess": False, "rev": 3}
+    assert none["plan"]["rooms"] == 0
+    keeps = "const all = D.all || {}; globalThis.localStorage = { getItem: k => all[k] || null, setItem(k, v) { all[k] = v; } };"
+    first = CANVAS + keeps + DRAWER + "const tab = () => el.dataset.tab; live(D.none); out.push(tab());"
+    out = in_browser(first + """ el.dataset.mode = "edit"; el.send("mode"); el.dataset.mode = ""; el.send("mode"); out.push(all.sentinel_radar_tab); live(D.one); out.push(tab()); live(D.none); return out;""",
+                     page=whole(section(none)), none=none, one=one)
+    assert out == ["sonar", "plan", "plan"]
+    assert in_browser(first + "live(D.one); out.push(tab()); live(D.none); return out;", page=whole(section(none)), none=none, one=one,
+                      all={"sentinel_radar_tab": "plan"}) == ["sonar", "plan"]
+
+
+@needs_node
 def test_the_plan_is_chosen_by_itself_as_soon_as_there_are_two_rooms_and_a_choice_wins(section):  # noqa: F811
     out = in_browser(CANVAS + DRAWER + """
       const tab = () => [el.dataset.tab, at("tabs").children.filter(b => b.getAttribute("aria-pressed") === "true").map(b => b.textContent).join(), at("from-side").hidden, at("hot").hidden];

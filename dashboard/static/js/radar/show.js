@@ -52,7 +52,8 @@
   function kept() { try { return localStorage.getItem(LAST) || ""; } catch (e) { return ""; } }
   function house() { return !!v.plan && typeof v.plan === "object" && v.plan.rooms >= 2; }              /* a plan, or the guess of the box */
   function has(n) { return !!f.tabs && !!f.tabs.querySelector('[data-tab="' + n + '"]'); }                 /* a saved record has fewer pictures */
-  function best() { return wish && (wish !== "plan" || house() || tab === "plan") ? wish : house() ? "plan" : "sonar"; }
+  function one() { return !!v.plan && typeof v.plan === "object" && v.plan.rooms === 1; }                   /* somebody has drawn his only room: nothing is guessed of one */
+  function best() { return wish && (wish !== "plan" || house() || one() || tab === "plan") ? wish : house() ? "plan" : "sonar"; }
   function choose(n) {
     if (n === tab && el.dataset.tab) return;
     tab = n; pick(null);
@@ -60,9 +61,9 @@
     stood = ""; mark(); lean(); below(); touch();
   }
   function tapped(n) {                           /* a person has chosen it */
-    wish = n; choose(n);
-    try { localStorage.setItem(LAST, n); } catch (e) { /* only until the page is loaded again */ }
+    wish = n; choose(n); keep(n);
   }
+  function keep(n) { try { localStorage.setItem(LAST, n); } catch (e) { /* only until the page is loaded again */ } }
   function mark() {                              /* for the style sheet and for house.js */
     var now = shows();
     if (el.dataset.tab === now) return;
@@ -177,6 +178,7 @@
       show(f.large, !!f.view.requestFullscreen); on("large", "click", large);
       if (D.less.addEventListener) D.less.addEventListener("change", function () { touch(); });
       el.addEventListener("guide", function () { mark(); lean(); stood = ""; below(); touch(); });       /* guide.js opened or closed one */
+      el.addEventListener("mode", function () { if (el.dataset.mode === "edit") { wish = "plan"; keep(wish); } });       /* whoever draws wants to see it afterwards, also a home with one room */
       el.addEventListener("choosing", function (e) { scene.picks = e.detail.picks; scene.faint = e.detail.faint; pick(null); touch(); });          /* choose.js */
       if (window.ResizeObserver) new window.ResizeObserver(resized).observe(f.canvas); else window.addEventListener("resize", resized);
       if (window.IntersectionObserver) new window.IntersectionObserver(function (all) { seen = all[all.length - 1].isIntersecting; wake(); }).observe(f.stage);
