@@ -285,6 +285,8 @@ def test_after_ten_minutes_of_movement_it_offers_to_begin_anew():
         return words(model(fakes.MODEL, running("moving"), pulse("moving", lasts)))
     assert "Your hand counts too." in said(599) and "Not true?" not in said(599)
     assert "Not true? Begin anew." in said(600)
+    # Where the box stands it finds out by itself: this is for a fan that runs now and belongs to the place.
+    assert "Begin anew learns each line anew" in said(600) and "moving it" not in said(600)
 
 
 @pytest.mark.parametrize("lasts, text", [
