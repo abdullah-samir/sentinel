@@ -709,12 +709,12 @@ def test_the_three_switches_ask_for_the_rings_and_say_how_many_lines_count(secti
       at("others").click(); out.push(at("others").textContent);
       live(D.none); pulse({ now: "unsure", lasts: 4 }); out.push(tile(el), at("where").textContent, at("why").textContent);
       return out;""", page=section(RUNS["still"])[1], none=RUNS["none left"], **{k: RUNS[k] for k in ("still", "part", "chosen")})
-    assert out[0] == {"rings": "1 1 1", "says": "Watching all 4 lines", "all": False, "others": None, "hand": None}
+    assert out[0] == {"rings": "1 1 1", "says": "Watching all 4 devices", "all": False, "others": None, "hand": None}
     assert out[1:4] == [["/api/radio/motion/watch", '{"rings":[1,2]}'], True, False]
-    assert out[4] == {"rings": "1 1 0", "says": "Watching 3 of 4 lines", "all": True, "others": "Hide the others", "hand": None}
+    assert out[4] == {"rings": "1 1 0", "says": "Watching 3 of 4 devices", "all": True, "others": "Hide the others", "hand": None}
     assert out[5:8] == ["Reading", "Quiet on the 3 lines you watch", "No line that you watch is disturbed now."]
     assert out[8:10] == ['{"rings":[1,2,3]}', '{"rings":[1,2,3],"only":[]}']
-    assert out[10] == {"rings": "0 0 0", "says": "Watching 2 of 4 lines", "all": True, "others": "Hide the others",
+    assert out[10] == {"rings": "0 0 0", "says": "Watching 2 of 4 devices", "all": True, "others": "Hide the others",
                        "hand": "1 left out by hand."}, "the rings say nothing while single lines are chosen"
     assert out[11:14] == ['{"rings":[1],"only":[]}', '{"hand":[]}', "Show the others"]
     assert out[14:] == [["No line is left", "nothing is watched now", False], "No line is watched now.", "Choose at least one."]
