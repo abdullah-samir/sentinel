@@ -159,9 +159,6 @@ class Words:
     def home(self, id_: str) -> str:
         return ""
 
-    def home_of(self, net: str) -> None:
-        return None
-
     def now(self, id_: str) -> str:
         return id_
 

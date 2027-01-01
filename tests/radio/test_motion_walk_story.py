@@ -47,8 +47,17 @@ class Walker(Carried):
         self.home._of = self.louder
         signals = self.part.signals
         signals.state = lambda at: {"state": "on", "breath_in": None, "learned": 100}
-        signals._first, signals._last = 0.0, 1e9               # as if they came all the time
+        turn = signals.turn
+
+        def turns(lines, at, *a, **k):
+            signals._first = signals._last = at                # as if raw waves came all the time
+            turn(lines, at, *a, **k)
+        signals.turn = turns
         return self
+
+    def run(self, seconds, step=.5):
+        """Two turns a second: every piece of work beside the engine takes one of them."""
+        return super().run(seconds, step)
 
     def restart(self, power=False, run=2.0):
         super().restart(power, .5)

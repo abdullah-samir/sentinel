@@ -54,16 +54,9 @@ from typing import (Any, Callable, Collection, Dict, FrozenSet, Iterable, List, 
 
 from core import device_names
 from core.radio import files
+from core.radio.motion_lit import USUAL, temper
 from core.radio.motion_map import is_stranger
 from core.radio.places import same_room
-
-try:
-    from core.radio.motion_lit import USUAL, temper
-except ImportError:                        # part L is not joined yet
-    USUAL = 3.0
-
-    def temper(looks: Iterable[Tuple[str, Mapping[str, float]]]) -> float:
-        return USUAL
 
 BOX = "box"                                # the ear that there is always
 FIVE = "5 "                                # before the ident of a device that is heard on 5 GHz now:
