@@ -94,8 +94,7 @@ class Places:
         self.net, self.now = net, place or (self.now if first else Place())
         self.now.keys.update(heard)
         self._nets[net] = self.now
-        while len(self._nets) > NETS_MAX:
-            del self._nets[next(iter(self._nets))]
+        self._trim()
         if net == former:
             self.put(here or self.stands.new())
         elif here and home(net) and home(net) == home(former):
@@ -105,6 +104,17 @@ class Places:
         if shown is not None:
             self.now.stand.takes(shown)
         return self.now
+
+    def _trim(self) -> None:
+        """``NETS_MAX`` networks at most. First those go where nobody has said or taught anything, or a long journey would
+        cost the home its keys. Who stands beside whom is written down by the keys, so that goes with them."""
+        while len(self._nets) > NETS_MAX:
+            kept = {s.net for s in self.stands.list if s.worth}
+            old = next((net for net in self._nets if net != self.net and net not in kept), next(iter(self._nets)))
+            del self._nets[old]
+            for s in self.stands.list:
+                if s.net == old:
+                    s.beside = Together()
 
     def put(self, stand: Stand, instead: Optional[Stand] = None) -> None:
         """The box stands at this place, behind the router of now. ``instead`` as in ``Stands.use``."""

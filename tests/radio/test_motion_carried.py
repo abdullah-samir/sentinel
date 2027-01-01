@@ -400,6 +400,17 @@ def test_another_network_and_back_with_the_radar_on(box):
     assert whole(box)
 
 
+def test_a_long_journey_through_other_networks_costs_the_home_nothing(box):
+    """The box keeps the keys of twelve networks. Who stands beside whom is written down by them: with others it would be said
+    of the wrong devices."""
+    keys = dict(box.part.place.keys)
+    for n in range(14):
+        box.behind(f"02:00:00:00:98:{n:02X}", 1)
+    assert len(box.card(PLACE)["nets"]) <= 12 and HOME in box.card(PLACE)["nets"]
+    box.behind(HOME).back().run(1)
+    assert dict(box.part.place.keys) == keys and box.answer("faces").ok and box.has() == box.learned
+
+
 def test_another_network_and_back_with_the_radar_off(box):
     study = box.stand.id
     box.ask("off")
