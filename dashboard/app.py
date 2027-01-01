@@ -30,7 +30,6 @@ from fastapi.responses import (
     FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
     Response, StreamingResponse,
 )
-from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -77,6 +76,7 @@ from dashboard.esp_bridge import EspBridge
 from dashboard.forms import STRANGER_BYTES, moved_switch, read_form as _parse_form, ticked
 from dashboard.live import RUN_MARKS, attach_log_capture, detach_log_capture, run_facts, sse
 from dashboard.manage import safe_path
+from dashboard.packed import PackedFiles
 from dashboard.run_sampler import ResourceSampler
 from dashboard.schedule import Scheduler, local_text, why_not_saved
 from dashboard.state import RunState, is_running
@@ -284,7 +284,7 @@ def create_app(core_config: Optional[Config] = None,
     # Offline static assets (vendored xterm.js for the terminal, etc.).
     _static = Path(__file__).parent / "static"
     if _static.is_dir():
-        app.mount("/static", StaticFiles(directory=str(_static)), name="static")
+        app.mount("/static", PackedFiles(directory=str(_static)), name="static")
 
     # --- who is asking ----------------------------------------------------
     # Bound to the dashboard password: change it, by any route, and every session signed
