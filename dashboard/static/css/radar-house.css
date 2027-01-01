@@ -166,7 +166,8 @@
   /* while a question stands there, how far to look back and what happened wait in History; the last ten minutes stay */
   .rd-live.has-ask .rd-time>.rd-far,.rd-live.has-ask .rd-last .rd-what{display:none} .rd-live.has-ask[data-tab][data-view=""] .rd-last,.rd-live.has-house.has-ask[data-tab=plan][data-view=""] .rd-last{flex:none;overflow:visible}
   .rd-live [data-mo=told-note]{display:none}                                                                                                     /* the figures of the walk stand in Rooms, beside the switch */
-  .rd-cards{position:absolute;z-index:5;left:8px;right:8px;bottom:8px;max-height:max(min(330px,52%),calc(100% - var(--house-b,8px)));overflow:auto;overscroll-behavior:contain;border-radius:var(--r-lg)} .rd-live[data-view] .rd-view{position:relative} .rd-card{gap:7px;padding:10px 14px 12px} .rd-card-body{gap:6px} .rd-card-lines li{padding:4px 0}
+  .rd-cards{position:absolute;z-index:5;left:8px;right:8px;bottom:8px;max-height:max(min(330px,52%),calc(100% - var(--house-b,8px)));overflow:auto;overscroll-behavior:contain;border-radius:var(--r-lg)} .rd-cards[data-of=box]{max-height:max(200px,calc(100% - var(--house-b,8px)))}          /* whoever taps the box wants to see every room with its word */
+  .rd-live[data-view] .rd-view{position:relative} .rd-card{gap:7px;padding:10px 14px 12px} .rd-card-body{gap:6px} .rd-card-lines li{padding:4px 0}
   .rd-card-lines li{gap:0 7px;font-size:12.5px} .rd-card-lines b{min-width:50px} .rd-live.has-card :is(.rd-time,.rd-last){visibility:hidden} .rd-live:not([data-view=""]) .rd-cards{display:none}
   .rd-x{width:44px;height:44px;margin:-6px -4px -6px 0} .rd-card .rd-rename :is(input,.btn),:is(.rd-quiet,.rd-card-more) button,.rd-card .rd-watch,.rd-card .rd-ask .btn{min-height:44px}
   .rd-toldnow{padding-left:14px;min-height:30px} .rd-toldnow .rd-more{position:relative;min-height:30px;margin-left:4px} .rd-toldnow .rd-more::before{content:"";position:absolute;inset:-8px -6px}          /* as high as a finger needs, and the row stays low */
@@ -187,7 +188,7 @@
 }
 /* the smallest phone (360 x 640): the facts move together, so the plan keeps its place */
 @media screen and (max-width:900px) and (min-height:600px) and (max-height:700px){.rd-live[data-tab=plan] .rd-left{padding-top:8px} .rd-live[data-tab=plan] .rd-first dd:has(>[data-mo=many]){display:none}
-  .rd-live .rd-cards{max-height:max(320px,calc(100% - var(--house-b,8px)))}
+  .rd-live .rd-cards:not([data-of=box]){max-height:max(320px,calc(100% - var(--house-b,8px)))}
   .rd-live.is-back[data-view=""] .rd-time>.rd-far{visibility:hidden} .rd-live.is-back[data-view=""] .rd-back{top:8px;right:8px}                       /* looking back: its buttons stand where the time spans stood, so nothing moves and nothing lies under the bar */
   .rd-live[data-tab=plan][data-view=""]:not(.has-ask):has(.rd-floors:not([hidden])) .rd-last,.rd-live.has-ask[data-tab=plan][data-view=""]:not(.is-back) .rd-time{display:none}}             /* a house with floors: what happened waits in History; a question: the last ten minutes wait until it is answered */
 

@@ -225,7 +225,7 @@
     show(f["room-more"], false); show(f["card-rest"], false); folded();
     if (!filled_()) { open = was; if (was) close(); return; }
     Object.keys(CARDS).forEach(function (k) { show(f[CARDS[k]], k === kind); });
-    show(f.cards, true); el.classList.toggle("has-card", true); if (f.cards.scrollTop) f.cards.scrollTop = 0;
+    f.cards.dataset.of = kind; show(f.cards, true); el.classList.toggle("has-card", true); if (f.cards.scrollTop) f.cards.scrollTop = 0;
     if (H.house) { H.house.grades(kind === "box"); H.house.select(kind === "dot" ? "" : id); }
     tall();
     if (kind === "thing" && window.RadarNow) window.RadarNow.mark(id);
