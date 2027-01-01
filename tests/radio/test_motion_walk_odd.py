@@ -90,6 +90,7 @@ class Radar(WalkOrders):
         self.signals = types.SimpleNamespace(levels=lambda lines: world.levels(), state=lambda at: {"state": "on"})
         self.teacher, self.trial = types.SimpleNamespace(lesson=None), types.SimpleNamespace(stop=lambda: None)
         self.wish, self.run, self._since = types.SimpleNamespace(on=True), None, world.steady
+        self.unkept = False
         self._start_walk()
         self._enter_walk(None, NET)
 
@@ -122,13 +123,14 @@ class Radar(WalkOrders):
             self._end_walk(self.run)
             self.run = None
 
-    def goes(self, stand):
-        """The box stands somewhere else now."""
-        self.now = self.stands.use(stand, NET)
-        self._keep_stand()
+    def goes(self, stand, instead=None):
+        """The box stands somewhere else now. ``instead``: no, it turns out that this was ``stand`` all the time."""
+        self.now = self.stands.use(stand, NET, instead)
+        self.unkept = not self._keep_stand()
         self._moved_walk(self.run)
 
     def second(self):
+        self.unkept = self.unkept and not self._keep_stand()
         self._tick_walk(self.run)
         if self.run:
             self.run.at = self.world.steady
@@ -143,7 +145,7 @@ class World:
         self.time, self.steady, self.he, self.spot = 1.8e9, 100.0, "", 0
         room_book.enter(self.config, NET)
         self.ids = [room_book.typed(self.config, r)[0].id for r in ROOMS]
-        self.told, self.walked = [], {}                        # what happened; place -> looks that somebody has taught there
+        self.told, self.began = [], {}     # what happened; in which spot a walk was begun
         self.radar = Radar(self)
         self.spots = {0: self.radar.now}
 
@@ -168,7 +170,8 @@ class World:
 
     # --- what may happen ------------------------------------------------------------------------
     def begins(self):
-        self.ask("walk", rooms=self.ids)
+        if self.ask("walk", rooms=self.ids).ok:
+            self.began[self.radar.walk.going.about.id] = self.spot
 
     def visits(self):
         room = self.rng.randrange(3)
@@ -212,8 +215,23 @@ class World:
         self.radar.on(self.radar.run is None)
 
     def carried(self):
+        """Into one of three spots. Now and then the box does not know at once that it has been there."""
         self.spot = self.rng.randrange(3)
-        self.radar.goes(self.spots.setdefault(self.spot, self.radar.stands.new()))
+        known = self.spots.get(self.spot)
+        if known in self.radar.stands.list and self.rng.random() < .6:
+            self.radar.goes(known)
+            return
+        new = self.radar.stands.new()
+        if known not in self.radar.stands.list:
+            self.spots[self.spot] = new
+        self.radar.goes(new)
+
+    def finds_out(self):
+        """It has stood there before. What was made here in the meantime belongs to that place."""
+        here, known = self.radar.now, self.spots.get(self.spot)
+        if known is not here and known in self.radar.stands.list and not here.walk and not self.radar.walk.walking:
+            known.takes(here)
+            self.radar.goes(known, here)
 
     def later(self):
         self.time += self.rng.choice((60, YOUNG_S))
@@ -228,8 +246,8 @@ class World:
         self.radar = Radar(self)
         at = {s.id: s for s in self.radar.stands.list}
         self.spots = {spot: at[s.id] for spot, s in self.spots.items() if s.id in at}
-        self.spot = next((spot for spot, s in self.spots.items() if s is self.radar.now), 0)
-        self.spots[self.spot] = self.radar.now
+        self.spot = next((spot for spot, s in self.spots.items() if s is self.radar.now), self.spot)
+        self.spots.setdefault(self.spot, self.radar.now)
         self.radar.on(True)
 
     def shown(self):
@@ -237,6 +255,10 @@ class World:
         assert set(view) == {"busy", "say", "gave_up", "walk", "proof", "draft"}
         assert not (view["walk"] and view["draft"]) and not (view["busy"] and view["walk"])
         self.radar._question_walk(self.radar.run)
+        going, draft = self.radar.walk.going, self.radar.walk.draft
+        assert going is None or self.began[going.about.id] == self.spot, "a walk goes on where it was begun, nowhere else"
+        if draft and "card_full" not in [x[0] for x in self.told]:
+            assert self.radar.stands.of(draft.about.stand).begun == draft.about.id, "its place is kept"
 
     # --- what is on the card -----------------------------------------------------------------------
     def looks(self):
@@ -248,8 +270,8 @@ class World:
 
 
 ACTS = {World.begins: 3, World.visits: 5, World.whole_round: 4, World.walks: 5, World.pauses: 1, World.takes_back: 1,
-        World.done: 4, World.more: 3, World.answers: 2, World.on_or_off: 2, World.carried: 3, World.later: 1,
-        World.card_full: 1, World.starts_again: 1}
+        World.done: 4, World.more: 3, World.answers: 2, World.on_or_off: 2, World.carried: 3, World.finds_out: 3,
+        World.later: 1, World.card_full: 1, World.starts_again: 1}
 
 
 def number(said):

@@ -9,9 +9,9 @@ import pytest
 
 from core.radio import files, places, room_book
 from core.radio.motion_rooms import Guess, Level, Proof, Rooms
-from core.radio.motion_walk import (FORGOTTEN_S, LATE_S, QUIET_S, About, Going, RoomWalk, finished, read,
+from core.radio.motion_walk import (FORGOTTEN_S, LATE_S, QUIET_S, YOUNG_S, About, Going, RoomWalk, finished, read,
                                     seconds_ago)
-from core.radio import motion_walk_words as walk_words, motion_words as words
+from core.radio import motion_walk, motion_walk_words as walk_words, motion_words as words
 from core.radio.part_motion import MotionPart
 from tests.radio.helpers import Lab
 from tests.radio.simrooms import ROOMS, Home
@@ -455,6 +455,7 @@ def test_the_second_room_is_told_only_when_it_is_close():
 def lab(tmp_path):
     lab = Lab(tmp_path, MotionPart, addition=True)
     lab.board._listen = lambda passed: None
+    lab.run = lambda seconds, step=.5: Lab.run(lab, seconds, step)             # two turns a second do as well
     lab.run(8)
     lab.home_ = Home(lab)
     lab.part = lab.engine.parts["motion"]
@@ -595,15 +596,16 @@ def test_nothing_else_begins_during_a_walk(lab):
         assert not a.ok and a.words == words.WALK_FIRST
 
 
-def test_a_walk_that_nobody_ends_is_examined_or_given_up(lab):
+def test_a_walk_that_nobody_ends_is_examined_or_given_up(lab, monkeypatch):
+    monkeypatch.setattr(motion_walk, "FORGOTTEN_S", QUIET_S + 60)                  # not half an hour of computing
     lab.home_.walks(1)
     lab.home_.he("")
-    lab.run(FORGOTTEN_S + 5, 1.0)
+    lab.run(QUIET_S + 65, 1.0)
     said = rooms(lab)
     assert said["walk"] is None and said["gave_up"] and said["proof"] is None and said["draft"]["on"]
     # What there was of it waits (SPEC 5.2). Half an hour after the last visit has ended it cannot go on, and one round is
     # too little to finish.
-    lab.run(QUIET_S, 1.0)
+    lab.time += YOUNG_S
     said = rooms(lab)
     assert not said["draft"]["on"] and [x["n"] for x in said["draft"]["rooms"]] == [1, 1, 1] and on_card(lab) == ["draft"]
     assert "draft" not in {x[1].id for x in lab.part._question_walk(lab.part.run)}
@@ -642,10 +644,10 @@ def test_a_box_that_was_moved_names_no_room_any_more_and_its_walk_waits(known):
     """Before, the walk was deleted for good (SPEC 5.2, 5.3)."""
     walk, study = on_card(known), known.part.stand
     known.part._box_moved(known.part.run)
-    known.part._since = known.steady
+    known.part._asks_from = known.steady + 120
     said = rooms(known)
     assert said["proof"] is None and said["say"] == "", "in the first two minutes it may find its place by itself"
-    known.part._since -= 120
+    known.part._asks_from -= 120
     assert rooms(known)["say"] == walk_words.WAITS and on_card(known) == walk == [study.walk]
     assert known.part._back(known.part.run, study)
     known.home_.he("Lab")

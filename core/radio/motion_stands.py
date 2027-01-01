@@ -77,6 +77,7 @@ class Stand:
     waits: Optional[Faced] = None          # the same from before the box was carried, see ``faces``
     beside: Together = field(default_factory=Together)
     walk: str = ""                         # the id of what a walk has taught here
+    begun: str = ""                        # the id of a walk that goes on here, or waits to go on
     tests: Dict[str, Tuple[int, int]] = field(default_factory=dict)            # of "Test it": right, of
     taught: Dict[str, Any] = field(default_factory=dict)
     before: str = ""                       # the place from which the box came
@@ -98,7 +99,7 @@ class Stand:
     @property
     def bare(self) -> bool:
         """Has nobody said here where the box stands and what is around it, nor walked?"""
-        return not (self.room or self.shown or self.walk)
+        return not (self.room or self.shown or self.walk or self.begun)
 
     @property
     def worth(self) -> bool:
@@ -132,6 +133,7 @@ class Stand:
         self.directions = Directions(self.directions.angles, {**self.directions.hand, **now.directions.hand},
                                      self.directions.looked)
         self.tests, self.taught = {**self.tests, **now.tests}, self.taught or now.taught
+        self.begun = now.begun or self.begun
         self.room, self.in_ = (now.room, now.in_) if now.room else (self.room, self.in_)
 
     def since(self, twin: "Stand") -> Dict[str, Any]:
@@ -142,7 +144,8 @@ class Stand:
         return {"directions": Directions(angles, hand, mine.looked and bool(angles)),
                 "north": self.north if self.north != twin.north else None,
                 "tests": {k: v for k, v in self.tests.items() if twin.tests.get(k) != v},
-                "walk": self.walk if self.walk != twin.walk else ""}
+                "walk": self.walk if self.walk != twin.walk else "",
+                "begun": self.begun if self.begun != twin.begun else ""}
 
 
 def _ours(directions: Directions) -> bool:
@@ -292,7 +295,8 @@ class Stands:
         homes = {s.id: home(s.net) or s.net for s in self.list}
 
         def too_many(of: Sequence[Stand], most: int) -> None:
-            self.forget([s for s in sorted(of, key=lambda s: bool(s.walk)) if s.id not in stay][:max(0, len(of) - most)])
+            old = [s for s in sorted(of, key=lambda s: bool(s.walk or s.begun)) if s.id not in stay]
+            self.forget(old[:max(0, len(of) - most)])
         for name in dict.fromkeys(homes.values()):
             too_many([s for s in self.list if homes[s.id] == name], MOST)
         too_many(self.list, ALL_MOST)
@@ -361,7 +365,7 @@ def _written(s: Stand) -> Dict[str, Any]:
            "beside": _closest(s.beside).written(), "walk": s.walk, "tests": {k: list(v) for k, v in s.tests.items()},
            "taught": s.taught, "faces": s.faces, "at": round(s.at, 1)}
     more = {"router": s.router, "since": faced(*since) if since and _ours(since.directions) else None,
-            "before": s.before, "moved": s.moved, "no": list(s.no), "twin": s.twin}
+            "before": s.before, "moved": s.moved, "no": list(s.no), "twin": s.twin, "begun": s.begun}
     return {**out, **{k: v for k, v in more.items() if v}}
 
 
@@ -383,12 +387,13 @@ def _read(said: Any) -> Optional[Stand]:
     now = first
     if said.get("faces") is True and (_ours(first.directions) or first.north is not None):
         now = read_faced(said["since"]) if isinstance(said.get("since"), dict) else Faced(Directions())
-    walk, no = _text(said, "walk"), said.get("no")
+    walk, begun, no = _text(said, "walk"), _text(said, "begun"), said.get("no")
     return Stand(
         said["id"], said["net"], room, said["in"] if room and room_book.is_id(said.get("in")) else "",
         stood=read_strengths(said), router=_text(said, "router"), directions=now.directions, north=now.north,
         waits=None if now is first else first, beside=Together.read(said.get("beside")),
-        walk=walk if _WALK.fullmatch(walk) else "", tests=read_tests(said.get("tests")),
+        walk=walk if _WALK.fullmatch(walk) else "", begun=begun if _WALK.fullmatch(begun) else "",
+        tests=read_tests(said.get("tests")),
         taught=said["taught"] if isinstance(said.get("taught"), dict) else {}, before=_text(said, "before"),
         moved=said.get("moved") is True, no=tuple(filter(is_id, no[:EACH_MOST])) if isinstance(no, list) else (),
         twin=_text(said, "twin"), at=number(said.get("at"), 0.0))

@@ -10,6 +10,7 @@ import pytest
 
 from core.radio import files, motion_walks as walks, room_book
 from core.radio.motion_rooms import Rooms
+from core.radio.motion_stands import Stands
 from core.radio.motion_walks import AGAIN_S, DRAFT, MOST, OLD, Desk, Head, Walks, too_many
 
 HOME, OFFICE = "02:00:00:00:00:01", "02:00:00:00:00:09"
@@ -338,3 +339,23 @@ def test_a_thread_and_the_end_of_the_program_write_one_after_the_other(config):
     finally:
         files.keep = real
     assert wrote[-1] == "w000002" and wrote.count("w000001") == 1 and all_.read(DRAFT)["id"] == "w000002"
+
+
+# --------------------------------------------------------------------------- the place of a walk that is not over
+def test_a_place_where_a_walk_was_begun_is_kept_and_the_mark_goes_where_the_place_goes():
+    stands = Stands(None)
+    study = stands.use(stands.new(), HOME)
+    stands.use(stands.new(), OFFICE)
+    assert stands.of(study.id) is None, "nobody has said or done anything there"
+    study = stands.use(stands.new(begun="w000001"), HOME)
+    new = stands.use(stands.new(), HOME)
+    assert stands.list[0] is study
+    assert Stands(json.loads(json.dumps(stands.written()))).of(study.id).begun == "w000001", "also after a start"
+    new.begun = "w000002"
+    study.takes(new)                                           # it was the same place all the time
+    assert stands.use(study, HOME, instead=new).begun == "w000002" and stands.list == [study]
+    stands.use(stands.along(study, OFFICE), OFFICE)            # there is a new router
+    twin = stands.of(study.twin)
+    assert twin.begun == "w000002" and study.since(twin)["begun"] == ""
+    study.begun = "w000003"
+    assert study.since(twin)["begun"] == "w000003", "begun behind the new one: it goes along when that is another home"
