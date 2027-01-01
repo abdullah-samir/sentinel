@@ -220,7 +220,7 @@
       ["pointerdown", "keydown"].forEach(function (w) { el.addEventListener(w, function () { touched = Date.now(); }); });
       document.addEventListener("visibilitychange", function () { if (!document.hidden) { quick = null; look(); } });
       if (window.ResizeObserver) new window.ResizeObserver(resized).observe(f.stage); else window.addEventListener("resize", resized);
-      if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { D.measured(); draw(); });
+      if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", function () { if (D.measured()) draw(); });          /* (`fonts.ready` would have the page laid out at once) */
     },
     view: function (view) {
       if (!el) return;

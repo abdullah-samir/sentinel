@@ -136,17 +136,23 @@ window.RadarHouse = (function () {
   function set(e, name, value) { if (e.getAttribute(name) !== String(value)) e.setAttribute(name, value); }
   function say(e, words) { if (e.textContent !== words) e.textContent = words; }
   function fixed(x) { return String(Math.round(10 * x) / 10); }
-  var pen, known = {}, many = 0;
+  var pen, known = {}, many = 0, sample = 0;
+  function measure(words, size, bold) { pen.font = (bold ? "700 " + size + 'px "Space Grotesk"' : "600 " + size + 'px "InterS"') + ",sans-serif"; return pen.measureText(words).width; }
+  function probe() { return pen ? measure("Living room", 16, true) + measure("Living room", 12.5) : 0; }
   function wide(words, size, bold) {             /* pixels; the fonts are those of the style sheet */
     var k = (bold ? "b" : "n") + size + words, c;
     if (k in known) return known[k];
-    if (pen === undefined) { c = document.createElement("canvas"); pen = c.getContext ? c.getContext("2d") : null; }
+    if (pen === undefined) { c = document.createElement("canvas"); pen = c.getContext ? c.getContext("2d") : null; sample = probe(); }
     if (!pen) return .56 * size * words.length;
     if (++many > 3000) { known = {}; many = 0; }
-    pen.font = (bold ? "700 " + size + 'px "Space Grotesk"' : "600 " + size + 'px "InterS"') + ",sans-serif";
-    return known[k] = pen.measureText(words).width;
+    return known[k] = measure(words, size, bold);
   }
-  function measured() { known = {}; many = 0; }  /* the fonts have come */
+  function measured() {                          /* fonts have come: true when words are not as wide any more as they were */
+    var now = probe();
+    if (now === sample) return false;
+    sample = now; known = {}; many = 0;
+    return true;
+  }
   function cut(words, size, bold, room) {        /* as much of it as there is room for, with three dots */
     var all = Array.from(words), n = all.length;
     function first() { return all.slice(0, n).join("").trim() + "\u2026"; }

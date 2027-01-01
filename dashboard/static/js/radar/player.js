@@ -247,7 +247,7 @@
     picture = P.picture(f.house, JSON.parse(f["house-top"].dataset.words));
     el.addEventListener("tab", function () { drawn = ""; house(true); });
     if (window.ResizeObserver) new window.ResizeObserver(function () { house(false); }).observe(f.stage);
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { P.measured(); house(true); });
+    if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", function () { if (P.measured()) house(true); });
   }
   f.play.addEventListener("click", play);
   R.each(f.speeds.children, function (b) { b.addEventListener("click", function () { pace(Number(b.dataset.speed)); }); });
