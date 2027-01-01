@@ -362,8 +362,8 @@ class RoomOrders(HomeOrders):
             if room and not now and (lead, id_) == taken[:2] and self.box.mono() - taken[2] < TAKES_BACK_S:
                 places.put_back(self.box.config, taken[3])
                 self._room_taken = NOTHING
-            elif id_ != now:
-                before = self.things.put_in(entry, id_)
+            elif id_ != now or id_ != self.things.written(entry):      # also out of one that was joined to this one:
+                before = self.things.put_in(entry, id_)                # should it be a room again, this one stays here
                 self._room_taken = NOTHING if room else (lead, now, self.box.mono(), before)
         except (OSError, ValueError):
             return Answer(False, room_book.NOT_SAVED)

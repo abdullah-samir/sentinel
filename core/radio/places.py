@@ -226,9 +226,10 @@ def set_rooms(config, ids: Mapping[str, str], now: float = 0.0) -> Dict[str, Opt
 
 
 def _behind(book: room_book.Book, before: Mapping[str, Any], id_: str) -> Dict[str, str]:
-    """The ``net`` of a device that comes into this room. From one room of a home into another it stays."""
-    net = before.get("net", "") if book.home(before.get("room", "")) == book.home(id_) else ""
-    return {"net": net or book.net} if net or book.net else {}
+    """The ``net`` of a device that comes into this room: always a router of the home of that room. From one room of a
+    home into another it stays; a device of another home can get a room, too, while the box is here."""
+    net = book.router(book.home(id_), before.get("net", ""), book.net)
+    return {"net": net} if net else {}
 
 
 def forget(config, keys: Iterable[str]) -> Dict[str, dict]:

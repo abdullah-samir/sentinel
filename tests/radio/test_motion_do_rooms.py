@@ -145,6 +145,18 @@ def test_joined_rooms_are_one_and_two_again(box):
         assert not box.do("room_join", **args).ok
 
 
+def test_who_was_put_into_the_joined_room_stays_there(box):
+    """Two rooms are one, and somebody says once more that the lamp stands in it. When the old room is there again, the
+    lamp stays where he has said."""
+    kitchen, hall = box.id("Kitchen"), box.id("Hall")
+    assert box.do("room", key=box.keys["camera"], id=kitchen).ok
+    assert box.do("room_join", id=kitchen, into=hall, sure=True).ok and box.room("Hall")["things"] == 2
+    assert box.do("room", key=box.keys["lamp"], id=hall).ok
+    assert box.do("room_back", id=kitchen).ok
+    assert [box.room(n)["things"] for n in ("Kitchen", "Hall")] == [1, 1]
+    assert places.rooms(box.config)[LAMP] == (hall, "Hall") and places.rooms(box.config)[CAMERA] == (kitchen, "Kitchen")
+
+
 def test_a_deleted_room_whose_name_is_taken_can_be_joined_to_the_other(box):
     kitchen = box.id("Kitchen")
     box.do("room_gone", id=kitchen, sure=True)

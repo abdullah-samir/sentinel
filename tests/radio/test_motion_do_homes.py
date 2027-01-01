@@ -249,10 +249,31 @@ def test_nothing_that_was_made_at_home_goes_along(box):
     goes(box, OFFICE, DESK, PRINTER)
     assert box.do("home_new").ok
     assert sorted(box.names()) == ["Attic", "Porch"] and [r["name"] for r in box.rooms["gone"]] == ["Cellar"]
-    assert box.id("Attic") != ids["Attic"] and [box.room(n)["things"] for n in ("Attic", "Porch")] == [1, 1]
+    assert box.id("Attic") != ids["Attic"] and box.id("Porch") == porch, "what was learned in a room stays where it was made"
+    assert [box.room(n)["things"] for n in ("Attic", "Porch")] == [1, 1]
     goes(box, HOME, LAMP, CAMERA, PLUG)
-    assert {n: box.id(n) for n in box.names()} == {**ids, "Porch": porch} and box.rooms["gone"] == []
+    assert {n: box.id(n) for n in box.names() if n != "Porch"} == ids and box.rooms["gone"] == []
     assert [box.room(n)["things"] for n in ("Kitchen", "Hall", "Attic", "Porch")] == [2, 0, 0, 1]
+    assert box.id("Porch") != porch, "the camera stands in a porch of the home now"
+
+
+def test_what_was_deleted_by_mistake_can_be_brought_back_at_both_places(box):
+    """Something of the home stands in a room that was made at the other place, and that is deleted before the two are
+    told apart."""
+    goes(box, OFFICE, DESK)
+    assert box.do("home_same").ok and box.do("room_add", name="Porch").ok
+    places.set_place(box.config, DESK, "Porch, On a shelf", 5.0)
+    goes(box, HOME, LAMP, CAMERA, PLUG)
+    places.set_place(box.config, CAMERA, "Porch")
+    assert box.do("room_gone", id=box.id("Porch"), sure=True).ok
+    assert box.do("home_new").ok                           # this time it is the home that leaves
+    for router, here, device, text in ((HOME, (LAMP, CAMERA, PLUG), CAMERA, "Porch"), (OFFICE, (DESK,), DESK, "Porch, On a shelf")):
+        goes(box, router, *here)
+        [porch] = [r["id"] for r in box.rooms["gone"]]
+        assert box.do("room_back", id=porch).words == "Porch is back." and box.room("Porch")["things"] == 1
+        assert places.places(box.config)[device]["place"] == text
+    assert places.places(box.config)[DESK]["at"] == 5.0, "nobody has put it anywhere since"
+    assert box.names() == ["Porch"]
 
 
 def test_rooms_of_the_same_names_are_two_again(box):
