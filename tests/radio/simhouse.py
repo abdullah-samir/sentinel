@@ -77,11 +77,15 @@ class Flat:
     likely: bool = False
     called: Dict[str, str] = field(default_factory=dict)               # of every room that there ever was
 
-    def now(self, room: str) -> str:
-        """What has become of it: itself, the room of which it is a part, or "" when it was deleted."""
-        while room in self.gone:
+    def end(self, room: str) -> str:
+        """Itself, or the room of which it is a part, which may be a part of another one."""
+        while self.gone.get(room):
             room = self.gone[room]
-        return room if room in self.rooms else ""
+        return room
+
+    def now(self, room: str) -> str:
+        """The same, and "" when that one was deleted."""
+        return room if (room := self.end(room)) in self.rooms else ""
 
     def drawn(self) -> Any:
         """The plan as it is shown. A room that is a part of one that lies nowhere gives that one its place."""
@@ -122,7 +126,8 @@ class Mind:
                              spot.room if k == "box" else flat.stands.get(k, ""))}}
         ear = stands.get(EAR)                                  # what it is called follows its room
         return deepcopy({
-            "rooms": list(flat.rooms.items()), "deleted": {r: flat.called[into] if into else "" for r, into in flat.gone.items()},
+            "rooms": list(flat.rooms.items()), "deleted": {
+                r: flat.called[flat.end(r)] if into else "" for r, into in flat.gone.items()},
             "in rooms": stands, "plan": plan,
             "names": {**flat.names, **({EAR: f"Radar ear, {ear}"} if ear else {})}, "one device": sorted(self.one), "watched": (list(dict.fromkeys(filter(None, map(flat.now, flat.watched)))), flat.likely),
             "left out": sorted(self.out.get(self.net, ())), "asked more": sorted(self.more.get(self.net, ())),
