@@ -147,7 +147,8 @@ and more were told, and it came wrongly 31 times in an hour of movement elsewher
 
 **The walk** (*Set up*). Leave the box where it is and take a phone with this page along. Choose your rooms (2 to 12),
 press *Begin*, and tap each room when you go in. Walk about there as usual for half a minute, and go through all rooms
-three times; twice is the least. *Take back* undoes a tap by mistake. A scan, a restart of the board or
+three times; twice is the least. You need not count: when the half minute is over the room says *long enough, go on*,
+and a phone that can vibrate does so. *Take back* undoes a tap by mistake. A scan, a restart of the board or
 *Pause* only ends the visit: tap the room that you are in, and it goes on. The screen may lock and the page may
 be loaded again. When the phone's Wi-Fi is weak, a tap is sent again for up to 15 seconds and counts from the
 moment of the touch. After five minutes without a tap nothing more is learned from that visit, and after half an

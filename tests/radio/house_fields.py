@@ -176,6 +176,7 @@ FIELDS: Tuple[F, ...] = (
     F("rooms.walk.rooms[].name", "words", "W"),
     F("rooms.walk.rooms[].n", "count", "W"),
     F("rooms.walk.in", "room | ''", "W"),
+    F("rooms.walk.long", "yes", "W"),                                  # half a minute in this room is over
     F("rooms.walk.back", "yes", "W"),
     F("rooms.walk.done", "yes", "W"),
     F("rooms.walk.say", "text", "W"),

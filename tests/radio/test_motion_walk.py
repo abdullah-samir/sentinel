@@ -133,6 +133,33 @@ def test_a_visit_in_which_too_little_moved_is_told():
     assert "Too little" not in alone.walk.shown()["walk"]["say"]
 
 
+def test_after_half_a_minute_in_a_room_it_says_that_he_can_go_on():
+    """Nobody counts while he walks with a phone in his hand."""
+    alone, say = Alone(), "Walk about as usual. Tap the room when you go in."
+    alone.walk.begin(ROOMS, alone.at, "")
+
+    def now():
+        walk = alone.walk.shown()["walk"]
+        return walk["long"], walk["say"]
+    alone.goes("Kitchen", 29)
+    assert now() == (False, say)
+    alone.run(1, "Kitchen")
+    assert now() == (True, "Long enough in Kitchen. Go on into the next room.")
+    alone.goes("Lab", 5)
+    assert now() == (False, say), "in the next room it begins again"
+    alone.walk.pause(alone.at)
+    alone.run(40)
+    assert not now()[0], "while it is paused he is nowhere"
+    alone.at += 10
+    alone.goes("Hall", 20, late=10.0)
+    assert now()[0], "it counts from the touch, also when the box heard of it later"
+    for _ in range(3):
+        for room in ROOMS:
+            alone.goes(room)
+    alone.run(18, ROOMS[-1])
+    assert now() == (True, f"Long enough in {ROOMS[-1]}. Go on into the next room, or press Done.")
+
+
 def test_whoever_leaves_after_a_moment_hears_nothing_of_it():
     alone = Alone()
     alone.walk.begin(ROOMS, alone.at, "")

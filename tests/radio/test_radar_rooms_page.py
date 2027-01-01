@@ -37,8 +37,8 @@ def visits(*names, n=0):
     return [{"id": ID[name], "name": name, "n": n} for name in names]
 
 
-def walk(*names, inside="", back=False, done=False, say="Tap a room.", n=0):
-    return {"rooms": visits(*names, n=n), "in": ID.get(inside, ""), "back": back, "done": done, "say": say}
+def walk(*names, inside="", back=False, done=False, say="Tap a room.", n=0, long=False):
+    return {"rooms": visits(*names, n=n), "in": ID.get(inside, ""), "long": long, "back": back, "done": done, "say": say}
 
 
 # `door`: a room's large button; `verbs`: what the box was asked; `ok`: it answers; `gone`: it did not hear; `ask`: the
@@ -192,6 +192,28 @@ def test_a_tap_that_never_arrives_is_said_and_forgotten(section):
     assert out[:3] == [True, "The box did not hear your last tap. Tap the room again.", "Where are you?"]
     assert out[3:5] == [True, 0]
     assert out[5:] == [False, "Where are you?", "Nobody walks through the rooms now."], "a tap that the box refuses is not shown as if it counted"
+
+
+@needs_node
+def test_after_half_a_minute_the_room_says_go_on_and_the_phone_moves_once(section):
+    out = in_browser(PAGE + """
+      const moved = []; phone.navigator.vibrate = n => moved.push(n);
+      const now = () => { const d = doors(); out.push(d.map(x => x[2]), d.map(x => x[1]), d.map(x => /is-long/.test(x[3])), moved.length); };
+      box(D.in); now(); box(D.long); now(); box(D.long); now();                       // said once, not once a second
+      door("Kitchen").click(); now();                                                 // the box still speaks of the Hall
+      await ok(); inside(ID.Kitchen); box(D.next); now(); box(D.then); now();         // the quick channel has confirmed the tap
+      return [out, moved];""", page=section(running("still"))[1], still=running("still"), id=ID, **{
+        "in": home("Kitchen", "Hall", walk=walk("Kitchen", "Hall", inside="Hall")),
+        "long": home("Kitchen", "Hall", walk=walk("Kitchen", "Hall", inside="Hall", long=True)),
+        "next": home("Kitchen", "Hall", walk=walk("Kitchen", "Hall", inside="Kitchen")),
+        "then": home("Kitchen", "Hall", walk=walk("Kitchen", "Hall", inside="Kitchen", long=True))})
+    said, moved = out
+    here, go_on = "you are here", "long enough, go on"
+    assert said[:4] == [["", here], ["- -", "now -"], [False, False], 0]
+    assert said[4:8] == [["", go_on], ["- -", "on -"], [False, True], 1] and said[8:12] == said[4:8]
+    assert said[12:16] == [[here, ""], ["now -", "- -"], [False, False], 2], "the tap itself is felt, as before"
+    assert said[16:20] == [[here, ""], ["now -", "- -"], [False, False], 2]
+    assert said[20:] == [[go_on, ""], ["on -", "- -"], [True, False], 3] and moved == [[70, 90, 70], 25, [70, 90, 70]]
 
 
 @needs_node

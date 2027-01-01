@@ -153,7 +153,7 @@
 .rd-ear>.rd-ask{grid-column:1/-1;margin-top:8px}
 .rd-wait{height:4px;margin-top:18px;border-radius:2px;overflow:hidden;background:var(--surface-4)} .rd-wait::after{content:"";display:block;width:34%;height:100%;border-radius:2px;background:var(--cyan);animation:rd-wait 1.6s ease-in-out infinite alternate} @keyframes rd-wait{to{transform:translateX(194%)}}
 /* the room you are in and the visits are cyan, not green: green is movement alone */
-.rd-walk .rd-door.is-in{border-color:var(--cyan);background:var(--glow-soft);box-shadow:inset 0 0 0 1px var(--cyan)} .rd-walk .rd-door.is-in small{color:var(--cyan-2)}
+.rd-walk .rd-door.is-in{border-color:var(--cyan);background:var(--glow-soft);box-shadow:inset 0 0 0 1px var(--cyan)} .rd-walk .rd-door.is-in small{color:var(--cyan-2)} .rd-walk .rd-door.is-long{background:none} .rd-walk .rd-door.is-long small{font-weight:600}
 :is(.rd-walk,.rd-visits,.mo-teach) .mo-dots i.on{background:var(--cyan-2);border-color:var(--cyan-2)} .rd-walk .mo-dots i.now{border-color:var(--cyan-2);animation-name:rd-here} @keyframes rd-here{50%{background:var(--cyan-2)}}
 /* on a phone the walk fills the screen (as before): what it asks stands above, its buttons lie at the lower edge, in reach of the thumb */
 @media (max-width:700px),(max-height:500px){

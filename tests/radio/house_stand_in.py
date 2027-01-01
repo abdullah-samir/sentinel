@@ -572,8 +572,8 @@ class House:
                         "keys": [k for k in self.rows() if self.room_of(k) == named]} if named else None,
                 "unsure": bool(s) and self.walks() and not named, "gave_up": False,
                 "given": sum(bool(self.room_of(k)) for k in self._standing()),
-                "walk": {"rooms": self._visits(w["rooms"]), "in": w["in"], "back": bool(w["was"]), "done": self._enough(),
-                         "say": words.walk(self.name(w["in"]), not w["in"] and bool(w["was"]), self.paused, self._enough(), "")}
+                "walk": {"rooms": self._visits(w["rooms"]), "in": w["in"], "long": self._long(w), "back": bool(w["was"]), "done": self._enough(),
+                         "say": words.walk(self.name(w["in"]), not w["in"] and bool(w["was"]), self.paused, self._enough(), "", self._long(w))}
                 if w else None},
             "plan": {"rev": b.plan.rev if b.plan else 0, "rooms": len(plan["rooms"]), "guess": plan["guess"],
                      "stamp": self._stamp()},
@@ -1079,8 +1079,12 @@ class House:
         if not self.walk or r is None or r.id not in self.walk["rooms"]:
             return Answer(False, words.NO_SUCH_ROOM if self.walk else words.NO_WALK)
         self._leave()
-        self.walk["in"] = r.id
+        self.walk["in"], self.walk["since"] = r.id, self.clock()
         return Answer(True, "")
+
+    def _long(self, w: Dict[str, Any]) -> bool:
+        """Half a minute in this room is over."""
+        return bool(w["in"]) and self.clock() - w.get("since", self.clock()) >= 30
 
     def _leave(self) -> None:
         """A visit counts when it is over; then the draft is on the card."""

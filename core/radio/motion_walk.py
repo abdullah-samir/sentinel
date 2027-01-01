@@ -37,6 +37,7 @@ LATE_S = 15.0                              # a tap may reach the box so late, an
 #                                            the moment of the touch
 QUIET_S, FORGOTTEN_S = 300.0, 1800.0       # no tap for so long: the visit ends, the walk ends
 STAYS_S = 120.0                            # ... and of that visit only so much counts
+LONG_S = 30.0                              # half a minute in a room is what the page asks for
 YOUNG_S = 1800.0                           # an interrupted walk that is older cannot go on
 Ears = Dict[str, Tuple[str, str]]          # letter -> (id, room), as ``motion_ears.Ears.rooms``
 
@@ -189,6 +190,7 @@ class RoomWalk:
         self._done = False                 # all is made that what was learned needs
         self._tapped = 0.0                 # when something was tapped last
         self._waits = False                # paused since then
+        self._at = 0.0                     # the second that came last
         self._made: Dict[str, Tuple[Any, Any]] = {}            # what is shown, and what it was made of
         self.take(*read(stored))
 
@@ -301,6 +303,7 @@ class RoomWalk:
         ``carried``: who is carried about now, by ``Line.ident``."""
         now = {**({BOX: box} if box else {}), **{k: room for k, (_, room) in self._now.items()}}
         if self.going:
+            self._at = at
             self.going.about.ears.update({x.ear: self._now[x.ear] for x in lines.values() if x.ear in self._now})
             if not self._waits and at - self._tapped > QUIET_S:
                 self.pause(self._tapped + STAYS_S)
@@ -375,6 +378,11 @@ class RoomWalk:
             self.missed = left if same and when - self._tapped >= SHORT_S else ""
         self._tapped, self._waits = when, False
         return True
+
+    @property
+    def long(self) -> bool:
+        """Has he been in this room for the half minute that the page asks for? Nobody counts while he walks."""
+        return bool(self.going and self.rooms.room) and self._at - self._tapped >= LONG_S
 
     def back(self, at: float) -> bool:
         """The last tap was a mistake."""
@@ -499,9 +507,10 @@ class RoomWalk:
         if not self.going:
             return None
         here = self.list.now(self.rooms.room) if self.rooms.room else ""
-        return {"rooms": self.visits(self.going), "in": here, "back": bool(here), "done": self.enough,
+        long = bool(here) and self.long
+        return {"rooms": self.visits(self.going), "in": here, "long": long, "back": bool(here), "done": self.enough,
                 "say": words.walk(self._name(here) if here else "", self._waits, paused, self.enough,
-                                  self._name(self.missed) if self.missed else "")}
+                                  self._name(self.missed) if self.missed else "", long)}
 
     def _proof(self) -> Optional[Dict[str, Any]]:
         proof = self.result

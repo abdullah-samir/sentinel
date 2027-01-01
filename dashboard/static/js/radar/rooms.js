@@ -16,7 +16,7 @@
   if (!R || !H) return;
   var LATE = 14000, AGAIN = 1500, ANEW = 90000, LEAST = 2, MOST = 12, TWICE = 2, SVG = "http://www.w3.org/2000/svg";                 /* the box takes a tap that is 15 s old; each room twice */
   var el, f = {}, words, marks, v = {}, quick = null, open = false, wants = "", busy = false, closed = false, laid = "", step = false;
-  var chosen = null, added = [], doors = {}, asked = "", tap = null, flying = false, mine = null, trouble = "", awake = null, whose = null, asking = null, went = 0, fell = false;                    /* went: when the walk went on here last; fell: since then the box has begun anew */
+  var chosen = null, added = [], doors = {}, asked = "", tap = null, flying = false, mine = null, trouble = "", awake = null, whose = null, asking = null, went = 0, fell = false, shaken = false;                    /* went: when the walk went on here last; fell: since then the box has begun anew */
 
   function show(e, yes) { if (e && e.hidden === !!yes) e.hidden = !yes; }
   function set(e, name, value) { if (e.getAttribute(name) !== value) e.setAttribute(name, value); }
@@ -211,16 +211,18 @@
     return word(q && typeof q["in"] === "string" ? q["in"] : walk() && walk()["in"]);
   }
   function hereName() { var at = here(), r = visits(walk()).filter(function (r) { return r.id === at; })[0]; return r ? r.name : ""; }
+  /* Nobody counts while he walks: after half a minute the door says that he can go on, and the phone moves once in the hand. */
   function drawRun() {
-    var w = walk(), all = visits(w), is = JSON.stringify(all.map(function (r) { return r.id; })), at = here(), any = false;
+    var w = walk(), all = visits(w), is = JSON.stringify(all.map(function (r) { return r.id; })), at = here(), any = false, long = !mine && !!at && at === w["in"] && w["long"] === true;
+    if (!long) shaken = false; else if (!shaken) { shaken = true; if (navigatorOf("vibrate")) window.navigator.vibrate([70, 90, 70]); }
     if (asked !== is) { asked = is; doors = {}; R.clear(f["walk-doors"]); all.forEach(function (r) { doors[r.id] = door(r); }); f["walk-doors"].classList.toggle("is-many", all.length > 8); }
     all.forEach(function (r) {
       var d = doors[r.id], n = number(r.n), inside = r.id === at;
       any = any || n > 0; R.text(d.name, r.name);
-      R.each(d.dots.children, function (e, i) { var is = i < n ? "on" : inside && i === n ? "now" : ""; if (e.className !== is) e.className = is; });
-      R.text(d.said, inside ? words.inside : n > TWICE ? fill(words.visits, { n: n }) : "");
-      d.b.classList.toggle("is-in", inside); set(d.b, "aria-pressed", String(inside));
-      set(d.b, "aria-label", r.name + ", " + fill(n === 1 ? words.visit : words.visits, { n: n }) + (inside ? ", " + words.inside : ""));
+      R.each(d.dots.children, function (e, i) { var is = i < n || long && inside && i === n ? "on" : inside && i === n ? "now" : ""; if (e.className !== is) e.className = is; });
+      R.text(d.said, inside ? long ? words["long"] : words.inside : n > TWICE ? fill(words.visits, { n: n }) : "");
+      d.b.classList.toggle("is-in", inside); d.b.classList.toggle("is-long", inside && long); set(d.b, "aria-pressed", String(inside));
+      set(d.b, "aria-label", r.name + ", " + fill(n === 1 ? words.visit : words.visits, { n: n }) + (inside ? ", " + (long ? words["long"] : words.inside) : ""));
     });
     f["walk-back"].disabled = busy || !!tap || flying || !(w.back || mine); f["walk-pause"].disabled = busy || !at;
     f["walk-done"].disabled = busy || !!tap || flying || !any && !at; f["walk-done"].classList.toggle("primary", w.done === true);

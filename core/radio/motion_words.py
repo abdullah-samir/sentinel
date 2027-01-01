@@ -189,9 +189,9 @@ MANY_VISITS = 20                           # of walks with so many 30 of 36 pass
 #                                            with 6 short ones 3 of 10 (invented flats, box alone, 12 devices)
 
 
-def walk(here: str, waits: bool, paused: bool, enough: bool, missed: str) -> str:
+def walk(here: str, waits: bool, paused: bool, enough: bool, missed: str, long: bool = False) -> str:
     """What to do now. ``here``: the room that was tapped; ``waits``: a visit was ended by a pause;
-    ``missed``: the last visit was in this room, and too little was noticed there."""
+    ``missed``: the last visit was in this room, and too little was noticed there; ``long``: half a minute is over."""
     if paused:
         return "The radar is paused. When it goes on, tap the room that you are in."
     if missed:
@@ -200,6 +200,8 @@ def walk(here: str, waits: bool, paused: bool, enough: bool, missed: str) -> str
         return "Paused. Tap the room that you are in, and it goes on."
     if not here:
         return "Tap the room that you are in."
+    if long:
+        return f"Long enough in {here}. Go on into the next room{', or press Done' if enough else ''}."
     return "You can press Done now. Three visits of each room or more are better." if enough else \
         "Walk about as usual. Tap the room when you go in."
 
