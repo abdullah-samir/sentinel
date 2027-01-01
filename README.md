@@ -5,17 +5,16 @@ finds the devices on a network, checks them for weaknesses with established tool
 repair first, and proves that a repair worked. You use it from a web dashboard, a shell or five
 buttons on its own case.
 
-It is a university project (Seminar and PBL, CSE 315). What it adds to the tools is the
-platform around them: modules that are found by themselves, workflows that are plain data,
-follow-up checks that start from what was found, and reports that also say what was *not*
-checked.
+What it adds to the tools is the platform around them: modules that are found by themselves,
+workflows that are plain data, follow-up checks that start from what was found, and reports
+that also say what was *not* checked.
 
 ![The network map of the dashboard: a router in the middle, 20 devices around it in groups, and a mark on each one that needs attention](docs/images/network-map.webp)
 
 All pictures show an invented home network.
 
 **New here?** [`docs/Sentinel-explained.pdf`](docs/Sentinel-explained.pdf) explains the whole
-project in plain English (29 pages).
+project in plain English: what every feature does, how to use it, and how each part works.
 
 **Contents:** [Highlights](#highlights) · [What it can do](#what-it-can-do) ·
 [Pictures](#pictures) · [How it works](#how-it-works) · [Quick start](#quick-start) ·
@@ -436,7 +435,7 @@ are ignored by git. [`CLAUDE.md`](CLAUDE.md) is the original design brief.
 
 | Guide | What it is about |
 |---|---|
-| [`docs/Sentinel-explained.pdf`](docs/Sentinel-explained.pdf) | the whole project in plain English, 29 pages |
+| [`docs/Sentinel-explained.pdf`](docs/Sentinel-explained.pdf) | the whole project in plain English: every feature, how to use it, how it works |
 | [`deploy/README.md`](deploy/README.md) | start with the Pi, reach it from elsewhere, front panel, hotspots, alerts, updates |
 | [`docs/command-line.md`](docs/command-line.md), [`docs/settings.md`](docs/settings.md) | every command and every setting |
 | [`display/README.md`](display/README.md) | the front panel, and how to add a page to it |
