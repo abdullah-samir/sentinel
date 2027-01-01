@@ -270,12 +270,13 @@ class StandOrders(Orders):
 
     def _known_here(self, here: Stand) -> List[Stand]:
         """The places of this home at which the box may stand instead: when the owner has said in which room it is,
-        only those in that room, and never one of which he has said that it is not there."""
-        book = self._book()
+        only those in that room, or those of which nobody has said the room (the one that it has left not before ten
+        minutes: he may say it and carry it then); and never one of which he has said that it is not there."""
+        book, late = self._book(), self.box.mono() - self._since >= LATE_S
         home, room = book.home_of(here.net), book.now(here.in_) or here.room
         return [s for s in self.stands.list if s is not here and s.id not in (*here.no, here.twin)
                 and (s.net == here.net or home is not None and book.home_of(s.net) is home)
-                and (not room or room == (book.now(s.in_) or s.room))]
+                and (not room or room == (book.now(s.in_) or s.room) or not s.room and (late or s.id != here.before))]
 
     def _learned_here(self) -> bool:
         """Is there more than the room of the box and the strengths?"""
@@ -293,7 +294,7 @@ class StandOrders(Orders):
         router = self._router_line(run)
         place, how = which(places, {k: v for k, v in now.items() if k != router}, waited, lead)
         if here.room and how != SAME:                  # he is believed; but from ``before`` it was carried away
-            place, how = there([s for s in places if s.id != here.before], now, waited, lead), SAME
+            place, how = there([s for s in places if s.room and s.id != here.before], now, waited, lead), SAME
         self._perhaps = place.id if place and how == ASK else ""
         if place and how == SAME:
             log.info("movement radar: the box is back at a place that it knows")

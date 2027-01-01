@@ -357,6 +357,19 @@ def test_a_draft_belongs_to_the_place_where_it_was_made(make):
     assert box.stand is study and box.walk["proof"]["ok"] and box.names("Lab")
 
 
+def test_the_walk_of_a_place_whose_room_nobody_has_said_is_found_when_somebody_says_it(make):
+    """He has walked, but never said in which room the box stands. Later he brings it back and says it."""
+    box = make()
+    box.walks()
+    walk = box.stand.walk
+    box.leaves("Kitchen")
+    assert box.stand.walk == "" and not box.stand.room
+    box.to("Study")
+    assert box.ask("box_room", id=box.room("Hall"), carried=True).ok
+    box.run(MOVED + KNOWN)
+    assert (box.stand.walk, box.stand.room) == (walk, "Hall") and box.walk["proof"] and box.names("Lab")
+
+
 def test_a_place_that_was_only_taken_for_another_one_gives_its_draft_away(box):
     """The box is back in the Study, but nobody knows it yet, and somebody begins a walk at once."""
     study = box.stand
