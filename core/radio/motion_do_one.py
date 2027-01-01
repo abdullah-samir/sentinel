@@ -406,7 +406,7 @@ class OneOrders(Orders):
             return Answer(False, NOT_NOW)
         now, key = self.things.name(entry), self.things.key(entry)
         lead, shown, name = self.things.lead(entry), self._called(key), device_names.clean(name)
-        if was is not None and was not in (now, shown):
+        if was is not None and device_names.clean(was) not in (now, shown):
             return Answer(False, device_bonds.CHANGED)
         # Given at the lead, taken away at every entry, or an old name of another one would come up.
         given = {lead: name} if name else dict.fromkeys(self.things.bonds.of(entry), "")
