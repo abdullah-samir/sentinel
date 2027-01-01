@@ -98,7 +98,7 @@ class RollCall(Module):
         title=TITLE,
         description="Compares who answered with who was heard on your Wi-Fi, and asks the "
                     "silent ones once more.",
-        provides=["roll_call"],
+        provides=["roll_call"], phase="R",
         consumes=["host"],
         produces=["host"],
         display=TITLE,

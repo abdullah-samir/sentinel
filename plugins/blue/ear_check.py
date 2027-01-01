@@ -57,7 +57,7 @@ class EarCheck(Module):
         name="blue.ear_check", category="blue", title="Ear check", display="Ear check",
         description="How much of the own router each radio ear heard during this scan. Works on "
                     "what the other steps left and sends nothing.",
-        provides=["hearing"])
+        provides=["hearing"], phase="R")
 
     def is_available(self, ctx) -> Tuple[bool, str]:
         """Is there any radio? Whether this run heard something is known only afterwards."""
