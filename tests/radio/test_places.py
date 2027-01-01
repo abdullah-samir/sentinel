@@ -158,3 +158,22 @@ def test_several_devices_at_once_and_back(config):
     mark = places.stamp(config)
     places.set_rooms(config, {PLUG: ""})                   # nothing to do: nothing is written
     assert places.stamp(config) == mark
+
+
+def test_behind_which_router_a_device_came_into_its_home(config):
+    """Should that network turn out to be another place, the device goes there (``motion_do_homes.py``)."""
+    def behind():
+        return {k: net for k, (_, net) in places.came_by(config).items()}
+    places.set_place(config, LAMP, "Kitchen")
+    hall, home = room_book.add(config, "Hall"), room_book.load(config).here
+    room_book.enter(config, OFFICE)
+    places.set_place(config, PLUG, "Lab")
+    room_book.same(config, home)                           # the home has a new router
+    were = places.set_rooms(config, {LAMP: hall.id, PLUG: hall.id, RADIO: hall.id})
+    assert behind() == {LAMP: NET, PLUG: OFFICE, RADIO: OFFICE}, "from room to room of a home it stays"
+    places.put_back(config, were)
+    assert behind() == {LAMP: NET, PLUG: OFFICE}
+    raw = files.read_json(places.path(config))
+    files.write_json(places.path(config), {k: {x: y for x, y in v.items() if x != "net"} for k, v in raw.items()})
+    assert behind() == {LAMP: NET, PLUG: OFFICE}, "a text from before: where the room was made"
+    assert places.set_place(config, PLUG, "On a shelf") and behind() == {LAMP: NET}

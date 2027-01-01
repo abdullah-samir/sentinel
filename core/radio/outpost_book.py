@@ -22,7 +22,6 @@ Reading never raises. What can be read is used, and a damaged file is kept besid
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -93,13 +92,15 @@ def path(config) -> Path:
     return files.folder(config) / "outposts.json"
 
 
+_at: Dict[str, str] = {}                   # the file as text: this is asked every few seconds, day and night
+
+
 def mark(config) -> Any:
-    """Another one when the file has changed."""
-    try:
-        st = os.stat(path(config))
-        return st.st_ino, st.st_mtime_ns, st.st_size
-    except OSError:
-        return None
+    """Another one when the file has changed, None when there is none."""
+    root = str(config.root)
+    if root not in _at:
+        _at[root] = str(path(config))
+    return files.stamp(_at[root]) or None
 
 
 # --- the file -------------------------------------------------------------------------------

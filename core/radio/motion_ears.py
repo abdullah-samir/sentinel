@@ -77,7 +77,8 @@ class Ears:
         self.names.update({e.mac: given.get(e.mac.lower()) or book_.called(e.room)
                            for e in self.book.values() if e.mac})
 
-    def _changed(self) -> None:
+    def changed(self) -> None:
+        """Somebody has: look at once."""
         self._next = -1e9
         self.look()
 
@@ -227,13 +228,13 @@ class Ears:
         """This ear stands in the room with this id now, or in the one of this name. "" or why that could not be
         saved."""
         why = self.out.place(letter, room, id_)
-        self._changed()
+        self.changed()
         return why
 
     def _do_ears_forget(self, args: Mapping[str, str]) -> Answer:
         ear = self.book.get(args.get("letter", ""))
         why = self.out.forget(ear.letter) if ear else words.NO_EAR
-        self._changed()
+        self.changed()
         return Answer(not why, why or words.forgotten(ear.room))
 
     # --- shown ----------------------------------------------------------------------------------
@@ -244,7 +245,7 @@ class Ears:
         can = self.kit.installed
         step = self.kit.state().step if can else "off"
         if step not in QUIET or step == "there" and not self.book:             # it may be a new one
-            self._changed()
+            self.changed()
         told = {e.letter: e for e in self.out.ears()} if self.there else {}
         standing = self._standing(lines)
         rows = [{**self._row(e, told.get(e.letter), standing), **_where(e, rooms)} for e in self.book.values()]

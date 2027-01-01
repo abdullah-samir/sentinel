@@ -127,10 +127,10 @@ def test_who_stands_in_a_room_of_another_home_stands_in_none_here(box, things):
     assert (things.word(LAMP), things.shown(LAMP), things.written(LAMP)) == ("Kitchen", kitchen, kitchen)
     room_book.enter(box.config, "02:00:00:00:99:01")
     things.look()
-    assert (things.word(LAMP), things.shown(LAMP), things.written(LAMP)) == ("", "", "")
+    assert (things.word(LAMP), things.shown(LAMP), things.written(LAMP)) == ("", "", "") and things.used() == []
     room_book.enter(box.config, NET)
     things.look()
-    assert things.shown(LAMP) == kitchen
+    assert things.shown(LAMP) == kitchen and things.used() == ["Kitchen"]
 
 
 def test_a_room_by_its_id_and_all_of_it_taken_back(box, things):
