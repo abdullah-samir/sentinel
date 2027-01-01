@@ -14,9 +14,9 @@
   "use strict";
   var R = window.Radio, H = window.RadarHome, L = window.RadarLog;
   if (!R || !H) return;
-  var LATE = 14000, AGAIN = 1500, LEAST = 2, MOST = 12, TWICE = 2, SVG = "http://www.w3.org/2000/svg";                 /* the box takes a tap that is 15 s old; each room twice */
+  var LATE = 14000, AGAIN = 1500, ANEW = 90000, LEAST = 2, MOST = 12, TWICE = 2, SVG = "http://www.w3.org/2000/svg";                 /* the box takes a tap that is 15 s old; each room twice */
   var el, f = {}, words, marks, v = {}, quick = null, open = false, wants = "", busy = false, closed = false, laid = "", step = false;
-  var chosen = null, added = [], doors = {}, asked = "", tap = null, flying = false, mine = null, trouble = "", awake = null, whose = null, asking = null;
+  var chosen = null, added = [], doors = {}, asked = "", tap = null, flying = false, mine = null, trouble = "", awake = null, whose = null, asking = null, went = 0, fell = false;                    /* went: when the walk went on here last; fell: since then the box has begun anew */
 
   function show(e, yes) { if (e && e.hidden === !!yes) e.hidden = !yes; }
   function set(e, name, value) { if (e.getAttribute(name) !== value) e.setAttribute(name, value); }
@@ -32,7 +32,8 @@
   function draft() { return walk() ? null : record(rooms().draft); }
   function visits(x) { return list(x && x.rooms).filter(function (r) { return r && word(r.id) && word(r.name); }); }
   function runs() { return ["begins", "still", "moving", "unsure", "paused"].indexOf(v.now) >= 0; }
-  function stage() { return walk() ? "run" : rooms().busy === true ? "busy" : draft() ? "draft" : wants !== "choose" && proof() ? "result" : "choose"; }
+  function anew() { return fell && Date.now() - went < ANEW; }                                         /* in some seconds it knows the walk again: until then nobody is sent away from it */
+  function stage() { return walk() ? "run" : rooms().busy === true ? "busy" : draft() ? "draft" : anew() ? "busy" : wants !== "choose" && proof() ? "result" : "choose"; }
   function may() { return runs() || ["draft", "result", "busy"].indexOf(stage()) >= 0; }                /* what the walk has shown can be read, and a draft be finished, also while the radar is off */
   /* The first sentence and the rest; `head`: how it begins, when that is known: a name may have a full stop in it */
   function first(text, head) {                   /* names may have a full stop in them, so nobody looks into names */
@@ -265,26 +266,35 @@
   }
 
   /* --- 4: what came of it --------------------------------------------------------------------------------------- */
+  /* Rooms of this walk in which too little was noticed: they are never named, so the page says which ones they are */
+  function leftOut() {
+    var has = {};
+    visits(proof()).forEach(function (r) { has[r.id] = true; });
+    return proof() ? H.rooms().filter(function (r) { return r.walk === true && !has[r.id]; }) : [];
+  }
   function drawResult() {
-    var p = proof(), always = record(p.always), rows = visits(p), graded = {}, is;
+    var p = proof(), always = record(p.always), rows = visits(p), left = leftOut(), graded = {}, is;
+    var chance = always && word(always.name) ? fill(words.always, { room: always.name, r: number(always.right) }) : "";
     H.rooms().forEach(function (r) { graded[r.id] = r.word; });
     R.text(f["walk-right"], number(p.of) ? fill(words.right, { r: number(p.right), n: number(p.of) }) : p.say);
-    R.text(f["walk-then"], [always && word(always.name) ? fill(words.always, { room: always.name, r: number(always.right) }) : "", word(p.then)].filter(Boolean).join(" "));
-    R.text(f["walk-sure"], word(p.sure)); show(f["walk-sure"], word(p.sure));
-    is = JSON.stringify([rows, graded]);
+    /* not enough: chance stands beside it, because that says why. Enough: what daily life makes of it, and chance is in "How it was counted" */
+    R.text(f["walk-then"], [p.ok === true ? "" : chance, word(p.then)].filter(Boolean).join(" "));
+    R.text(f["walk-left"], left.length ? fill(words.left, { rooms: both(left.map(function (r) { return r.name; })) }) : ""); show(f["walk-left"], left.length);
+    R.text(f["walk-sure"], [p.ok === true ? chance : "", word(p.sure)].filter(Boolean).join(" ")); show(f["walk-sure"], f["walk-sure"].textContent);
+    is = JSON.stringify([rows, graded, left.map(function (r) { return r.id; })]);
     if (f["walk-each"].dataset.is === is) return;
     f["walk-each"].dataset.is = is; R.clear(f["walk-each"]);
-    rows.forEach(function (r) {
+    rows.concat(left.map(function (r) { return { id: r.id, name: r.name, out: true }; })).forEach(function (r) {
       var li = R.make("li"), tile = R.make("i", "rd-grade"), what = R.make("div");
       tile.dataset.word = graded[r.id] || "unknown"; tile.setAttribute("data-word", tile.dataset.word); tile.setAttribute("aria-hidden", "true"); [1, 2, 3].forEach(function () { tile.appendChild(R.make("i")); });
       what.appendChild(R.make("b", "", r.name)); what.appendChild(R.make("span", "", marks[graded[r.id]] || ""));
-      li.appendChild(tile); li.appendChild(what); li.appendChild(R.make("em", "", fill(words.each, { r: number(r.right), n: number(r.of) }))); f["walk-each"].appendChild(li);
+      li.appendChild(tile); li.appendChild(what); li.appendChild(R.make("em", "", r.out ? words.never : fill(words.each, { r: number(r.right), n: number(r.of) }))); f["walk-each"].appendChild(li);
     });
   }
 
   /* --- the whole view --------------------------------------------------------------------------------------------- */
   function said(s) {                             /* the words below its title */
-    return s === "run" ? walk().say : s === "busy" ? words.busy : s === "draft" ? interrupted(draft()) : s === "choose" ? rooms().gave_up === true ? words.gave_up : words.say : "";
+    return s === "run" ? walk().say : s === "busy" ? anew() && rooms().busy !== true ? words.anew : words.busy : s === "draft" ? interrupted(draft()) : s === "choose" ? rooms().gave_up === true ? words.gave_up : words.say : "";
   }
   function draw() {
     if (!el) return;
@@ -302,11 +312,14 @@
     var waits = s === "run" && !trouble && tap && Date.now() - tap.at > 3000;
     show(f["walk-lost"], trouble || waits); R.text(f["walk-lost"], trouble || (waits ? words.waits : ""));
     show(f["walk-choose"], s === "choose"); show(f["walk-doors"], s === "run"); show(f["walk-visits"], s === "draft"); show(f["walk-result"], s === "result"); show(f["walk-wait"], s === "busy");
-    [["walk-go", s === "choose" || s === "result" && on], ["walk-on", s === "draft" && d.on === true && on], ["walk-finish", s === "draft"], ["walk-drop", s === "draft" && !(d.on === true && on)], ["walk-back", s === "run"], ["walk-pause", s === "run"],
+    /* the box has just begun anew: in half a minute the walk can go on, so that button stands there already, but grey */
+    var soon = s === "draft" && d.on !== true && /Wait a moment/.test(word(d.say)), goes = soon || s === "draft" && d.on === true && on;
+    [["walk-go", s === "choose" || s === "result" && on], ["walk-on", goes], ["walk-finish", s === "draft"], ["walk-drop", s === "draft" && !goes], ["walk-back", s === "run"], ["walk-pause", s === "run"],
       ["walk-done", s === "run"], ["walk-stop", s === "run"], ["walk-forget", s === "result" && on], ["walk-later", s === "draft"], ["walk-close", s === "choose" || s === "result" || s === "busy"]]
       .forEach(function (b) { show(f[b[0]], b[1]); f[b[0]].disabled = busy; });
-    show(f["walk-or"], s === "draft" && d.on === true && on);
-    f["walk-finish"].classList.toggle("primary", s === "draft" && !(d.on === true && on));
+    f["walk-on"].disabled = busy || soon;
+    show(f["walk-or"], goes);
+    f["walk-finish"].classList.toggle("primary", s === "draft" && !goes);
     R.text(f["walk-go"], s === "result" ? words.again : words.go);
     if (s === "run") drawRun(); else if (s === "result") drawResult(); else if (s === "draft") drawDraft(); else if (s === "choose") drawChoose();
     held(s === "run");
@@ -371,7 +384,7 @@
     aside();
   }
 
-  window.RadarRooms = { chips: chips, typed: typed, question: question, sign: sign, both: both, offer: offer, first: first, interrupted: interrupted };
+  window.RadarRooms = { chips: chips, typed: typed, question: question, sign: sign, both: both, offer: offer, first: first, interrupted: interrupted, leftOut: leftOut };
 
   R.part("motion", {
     init: function (section) {
@@ -412,10 +425,12 @@
     view: function (view) {
       if (!el) return;
       v = view;
+      fell = fell || !!went && !walk() && !runs() && !(v.can === true && v.returns !== true);                                 /* not when somebody has switched it off */
       if (!walk()) { if (!open) closed = false; if (!busy) tap = mine = null; }
       if (whose && !whose.ear && !H.rooms().length && !runs()) leave();
       if (open && !may()) turn(false);
       else if (walk() && !open && !closed) turn(true);                    /* begun on another phone, or the page was reloaded */
+      if (!open || walk() || draft()) { went = open && walk() ? Date.now() : 0; fell = false; }
       draw();
     },
     pulse: function (p) {

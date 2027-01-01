@@ -235,8 +235,8 @@ def test_the_room_of_a_movement_comes_back_and_goes_into_a_record(box):
     at = int(NOON)
     note(box, NOON, rows(60), events=[{"at": at + 5, "lasts": 9, "room": "Kitchen"},
                                       {"at": at + 30, "lasts": 9, "room": ["Lab"]},
-                                      {"at": at + 45, "lasts": 9, "room": "a\x07b" + "c" * 90}])
-    long = "a b" + "c" * 37
+                                      {"at": at + 45, "lasts": 9, "room": "a\x07b" + "c" * 200}])
+    long = "a b" + "c" * (book.WORDS_MAX - 3)             # who went through three rooms has three names
     assert [e["room"] for e in book.events(box, NOON, NOON + 60)] == ["Kitchen", "", long]
     assert [e["room"] for e in book.recent(box, NET, NOON + 70)["events"]] == ["Kitchen", "", long]
     rec = book.collect(box, NOON, NOON + 60)

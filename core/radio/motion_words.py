@@ -182,8 +182,11 @@ NO_ROOM_THERE = "Only a device that stands somewhere has a room."
 WALK_NO_LINES = "It needs at least two devices that stand somewhere and are heard now."
 NO_WALK = "No walk is going on."
 WALK_FORGOTTEN = "What it learned on the walks is forgotten. The rooms of the devices stay."
-MANY_VISITS = 20                           # so many had the invented walks of which two of three passed;
-#                                            with 7 only 8 of 44 did (box alone, 8 devices)
+# The room that is named was right in 89 of 100 looks of the walk, and in 65 of 100 seconds of somebody who lived
+# there afterwards, who rests, too, and goes where he likes (6 invented flats, the box alone).
+HARDER = "Daily life is harder: in invented flats 89 of 100 became 65."
+MANY_VISITS = 20                           # of walks with so many 30 of 36 passed, with about 13 visits 12 of 18,
+#                                            with 6 short ones 3 of 10 (invented flats, box alone, 12 devices)
 
 
 def walk(here: str, waits: bool, paused: bool, enough: bool, missed: str) -> str:
@@ -218,15 +221,14 @@ def proved(proof: Proof) -> Tuple[str, str]:
                      "added to this one and may help. It goes on showing what is near."
     if proof.limit is None:
         return said, "The box alone cannot tell your rooms apart. It goes on showing what is near."
-    return said, f"From now on it names a room when it is sure, {often(proof.speaks / proof.of)}."
+    return said, f"From now on it names a room when it is sure, {often(proof.speaks / proof.of)}. {HARDER}"
 
 
 def when_sure(proof: Proof) -> str:
-    few = "After so few visits perhaps much less: another walk is added to this one." \
-        if proof.visits < MANY_VISITS else ""
-    return "" if proof.limit is None else (
-        f"When it was sure enough to name a room, it was right in {proof.speaks_right} of "
-        f"{proof.speaks} looks. On other days it is right less often. {few}").strip()
+    if proof.limit is None:
+        return ""
+    more = " Another walk helps." if proof.visits < MANY_VISITS else ""
+    return f"When it named a room, it was right in {proof.speaks_right} of {proof.speaks} looks.{more}"
 
 
 def proved_short(proof: Proof) -> str:

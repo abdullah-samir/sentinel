@@ -71,6 +71,7 @@ MOST = 50                                  # stretches that are kept
 DAY = 86_400
 LONGEST = DAY                              # seconds of one
 NAME_MAX, ROOM_MAX = 40, 40                # letters
+WORDS_MAX = 3 * (ROOM_MAX + 2)             # ... of an event that went through three rooms
 UNPACKED_MAX = 40_000_000                  # bytes; a day in which something always moves has 13
 GAP = 5                                    # so many seconds without a word are still the same part
 SHARES = 9                                 # steps of "how much of the time something moved"
@@ -540,7 +541,7 @@ def _event(got: Mapping[str, Any]) -> Optional[dict]:
     return {"at": at, "lasts": lasts, "much": got.get("much") is True,
             "speed": got.get("speed") if got.get("speed") in SPEEDS else None,
             "lines": _keys(lines[:LINES] if isinstance(lines, list) else None),
-            "room": protocol.text(got.get("room"), ROOM_MAX),              # the word of then ...
+            "room": protocol.text(got.get("room"), WORDS_MAX),             # the word of then, or several ...
             "in": got["in"] if room_book.is_id(got.get("in")) else "",     # ... and the room itself
             "on": got.get("on") is True}
 

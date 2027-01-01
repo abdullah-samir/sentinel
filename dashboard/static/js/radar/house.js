@@ -39,9 +39,10 @@
     });
     ears = {};
     H.things().forEach(function (t) {
-      var at = plan && record(plan.things)[t.key], p = t.point;
+      var at = plan && record(plan.things)[t.key], p = t.point, r = out.rooms[t["in"]], end = r ? ", " + r.name : "";
       if (t.ear) ears[t.ear] = t.key;
-      out.things[t.key] = { name: t.name || words.noname, kind: t.kind === "fixed" ? "device" : t.kind, room: out.rooms[t["in"]] ? t["in"] : "", uv: at && at[0] === t["in"] ? [at[1], at[2]] : null,
+      out.things[t.key] = { name: (t.kind === "ear" && end && t.name.slice(-end.length) === end ? t.name.slice(0, -end.length) : t.name) || words.noname,      /* "Radar ear, Kitchen" stands in the kitchen already */
+                            kind: t.kind === "fixed" ? "device" : t.kind, room: out.rooms[t["in"]] ? t["in"] : "", uv: at && at[0] === t["in"] ? [at[1], at[2]] : null,
                             to: t.key === "box" || !t.line || !on ? "" : "box", none: on && !t.line, out: !!p && p.on === false };
     });
     return out;

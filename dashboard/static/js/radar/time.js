@@ -155,10 +155,12 @@
     e.preventDefault();
   }
 
-  /* For the list of what happened: is a moment (seconds, by the box's clock) still on this strip, and: show it */
+  /* For the list of what happened: is a moment (seconds, by the box's clock) still on this strip, and: show that movement */
   function holds(when) { return runs() && tape.length > 0 && when - born / 1000 >= first; }
-  function watch(when) {                         /* it plays from a second before; who wants less motion gets the movement itself, standing still */
-    go(Math.max(first, when - born / 1000 + (D.still() ? 2 : -1))); if (back !== null && !plays && !D.still()) play();
+  function watch(e) {                            /* it plays from a second before. Who wants less motion gets the movement itself, standing still, and in the room that its row names: it may have begun in another one */
+    var from = Math.round(e.at - born / 1000), n = from + 2, i, row;
+    for (i = Math.max(first, from); e["in"] && i < from + e.lasts; i++) { row = tape[i - first]; if (row && row.lit && row.lit.named === e["in"]) { n = i; break; } }
+    go(Math.max(first, D.still() ? n : from - 1)); if (back !== null && !plays && !D.still()) play();
   }
 
   R.part("motion", {

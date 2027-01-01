@@ -35,7 +35,7 @@
   function savedAs(e) { return list(records().saved).filter(function (r) { return r && r.from <= e.at + 1 && r.to >= e.at + e.lasts - 1; })[0] || null; }
 
   function row(e) {
-    var room = named(e), watched = list(rooms().watched), mine = watched.some(function (id) { return e["in"] ? id === e["in"] : !!room && H.name(id) === room; }), asks = room || tells(), near = e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : "";
+    var room = named(e), all = e["in"] || !room ? [] : room.split(", "), watched = list(rooms().watched), mine = watched.some(function (id) { return id === e["in"] || all.indexOf(H.name(id)) >= 0; }),          /* all: he went through several; no name has a comma in it */ asks = room || tells(), near = e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : "";
     var li = R.make("li", !asks ? "" : !room ? "is-unknown" : mine ? "is-watched" : watched.length ? "is-else" : ""), go = R.make("button", "rd-event"), said = R.make("span"), em = R.make("em", "rd-in"), is = savedAs(e), keep;
     go.type = "button"; go.appendChild(R.make("b", "", L.clock(e.at, true)));
     if (asks) {
@@ -46,7 +46,7 @@
     if (room && near) go.title = near;
     go.appendChild(said);
     go.addEventListener("click", function () {
-      if (window.RadarTime && window.RadarTime.holds(e.at)) window.RadarTime.watch(e.at);
+      if (window.RadarTime && window.RadarTime.holds(e.at)) window.RadarTime.watch(e);
       else if (window.RadarSpan) window.RadarSpan.choose(e.at - 60, e.at + e.lasts + 60);
     });
     if (is) { keep = R.make("a", "rd-keep is-saved", words.watch); keep.href = "/radar/record/" + encodeURIComponent(is.id); }

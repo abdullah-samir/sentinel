@@ -126,7 +126,7 @@ class PlanOrders(Orders):
 
     def _question_plan(self, run: Optional[Run]) -> List[Tuple[int, Question]]:
         self._plan_look()
-        if not self.places.net or self.walk.walking or self._plan_now is not None:
+        if not self.places.net or self.walk.walking or self._plan_now is not None or self._home_open():
             return []
         say, yes = (GUESSED, "Edit") if len(self._plan_here) > 1 else (DRAW, "Begin")
         return [(RANKS["plan"], Question("plan", say, yes, LATER, opens="plan"))]
@@ -436,7 +436,8 @@ class PlanOrders(Orders):
         names = {r: book.name(r) or NAMELESS for r in out["in"]}
         for e in out["events"]:                        # one of before the list of rooms may have only a word
             room, e["in"] = e["in"], now(e["in"]) if room_book.is_id(e["in"]) else ""
-            e["room"] = names.setdefault(e["in"], book.name(room) or NAMELESS) if e["in"] else room
+            e["room"] = names.setdefault(e["in"], book.name(room) or NAMELESS) if e["in"] else \
+                room or book.names(e.pop("through", ()))
         return {**out, "names": names}
 
     def _card_scene(self, run: Run) -> List[Dict[str, Any]]:

@@ -403,13 +403,14 @@ class Records:
             return
         self._told = (event.began, lasts, over)
         # The word beside the id: for a program from before the list of rooms, and for the day when the list has
-        # forgotten this room.
-        room = room_book.load(self.box.config).name(event.room) if event.room else ""
+        # forgotten this room. Who went through several of them has only the words.
+        rooms = room_book.load(self.box.config)
+        room = rooms.name(event.room) if event.room else rooms.names(event.through)
         self._put({"k": "event", "at": event.began, "run": self._run, "lasts": lasts,
                    "much": event.much,
                    "speed": event.speeds.most_common(1)[0][0] if event.speeds else None,
                    "lines": [k for k, _ in event.lines.most_common(LINES)], "on": not over,
-                   **({"room": room, "in": event.room} if event.room else {})})
+                   **({"room": room} if room or event.room else {}), **({"in": event.room} if event.room else {})})
         if over or not same:
             self._soon()
 

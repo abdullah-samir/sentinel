@@ -19,7 +19,7 @@ or *Devices*.
    usually is.
 2. Press **Look round** once. Hold the box at your chest and turn with the mark on the screen: 40 seconds
    to the right, 40 seconds back.
-3. Walk about, and look at the cloud.
+3. Walk about, and look at the picture: the lines that you disturb light up.
 4. Keep still beside a line for one to two minutes, and look whether it finds your breath.
 5. Press **Test it** under *Set up* to see how often it is right in this place. The box says what to do: an empty room,
    keep still, walk, and with a second person both at once. It compares and says "Right in 9 of 10".
@@ -146,8 +146,8 @@ In 6 invented flats, with the box alone, the word was true in 67 of 100 of its s
 and more were told, and it came wrongly 31 times in an hour of movement elsewhere. It is no alarm system.
 
 **The walk** (*Set up*). Leave the box where it is and take a phone with this page along. Choose your rooms (2 to 12),
-press *Begin*, and tap each room when you go in. Walk about there as usual for half a minute. Three visits of
-each room are wanted, two are the least. *Take back* undoes a tap by mistake. A scan, a restart of the board or
+press *Begin*, and tap each room when you go in. Walk about there as usual for half a minute, and go through all rooms
+three times; twice is the least. *Take back* undoes a tap by mistake. A scan, a restart of the board or
 *Pause* only ends the visit: tap the room that you are in, and it goes on. The screen may lock and the page may
 be loaded again. When the phone's Wi-Fi is weak, a tap is sent again for up to 15 seconds and counts from the
 moment of the touch. After five minutes without a tap nothing more is learned from that visit, and after half an
@@ -164,12 +164,15 @@ look is two seconds. Only when it is right in 7 of 10 looks in which it is sure,
 the same room, in five visits at least, does it name one afterwards: "Kitchen, likely". Then the devices of that room have a green ring
 in the picture, and a second room is told when it is close. When it is not sure enough it says "Not sure which
 room". When the examination is not passed it never names one. After a short walk it says that this was not enough
-to tell your rooms apart, after twenty visits that the box alone cannot. Both will happen often: one box hears the
-home from one place only. In 44 invented flats it passed 29 times after two walks with about 20 visits in all, but
-only 8 times after 7 short visits. Luck passes, too: with invented lines that say nothing, one walk of eight did in
-a home of two rooms, one of eleven with three. So a second walk helps: it is added to the first. On other days it is right
-less often than on the walk: after about 20 visits in 63 to 67 of 100 looks in which it named a room, where the
-examination had said 78 to 82. A room in which nobody walked is never named. "Kitchen" and "kitchen" are one room.
+to tell your rooms apart, after twenty visits that the box alone cannot. Both happen: one box hears the home from one
+place only. In 36 invented flats it passed 30 times after about 20 visits, but after two short rounds, 13 seconds in each
+room, only 3 times in 10. Luck passes, too: with invented lines that say nothing, one walk of eleven did in a home of two
+rooms, one of 24 with three. So a second walk helps: it is added to the first. A room in which nobody walked, or too little
+was noticed, is never named, and the page says which one that is. "Kitchen" and "kitchen" are one room.
+
+**Daily life is harder than the walk.** In 6 invented flats, with the box alone, the room that it named was the right one in
+65 of 100 seconds, where the examination had said 89. In the first two seconds after somebody goes into another room it is
+27, and while somebody stands still 60. The right room was named, or stood beside it as "or here", in 85 of 100.
 
 **What it is worth.** A walk counts at the place of the box where it was made, for the lines that you watched then, and as
 long as the devices arrive as strong as they did on that day. When one of these is not so it waits, and the page says why;
@@ -179,7 +182,8 @@ join changes only what is said. Nothing else throws a walk away but *Forget the 
 all its rooms. After a walk, and after a start, the page says "One moment" until the examination is ready.
 Phones and laptops never count: whoever carries one would teach where the phone is. When a device lies still at
 first and is carried about later in the walk, all that it had taught on this walk goes. In *What happened* (*History*) and in
-the table for a spreadsheet a movement has its room when one was named for more than half of it.
+the table for a spreadsheet a movement has its room when one was named for more than half of it; who went through several
+has those, up to three.
 
 **A doubt that is only told.** Whoever walks through the home makes some line nearly as loud as walking usually
 does there. When not a single one is, step 8 of *How it calculates* says so. The movement counts all the same.
@@ -199,7 +203,8 @@ It is saved after every change, and *Undo* takes back fifty steps. *As it was be
 pages may edit at once: both changes count. **Save as a file** keeps the plan with the names of rooms and devices, without any address.
 Keep that file: the small backup that may lie on the internet leaves the plan out.
 
-**What is lit.** The room that is likeliest is bright and says "likely"; one or two others may be faint, "or here". A room is only lit
+**What is lit.** The room that is likeliest is bright and says "likely"; one or two others may be faint, "or here". One of them was
+the right one in 85 of 100 seconds (invented flats); which of them, nobody can say. A room is only lit
 after a walk that passed its examination; before that only the lines show where something moves, and a room that few lines
 pass is hatched. "6 min ago" stands in a room where it moved within the last hour. A line runs from the device that sends to the
 box or the extra ear that hears it: not a way that somebody walked. While somebody looks back, all of it is amber.
@@ -208,6 +213,22 @@ box or the extra ear that hears it: not a way that somebody walked. While somebo
 another one or deleted. A tap on a device shows its lines and its room. A tap on the box shows for all rooms at once how well it notices them.
 
 The plan never takes part in the judgement: with a wrong plan, or none, the radar answers the same.
+
+## What stays, whatever happens
+
+What you have made is on the card before the page says so, and the box throws none of it away by itself. When the card is full
+the page says that it is not saved, and offers to try again.
+
+| | Board, program or Pi begins anew, power cut, radar off and on | In another network, or carried away, and back | *Look round* | *Begin anew* |
+|---|---|---|---|---|
+| Rooms, the plan, names, what is one device, watched rooms, records | stays | stays | stays | stays |
+| Devices chosen, left out or asked more often | stays | stays | stays | stays |
+| The room of the box, the finished walk, *Teach*, *Test it* | stays | rests, and comes back with the place | stays | stays |
+| Directions, places by hand on the *Sonar* | stays | comes back after one question: does the box face the same way? | directions anew | stays |
+| A walk that goes on | waits: *Go on*, or *Finish with what there is* | waits: *Finish with what there is* | not possible meanwhile | not possible meanwhile |
+
+Behind a new router at home all of it goes along: the box knows your home by its devices, and in doubt it asks. When only the
+sensor board begins anew, a walk goes on with your next tap. Not kept are the clouds of the last ten minutes and the curve of the last one.
 
 ## How it calibrates itself
 
@@ -244,8 +265,9 @@ long is left.
 **What it cannot see.** Most people who keep still: on one line of a stranger's recordings a breath was
 found in 2 to 5 of 31, and with few waves hardly ever. Two who walk: they look like one. Who walks from the
 moment on at which it is switched on, on lines with few waves: it takes them for noise until they pause. So
-keep still for the first half minute. A fan that has just begun can count as movement for two minutes, with
-extra ears for up to seven, and a pump for a breath. One who keeps still while somebody walks in the same
+keep still for the first half minute. Who goes on moving for many minutes is told less and less: 84 of 100 seconds in
+the first three minutes, about 70 after eight (invented flats). A fan that has just begun can count as movement for two
+minutes, and a pump for a breath. One who keeps still while somebody walks in the same
 room: the walk hides them; from the next room both were found in 10 of 12 invented places, for a part of
 the time. A cat at rest breathes, too. It says nothing about anybody's health.
 
@@ -306,26 +328,23 @@ devices from there and tells the box how their waves arrive. Up to eight are pos
 who has none sees one line about it on the page.
 
 **Not tried on a real board yet.** All that is said here was tried with the board's own program and with
-invented boards, in invented flats. There, after one walk with taps of about 30 visits, the likeliest room
-was the right one in so many of 100 looks:
+invented boards, in invented flats. There, after a walk of about 20 visits, the likeliest room was the right
+one in so many of 100 seconds:
 
 | | the box alone | with one ear | with two ears | always the largest room |
 |---|---|---|---|---|
-| 12 invented flats | 49 | 68 | 71 | 37 |
-| the same, made harder: thick walls, few answers | 46 | 58 | 60 | 37 |
-| 12 other harder ones, with which no rule was chosen | 28 | 50 | 57 | 32 |
+| 12 invented flats | 64 | 83 | 86 | 37 |
+| the same, made harder: thick walls, few answers | 50 | 74 | 79 | 37 |
+| 12 other harder ones, with which no rule was chosen | 36 | 60 | 71 | 30 |
 
-Right means here: the room in which somebody was one and a half seconds before. For so long the answer takes;
-compared with the same moment it is right less often (with two ears about 49, 46 and 38 instead of 71, 60 and
-57). So the first ear helps much, a second one little more. A room that is named is right less often than the
-walk promised: in 24 harder invented flats, with two ears, in 67 of 100 looks instead of 84. That somebody
-walked was told there in 89 of 100 seconds with one ear or two, and in 74 with the box alone. In empty
-flats, 65 minutes each, no movement was told with no ear, with one or with three.
+Right means here: the room in which somebody was one second before. For so long the answer takes; compared with the
+same moment it is right less often (with two ears 77, 68 and 60 instead of 86, 79 and 71). So the first ear helps
+much, a second one little more. With ears a room that was named was right about as often as the walk had promised:
+79 instead of 82 of 100 with one, 85 and 85 with two (18 invented flats, without the box's quick asking). That
+somebody walked was told in 92 of 100 seconds with one ear or two, and in 78 with the box alone.
 
-**A fan is worse with ears.** After a fan had started in an empty invented flat, movement was told in 5 of
-100 seconds of the next 7 minutes with the box alone, in 22 with one ear and in 42 with three (6 flats). Each
-ear stands near other things, so more of them are near some line. A fan that goes on running is quiet after
-that. Do not put an ear beside a fan, an air conditioner or a washing machine.
+Never put an ear beside a fan, an air conditioner or a washing machine: what turns or shakes looks like movement. How
+often an ear takes a fan for somebody was not measured with the present program.
 
 **What you need.** An ESP32-S3 board with the module WROOM-1, best the one called N16R8, with 4 MB of flash
 or more. Not one with the module WROOM-2: the program does not start there. A USB cable that carries data, a
@@ -423,12 +442,12 @@ The same stands on the page, under *Details*, *How exact is it?*:
 | How sure, for movement | other boards with this chip: Where it said 65, 80, 92 and 95 of 100, somebody really walked in 79, 89, 91 and 98 of 100 such seconds. | 16 recordings in three rooms that were kept apart when the curve was made. They hold only the strength of the waves, which is half of what this box uses. | Somebody who only shifts on a chair counts as not walking. Movement that only the simple measure shows has no percentage. |
 | How often a walk would show, for quiet | other boards with this chip: On lines that hear very clearly 100 of 100 walks showed, on the others 57. | 21 recordings that were kept apart, one line each. 7 of them were clear ones, all with a sister chip. | On a weak line it can be every walk or none, that depends on the place. Your own test says how it is here. |
 | Where | simulated only: The green fog lay on the side of whoever walked in 63 of 100 looks. By chance it would be 33. | 12 invented rooms with 8 devices and one who walks. | Walls throw the waves back, so lines on the other side tremble, too. Which lines tremble is measured, the fog is only a hint. |
-| Which room | simulated only: After two walks with taps, about 20 visits in all, one box alone named a room in 41 to 52 of 100 looks, and was then right in 63 to 67 of 100. Naming the largest room every time would be right in 35 to 39. | 32 invented flats with 3 to 5 rooms and 8 devices, 12 of them once more with harder waves. In 15 of the 44 the walks did not pass their examination, so no room was named. After only 7 short visits it was so in 36 of the 44, and in the others the room was right in 46 to 61 of 100. | Rooms beside each other, few devices, moved furniture, two who walk in different rooms. The examination had promised 78 to 82 of 100: expect less than your walk says. |
+| Which room | simulated only: After a walk of half a minute in each room, three times, one box alone named a room in 91 of 100 seconds with movement. It was the right one in 65 of 100; by chance it would be 22. In 85 of 100 the right one was named or stood beside it as "or here". | 6 invented flats with 4 or 5 rooms and 12 devices, with which no rule was chosen. After the walk somebody lived there for 4 minutes. All 6 walks passed their examination, after two rounds 5. Of 10 short ones, two rounds and 13 seconds in each room, 7 did not, so no room was named. | The first two seconds in another room (right in 27 of 100), somebody who stands still (60), few devices, moved furniture, two who walk in different rooms. The walk had promised 89 of 100: expect less than it says. |
 | At least 2 | simulated only: Never said of one alone in the last check. One who walks while another one sits: found in 10 of 12 places, there for 3 to 37 of 100 seconds. | Invented rooms. | Two who walk look like one. Before the last check a fan was once taken for a second one. |
 | Somebody keeps still | other boards with this chip: 2 to 5 of 31 who sat there were found, the others not. In empty rooms it was never said, and never in 67 quiet minutes on this box. | 31 recordings of somebody who sits, 3 minutes each, with one line. 14 of empty rooms, 1.2 hours. Some of them with two sister chips. | Most are missed, and small differences in the waves decide who is found. A pump that swings slowly, or a resting pet, can look the same. |
 | Breaths a minute | other boards with this chip: The right number was said in 7 of 16 recordings, a wrong one in none, and nothing in the other 9. | Somebody breathed to a metronome, 6 to 20 times a minute, 2 minutes each. | Below 6 breaths a minute nothing is said. A machine that swings slowly has a rate, too. |
 | Slowly, walking, quickly | simulated only: Slowly was right in 85 of 100 looks, walking in 86, quickly in 56. | Invented people at 0.3, 1.1 and 2.3 metres a second, 12 lines each. | It needs a line with 50 waves a second, else it says nothing. |
-| Something turns steadily | simulated only: A fan that starts counted as movement in 15 of 100 looks, for up to 2 minutes. Then it is known. It was never a breath. | 8 invented fans and 8 pumps in invented rooms. | A weak fan far from the lines is often not recognised. |
+| Something turns steadily | simulated only: A fan that started was told as movement in 11 of 100 seconds of its first two minutes: in 8 of 10 flats never, in one for 19 seconds, in one for nearly two minutes. Then it is known. It was never a breath. | 10 fans in 10 invented flats, the box alone. For the breath 8 fans and 8 pumps in other invented rooms. | A weak fan far from the lines is often not recognised. |
 | Whose a wave is | your board: 4 of 1,000 waves were given to another device. | 5 minutes on this box, with names that the board knew and kept to itself. Three pairs that are most likely one device each are not counted. | While somebody walks beside a device: up to 43 of 1,000, in recordings of others that were mixed to one place. |
 
 It is blind while a scan runs, and for some seconds when the sensor board restarts by itself, which happens now and then while it measures. With one line only it sees who walks near that one way. It never knows who it is.
@@ -454,8 +473,8 @@ It is blind while a scan runs, and for some seconds when the sensor board restar
   under two addresses each.
 - **In recordings that others made** with the same chip, somebody sat there and then walked, 10 times. They
   were seen in 91 to 99 of 100 looks, with 3 waves a second as with 12, and never while they only sat.
-- **In invented rooms** a fan that started was movement in 15 of 100 looks and never a breath. "At least 2"
-  was said of one person in 1 of 84 places.
+- **In invented rooms** a fan that started was movement in 11 of 100 seconds of its first two minutes, and never a
+  breath. "At least 2" was said of one person in 1 of 84 places.
 
 Try it like this: *Look round*, then walk about with your phone in your hand. The cloud should be on
 your side in more than half of the seconds, and stay away for an hour when nobody is there.

@@ -9,7 +9,7 @@
 
 {# --- all words, for the scripts: JSON.parse(f["rooms-page"].dataset.words) ------------------------------- #}
 {% set words = {
-  "none": ["No rooms yet", "Add the rooms of your home. You do not need a plan."],
+  "none": ["No rooms yet", "Add the rooms of this place. You do not need a plan."],
   "none_here": ["No rooms here yet", "Or add the rooms of this place. You do not need a plan."],
   "grade": {"here": "The box stands here", "well": "Noticed well", "weakly": "Noticed weakly", "hardly": "Hardly noticed",
             "unknown": "Not known yet", "not walked": "Not on your walk"},
@@ -19,6 +19,7 @@
   "nothing": "nothing stands here", "more": "{names} and {n} more", "and": " and ",
   "watch": "Watch", "watching": "Watching", "watch_only": "Watch only {room}", "whole": "The whole home is told.",
   "told": "Only {room} is told.", "told_more": "Only {room} are told.", "alarm": "It is no alarm system.",
+  "likely": "Then more is told from there, and much from elsewhere: \"perhaps in {room}\" was right in 22 of 100 seconds (invented flats).",
   "rename": "Rename", "join": "Join with", "gone": "Delete", "up": "Move {room} up", "down": "Move {room} down",
   "save": "Save", "named": "The name of this room", "cancel": "Cancel",
   "gone_ask": "Delete {room}?", "gone_yes": "Delete {room}", "gone_no": "Keep it",
@@ -32,7 +33,7 @@
            "run": ["The walk goes on", "Tap each room when you go in."], "run_in": "You are in {room}.",
            "draft": "Your walk was interrupted", "none": ["Walk through the rooms", "Then the radar can say in which room something moves."],
            "off": ["Walk through the rooms", "Switch the radar on first."], "proof": "Your walk: right in {r} of {n} looks",
-           "of": "Of {day}. It names a room when it is sure.", "of_not": "Of {day}. That is not enough to tell your rooms apart.",
+           "of": "Of {day}. In daily life it is right less often.", "of_left": "Of {day}. Too little was noticed in {rooms}.", "of_not": "Of {day}. That is not enough to tell your rooms apart.",
            "one": "With one room the lines say where it moves.", "open": "Open", "begin": "Begin"},
   "hour": {"most": "Most in {room}", "moved": "Movement in {n} of the last 60 minutes.", "moved_1": "Movement in 1 of the last 60 minutes.",
            "quiet": ["Quiet", "No movement in the last hour."], "somewhere": "Movement", "nothing": ["Nothing was noted", "The box noted nothing in the last hour."],
@@ -69,7 +70,8 @@
   <div data-mo="rooms-now">
     <div class="rd-told" data-mo="rooms-told" hidden>{{ icon("eye") }}<b data-mo="rooms-told-word" aria-live="polite"></b><button type="button" class="btn sm" data-mo="rooms-told-all">Whole home</button>
       <p data-mo="rooms-told-say"></p>
-      <button type="button" class="rd-switch" role="switch" aria-checked="false" data-mo="rooms-told-likely"><i></i>Also when it is only likely</button></div>
+      <button type="button" class="rd-switch" role="switch" aria-checked="false" data-mo="rooms-told-likely"><i></i>Also when it is only likely</button>
+      <p class="rd-told-then" data-mo="rooms-told-then" hidden></p></div>
     <div data-mo="rooms-asks"></div>
     <div class="rd-empty" data-mo="rooms-none"{{ " hidden" if all }}><i aria-hidden="true">{{ icon("rooms") }}</i><b data-mo="rooms-none-word">{{ words.none[0] }}</b><p data-mo="rooms-none-say">{{ words.none[1] }}</p></div>
     <p class="rd-boxline" data-mo="box-line"{{ " hidden" if not all }}>This box stands in <button type="button" class="rd-at{{ ' is-none' if not (rooms.box is string and rooms.box) }}" data-mo="box-room" disabled>{{ rooms.box if rooms.box is string and rooms.box else "Which room?" }}</button></p>
@@ -95,9 +97,9 @@
 {# Help: seven questions that open. The first sentence, the key of the picture and the note stand in radar.html #}
 {% macro question(sign, title, open=False, id="") %}<details class="rd-faq"{% if id %} id="{{ id }}" tabindex="-1"{% endif %}{{ " open" if open }}><summary>{{ icon(sign) }}<span>{{ title }}</span></summary><div>{{ caller() }}</div></details>{% endmacro %}
 {% macro questions() %}
-  {% call question("rooms", "Rooms") %}<p>Add the rooms of your home under <b>Rooms</b> and give each device its room. Then walk through the rooms once. After that the radar can say in which room something moves.</p><p>A green room is the likeliest one, not a certain one. In a home with walls and many devices it is wrong at times.</p>{% endcall %}
-  {% call question("eye", "Watch only one room") %}<p>Tap <b>Watch</b> at a room. Then only movement in that room is told brightly; the rest says "Movement elsewhere".</p><p>It misses some: the box names a room in few of the seconds somebody is in it. It is no alarm system.</p>{% endcall %}
-  {% call question("door", "The walk") %}<p>Go into each room twice and tap it when you are in. The box learns how the waves change in each room. Carry the box to another place, and what it learned waits until it is back.</p>{% endcall %}
+  {% call question("rooms", "Rooms") %}<p>Add the rooms of your home under <b>Rooms</b> and give each device its room. Then walk through the rooms once. After that the radar can say in which room something moves.</p><p>A green room is the likeliest one, not a certain one. In invented flats it was right in 65 of 100 seconds; that one or one that says "or here" in 85. Which of them it is, it cannot say.</p>{% endcall %}
+  {% call question("eye", "Watch only one room") %}<p>Tap <b>Watch</b> at a room. Then only movement in that room is told brightly; the rest says "Movement elsewhere".</p><p>It misses some, and now and then it says it wrongly: in invented flats somebody was really there in 67 of 100 such seconds. It is no alarm system.</p>{% endcall %}
+  {% call question("door", "The walk") %}<p>Go through all rooms twice, better three times, half a minute each. Tap the room when you go in. The box learns how the waves change in each room.</p><p>Carry the box to another place, and what it learned waits until it is back.</p>{% endcall %}
   {% call question("map", "The plan") %}<p>The plan is your drawing. A rough sketch is enough, nothing has to be measured. Lines show between which two devices something moved, not where somebody went.</p><p>The radar works without a plan, too.</p>{% endcall %}
   {% call question("link", "One device, several entries") %}<p>A router often shows up two or three times, once for each band. Tap <b>Choose</b> under <b>Devices</b>, tick the entries and tap <b>These are one device</b>. They become one row with one name and one room. <b>Take apart</b> undoes it.</p><p>Two boxes that call the same name on the same channel are most likely a router and a repeater. In two rooms they are better left as two.</p>{% endcall %}
   {% call question("faster", "Ask more often") %}<p>The box asks a device more often, so that a weak line shows more. A strong line shows everything already. The box goes back by itself when the device or the Wi-Fi cannot take it.</p><p>A device on a battery empties sooner.</p>{% endcall %}

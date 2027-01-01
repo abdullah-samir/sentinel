@@ -44,7 +44,7 @@ HELP = ("Times are seconds since 1 January 1970 (UTC); zone: seconds east of it.
         "where it moved, [x, y, rx, ry, turn, heat] with the box at 0, 0. Still: lines near which "
         "somebody kept still. points: the devices on the picture; `one`: several lines are one device, and "
         "this is the key of the line for which it is shown. room, of an event: the one that was named for "
-        "most of it, else empty; `in`: its id. in, who and also, of a part: the rooms that were likely in each "
+        "most of it, else those that somebody went through, else empty; `in`: the id of that one. in, who and also, of a part: the rooms that were likely in each "
         "second. `in`: their ids, `rooms` says what they are called. `who`: a sign for each row, the room that "
         "was named, by its place in `in` (0 to 9, a to z), - for none. `also`: three signs for each row, rooms "
         "in which it may have been as well. Both without their empty end. A part in which something moved and "

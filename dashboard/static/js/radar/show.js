@@ -146,11 +146,14 @@
   }
   /* --- the first visit ----------------------------------------------------------------------------------- */
   function met() { try { return localStorage.getItem(SEEN) === "1"; } catch (e) { return true; } }
-  function meet(yes) {
-    var p = picture();
-    if (p && p.at) p.tips = yes;
-    show(f.tips, yes); touch();
-    if (!yes) try { localStorage.setItem(SEEN, "1"); } catch (e) { /* then it comes again */ }
+  function tips(yes) { made.disc.tips = yes; show(f.tips, yes); touch(); }
+  function asked() { return !!f.ask && !f.ask.hidden && !!window.matchMedia && window.matchMedia("(max-width:900px)").matches; }          /* a phone has no room for a question and three sentences */
+  function greet() {
+    if (live && f.tips && made.disc && tab === "sonar" && scene.points.length > 2 && !met() && !turning() && f.tips.hidden !== asked()) tips(!asked());
+  }
+  function known() {
+    tips(false);
+    try { localStorage.setItem(SEEN, "1"); } catch (e) { /* then it comes again */ }
   }
 
   R.part("motion", {
@@ -170,7 +173,7 @@
       f.canvas.addEventListener("pointerdown", down); f.canvas.addEventListener("pointermove", move);
       f.canvas.addEventListener("pointerup", up); f.canvas.addEventListener("pointercancel", up);
       if (!f.cards) f["card-close"].addEventListener("click", function () { pick(null); });
-      on("tips-go", "click", function () { meet(false); });
+      on("tips-go", "click", known);
       show(f.large, !!f.view.requestFullscreen); on("large", "click", large);
       if (D.less.addEventListener) D.less.addEventListener("change", function () { touch(); });
       el.addEventListener("guide", function () { mark(); lean(); stood = ""; below(); touch(); });       /* guide.js opened or closed one */
@@ -195,7 +198,7 @@
       if (drawn()) picture();                    /* the one that is shown is there from now on */
       if (!live) scene.forget(); else if (!paused()) scene.pulse(p, t);                /* paused: nothing new is known, so the last picture stays */
       if (!paused()) Object.keys(made).forEach(function (n) { if (made[n].pulse) made[n].pulse(live || null, t); });
-      if (live && f.tips && f.tips.hidden && tab === "sonar" && scene.points.length > 2 && !met() && made.disc && !made.disc.tips && !turning()) meet(true);
+      greet();
       if (picked && !f.cards) card();
       below(); wake();
     }

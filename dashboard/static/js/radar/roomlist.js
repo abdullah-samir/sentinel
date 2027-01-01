@@ -200,6 +200,7 @@
       R.text(f["rooms-told-word"], fill(mine.length > 1 ? words.told_more : words.told, { room: D.both(mine) }));
       R.text(f["rooms-told-say"], [book().tells === "all" ? word(says.small) : "", word(says.note), words.alarm].filter(Boolean).join(" "));
       set(f["rooms-told-likely"], "aria-checked", String(book().likely === true));
+      show(f["rooms-told-then"], book().likely === true); R.text(f["rooms-told-then"], fill(words.likely, { room: mine[0] }));
     }
     /* it comes above the list: whoever has scrolled down keeps his row under the finger, and reads it in the message */
     tall = f["rooms-told"].offsetHeight || tall;
@@ -284,12 +285,12 @@
   }
   /* One card, and what it says depends on where the walk is: [headline, sentence, button, is it the first thing to do] */
   function step() {
-    var x = book(), w = words.walk, going = record(x.walk), draft = record(x.draft), p = record(x.proof), on = H.runs(), at = going && H.name(word(going["in"])), why = word(x.say), two = D.first(why), name = p ? fill(w.proof, { r: number(p.right), n: number(p.of) }) : w.none[0];
+    var x = book(), w = words.walk, going = record(x.walk), draft = record(x.draft), p = record(x.proof), left = D.leftOut().map(function (r) { return r.name; }), on = H.runs(), at = going && H.name(word(going["in"])), why = word(x.say), two = D.first(why), name = p ? fill(w.proof, { r: number(p.right), n: number(p.of) }) : w.none[0];
     if (going) return [w.run[0], at ? fill(w.run_in, { room: at }) : w.run[1], w.open, true];
     if (x.busy === true) return [w.busy[0], w.busy[1], "", false];
     if (draft) return [w.draft, D.interrupted(draft), w.open, true];
     if (why && !/^Walk /.test(why)) return two[1] && two[0].length < TITLE ? [two[0].replace(/\.$/, ""), two[1], p ? w.open : on ? w.begin : "", false] : [name, why, p ? w.open : on ? w.begin : "", !p];
-    if (p) return [name, fill(p.ok === false ? w.of_not : w.of, { day: L.day(number(p.at)) }), w.open, false];
+    if (p) return [name, fill(p.ok === false ? w.of_not : left.length ? w.of_left : w.of, { day: L.day(number(p.at)), rooms: D.both(left) }), w.open, false];
     return on ? [w.none[0], w.none[1], w.begin, true] : [w.off[0], w.off[1], "", false];
   }
   function walk(now) {

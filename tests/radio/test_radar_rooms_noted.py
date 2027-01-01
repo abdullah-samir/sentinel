@@ -128,6 +128,25 @@ def test_what_came_back_by_a_wrong_clock_is_told_anew(begin):
     assert past_of(lab)["events"] == [] and lab.view("motion")["ago"] == {}
 
 
+def test_who_went_through_three_rooms_has_all_of_them_in_the_list_also_after_a_restart(story, begin):
+    lab = begin(700)
+    house = Home(lab)
+    start = lab.time
+    for room, seconds in (("Kitchen", 10), ("Hall", 10), ("Lab", 9), ("", 10)):
+        house.he(room)
+        lab.run(seconds)
+    [event] = [e for e in past_of(lab)["events"] if e["ago"] < 60]
+    assert (event["room"], event["in"]) == ("Kitchen, Hall, Lab", "") and "through" not in event
+    room_book.rename(lab.config, story.ids["Kitchen"], "Galley")
+    assert past_of(lab)["events"][0]["room"] == "Galley, Hall, Lab", "as it is called today"
+    lab = begin(60)                                            # the card has the words of then
+    assert past_of(lab)["events"][0]["room"] == "Kitchen, Hall, Lab" and past_of(lab)["events"][0]["in"] == ""
+    told = radar_record.log(lab.config, start, lab.time, 60)
+    assert [(e["room"], e["in"]) for e in told["events"]] == [("Kitchen, Hall, Lab", "")]
+    table = list(csv.reader(io.StringIO("".join(radar_record.happened(lab.config, start, lab.time)))))
+    assert [row[5] for row in table] == ["Room, likely", "Kitchen, Hall, Lab"]
+
+
 # --------------------------------------------------------------------------- lines and devices
 def test_lines_that_were_one_device_for_a_while_are_all_there_when_they_are_taken_apart(begin):
     """Every LINE goes on being written, bound or not: in the strip, in the table of seconds, and after a restart."""

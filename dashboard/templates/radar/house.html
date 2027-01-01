@@ -21,7 +21,7 @@
           "before": "On the plan now: what it expects of each room. Not tested yet.", "one": "With one room there is nothing to tell apart.", "more": "More rooms", "then": "From now on it stands in {room}."},
   "dot": {"title": "{n} devices in {room}", "none": "no line now", "hot": "something moves near its line", "quiet": "quiet", "out": "left out"},
   "edit": {"saved": "Saved", "saving": "Saving", "save": "Save", "wait": "One moment, the plan is not here yet.", "lost": "Not saved yet. The box does not answer.", "full": "Not saved yet. The card may be full.",
-           "both": "The plan was changed somewhere else, too. Both changes are on it.", "undone": "Taken back.", "redone": "Done again.", "before": "The plan is as it was before.", "forth": "Take that back",
+           "both": "The plan was changed somewhere else, too. Both changes are on it.", "changed": "It was changed somewhere else meanwhile.", "undone": "Taken back.", "redone": "Done again.", "before": "The plan is as it was before.", "forth": "Take that back",
            "touches": "{name} touches {rooms}.", "alone": "{name} touches no other room.", "off_plan": "{name} is not on the plan.", "steps": "{w} by {h} steps.", "stands": "{name} stands in {room} now.", "nowhere": "{name} has no room now.",
            "taken_off": "{name} is off the plan. It is still there, below.", "over": "A device stands in a room. Let it go over one.", "called": "It is called {name} now.", "moved": "{name} is on {floor} now.", "laid": "Laid out. Move each room to where it lies.",
            "rooms": "Rooms", "loose": "Without a room", "all": "All devices ({n})", "every": "Put all on the plan", "new": "New room", "lost_1": "1 device stands in a room that is not on the plan.", "lost_n": "{n} devices stand in rooms that are not on the plan.",
@@ -63,9 +63,9 @@
           <button type="button" data-mo="edit-lay">Lay the rooms out anew</button>
           <button type="button" data-mo="edit-before">As it was before</button>
           <button type="button" data-mo="edit-forth" hidden>Take that back</button>
-          <button type="button" data-mo="edit-file">Save as a file</button>
           <button type="button" data-mo="edit-read">Read from a file</button>
           <input type="file" accept="application/json,.json" data-mo="edit-pick" aria-label="A file with a plan" hidden>
+          <button type="button" data-mo="edit-file">Save as a file</button>
           <p>Keep this file. The backup on the internet leaves the plan out.</p>
         </div>
         <span data-mo="edit-plus" aria-hidden="true" hidden>{{ icon("plus") }}</span>

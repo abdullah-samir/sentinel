@@ -162,12 +162,12 @@ at each spot if an adapter hears it. Only the measured spots count.
 
 An experiment. A moving body changes the radio waves from the devices around, and the board measures that for
 everybody on its channel: every device is a line from the box, and where lines tremble, something moves.
-Switch it on, on the page **Radar**, and walk about: within seconds it says *Movement now*, and over whose
-lines. It stays on until you switch it off, also after a restart; a scan pauses it. With the newest addition
-it also finds who keeps still, by their breath. Which lines count is chosen under *Devices*. With the
-[ear for 5 GHz](measure/README.md) the built-in Wi-Fi measures, too, and with an
-[extra ear](MOVEMENT-RADAR.md#extra-ears) a board in another room; when one fails the others go on. The page
-looks back up to seven days, saves the time span that you choose, and plays it again.
+Switch it on, on the page **Radar**, and walk about: within seconds it says *Movement now*. After one walk
+through your rooms with a phone the [plan of your home](MOVEMENT-RADAR.md#the-plan-of-the-home) shows in which
+one, likely. It stays on until you switch it off, also after a restart; a scan pauses it. With the newest
+addition it also finds who keeps still, by their breath. With the [ear for 5 GHz](measure/README.md) the
+built-in Wi-Fi measures, too, and with an [extra ear](MOVEMENT-RADAR.md#extra-ears) a board in another room.
+The page looks back up to seven days and saves what you choose.
 
 No alarm system: a pet counts, and who keeps still is rarely found. Tell people. [More](MOVEMENT-RADAR.md).
 

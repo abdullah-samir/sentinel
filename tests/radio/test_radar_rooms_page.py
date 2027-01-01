@@ -8,6 +8,7 @@ import shutil
 
 import pytest
 
+from core.radio import motion_walk_words as walk_words
 from core.radio.motion_room_words import NOT_SURE, where
 from tests.radio.test_radar_page import (  # noqa: F401 - section and site are fixtures
     EVIL, POINTS, find, in_browser, off, rooms, running, section, site, text)
@@ -17,8 +18,8 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 ID = {"Kitchen": "r5b2c3d", "Hall": "r77aa01", "Office": "r0c4d1e", "Attic": "r1a2b3c"}
 WALKED = 1_798_650_000.0                                  # 30 December
 PROOF = {"ok": True, "say": "Right in 31 of 45 looks of your walk. Always saying Kitchen would be right in 15.",
-         "then": "From now on it names a room when it is sure.",
-         "sure": "When it was sure enough to name a room, it was right in 20 of 24 looks. On other days it is right less often.",
+         "then": "From now on it names a room when it is sure. Daily life is harder: in invented flats 89 of 100 became 65.",
+         "sure": "When it named a room, it was right in 20 of 24 looks.",
          "short": "Rooms: right in 31 of 45 looks, always one room: 15.", "right": 31, "of": 45, "at": WALKED,
          "always": {"id": ID["Kitchen"], "name": "Kitchen", "right": 15},
          "rooms": [{"id": ID["Kitchen"], "name": "Kitchen", "right": 12, "of": 15}, {"id": ID["Hall"], "name": "Hall", "right": 19, "of": 30}]}
@@ -209,6 +210,18 @@ def test_a_reload_or_another_phone_comes_back_into_the_walk_and_stop_asks_first(
 
 
 @needs_node
+@pytest.mark.parametrize("address", ["", "#rooms", "#devices"])
+def test_a_page_that_is_loaded_in_the_middle_of_a_walk_shows_the_doors(section, address):
+    """The phone had locked its screen, or another one is taken along. The server wrote the walk into the page already, and the
+    script of the drawer comes last: it has to see by itself that somebody walks. And from every other view a button leads back."""
+    v = running("still", rooms=home("Kitchen", "Hall", walk=walk("Kitchen", "Hall", inside="Hall", n=1)))
+    out = in_browser("""place = { hash: D.address, pathname: "/radar", search: "" };""" + PAGE + """
+      out.push(el.dataset.view, shown("walk"), doors().length); edge(el, "rooms").click(); out.push(el.dataset.view, at("rooms-walk-word").textContent);
+      at("rooms-walk-go").click(); out.push(el.dataset.view, shown("walk"), verbs()); return out;""", page=section(v)[1], still=v, id=ID, address=address)
+    assert out == ["setup", True, 2, "rooms", "The walk goes on", "setup", True, []]
+
+
+@needs_node
 def test_a_walk_without_a_visit_is_stopped_at_once_and_one_that_is_put_aside_goes_on(section):
     out = in_browser(PAGE + """
       const after = () => { const all = later; later = []; all.forEach(fn => fn && fn()); }, key = k => seen.keydown.forEach(fn => fn({ key: k, target: active, preventDefault() {} }));
@@ -240,6 +253,39 @@ def test_a_walk_that_was_interrupted_goes_on_is_finished_or_dropped(section):
 
 
 @needs_node
+def test_after_a_restart_the_walk_can_go_on_in_a_moment_and_nobody_is_led_to_end_it(section):
+    """The box begins anew and needs half a minute. Until then the only bright button was "Finish with what there is"."""
+    draft = {"say": walk_words.interrupted(1, walk_words.SOON), "on": False, "rooms": visits("Kitchen", "Hall", n=1)}
+    out = in_browser(PAGE + """
+      const on = () => [buttons(), at("walk-on").disabled, ["walk-on", "walk-finish"].filter(n => at(n).className.includes("primary") && !at(n).hidden), shown("walk-or")];
+      box(D.soon); edge(el, "setup").click(); out.push(at("walk-say").textContent, on()); box(D.now); out.push(on()); return out;""",
+                     page=section(running("still"))[1], still=running("still"), id=ID, soon=home("Kitchen", "Hall") | {"draft": draft},
+                     now=home("Kitchen", "Hall") | {"draft": {**draft, "say": walk_words.interrupted(1), "on": True}})
+    assert out == ["You have been in 1 room twice. Wait a moment, and it may go on.", [["Go on", "Finish with what there is", "Later"], True, ["walk-on"], True],
+                   [["Go on", "Finish with what there is", "Later"], False, ["walk-on"], True]]
+
+
+@needs_node
+def test_when_the_box_begins_anew_in_the_middle_of_a_walk_the_phone_stays_with_the_walk(section):
+    """First it says nothing of any room, then that the walk waits, then that it can go on. Whoever stands there with the phone was sent
+    back to the list under Set up. A walk that was stopped on another phone is over, though."""
+    draft = {"say": walk_words.interrupted(0, walk_words.SOON), "on": False, "rooms": visits("Kitchen", "Hall", n=1)}
+    out = in_browser(PAGE + """
+      const is = () => [shown("walk"), at("walk-title").textContent, at("walk-say").textContent];
+      box(D["in"]); out.push(is()); live(D.silent); out.push(is()); live({ ...D.off, rooms: D.soon }); out.push(is()); box(D.now); out.push(is(), at("walk-on").disabled);
+      box(D["in"]); live(D.silent); clock += 91000; live(D.silent); out.push(shown("walk"));
+      box(D["in"]); out.push(shown("walk")); box(D.none); out.push(is().slice(0, 2)); return out;""",
+                     page=section(running("still"))[1], still=running("still"), off=off(), id=ID, none=home("Kitchen", "Hall"), silent={"state": "off", "now": "off", "why": "It starts.", "can": False},
+                     soon=home("Kitchen", "Hall") | {"draft": draft}, now=home("Kitchen", "Hall") | {"draft": {**draft, "say": walk_words.interrupted(0), "on": True}},
+                     **{"in": home("Kitchen", "Hall", walk=walk("Kitchen", "Hall", inside="Hall", n=1))})
+    assert out[0][:2] == [True, "You are in Hall"] and out[1] == [True, "One moment", "The box begins anew. Your walk waits."]
+    assert out[2] == [True, "Your walk was interrupted", "You have been in no room twice yet. Wait a moment, and it may go on."]
+    assert out[3][0] is True and "Wait" not in out[3][2] and out[4] is False
+    assert out[5] is False, "after one and a half minutes nobody waits any more"
+    assert out[6] is True and out[7] == [True, "Walk through the rooms"]
+
+
+@needs_node
 def test_later_puts_the_question_of_the_box_away_as_well(section):
     draft = {"say": "Your walk was interrupted. You have been in 2 rooms twice.", "on": True, "rooms": visits("Kitchen", "Hall", n=2)}
     out = in_browser(PAGE + """live(D.asks); edge(el, "setup").click(); at("walk-later").click(); out.push(verbs()); return out;""", page=section(running("still"))[1], still=running("still"), id=ID,
@@ -248,7 +294,9 @@ def test_later_puts_the_question_of_the_box_away_as_well(section):
 
 
 @needs_node
-def test_the_result_says_how_often_it_was_right_beside_chance(section):
+def test_the_result_says_how_often_it_was_right_and_what_daily_life_makes_of_it(section):
+    """Passed: what follows, and that daily life is harder. How often always the same room would be right stands in "How it
+    was counted"; only when the walk was not enough does it stand in front, because it says why."""
     out = in_browser(PAGE + """
       box(D.walked); el.send("walk-open");
       out.push(at("walk-title").textContent, at("walk-right").textContent, at("walk-then").textContent, at("walk-sure").textContent, at("walk-each").children.map(li => [li.children[0].dataset.word, li.children[1].children.map(e => e.textContent), li.children[2].textContent]));
@@ -256,13 +304,38 @@ def test_the_result_says_how_often_it_was_right_beside_chance(section):
       out.push(at("walk-title").textContent, chips("walk-rooms"), verbs().length); at("walk-close").click(); out.push(shown("walk"), at("walk-start-says").textContent);
       el.send("walk-open"); at("walk-forget").click(); out.push(ask()); press("Keep it"); at("walk-forget").click(); press("Forget the walk"); out.push(verbs().at(-1)); await ok("The walk is forgotten."); out.push(shown("walk"), at("said-words").textContent); return out;""",
                      page=section(running("still"))[1], still=running("still"), id=ID, walked=home("Kitchen", "Hall", "Office", proof=PROOF))
-    assert out[:4] == ["What the walk has shown", "Right in 31 of 45 looks", "Always saying Kitchen would be right in 15. " + PROOF["then"], PROOF["sure"]]
+    assert out[:4] == ["What the walk has shown", "Right in 31 of 45 looks", PROOF["then"], "Always saying Kitchen would be right in 15. " + PROOF["sure"]]
     assert out[4] == [["well", ["Kitchen", "Noticed well"], "12 of 15"], ["well", ["Hall", "Noticed well"], "19 of 30"]]
     assert out[5] == ["Walk once more", "Forget the walk", "Close"] and out[6] == PROOF["say"] + " " + PROOF["sure"]
     assert out[7:10] == ["Walk through the rooms", ["Kitchen", "Hall", "Office"], 0], "nothing is asked before Begin"
     assert out[10:12] == [False, "Done on 30 Dec: right in 31 of 45 looks."]
     assert out[12] == ["Forget the walk?", "The radar names no room until you walk again. This cannot be taken back.", "Forget the walkKeep it"]
     assert out[13:] == ["walk_forget {}", False, "The walk is forgotten."]
+
+
+@needs_node
+def test_not_enough_stands_beside_chance(section):
+    short = {**PROOF, "ok": False, "then": "That is not enough to tell your rooms apart, so it names none.", "sure": ""}
+    out = in_browser(PAGE + """box(D.walked); el.send("walk-open"); out.push(at("walk-then").textContent, shown("walk-sure"), shown("walk-left")); return out;""",
+                     page=section(running("still"))[1], still=running("still"), id=ID, walked=home("Kitchen", "Hall", proof=short))
+    assert out == ["Always saying Kitchen would be right in 15. " + short["then"], False, False]
+
+
+@needs_node
+def test_the_result_names_the_rooms_in_which_too_little_was_noticed(section):
+    """Two rooms of the walk are not in its result. Without a word they would only be missing from the list."""
+    walked = home("Kitchen", "Hall", "Office", "Attic", proof=PROOF)
+    for r in walked["list"]:
+        r.update({"Office": {"walk": True, "seen": [3, 40], "word": "hardly"}, "Attic": {"walk": True, "seen": [0, 41], "word": "hardly"}}.get(
+            r["name"], {"walk": True, "seen": [38, 40], "apart": [12, 15, "well"]}))
+    out = in_browser(PAGE + """
+      box(D.walked); el.send("walk-open"); const rows = () => at("walk-each").children.map(li => li.children[1].children[0].textContent + " " + li.children[2].textContent);
+      out.push(shown("walk-left") && at("walk-left").textContent, rows());
+      box(D.whole); out.push(shown("walk-left"), rows()); return out;""",
+                     page=section(running("still"))[1], still=running("still"), id=ID, walked=walked, whole=home("Kitchen", "Hall", "Office", proof=PROOF))
+    assert out[0] == "Too little was noticed in Office and Attic. Walk there once more."
+    assert out[1] == ["Kitchen 12 of 15", "Hall 19 of 30", "Office not named", "Attic not named"]
+    assert out[2:] == [False, ["Kitchen 12 of 15", "Hall 19 of 30"]], "a room that was not on the walk is no gap in it"
 
 
 @needs_node
