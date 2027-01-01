@@ -12,7 +12,7 @@
    corner that is cut out of a room is drawn by laying the other room over it.
 
    The picture is drawn once (`draw`), for another plan, size or floor. After that `paint` only changes attributes, twice a
-   second at most and without a transition: drawn anew each time it would cost a whole core of this box, so 5 of 100. */
+   second at most and without a transition: drawn anew each time it would cost a whole core of this box, so one or two of 100. */
 window.RadarHouse = (function () {
   "use strict";
   var NS = "http://www.w3.org/2000/svg";
@@ -148,10 +148,11 @@ window.RadarHouse = (function () {
   }
   function measured() { known = {}; many = 0; }  /* the fonts have come */
   function cut(words, size, bold, room) {        /* as much of it as there is room for, with three dots */
-    var n = words.length;
+    var all = Array.from(words), n = all.length;
+    function first() { return all.slice(0, n).join("").trim() + "\u2026"; }
     if (wide(words, size, bold) <= room) return words;
-    while (n > 1 && wide(words.slice(0, n).trim() + "\u2026", size, bold) > room) n -= 1;
-    return n > 1 ? words.slice(0, n).trim() + "\u2026" : "";
+    while (n > 1 && wide(first(), size, bold) > room) n -= 1;
+    return n > 1 ? first() : "";
   }
   function hex(s) { return [0, 1, 2, 3, 4, 5].map(function (i) { return fixed(s * Math.sin(i * Math.PI / 3)) + "," + fixed(-s * Math.cos(i * Math.PI / 3)); }).join(" "); }
   function sign(kind, s) {                       /* every kind has a shape of its own, as on the Sonar */
@@ -164,7 +165,7 @@ window.RadarHouse = (function () {
 
   /* === the picture of one floor ================================================================================== */
   /* `words` as in radar/house.html. `view` of draw: { floor, field: [x, y, width, height] in which nothing else lies, guess,
-     finger: a phone, few: only the important names, minis: the small floors beside it, to: {key: who hears it}, sel, and while somebody edits also
+     finger: a phone, few: only the important names, minis: the small floors beside it, to: {key: who hears it}, sel, watched: [ids], and while somebody edits also
      edit, below: the floor that shines through, zoom, pan: [x, y], still: the ground keeps its place }.
      `now` of paint: { live: it moves, or did at the moment that is shown, named, also: [ids], ago: {id: seconds}, few: [ids], watched: [ids],
      hot: {key: 0 to 1}, to: {key: who hears it}, grades: {id: word} after a tap on the box, pick: a room is asked for, sel, off,
