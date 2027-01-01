@@ -18,7 +18,7 @@
   /* hours: number -> { at: [part, row] for each second, or null }; moment: seconds since the beginning */
   var f = {}, words, start = 0, total = 0, events = [], strip = null, hours = {}, asked = {}, failed = false, broken = false, moment = 0, plays = false, speed = 10,
     last = 0, rests = 0, part = null, state = "", listed = -1, held = null, read = {};
-  var home = null, plan = null, picture = null, called = {}, floor = "", chosen = false, drawn = "", painted = 0, pills = "";              /* home: that of now; plan: with the devices of this part */
+  var home = null, plan = null, picture = null, called = {}, floor = "", chosen = false, drawn = "", painted = 0, soon = 0, pills = "";              /* home: that of now; plan: with the devices of this part */
 
   function list(x) { return Array.isArray(x) ? x : []; }
   function show(e, yes) { if (e.hidden === !!yes) e.hidden = !yes; }
@@ -136,7 +136,8 @@
   }
   function house(anew) {
     var n = Math.floor(moment), is = found(n), r = row(n), rooms = lit(is), moves = !!r && (r.s === "m" || r.s === "M"), box, top, at, narrow;
-    if (!picture || !plan || el.dataset.tab !== "plan" || !anew && performance.now() - painted < OFTEN) return;
+    if (!picture || !plan || el.dataset.tab !== "plan") return;
+    if (!anew && performance.now() - painted < OFTEN) { soon = soon || setTimeout(function () { soon = 0; painted = 0; house(false); }, OFTEN); return; }          /* so the last moment of a quick drag is shown, too */
     painted = performance.now(); at = moves && rooms ? plan.rooms[rooms.named || rooms.also[0]] : null;
     if (at && at.at && !chosen) floor = at.floor;
     if (!P.used(plan).some(function (x) { return x[0] === floor; })) { at = plan.rooms[home.box]; floor = at && at.at ? at.floor : P.used(plan)[0][0]; }

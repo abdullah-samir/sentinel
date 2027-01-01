@@ -376,10 +376,10 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 # As much of a browser as core.js and motion.js use. `written`: elements that were written to.
 BROWSER = r"""
 let written = [], streams = [], asked = [], every = [], later = [], clock = 1e12, reply = null, replies = [], active = null;
-const styles = () => Object.defineProperties({}, { setProperty: { value(k, v) { this[k] = v; } }, removeProperty: { value(k) { delete this[k]; } } });
+class Styles { setProperty(k, v) { this[k] = v; } removeProperty(k) { delete this[k]; } }
 class Node {
   constructor(tag, attrs = {}, kids = [], up = null) {
-    Object.assign(this, { tag, attrs: { ...attrs }, on: {}, up, dataset: {}, style: styles() });
+    Object.assign(this, { tag, attrs: { ...attrs }, on: {}, up, dataset: {}, style: new Styles() });
     for (const k in attrs) if (k.startsWith("data-")) this.dataset[k.slice(5)] = attrs[k];
     this.kids = kids.map(k => typeof k === "string" ? k : new Node(...k, this));
   }
@@ -409,7 +409,7 @@ class Node {
   get classList() { return { toggle: (c, yes) => {
     const others = this.className.split(" ").filter(x => x && x !== c);
     this.className = others.concat(yes ? c : []).join(" "); } }; }
-  all() { return this.kids.flatMap(k => typeof k === "string" ? [] : [k, ...k.all()]); }
+  all(into = []) { for (const k of this.kids) if (typeof k !== "string") { into.push(k); k.all(into); } return into; }
   fits(css) {
     const m = css.match(/^\[([\w-]+)(?:="(.*)")?\]$/);
     return m ? m[1] in this.attrs && (m[2] === undefined || this.attrs[m[1]] === m[2])

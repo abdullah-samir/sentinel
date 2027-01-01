@@ -179,7 +179,7 @@ window.RadarHouse = (function () {
       var b = bounds(S, V.floor), F = V.field, pad = V.edit ? V.finger ? .8 : 1.2 : 0, w = b[2] - b[0] + 2 * pad, h = b[3] - b[1] + 2 * pad, pan = V.pan || [0, 0];
       if (V.still) return;
       me.k = Math.max(4, Math.min(F[2] / w, F[3] / h, STEP)) * (V.edit ? V.zoom || 1 : 1);
-      me.high = (h - 2 * pad) * me.k;
+      me.high = (h - 2 * pad) * me.k; me.full = (h - 2 * pad) * Math.min(F[2] / w, STEP);                /* so high it is, and so high it would be at full width */
       org = [F[0] + (F[2] - me.k * (b[0] + b[2])) / 2 + pan[0], F[1] + (F[3] - me.k * (b[1] + b[3])) / 2 + pan[1]];
     }
 
@@ -207,11 +207,15 @@ window.RadarHouse = (function () {
         return sum + (in_ ? .1 + (to - from) * Math.hypot(dx, dy) / (x2 - x1) : 0);
       }, 0);
     }
+    function grips() {                           /* where the four handles of the chosen room lie: no name under them */
+      var r = V.edit && S.rooms[V.sel] && S.rooms[V.sel].at && S.rooms[V.sel].floor === V.floor ? rect(V.sel) : null;
+      return r ? [[r[0] - 5, r[1] - 5], [r[0] + r[2] + 5, r[1] - 5], [r[0] - 5, r[1] + r[3] + 5], [r[0] + r[2] + 5, r[1] + r[3] + 5]] : [];
+    }
     /* A block of text in a room: may it stand there? Nothing of this room stands in it, no handle, and no other room lies over it */
     function open(id, x, y, w, h, far) {
-      var a = me.steps(x, y), b = me.steps(x + w, y + h), i, q = V.edit && id !== V.sel && S.rooms[V.sel] && S.rooms[V.sel].at && S.rooms[V.sel].floor === V.floor ? rect(V.sel) : null;
+      var a = me.steps(x, y), b = me.steps(x + w, y + h), i;
       if (keys(at).some(function (k) { var p = at[k], hit = p[5] ? DOT + 2 : scale() + far; return S.things[k].room === id && p[3] > x - hit && p[3] < x + w + hit && p[4] > y - hit && p[4] < y + h + hit; })) return false;
-      if (q && [[q[0] - 5, q[1] - 5], [q[0] + q[2] + 5, q[1] - 5], [q[0] - 5, q[1] + q[3] + 5], [q[0] + q[2] + 5, q[1] + q[3] + 5]].some(function (c) { return c[0] > x - 9 && c[0] < x + w + 9 && c[1] > y - 9 && c[1] < y + h + 9; })) return false;
+      if (id !== V.sel && grips().some(function (c) { return c[0] > x - 9 && c[0] < x + w + 9 && c[1] > y - 9 && c[1] < y + h + 9; })) return false;
       for (i = 0; i < 9; i++) if (top(S, all, a[0] + (b[0] - a[0]) * (i % 3) / 2, a[1] + (b[1] - a[1]) * Math.floor(i / 3) / 2) !== id) return false;
       return true;
     }
@@ -287,7 +291,7 @@ window.RadarHouse = (function () {
       var s = scale(), dots = nodes.groups, inside = {};
       nodes.s = s; nodes.size = me.k < 17 ? 11 : V.finger || V.few ? 11.5 : 12.5; nodes.fixed = [];
       dots.forEach(function (q, i) { q.keys.forEach(function (k) { inside[k] = i; }); nodes.fixed.push([q.x - DOT - 2, q.y - DOT - 2, q.x + DOT + 2, q.y + DOT + 2]); });
-      keys(nodes.rooms).forEach(function (id) { nodes.fixed.push(nodes.rooms[id].box); });
+      keys(nodes.rooms).forEach(function (id) { nodes.fixed.push(nodes.rooms[id].box); }); grips().forEach(function (c) { nodes.fixed.push([c[0] - 9, c[1] - 9, c[0] + 9, c[1] + 9]); });
       keys(at).sort(function (a, b) { return rank(b) - rank(a); }).forEach(function (k) {             /* the important ones on top */
         var t = S.things[k], p = at[k], g, n;
         if (k in inside) return;

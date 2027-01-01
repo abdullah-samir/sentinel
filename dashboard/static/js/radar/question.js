@@ -36,7 +36,7 @@
     busy = q.id; draw();
     R.ask("motion", "answer", { id: q.id, yes: yes }, true).then(function (a) {
       busy = a.ok ? q.id : "";                   /* until the view has another one */
-      if (a.ok) H.say(a.words || (!yes && word(q.no) === "Not now" ? words.later : "")); else if (a.data.ask) devices(q.id); else H.say(a.words, a.lost || /could not be saved/i.test(a.words) ? again : null, a.lost || /could not be saved/i.test(a.words));
+      if (a.ok) H.say(a.words || (!yes && word(q.no) === "Not now" ? words.later : ""), a.data.n ? function () { H.order("one_undo", { n: a.data.n }); } : null);          /* two entries became one, or never will: that can be taken back */ else if (a.data.ask) devices(q.id); else H.say(a.words, a.lost || /could not be saved/i.test(a.words) ? again : null, a.lost || /could not be saved/i.test(a.words));
       draw();
     });
   }

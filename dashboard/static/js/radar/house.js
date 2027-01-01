@@ -16,8 +16,8 @@
   var R = window.Radio, H = window.RadarHome, D = window.RadarHouse;
   if (!R || !H || !D) return;
   /* ms: between two paints; until the floor follows again; until a line belongs to another ear. Pixels: from this width on the small
-     floors stand beside the plan, and all things have names */
-  var OFTEN = 480, MINUTE = 60000, HOLDS = 3000, BESIDE = 620, FEW = 520;
+     floors stand beside the plan, and all things have names; a plan that would be lower than TIGHT may be MUCH high */
+  var OFTEN = 480, MINUTE = 60000, HOLDS = 3000, BESIDE = 620, FEW = 520, TIGHT = 100, MUCH = 240;
   var el = null, f = {}, words, v = {}, quick = null, S = null, picture, drawn = "", size = [0, 0], painted = 0, sel = "", graded = false, picking = null, picks = null, moment = null, laid = [];     /* picking: a room is asked for; picks: devices are being chosen; laid: when the names were placed, and for which lines */
   var floor = "", chosen = "", touched = 0, loud = {}, heard = {}, ears = {}, pills = "", me;
 
@@ -122,10 +122,13 @@
     if (!el || !H.plan || !seen()) return;
     S = gather(); drawn = sign(); floor = which(); laid = [Date.now(), !!quick, JSON.stringify(hearers(Date.now()))];
     /* a phone: the picture is as high as the plan needs, what is left over goes to what happened last */
-    el.style.removeProperty("--house-h"); el.style.removeProperty("--house-b");
+    el.style.removeProperty("--house-h"); el.style.removeProperty("--house-b"); el.classList.toggle("is-tight", false);
     beside = besides(); floors(beside); box = f.house.getBoundingClientRect(); few = phone() || box.width < FEW; F = field(beside);
     function go() { picture.draw(S, { floor: floor, field: F, guess: H.plan.guess === true, finger: phone() && !picks, few: few && !picks, minis: beside ? 14 : null, to: hearers(Date.now()), sel: sel, watched: list(record(v.rooms).watched) }); }
     go();
+    if (phone() && picture.nodes && f.house.getBoundingClientRect().height - F[1] < TIGHT) {                 /* very large letters: it gets what it needs, and the page scrolls */
+      el.style.setProperty("--house-h", Math.ceil(F[1] + Math.min(MUCH, picture.full) + 12) + "px"); el.classList.toggle("is-tight", true); F = field(beside); go();
+    }
     if (phone() && picture.nodes) {
       need = Math.ceil(F[1] + picture.high + 12);
       if (need < box.height - 24) { el.style.setProperty("--house-h", need + "px"); F = field(beside); go(); }

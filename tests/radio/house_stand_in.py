@@ -1316,10 +1316,11 @@ class House:
         lead, name = self._thing(args), clean(args.get("name"))
         if not lead or lead == BOX:
             return Answer(False, words.NOT_NOW)
-        if "was" in args and args["was"] != self.first(lead, "name"):
+        was = self.first(lead, "name")
+        if "was" in args and args["was"] != was:
             return Answer(False, CHANGED)
         self.things[lead].name = name
-        return Answer(True, f"It is called {self.title(self.row(lead))} now.")
+        return Answer(True, f"It is called {self.title(self.row(lead))} now.", {"was": was})
 
     def _do_more(self, args: Dict[str, Any]) -> Answer:
         lead, on = self._thing(args), args.get("on") is True

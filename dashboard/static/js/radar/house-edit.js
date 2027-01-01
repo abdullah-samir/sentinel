@@ -151,7 +151,7 @@
     var x = from.pop();
     if (!x) return;
     to.push(x); unask(); apply(S, x[way]); careful = true;
-    if (V.sel && !S.rooms[V.sel] && !S.things[V.sel]) V.sel = "";
+    x = S.rooms[S.things[V.sel] ? S.things[V.sel].room : V.sel]; if (!x || !x.at) V.sel = "";                       /* what is not on the plan any more is not chosen either */
     if (!S.floors.some(function (q) { return q[0] === V.floor; })) V.floor = S.floors[0][0];
     draw(); R.text(f["edit-told"], says); soon();
   }
@@ -264,7 +264,7 @@
   function bar() {
     var b = f["edit-sel"], id = V.sel, r = S.rooms[id], t = S.things[id], c = S.things[V.carry], o = V.open, q = question, form = o === "new" || o === "floor" || o === "name" || o === "floor-name", part;
     show(b, !V.list && (q || id || V.carry || o)); if (b.hidden) return;
-    b.className = "rd-sel" + (c || form || q ? " is-asking" : "") + (o === "arrows" ? " has-arrows" : "");
+    b.className = "rd-sel" + (c || form || q ? " is-asking" : t ? " is-thing" : "") + (o === "arrows" ? " has-arrows" : "");
     show(f["edit-q"], q); if (q) { part = H.halves(q.text); R.text(f["edit-q-say"], part[0]); R.text(f["edit-q-then"], part[1]); R.text(f["edit-q-yes"], q.yes); R.text(f["edit-q-no"], q.no); f["edit-q"].className = "rd-ask" + (q.red ? " is-gone" : ""); f["edit-q-yes"].className = "btn" + (q.red ? " danger" : ""); }
     R.text(f["sel-name"], q ? "" : o === "new" ? words.which : o === "floor" ? words.floor_name : o === "here" || o === "floor-name" ? floorName(V.floor) : (c || r || t || { name: "" }).name); show(f["sel-name"], !q);
     show(f["sel-ask"], c); show(f["sel-list"], c && !q); set(f["sel-list"], "aria-expanded", String(o === "rooms"));
@@ -510,10 +510,10 @@
     if (!f["house-edit"].hidden) f["house-edit"].focus({ preventScroll: true });
   }
   /* Somebody else has changed something, here or on another page: it is taken over as soon as nothing of this page waits. A view that
-     is as old as an own change says nothing, so two of them have to come after it */
+     is as old as an own change says nothing, so two of them have to come after it, and the plan that belongs to the newest */
   function follow() {
     var now;
-    if (!edits() || !H.plan || handing || flying || hold || pinch || question || views < 2 || trouble || diff(base, S) || H.plan.rev !== (v.plan || {}).rev) return;
+    if (!edits() || !H.plan || handing || flying || hold || pinch || question || views < 2 || trouble || diff(base, S) || H.plan.rev !== (v.plan || {}).rev || !H.fresh()) return;
     now = take(); if (same(now, base)) return;
     base = now; S = clone(base);
     if (!S.floors.some(function (q) { return q[0] === V.floor; })) V.floor = S.floors[0][0];

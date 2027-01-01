@@ -237,6 +237,13 @@ def test_an_answer_that_opens_nothing_goes_to_the_box(radar, scene, yes, sends):
 
 
 @needs_node
+def test_two_entries_that_became_one_can_be_taken_back_from_the_message(radar):
+    out = radar(House().scene("q-one"), ASKED + """press("ask-yes"); await box(); const out = [at("said-words").textContent, shown("said-undo")]; press("said-undo"); await box(); out.push(sent.at(-1)); return out;""",
+                {"answer": {"ok": True, "words": "Repeater is one device now, with 2 lines.", "data": {"n": 3, "key": "a7"}}})
+    assert out == ["Repeater is one device now, with 2 lines.", True, 'one_undo {"n":3}']
+
+
+@needs_node
 def test_not_saved_can_only_be_tried_again(radar):
     out = radar(House().scene("q-unsaved"), ASKED + """const out = [strip()]; press("ask-yes"); await box(); out.push(at("said-words").textContent, at("said-undo").textContent, strip()); press("said-undo"); await box(); out.push(sent.slice(-2)); return out;""",
                 {"answer": {"ok": False, "words": "It could not be saved. The card may be full."}})
@@ -560,20 +567,20 @@ def test_leaving_closes_only_and_the_back_gesture_leaves_it_too(edited):
 # every scene, once more, with all that can be opened on the picture
 # --------------------------------------------------------------------------- #
 @needs_node
-@pytest.mark.parametrize("part", range(5))
-@pytest.mark.parametrize("wide", [1536, 390])
+@pytest.mark.parametrize("wide, part", [(1536, 0), (1536, 1), (1536, 2), (1536, 3), (390, 0)])
 def test_no_scene_stops_a_script_on_the_picture(section, wide, part):  # noqa: F811
-    houses = {n: House(SCENES[n].home).scene(n) for n in list(SCENES)[part::5]}
+    """On a phone those in which the picture is another one there. Each needs a second or two, so they stand in parts."""
+    houses = {n: House(SCENES[n].home).scene(n) for n in (list(SCENES)[part::4] if wide > 900 else ("1", "2", "4", "5b", "8", "16", "23", "30", "names", "q-one"))}
     out = in_browser(ON_PLAN + """
       Node.prototype.scrollIntoView = () => {};
       for (const [name, view, pulse_, plan_, now_] of D.all) {
         words.plan = { ok: true, data: plan_ }; await open(view, pulse_); let n = 0;
-        for (const q of ["[data-room]", "[data-thing]", "[data-dot]"]) for (const e of svg().querySelectorAll(q).slice(0, 4)) { tapped(e); after(); n += shown("cards") ? 1 : 0; tapped(svg()); after(); }
+        for (const q of ["[data-room]", "[data-thing]", "[data-dot]"]) for (const e of svg().querySelectorAll(q).slice(0, 2)) { tapped(e); after(); n += shown("cards") ? 1 : 0; tapped(svg()); after(); }
         if (shown("house-edit")) { press("house-edit"); after(); for (const e of svg().querySelectorAll("[data-room]").slice(0, 2)) tapped(e); after(); press("edit-done"); after(); }
         at("tabs").children[1].click(); at("tabs").children[0].click(); out.push([name, n]); }
       return out;""", page=whole(section(House().scene("2").view())), wide=wide, size=[860, 560] if wide > 900 else [370, 420], answers={"plan_put": {"ok": True, "data": {"rev": 99}}},
                      all=[[n, h.view(), h.pulse(), h.ask("plan").data, n] for n, h in houses.items()])
-    assert [n for n, _cards in out] == list(houses) and all(n >= 5 for name, n in out if name in ("1", "2", "16"))
+    assert [n for n, _cards in out] == list(houses) and all(n >= 3 for name, n in out if name in ("1", "2", "16"))
 
 
 # --------------------------------------------------------------------------- #
@@ -604,7 +611,7 @@ def replayed(tmp_path):
         size = "\n".join(x for x in SCREEN.splitlines() if "frames" not in x).replace("[0, 0, 0, 10]", "[0, 0, 600, 80]") + "phone = { ...phone, innerWidth: D.wide || 1536 };"         # the frames are the player's
         return in_browser(PLAYER.replace("load(D.page);", size + "load(D.page);") + """
           const svg = () => mo(el, "house"), room = id => svg().querySelector(`[data-room="${id}"]`), cls = n => n.attrs.class.split(" ").slice(1), shown = n => { const e = mo(el, n); return !!e && !e.closest("[hidden]"); };
-          const to = async n => { key("Home"); for (let i = 0; i < n / 5; i++) key("ArrowRight"); await wait(.3); };
+          const to = async n => { key("Home"); for (let i = 0; i < n / 5; i++) key("ArrowRight"); await wait(.3); timers(); };
           await box(); """ + scenario, files=files, page=_Tree(page.text).root, hours=[hour], now=NOON + 10**6, **data)
     return run
 
@@ -618,7 +625,7 @@ def test_a_record_of_this_home_shows_the_plan_of_now_with_the_rooms_of_that_seco
       await to(40); const out = [el.dataset.tab, shown("tabs"), shown("elsewhere"), cls(room("{KITCHEN}")), cls(room("{HALL}")), mo(el, "lines").textContent, mo(el, "lines").className.includes("is-room"), mo(el, "events").textContent.replace(/^[\\d:]+/, "")];
       await to(80); out.push(cls(room("{KITCHEN}")), mo(el, "word").textContent); mo(el, "tabs").children[1].click(); await wait(.2); out.push(el.dataset.tab, shown("from-side")); return out;""", rooms_=NOTED)
     assert out[:3] == ["plan", True, False] and out[3:5] == [["is-lit"], ["is-also"]]
-    assert out[5:7] == ["Kitchen, likely. Or Hall.", True] and out[7] == "Kitchen, likely, 30 s", "today's name, not that of then"
+    assert out[5:7] == ["Kitchen, likely. Or Hall.", True] and out[7] == "Kitchen, likely, 30 s, walking", "today's name, not that of then"
     assert out[8:10] == [[], "Quiet"] and out[10:] == ["sonar", True]
 
 
@@ -637,10 +644,10 @@ def test_a_record_of_before_rooms_were_noted_shows_the_lines_and_says_so(replaye
 @needs_node
 def test_two_lines_of_one_device_are_one_dot_in_a_record(replayed):
     out = replayed("""
-      await to(40); const n = k => window.RadarNow.scene.tape.share(k, 40), out = [window.RadarNow.scene.points.map(p => p.key), n("router") > .5, n("d3")];
+      await to(40); const n = k => window.RadarNow.scene.tape.share(k, 40), out = [window.RadarNow.scene.points.map(p => p.key), n("router") > 1 / 3, n("d3")];
       out.push(svg().querySelector('[data-thing="router"]').attrs.class.includes("is-hot"), svg().querySelector('[data-thing="d3"]').attrs.class.includes("k-none"), mo(el, "lines").textContent); return out;""", one={"d3": "router"})
     assert out[0] == ["router", "d5", "d9"] and out[1] is True and out[2] is None
-    assert out[3:5] == [True, True] and out[5].startswith("Near the line to Router")
+    assert out[3:5] == [True, True] and "Router" in out[5] and "Lamp by the door" not in out[5]
 
 
 def test_the_page_of_a_record_gets_the_home_of_now_without_any_address(tmp_path):

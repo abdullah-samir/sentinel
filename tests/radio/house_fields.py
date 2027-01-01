@@ -316,7 +316,7 @@ ORDERS: Dict[str, O] = {
     "one_no": O("O", True, "id", "n"),
     "one_apart": O("O", True, "key line?", "n"),
     "one_undo": O("O", True, "n"),
-    "name": O("O", True, "key name was?"),
+    "name": O("O", True, "key name was?", "was"),                      # the name that a person had given before, "" for none
     "more": O("O", False, "key on"),
     "answer": O("base", True, "id yes"),
 }
@@ -423,8 +423,8 @@ def rules(view: Mapping[str, Any], plan: Optional[Mapping[str, Any]] = None,
     if rooms["busy"] and (lit["named"] or lit["also"] or rooms["now"]):
         out.append("rooms.busy: until it is ready nothing is named")
     for p in view["map"]["points"]:
-        if "one" in p and (len(p["one"]["lines"]) < 2 or sum(x["stands"] for x in p["one"]["lines"]) != 1):
-            out.append(f"map.points[]: {p['key']} has fewer than two lines, or not one that stands for it")
+        if "one" in p and sum(x["stands"] for x in p["one"]["lines"]) != 1:                      # one line alone: the others are not heard now
+            out.append(f"map.points[]: {p['key']} has no line, or not one that stands for it")
     keys = [p["key"] for p in view["map"]["points"]]
     if len(set(keys)) != len(keys):
         out.append("map.points[]: a key stands there twice")
