@@ -254,8 +254,7 @@ hours, who belongs here in a day. A model of your own is `data/models/air.json`.
   are recorded, and no password is tried.
 - The movement radar notes each second whether something moved and which lines of your own devices were
   disturbed. That stays for 7 days, or as you choose on its page (nothing, 1, 7 or 30), and what you save
-  until you delete it. Nothing of strangers and nobody's breath. A read-only dashboard shows only on or off,
-  and the extra ears.
+  until you delete it. No strangers, nobody's breath. A read-only dashboard shows on or off, and the extra ears.
 - Whoever can sign in to the dashboard sees who is on your Wi-Fi now and where your devices stand.
 
 ## Not proven
