@@ -748,6 +748,18 @@ def test_what_the_box_could_not_save_by_itself_is_said_and_tried_again(box, monk
     assert box.part.unsaved == {} and box.question["id"] == "moved"
 
 
+@pytest.mark.parametrize("off", [True, False], ids=["off", "on"])
+def test_when_the_file_of_the_networks_cannot_be_read_the_box_stands_where_it_stood(box, off):
+    """Its places stand in a file of their own, and that one says where it was last. Who stands beside whom is written down by
+    the keys of the page, and these are lost."""
+    if off:
+        box.ask("off")
+    box.lab.engine.close()
+    (files.folder(box.lab.config) / f"{PLACE}.json").write_bytes(b'{"nets": {')
+    box.restart().run(1)
+    assert box.has() == {**box.learned, "beside": False} and box.view["unread"].startswith("What was known of the place of the box")
+
+
 @pytest.mark.parametrize("what", ["the radar is switched on", "a lesson is over"])
 def test_what_nobody_waits_for_is_told_as_well_when_it_cannot_be_saved(box, monkeypatch, what):
     """That the radar is wanted, and what somebody has taught it a moment ago: with the next power cut both would be gone."""

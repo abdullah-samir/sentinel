@@ -630,10 +630,13 @@ def _with_home(book: Book, net: str, now: float, new: bool = False) -> Tuple[Boo
 
 
 # --- from before there was this list ---------------------------------------------------------------
-def take(config, said: Iterable[Tuple[str, str]], now: float = 0.0) -> Dict[Tuple[str, str], str]:
+def take(config, said: Iterable[Tuple[str, str]], now: float = 0.0,
+         ids: Mapping[Tuple[str, str], str] = {}) -> Dict[Tuple[str, str], str]:
     """Rooms of which other files speak only by a word: ``(router, "Kitchen")``. Gives the id that each of
     them means (``Book.meant``). Only a word that nobody knows makes a room, and with it its router gets a
-    home. May be done again and again. A word for which the list has no room left is not in the answer."""
+    home. May be done again and again. A word for which the list has no room left is not in the answer. ``ids``: what
+    stands beside the word there, when the list does not know it: then the room was made by a change that was lost
+    with the list, and it comes back with this id, under which the plan and the walks have it."""
     found: Dict[Tuple[str, str], str] = {}
 
     def change(book: Book) -> Book:
@@ -645,7 +648,9 @@ def take(config, said: Iterable[Tuple[str, str]], now: float = 0.0) -> Dict[Tupl
                 if room is None:
                     if len(grown.shown(in_)) >= MOST:
                         raise NotDone(FULL)
-                    room = Room(_new("r", (r.id for r in grown.rooms)), name, in_, at=now or time.time(), net=net)
+                    had = ids.get((net, word), "")
+                    id_ = had if is_id(had) and not grown.knows(had) else _new("r", (r.id for r in grown.rooms))
+                    room = Room(id_, name, in_, at=now or time.time(), net=net)
                     grown = grown._replace(rooms=(*grown.rooms, room))
             except NotDone as why:
                 log.warning("a room from before there was a list of rooms stays a word: %s", why)

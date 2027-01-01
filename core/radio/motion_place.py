@@ -78,8 +78,9 @@ class Places:
 
     @property
     def last(self) -> str:
-        """The network that was used last, "" when the box has not been in any."""
-        return next(reversed(self._nets), "")
+        """The network that was used last, "" when the box has not been in any. The places know it, too: should the file of
+        the networks be lost, the box stands where it stood all the same."""
+        return next(reversed(self._nets), "") or next((s.net for s in reversed(self.stands.list)), "")
 
     def enter(self, net: str, home: Callable[[str], str] = _nobody, heard: Mapping[str, str] = {}) -> Place:
         """The box is behind this router now. ``home``: to which home a router belongs, "" for none; ``heard``: who
@@ -90,6 +91,8 @@ class Places:
         turns out that it is one of the old ones (``motion_do_stands.py``)."""
         first, former = not self.net, self.net or self.last
         place, here = self._nets.pop(net, None), self.stands.last(former)
+        if place is None:                              # new here, or its file could not be read
+            self._without_keys(net)
         shown = self.now.stand if first else None      # what somebody has put there before the network was known
         self.net, self.now = net, place or (self.now if first else Place())
         self.now.keys.update(heard)
@@ -107,14 +110,19 @@ class Places:
 
     def _trim(self) -> None:
         """``NETS_MAX`` networks at most. First those go where nobody has said or taught anything, or a long journey would
-        cost the home its keys. Who stands beside whom is written down by the keys, so that goes with them."""
+        cost the home its keys."""
         while len(self._nets) > NETS_MAX:
             kept = {s.net for s in self.stands.list if s.worth}
             old = next((net for net in self._nets if net != self.net and net not in kept), next(iter(self._nets)))
             del self._nets[old]
-            for s in self.stands.list:
-                if s.net == old:
-                    s.beside = Together()
+            self._without_keys(old)
+
+    def _without_keys(self, net: str) -> None:
+        """Nobody knows any more who had which key there. Who stands beside whom is written down by the keys, so with others
+        it would be said of the wrong devices."""
+        for s in self.stands.list:
+            if s.net == net:
+                s.beside = Together()
 
     def put(self, stand: Stand, instead: Optional[Stand] = None) -> None:
         """The box stands at this place, behind the router of now. ``instead`` as in ``Stands.use``."""

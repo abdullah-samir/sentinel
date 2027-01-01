@@ -6,6 +6,7 @@ import types
 
 import pytest
 
+from core import device_names
 from core.radio import files, outpost_book, places, room_book, room_first
 
 FLAT, SCHOOL = "02:00:00:00:00:01", "02:00:00:00:00:99"
@@ -54,6 +55,38 @@ def rooms(config, net):
 
 def everything(config):
     return {p.name: p.read_bytes() for p in files.folder(config).iterdir() if p.is_file()}
+
+
+def test_a_room_that_the_lost_list_had_last_comes_back_with_its_id(config):
+    """The list cannot be read, so the one before its last change counts. That change had made a room, and then somebody has
+    put a device into it, carried the box there and drawn it: all of that has its id."""
+    room_first.begin(config)
+    room_book.enter(config, FLAT)
+    new = room_book.add(config, "Workshop")
+    places.set_room(config, LAMP, new.id)
+    room_book.path(config).write_bytes(b'{"v": 1, "rooms": [')
+    assert not room_book.load(config).knows(new.id) and files.unread(config) == []
+    room_first.begin(config)
+    book = room_book.load(config)
+    assert (book.room(new.id).name, book.net_of(new.id)) == ("Workshop", FLAT) and places.rooms(config)[LAMP] == (new.id, "Workshop")
+    assert files.unread(config) == ["rooms"] and (files.folder(config) / "rooms.damaged").exists()
+    room_first.begin(config)
+    assert room_book.load(config) == book
+
+
+def test_what_cannot_be_read_is_told_at_the_start_and_put_aside_only_when_somebody_writes(config):
+    """Until then a later program could read it again."""
+    names = device_names.path(config)
+    names.parent.mkdir(parents=True, exist_ok=True)
+    names.write_bytes(b"{")
+    write(config, "motion-more", {"v": 9, "what": 1})
+    room_first.begin(config)
+    assert files.unread(config) == ["device_names", "motion-more"] and names.read_bytes() == b"{"
+    names.write_text("{}")                                 # somebody has put back an older one
+    assert files.unread(config) == ["motion-more"]
+    names.write_bytes(b"{")
+    device_names.save(config, LAMP, "Lamp")
+    assert files.unread(config) == ["device_names", "motion-more"] and names.with_suffix(".damaged").read_bytes() == b"{"
 
 
 def test_every_word_becomes_a_room_of_its_own_home_and_nothing_that_is_shown_changes(config):

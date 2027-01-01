@@ -22,7 +22,7 @@ import stat
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional
 
 from core.state import make_folder, new_file, to_folder_owner
 
@@ -129,6 +129,7 @@ def stamp(path: Path) -> tuple:
 
 _sound: Dict[str, tuple] = {}              # path -> stamp of the file that we have written or could read
 _aside: Dict[str, str] = {}                # path -> what the file is called that was put aside
+_odd: Dict[str, tuple] = {}                # path -> stamp of a file that could not be read at the start and is still there
 
 
 def keep(path: Path, value: Any, raw: Optional[bytes] = None) -> None:
@@ -176,10 +177,24 @@ def _version(value: Any) -> float:
     return number(value.get("v", value.get("version")), 0) if isinstance(value, dict) else 0
 
 
+def look(paths: Iterable[Path], like: Any) -> None:
+    """At a start: which of these files are there and cannot be read? They are put aside only when somebody writes
+    (:func:`spare`), for a later program may read them again. But what was in them is missing from now on."""
+    for path in paths:
+        now = stamp(path)
+        if now and not readable(path, like):
+            _odd[str(path)] = now
+            log.error("%s cannot be read", path.name)
+
+
 def unread(config) -> List[str]:
-    """What could not be read since the program began and was put aside: "rooms", "device_names"."""
+    """What could not be read since the program began, whether it was put aside or is still there: "rooms",
+    "device_names"."""
+    if not _aside and not _odd:
+        return []
     below = Path(config.root) / "data" / "state"
-    return sorted({Path(p).stem for p in _aside if Path(p).is_relative_to(below)})
+    bad = {*_aside, *(p for p, was in _odd.items() if stamp(Path(p)) == was)}
+    return sorted({Path(p).stem for p in bad if Path(p).is_relative_to(below)})
 
 
 def _sync_folder(path: Path) -> None:

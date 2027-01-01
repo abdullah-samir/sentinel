@@ -28,15 +28,24 @@ import logging
 from collections import Counter
 from typing import Any, Container, Dict, Iterable, List, Mapping
 
-from core.radio import files, outpost_book, places, room_book
+from core import device_bonds, device_names
+from core.radio import files, floor_plan, outpost_book, places, room_book
 from core.radio.room_book import Book, Home, Room, is_id, same_room
 
 log = logging.getLogger("sentinel.radio")
+
+# What somebody has said or chosen, and where the box stood: the files of which the page has a sentence when one of them
+# cannot be read (``motion_words.LISTS``).
+LISTS = (device_names, device_bonds, places, room_book, outpost_book, floor_plan)
+NAMED = ("motion-place", "motion-stands", "motion-watch", "motion-more")
 
 
 def begin(config) -> None:
     """At every start of the program, before anything asks for a room. Never raises: without it the rooms are
     shown as the words that they were."""
+    folder = files.folder(config)
+    files.look([*(x.path(config) for x in LISTS), *(folder / f"{name}.json" for name in NAMED)], {"v": 1})
+    files.look([folder / "walks" / "draft.json"], {"v": 2})
     try:
         if room_book.lost(config):
             _make_again(config)
@@ -61,7 +70,10 @@ def take_over(config, net: str = "", here: Container[str] = ()) -> None:
             *((n, place["room"]) for n, place in nets.items() if isinstance(place.get("room"), str)
               and place["room"].strip())]
     order = {n: i for i, n in enumerate(nets)}         # the homes stand in the order of use, too
-    ids = room_book.take(config, sorted(said, key=lambda x: order.get(x[0], len(order))))
+    written = places.rooms(config)                     # with an id only when the list has lost that room
+    had = {**{(n, place.get("room")): place.get("in") for n, place in nets.items()},
+           **{(e.network, e.room): e.room_id for e in lost}, **{(n, word): written[key][0] for key, n, word in texts}}
+    ids = room_book.take(config, sorted(said, key=lambda x: order.get(x[0], len(order))), ids=had)
     # First the list, then those who point into it: after a power cut in between it is simply done again.
     places.give_ids(config, {key: ids[n, word] for key, n, word in texts if (n, word) in ids})
     outpost_book.give_ids(config, {e.letter: ids[e.network, e.room] for e in lost
