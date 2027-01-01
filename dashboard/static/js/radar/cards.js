@@ -260,7 +260,7 @@
 
   R.part("motion", {
     init: function (section) {
-      R.each(section.querySelectorAll("[data-mo]"), function (e) { if (e.dataset.mo === "cards" || e.dataset.mo === "house-top" || e.dataset.mo === "top") f[e.dataset.mo] = e; });
+      R.each(section.querySelectorAll("[data-mo]"), function (e) { if (/^(cards|house-top|top|rail)$/.test(e.dataset.mo)) f[e.dataset.mo] = e; });
       if (!f.cards || !f["house-top"]) return;
       R.each(f.cards.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       el = section; words = JSON.parse(f["house-top"].dataset.words); today = JSON.parse(f.top.dataset.words);
@@ -268,6 +268,7 @@
       ["room", "card", "box", "dot"].forEach(function (n) { on(n + "-close", function () { close(); }); });
       ["room", "card"].forEach(function (n) { on(n + "-q-yes", function () { if (yes_) yes_(); }); on(n + "-q-no", function () { inside(""); again(); }); });
       on("room-watch", watch); on("room-delete", function () { gone(false); }); on("room-more-go", function () { unfold("room-more"); }); on("room-join", which);
+      R.each([["room-devices", "devices"], ["box-all", "rooms"]], function (x) { on(x[0], function () { var b = f.rail.querySelector('[data-open="' + x[1] + '"]'); if (b && el.dataset.view !== x[1]) b.click(); }); });          /* as the button at the edge does it */
       on("room-move", function () { var id = open.id; close(); if (H.house && H.house.edit) H.house.edit(id); });
       on("room-name-go", function () { typing("room"); }); on("card-name-go", function () { typing("card"); }); on("card-name-more", function () { typing("card"); });
       f["room-rename"].addEventListener("submit", function (e) { e.preventDefault(); var id = open.id; rename("room", "room_name", function (name, was) { return { id: id, name: name, was: was }; }); });

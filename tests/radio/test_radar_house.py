@@ -330,6 +330,13 @@ def test_the_card_of_a_device_has_its_lines_its_room_and_what_can_be_done_with_i
 
 
 @needs_node
+def test_a_card_leads_to_the_devices_and_to_all_rooms_as_the_buttons_at_the_edge_do(radar):
+    out = radar(House().scene("1"), f"""
+      tapped(room("{KITCHEN}")); press("room-more-go"); press("room-devices"); run(); const out = [el.dataset.view]; go("devices").click(); run(); tapped(thing("box")); press("box-all"); run(); out.push(el.dataset.view); return out;""")
+    assert out == ["devices", "rooms"]
+
+
+@needs_node
 def test_a_battery_is_asked_about_before_it_is_asked_more_often(radar):
     out = radar(House().scene("2"), """tapped(thing("d9")); const n = sent.length; press("card-ask"); run(); const out = [at("card-q-say").textContent, at("card-q-yes").textContent, at("card-q-no").textContent, sent.length - n, held()];
       press("card-q-no"); run(); out.push(shown("card-q"), sent.length - n); press("card-ask"); press("card-q-yes"); await box(); out.push(sent.at(-1)); return out;""", {"more": {"ok": True, "words": "Camera is asked more often from now on."}})
