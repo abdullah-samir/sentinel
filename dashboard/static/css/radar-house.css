@@ -58,7 +58,7 @@
 /* the floors as pills: a phone, and beside an open drawer. A dot: something moves there */
 .rd-floors{gap:4px;padding:4px;border-radius:var(--r-pill);background:rgba(10,16,27,.72);border:1px solid rgba(126,172,208,.18)} .rd-floors:not([hidden]){display:flex} .rd-floors .rd-tab{display:inline-flex;align-items:center;gap:6px;overflow:hidden} .rd-floors .rd-tab .ic{flex:none;width:15px;height:15px;vertical-align:0}
 .rd-floors .is-lit::after{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--lit)}
-.rd-live[data-tab=plan] .rd-tips{display:none}                                                                                                /* the three sentences of the first visit explain the Sonar */
+.rd-live:not([data-tab=sonar]) .rd-tips{display:none}                                                                                                /* the three sentences of the first visit explain the Sonar */
 .rd-wide-only{display:none} @media (min-width:901px){.rd-wide-only{display:inline}}
 
 /* ---- 2. the word, the question, what happened ---- */
