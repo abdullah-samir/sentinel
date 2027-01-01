@@ -966,7 +966,7 @@ class House:
         names = [r.name for r in self.rooms.values() if r.home == old and not r.gone]
         if args.get("sure") is not True:
             said = f"Forget the place used longest ago? It has {len(names)} rooms: {listed(names, 'and')}. This cannot be taken back."
-            return Answer(False, said, {"ask": said})
+            return Answer(False, said, {"ask": said, "home": old})
         del self.homes[old]
         self.rooms = {i: r for i, r in self.rooms.items() if r.home != old}
         self.last = ""

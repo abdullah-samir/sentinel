@@ -324,12 +324,12 @@ def test_a_friends_home_gets_rooms_of_its_own_and_that_can_be_taken_back(section
 @needs_node
 def test_a_place_too_many_needs_the_room_of_an_old_one_and_only_the_owner_gives_it(section):  # noqa: F811
     full = {"ok": False, "words": "24 places are the most. Forget the one used longest ago?", "data": {"full": True}}
-    asks = {"ok": False, "words": "x", "data": {"ask": "Forget the place used longest ago? It has 2 rooms: Attic and Shed. This cannot be taken back."}}
+    asks = {"ok": False, "words": "x", "data": {"ask": "Forget the place used longest ago? It has 2 rooms: Attic and Shed. This cannot be taken back.", "home": "h000001"}}
     out = used(section, "2", """go("rooms").click(); at("rooms-other-go").click(); press("Another place"); await box(); out.push(sent.slice(-2), said(), ask()); press("Keep it"); out.push(ask());
       at("rooms-other-go").click(); press("Another place"); await box(); press("Forget that place"); await box(); out.push(sent.slice(-2));""", home_new=[full, full, OK], home_gone=[asks, asks, OK])
     assert out[0] == ["home_new {}", "home_gone {}"] and out[1] is None
     assert out[2] == ["Forget the place used longest ago?", "It has 2 rooms: Attic and Shed. This cannot be taken back.", ["Forget that place!", "Keep it"]] and out[3] is None
-    assert out[4] == ['home_gone {"sure":true}', "home_new {}"], "then what was wanted is asked for again"
+    assert out[4] == ['home_gone {"sure":true,"home":"h000001"}', "home_new {}"], "then what was wanted is asked for again"
 
 
 # --------------------------------------------------------------------------- #

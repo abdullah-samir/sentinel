@@ -190,18 +190,21 @@ class HomeOrders(Orders):
     # --- one is forgotten ----------------------------------------------------------------------------------
     def _do_home_gone(self, args: dict) -> Answer:
         """The home used longest ago is forgotten, with all that is in it. This is the only thing about rooms that
-        cannot be taken back."""
-        why, book = self._no_rooms_now(), self._rooms_book
+        cannot be taken back. ``home``: the one that was named when he was asked. Another page, or a second tap, may
+        have forgotten it meanwhile; then it is done, and the next one, of which nobody has asked him, stays."""
+        why, book, named = self._no_rooms_now(), self._rooms_book, args.get("home")
         old = next((h for h in book.homes if h.id != book.here), None)
+        if not why and room_book.is_home_id(named) and named not in {h.id for h in book.homes}:
+            return Answer(True, words.FORGOTTEN)
         if why or old is None:
             return Answer(False, why or words.NO_OTHER)
         rooms = {r.id for r in book.rooms if r.home == old.id}
         ears = self._ears_in_rooms(rooms)
         if ears:                                       # each of them has the password of the Wi-Fi there
             return Answer(False, words.ear_of([self.extra.book[k].room for k in ears]))
-        if args.get("sure") is not True:
+        if args.get("sure") is not True or "home" in args and named != old.id:
             ask = words.ask_forget([r.name for r in book.shown(old.id)])
-            return Answer(False, ask, {"ask": ask})
+            return Answer(False, ask, {"ask": ask, "home": old.id})
         # First whoever points to its rooms, the list last: what speaks of a room that the list does not know
         # makes it anew at the next start (``room_first.py``).
         try:

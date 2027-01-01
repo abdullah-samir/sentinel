@@ -297,7 +297,7 @@ ORDERS: Dict[str, O] = {
     "room_order": O("R", True, "ids"),
     "home_same": O("R", True, "home?", "home rooms"),
     "home_new": O("R", True),
-    "home_gone": O("R", True, "sure", "", "ask"),
+    "home_gone": O("R", True, "sure home?", "", "ask home"),
     "room": O("R", True, "key id? room? was?"),
     "watch_rooms": O("R", True, "ids likely"),
     "box_room": O("S", True, "id? carried? undo?"),

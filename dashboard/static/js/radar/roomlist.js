@@ -278,7 +278,7 @@
       var said = D.first(word(b.data.ask));
       stop(true);
       act = D.question({ at: f["rooms-now"], title: said[0], say: said[1], gone: true, shut: function () { act = null; }, buttons: [[words.forget_yes, function () {
-        H.order("home_gone", { sure: true }, false).then(function (c) { if (c.ok) again(); });
+        H.order("home_gone", { sure: true, home: word(b.data.home) }, false).then(function (c) { if (c.ok) again(); });
       }, "danger"], [words.forget_no]] });
     });
     return true;
