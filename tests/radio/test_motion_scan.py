@@ -173,7 +173,7 @@ def test_it_knows_the_place_after_a_calm_minute_and_not_while_somebody_walks():
 def test_the_usual_strength_is_the_middle_of_the_last_minutes_and_follows_each_second():
     """It is asked for many times between two seconds, so it is worked out once for each of them."""
     fit, all_ = Fit(), []
-    for n in range(400):
+    for n in range(500):
         rssi = None if n % 9 == 0 else -50 - n % 7 - (20 if n > 250 else 0)
         fit.second(5, rssi)
         all_ = [*all_, rssi][-FIT_S:]
