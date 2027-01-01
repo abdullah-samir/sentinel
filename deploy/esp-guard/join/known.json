@@ -39,6 +39,10 @@
   }
  },
  "used": {
+  "libpp.a": {
+   "sha256": ["f0adb57a8377f4c18909b58bc261f842fdb5ec15f1c5fe53c98a8328fd299a1d"],
+   "names": ["wDev_ProcessRxSucData"]
+  },
   "libesp_driver_uart.a": {
    "sha256": ["2a468a27d3d6cb69ddf5db8833946a702ebaf37d27db3fc100b65be5d0037921"],
    "names": ["uart_wait_tx_done", "uart_set_baudrate"]
@@ -54,7 +58,8 @@
    "names": ["esp_efuse_rtc_calib_get_tsens_val"]
   }
  },
- "registers": {"SENS": "0x60008800", "UART0": "0x60000000"},
+ "registers": {"SENS": "0x60008800", "UART0": "0x60000000", "pp_wdev_funcs": "0x3fcef944",
+               "wDevCtrl_ptr": "0x3fcef93c", "wDev_DiscardFrame": "0x40005874"},
  "inside": {
   "uart_driver_delete": ["uart_driver_install"]
  },

@@ -83,8 +83,23 @@ longer (2 to 3 on average, 30 at most), your program's heartbeat was at most one
 late, the faster cable worked, and in ten seconds 867 waves came as the chip measured them, 259 of
 them receipts without a name.
 
-**Still not known:** why the chip's own Wi-Fi falls now and then while waves are measured. Sentinel
-notices it within 1.2 seconds and starts the board again (`deploy/MOVEMENT-RADAR.md`). **Not
+- **Why the board restarted while it measured waves was found on 1 January 2027.** The chip writes each
+  frame that it hears into a block of memory: a head, the wave, the frame. Now and then the head announces
+  a wave that is not there. The Wi-Fi library of the chip's maker then takes "written minus head minus
+  wave" bytes out of the block, never asks whether that is less than nothing, and copies 4 GB over
+  everything that lies behind. Thirty-four falls of the real board were compared with the machine code:
+  their notes name the places that such a copy destroys, and two of them stand in the copy itself. In the
+  emulator, with the real library, one such block brought the board down in 32 of 32 tries, with the same
+  notes. Somebody else's board of this kind falls at the same place (espressif/esp-csi, pull request 273),
+  and no newer library asks either.
+
+  So the addition looks at each block before the library gets it, as long as waves are measured. One that is
+  too short goes back to the chip, as the library itself does it with a broken frame. No wave is lost by
+  that: there is none in it. Every other block goes on untouched. `guard_blocks` says how many went back,
+  and what stood in the last one. The look takes about thirty instructions for each frame, and when the
+  addition is off the library's own function stands there again.
+
+**Not known:** why the chip announces a wave that is not there. What `guard_blocks` says will help. **Not
 proven:** a chip above 80 °C, and how exact its temperature is (it said 28 to 45 °C). Every new version
 goes there on trial again.
 

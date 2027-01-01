@@ -96,6 +96,7 @@ SILENT, HUNG = 1.2, 0.5                    # seconds of silence that are a fall;
 LIVELY = 15.0                              # so long after it has said that it measures waves
 AGAIN_IN = (10.0, 20.0, 60.0)              # the next use of the reset line, when the last was in vain
 EAGER, HURRY = 8.0, 0.4                    # so long after it "on" is said again and again, so often
+TOLD_EVERY = 600.0                         # between two notes about the blocks that the board gave back
 SETTLES, BEGINS_MS = 5.0, 10_000           # so long its own program needs to begin after a restart
 ASKS = 3                                   # so often an addition that was there is asked again,
 #                                            when what it says at its start got lost
@@ -134,6 +135,8 @@ class Board:
         self._pressed: Optional[float] = None          # steady: when its reset was pressed last
         self._waves: Optional[float] = None            # steady: when it said that it measures waves
         self.cut_off = False                           # it measured waves when it began again
+        self.caught = self._caught = 0                 # blocks that it gave back before the Wi-Fi library could
+        #                                                fall over them: in all; since the board's start
         self.temp_at: Optional[float] = None           # steady: when it said how warm it is
         self._temp: Optional[int] = None
         self._hot: Optional[float] = None              # epoch: since when it is too hot
@@ -189,6 +192,7 @@ class Board:
             self._radios, self.addition, self.last = esp_link.RadioWatch(), None, None
             self.other_version, self.since = False, self._engine.mono() if open_ else None
             self._uptime = self.temp_at = self._hot = self._pressed = self._waves = None
+            self._caught = 0
             self._booted, self._engine.lost_asks = True, 0     # it may have another program now
             self._beats.clear()
         self.open, self.why = open_, "" if open_ else why
@@ -210,6 +214,9 @@ class Board:
                 self._hot = self._hot or round(self._engine.now(), 1)
             elif said.temp < heat.COOLED:
                 self._hot = None
+        if isinstance(said, protocol.Blocks):
+            self.caught += max(0, said.short - self._caught)
+            self._caught = said.short
         if isinstance(said, protocol.Status):
             self.other_version = said.version != protocol.VERSION
             self.addition = None if self.other_version else said
@@ -227,6 +234,7 @@ class Board:
         self.cut_off = self.lively
         self.addition, self.since, self._waves = None, at, None        # it is off again, if it is there
         self.restarts += 1
+        self._caught = 0
 
     def of_before(self, f: dict) -> bool:
         """Is this a line of before its reset, which was still on its way? Only in the first second:
@@ -519,7 +527,7 @@ class Engine:
         self._looks: Dict[str, float] = {}             # part -> until when it is watched
         self._due = {"publish": 0.0, "ask": 0.0, "beat": 0.0, "facts": 0.0, "slow": 0.0, "forget": 0.0,
                      "switch": 0.0, "scan": 0.0, "track": 0.0, "pulse": 0.0, "keep": 0.0,
-                     "quick": 0.0, "temp": 0.0, "reset": 0.0}
+                     "quick": 0.0, "temp": 0.0, "reset": 0.0, "blocks": 0.0}
         self._settings_mark: Optional[int] = -1
         self._complained: Dict[str, float] = {}
         self._needs: set = set()                       # the parts that need the addition
@@ -697,6 +705,10 @@ class Engine:
         self.board.frame(frame)
         if frame.get("t") == "guard_trace":            # once after a fall: why it falls is not known
             log.warning("radio: where the board fell: %.600s", json.dumps(frame, default=str))
+        elif frame.get("t") == "guard_blocks" and mono >= self._due["blocks"]:
+            self._due["blocks"] = mono + TOLD_EVERY
+            log.info("radio: the board gave back blocks that would have brought it down: %.400s",
+                     json.dumps(frame, default=str))
         if isinstance(self.said, protocol.Roster):
             self._guard(self.presence.feed, self.said, mono)
         elif isinstance(self.said, protocol.Proof) and self.said.part == self.said.of - 1:

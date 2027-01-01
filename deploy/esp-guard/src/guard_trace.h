@@ -67,14 +67,6 @@ inline void step(Life& l, Step what, uint32_t number, uint32_t ms) {
 // A caller as the chip keeps it: the way back, and in the two highest bits how it was called.
 inline uint32_t called_at(uint32_t from) { return from ? ((from & 0x3fffffff) | 0x40000000) - 3 : 0; }
 
-GUARD_ONCE inline void write_word(Text& t, uint32_t v) {
-  const uint8_t b[4] = {static_cast<uint8_t>(v >> 24), static_cast<uint8_t>(v >> 16),
-                        static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v)};
-  t.raw('"');
-  t.hex(b, 4);
-  t.raw('"');
-}
-
 // `reset`: the chip's own number of the restart. `khz`: how quick its slow clock is, by which the
 // last watchdog counts. With it the time that the board stood still says which watchdog it was: the
 // one of a system that has given up waits 10 s, the one of the start program 9 s, both reckoned

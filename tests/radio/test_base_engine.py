@@ -361,6 +361,21 @@ def test_what_the_board_says_about_its_fall_is_written_down(tmp_path, caplog):
     assert "where the board fell" in caplog.text and "made up" in caplog.text
 
 
+def test_what_the_board_gives_back_before_it_can_fall_is_counted_and_sometimes_written_down(tmp_path, caplog):
+    lab = Lab(tmp_path, Listener, addition=True).run(5)
+    board = lab.engine.board
+    with caplog.at_level("INFO", "sentinel.radio"):
+        for n, short in enumerate((1, 3, 3, 9)):
+            lab.board.say(t="guard_blocks", short=short, odd=1, last=[1, "made up"])
+            lab.run(30)
+    assert board.caught == 9
+    assert caplog.text.count("gave back blocks") == 1 and "made up" in caplog.text
+    lab.run(600)
+    lab.board.say(t="guard_blocks", short=10)
+    lab.run(1)
+    assert board.caught == 10 and not board.fault and board.addition.on
+
+
 def test_frames_that_the_board_had_lost_before_are_not_blamed_on_the_addition(tmp_path):
     lab = Lab(tmp_path, Listener, addition=True)
     lab.board.dropped = 400                                # a long life, before we came

@@ -32,7 +32,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MEMORY_MOST = 12160         # bytes of fixed memory that the addition may take: half of it is the
+MEMORY_MOST = 12544         # bytes of fixed memory that the addition may take: half of it is the
 #                             code that has to lie in the internal memory
 JOINT_STACK_MOST = 64       # bytes that lie under the old program's own call
 CALLBACK_STACK_MOST = 350   # bytes on the deepest way through our part inside the Wi-Fi task
@@ -40,6 +40,9 @@ CALLBACKS = ("on_frame", "on_wave")
 # These run when the system gives up. The flash may be switched off then.
 FALLEN, GIVES_UP = "fell", ("__wrap_panicHandler", "__wrap_xt_unhandled_exception")
 IN_THE_INTERRUPT = "__wrap_lmacProcessRxSucData"    # of Wi-Fi, for each frame
+# Stands in the library's table and sees every block before the library does. It hands it on to the
+# first of these or gives it back with the second, and waits a moment with the third.
+LOOK, HANDS_TO = "before_it_is_taken", ("wDev_ProcessRxSucData", "wDev_DiscardFrame", "esp_rom_delay_us")
 # A frame must never wait for the flash. The one way that may lead there: a flood, and the brake.
 RARE = "brake"
 ROM_CODE = ("memcpy", "memset")     # of the chip's own code; it lies in the chip itself
@@ -679,6 +682,19 @@ def prove_way(program: Program, link: LinkMap, ours: str, drawing: Path, proof: 
                 + "; ".join([*dict.fromkeys(noted.faults), *outside][:4] or [FALLEN]) + ".",
                 *noted.details)
 
+    missing = [name for name in HANDS_TO if name not in program.names]
+    look = Way(program, link, ours, called(LOOK),
+               [program.names[name][0] for name in HANDS_TO if name not in missing])
+    if missing:
+        proof.bad("Nobody can look at the blocks: the library that was read is not in this program.",
+                  *missing)
+    else:
+        proof.check(bool(called(LOOK)) and not look.faults
+                    and not goes_blindly(drawing.read_text("utf-8", "replace"), (LOOK,)),
+                    "Every block is looked at before the library takes it, without the flash.",
+                    "What looks at every block would wait for the flash, or hands it to somebody else: "
+                    + "; ".join([*dict.fromkeys(look.faults)][:4] or [LOOK]) + ".", *look.details)
+
     # The chip's own function behind it (in the chip) calls by a register: that way is not ours.
     handed = [at for at, who in program.functions if who == IN_THE_INTERRUPT]
     proof.check(all(within(at, INSIDE[1:]) for at in handed),
@@ -690,7 +706,7 @@ def prove_stacks(drawing: Path, names: list[str], proof: Proof) -> None:
     if not drawing.exists():
         raise CannotLook("the compiler's report about our stack is missing")
     own, deep, unknown = stacks(drawing.read_text("utf-8", "replace"))
-    joints = [f"__wrap_{n}" for n in names] + list(OTHER_JOINTS)
+    joints = [f"__wrap_{n}" for n in names] + [*OTHER_JOINTS, LOOK]
     missing = [n for n in (*joints, *CALLBACKS) if n not in own]
     if missing:
         proof.bad("The stack of these functions of ours is not known: " + ", ".join(missing))

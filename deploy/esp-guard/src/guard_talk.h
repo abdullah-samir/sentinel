@@ -444,6 +444,59 @@ struct Handed {
   }
 };
 
+// ------------------------------------------------------------------ a block before it is taken
+// What the chip receives it writes into blocks: a head of 44 bytes, then the wave (the head says how
+// many bytes of it), 4 bytes with the length of the frame, the frame. Beside each block stands how many
+// bytes the chip has written there. The library copies "written - 44 - wave" bytes of it, and it never
+// asks whether that is less than nothing. It is, when the head announces a wave that is not there: then
+// the copy takes 4 GB, over everything that lies behind it, until somebody stumbles over what it has
+// destroyed. Read in the library's machine code and played with it in the emulator (1 Jan 2027); the
+// notes of the real board's falls name the same places, and so do those of somebody else's board
+// (espressif/esp-csi, pull request 273). No version of the library asks.
+//
+// So every block is looked at before the library gets it. A short one goes back to the chip, as the
+// library itself does it with a broken frame. No wave is lost by that: there is none in it. M: the memory.
+struct Blocks {
+  static constexpr uint32_t HEAD = 44, LENGTH = 4, WAVE_AT = 28;
+  uint32_t shorts;                            // so many went back
+  uint32_t many, word, first, second, head;   // the last one: its blocks; what stands beside the first of
+  uint32_t plain, behind, later;              // them; its first two words (how it was sent) and the one
+                                              // with the wave's length; then where the frame's length would
+                                              // be without a wave, and with the announced one; and `head`
+                                              // a moment later
+  uint32_t odd, odd_word, odd_head, odd_behind;               // long enough, but the frame says another
+                                              // length than the chip has written: only counted
+  static constexpr uint32_t written(uint32_t word) { return word >> 12 & 0xfff; }
+  static constexpr uint32_t wave(uint32_t head) { return ((head >> 8 & 0x3ff) + 3) & ~3u; }
+
+  // at: what stands beside the first block: {how long it is, how much is written, whose; where; next}.
+  template <class M> GUARD_TINY bool whole(uint32_t at, uint32_t blocks) {
+    const uint32_t there = written(M::at(at)), block = M::at(at + 4);
+    const uint32_t before = HEAD + LENGTH + wave(M::at(block + WAVE_AT));       // the frame
+    const uint32_t says = M::at(block + before - LENGTH), state = says >> 24;
+    // Of a frame that the radio could not read the library takes the head alone, or nothing.
+    if (there < before) return state == 0x40 || (state & 0xf8) == 0x78;
+    if (blocks == 1 && !state && there - before != (says & 0xfff)) {
+      odd_word = M::at(at);
+      odd_head = M::at(block + WAVE_AT);
+      odd_behind = says;
+      odd++;
+    }
+    return true;
+  }
+  template <class M> GUARD_TINY void note(uint32_t at, uint32_t blocks) {
+    const uint32_t block = M::at(at + 4);
+    many = blocks;
+    word = M::at(at);
+    first = M::at(block);
+    second = M::at(block + 4);
+    head = M::at(block + WAVE_AT);
+    plain = M::at(block + HEAD);
+    behind = M::at(block + HEAD + wave(head));
+  }
+  uint32_t news() const { return shorts + odd; }              // changes when there is something to tell
+};
+
 struct Status {
   bool on, motion, csi, wide, trial, waves;
   uint8_t ch;                                 // 0: we do not hear at the moment
@@ -459,6 +512,13 @@ struct Status {
   uint32_t rest;                              // seconds until waves are allowed again after a crash
 };
 
+GUARD_ONCE inline void write_word(Text& t, uint32_t v) {
+  const uint8_t b[4] = {static_cast<uint8_t>(v >> 24), static_cast<uint8_t>(v >> 16),
+                        static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v)};
+  t.raw('"');
+  t.hex(b, 4);
+  t.raw('"');
+}
 inline int write_status(char* out, const Status& s) {
   Text t(out);
   t.raw("{\"t\":\"guard_status\",\"v\":1");
@@ -499,13 +559,32 @@ inline int write_status(char* out, const Status& s) {
     t.raw(',');
     t.number(s.handed->misread);
     for (int k = -1; k < 4; k++) {            // what was found there, and beside it
-      const uint32_t v = k < 0 ? s.handed->was : s.handed->beside[k];
-      const uint8_t b[4] = {static_cast<uint8_t>(v >> 24), static_cast<uint8_t>(v >> 16),
-                            static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v)};
-      t.raw(",\"");
-      t.hex(b, 4);
-      t.raw('"');
+      t.raw(',');
+      write_word(t, k < 0 ? s.handed->was : s.handed->beside[k]);
     }
+    t.raw(']');
+  }
+  return t.end("}");
+}
+
+// What struct Blocks has found. The Wi-Fi task may write while this is read: then the words of two
+// short blocks may stand beside each other, never more.
+GUARD_ONCE inline int write_blocks(char* out, const Blocks& b, uint64_t up) {
+  Text t(out);
+  t.raw("{\"t\":\"guard_blocks\"");
+  t.time("up", up);
+  t.put("short", b.shorts);
+  if (b.shorts) {
+    t.raw(",\"last\":[");
+    t.number(b.many);
+    const uint32_t words[] = {b.word, b.first, b.second, b.head, b.plain, b.behind, b.later};
+    for (const uint32_t v : words) { t.raw(','); write_word(t, v); }
+    t.raw(']');
+  }
+  t.put("odd", b.odd);
+  if (b.odd) {
+    const uint32_t words[] = {b.odd_word, b.odd_head, b.odd_behind};
+    for (int k = 0; k < 3; k++) { t.raw(k ? "," : ",\"one\":["); write_word(t, words[k]); }
     t.raw(']');
   }
   return t.end("}");

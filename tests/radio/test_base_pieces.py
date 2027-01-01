@@ -54,6 +54,12 @@ def test_ten_lines_a_second_say_what_was_heard_just_now():
     assert "guard_live" in esp_link.PASSING                         # never on the card
 
 
+def test_the_blocks_that_the_board_gave_back():
+    said = protocol.parse({"t": "guard_blocks", "up": 5000, "short": 3, "last": [1, "c003e8a4"], "odd": 2})
+    assert (said.short, said.odd, said.uptime_ms) == (3, 2, 5000)
+    assert protocol.parse({"t": "guard_blocks", "short": -1, "odd": "x", "up": None}) == protocol.Blocks()
+
+
 @pytest.mark.parametrize("value, seen", [(53, 53), (-3, -3), (125, 125), (126, None), (-273, None),
                                          (None, None), ("53", None), (True, None), (1e400, None)])
 def test_the_temperature_of_the_chip(value, seen):

@@ -16,7 +16,7 @@ from build import Joined, picture, sizes
 from chip import NO_BRAKE, Chip, lines
 
 FIXED = (".dram0.data", ".dram0.bss", ".noinit", ".iram0.text", ".iram0.bss")
-FIXED_MOST = 12160
+FIXED_MOST = 12544
 TABLES_MOST = 20 * 1024                    # the one block of the first "guard on"
 WAVES_MOST = 44 * 1024                     # and that of "guard waves on", given back with "off"
 # Under a call of the old program lie at most 64 bytes of ours: join/check.py proves that from the

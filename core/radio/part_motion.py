@@ -220,7 +220,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         lines.choose(self.watch.now.takes, self.watch.now.off)
         self.run = Run(mono, board.restarts, board.addition, at=mono, since=mono, listens=mono,
                         lines=lines, ear=SecondEar(self.box.mono), stood=dict(self.place.stood),
-                        bands=self.box.settings.radar_bands)
+                        bands=self.box.settings.radar_bands, caught=board.caught)
         self._follow_link(self.run)
         self.signals.begin(self._learned(), fresh)
         self._note(self.run)
@@ -1342,7 +1342,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                "sure": None, "sure_say": "",
                "simple": self.box.settings.radar_simple, "bands": self._bands(run),
                "records": self.records.view(now), "ears": self._ears(),
-               "kept": {"say": ""}, "falls": {"n": 0, "last": None, "measured": None, "say": ""}}
+               "kept": {"say": ""}, "falls": {"n": 0, "last": None, "measured": None, "caught": 0, "say": ""}}
         if run:
             return self._running(run, own, to)
         self._joined(own, None)
@@ -1468,12 +1468,15 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         return out
 
     def _falls(self, run: Run) -> dict:
-        """The restarts of the board in the last hour, and how much of it the radar listened."""
+        """The restarts of the board in the last hour, how much of it the radar listened, and how many restarts
+        the board has spared it since it was switched on."""
         last = [at for at in run.falls if run.at - at < 3600]
         share = round(100 * sum(run.heard) / len(run.heard)) if run.heard else None
         at = self.box.now() - (run.at - last[-1]) if last else None
-        return {"n": len(last), "last": at, "measured": share,
-                "say": words.falls(len(last), share) if last and share is not None else ""}
+        caught = self.box.board.caught - run.caught
+        say = [words.falls(len(last), share)] if last and share is not None else []
+        return {"n": len(last), "last": at, "measured": share, "caught": caught,
+                "say": " ".join(say + [words.caught(caught)] * (caught > 0))}
 
     def _not_yet(self, run: Run, headline: str, why: str, level: str) -> Tuple[str, str, str]:
         """Only the signal chain decides, and it says nothing. Is it not there, or does it learn?"""
