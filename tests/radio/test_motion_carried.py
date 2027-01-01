@@ -415,6 +415,18 @@ def test_beside_its_place_after_a_trip_the_owner_is_asked_and_nothing_counts_bef
     assert study.id in yes and box.rooms() == ["Study"]
 
 
+def test_a_scan_in_the_first_minutes_does_not_count_as_waiting(box):
+    """Ten minutes in which nothing was heard say nothing of who does not come."""
+    box.behind(OFFICE)
+    box.lab.scan = {"id": 1}
+    box.behind(HOME).run(LATE + 10)
+    box.lab.scan = None
+    box.until(lambda: box.stand.stood or box.stand.room, 20)
+    assert not asks(box, "same") and not asks(box, "box-room")
+    box.back()
+    assert box.stand.room == "Study"
+
+
 def test_beside_its_place_after_a_trip_and_the_owner_says_yes(box):
     study = box.stand
     box.behind(OFFICE)
@@ -695,6 +707,17 @@ def test_a_power_cut_between_two_files_loses_nothing(box, monkeypatch, stops_aft
     if box.stand.faces:
         assert box.answer("faces").ok
     assert whole(box)
+
+
+@pytest.mark.parametrize("raw", [b"{", b"", b'{"v": 99, "list": []}'], ids=["damaged", "empty", "of a later program"])
+def test_a_list_that_cannot_be_read_is_kept_and_the_place_of_now_is_known_from_the_other_file(box, raw):
+    id_, path = box.stand.id, files.folder(box.lab.config) / f"{STANDS}.json"
+    box.lab.engine.close()
+    path.write_bytes(raw)
+    box.restart(power=True)
+    assert path.with_suffix(".damaged").read_bytes() == raw and box.card(STANDS)["list"][0]["id"] == id_
+    assert box.has() == {**box.learned, "walk": "", "tests": {}}       # part W finds the place of a walk that nobody names
+    assert box.view["unread"] == "The list of places of the box could not be read. It was kept."
 
 
 def test_nothing_is_written_while_nothing_happens(box, monkeypatch):
