@@ -550,7 +550,8 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                 "moved" if run.was_moved else \
                 "ears" if self._hears_badly() else \
                 "alone" if alone and run.at - run.began > 60 else \
-                "round" if len(helping) > 1 and not waits and not self._facing(run) else ""
+                "round" if len(helping) > 1 and not waits and not self._facing(run) \
+                    and not self.kept.rests("look") else ""        # the question says the same, and "Not now" was the answer
         if name == "moved" and waits:
             return stand_words.SEEMS_MOVED
         return HINTS[name].format(on=on, own=link.channel if link else "") if name else ""

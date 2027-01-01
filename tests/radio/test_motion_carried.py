@@ -981,6 +981,7 @@ def test_look_round_is_offered_last_and_only_when_it_would_help(make):
     assert box.run(1).question == {"id": "look", "say": "Look round once, then the directions are right.", "yes": "Begin",
                                    "no": "Not now", "opens": "look"}
     assert box.ask("answer", id="look", yes=False).ok and box.run(1).question is None
+    assert "Look round" not in box.view["hint"]            # "Not now": nor does a sentence go on asking for it
     box.restart().run(5)
     assert box.question is None                            # it was put away
     del box.part.kept._said.later["look"]

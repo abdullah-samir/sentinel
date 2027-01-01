@@ -230,7 +230,7 @@
       f["calc-ear"].addEventListener("change", function () { listen(f["calc-ear"].value); });
       f["calc-line"].addEventListener("change", function () { chosen = true; take(f["calc-line"].value); });
       el.addEventListener("calc", function (e) {                        /* from the card of a device */
-        chosen = true; lines(); take(e.detail); f["calc-line"].value = line;
+        lines(); chosen = true; take(e.detail); f["calc-line"].value = line;                  /* in this order: lines() forgets a choice when no line was taken yet, and then opening took the best one */
       });
       if (window.IntersectionObserver) new window.IntersectionObserver(function (x) { seen = x[x.length - 1].isIntersecting; ask(); }).observe(f.calc);
       setInterval(ask, 1000);

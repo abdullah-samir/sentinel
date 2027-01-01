@@ -90,7 +90,10 @@ WALK_IT = "Walk through it first."
 ONE_ROOM = "With one room there is nothing to choose, so every movement is told."
 
 
-def only(names: Sequence[str]) -> str:
+def only(names: Sequence[str], walked: bool = True) -> str:
+    """``walked``: without a walk that counts the rooms are chosen, but every movement is told."""
+    if names and not walked:
+        return f"{listed(names, 'and')} {'is' if len(names) == 1 else 'are'} chosen. {NOT_APART}"
     return f"Only {listed(names, 'and')} {'is' if len(names) == 1 else 'are'} told." if names else WHOLE
 
 

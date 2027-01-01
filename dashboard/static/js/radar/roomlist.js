@@ -197,7 +197,7 @@
     var mine = watched().map(H.name).filter(Boolean), says = record(book().tells_say) || {}, page = f["rooms-page"], was = f["rooms-told"].hidden, down = page.scrollTop > 8;
     show(f["rooms-told"], mine.length);
     if (mine.length) {
-      R.text(f["rooms-told-word"], fill(mine.length > 1 ? words.told_more : words.told, { room: D.both(mine) }));
+      R.text(f["rooms-told-word"], fill(words[(list(book().list).some(function (x) { return x && x.walk === true; }) ? "told" : "picked") + (mine.length > 1 ? "_more" : "")], { room: D.both(mine) }));
       R.text(f["rooms-told-say"], [book().tells === "all" ? word(says.small) : "", word(says.note), words.alarm].filter(Boolean).join(" "));
       set(f["rooms-told-likely"], "aria-checked", String(book().likely === true));
       show(f["rooms-told-then"], book().likely === true); R.text(f["rooms-told-then"], fill(words.likely, { room: mine[0] }));

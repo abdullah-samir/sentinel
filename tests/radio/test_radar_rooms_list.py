@@ -252,6 +252,12 @@ def test_a_tap_watches_a_room_and_a_card_says_what_is_told(section):  # noqa: F8
 
 
 @needs_node
+def test_before_a_walk_the_card_does_not_say_that_only_this_room_is_told(section):  # noqa: F811
+    out = used(section, "21", """go("rooms").click(); await box(); out.push(at("rooms-told-word").textContent, at("rooms-told-say").textContent);""")
+    assert out[0].endswith(" is chosen.") and "every movement is told" in out[1]
+
+
+@needs_node
 def test_also_when_it_is_only_likely_says_what_that_brings_and_only_then(section):  # noqa: F811
     h = House().scene("5")
     off, _ = h.view(), h.ask("watch_rooms", ids=[STUDY], likely=True)

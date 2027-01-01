@@ -8,6 +8,7 @@ import pytest
 
 from core.radio import files, outpost_book, places, room_book
 from core.radio.motion_lit import Lit
+from core.radio.motion_room_words import NOT_APART
 from core.radio.part_motion import MotionPart
 from tests.radio.helpers import Lab, sim
 from tests.radio.simear import key_of
@@ -368,12 +369,13 @@ def test_with_one_room_nothing_is_graded(box):
 # --------------------------------------------------------------------------- watching some rooms
 def test_the_choice_is_kept_and_follows_what_becomes_of_the_room(box):
     kitchen, hall = box.id("Kitchen"), box.id("Hall")
-    assert box.do("watch_rooms", ids=[kitchen, hall], likely=True).words == "Only Kitchen and Hall are told."
+    assert box.do("watch_rooms", ids=[kitchen, hall], likely=True).words == "Kitchen and Hall are chosen. " + NOT_APART    # nobody has walked
     assert box.rooms["watched"] == [kitchen, hall] and box.rooms["likely"] is True
+    assert box.rooms["tells_say"]["note"] == NOT_APART     # also while nothing moves: "only" would not be true
     assert box.do("room_gone", id=hall).words == "Hall is deleted." and box.rooms["watched"] == [kitchen]
     assert box.do("room_gone", id=kitchen, sure=True).words == "Kitchen is deleted, so the whole home is told again."
     assert box.rooms["watched"] == [] and box.rooms["tells_say"]["word"] == ""
-    assert box.do("room_back", id=kitchen).words == "Kitchen is back. Only Kitchen is told."
+    assert box.do("room_back", id=kitchen).words == "Kitchen is back. Kitchen is chosen. " + NOT_APART
     box.do("room_join", id=kitchen, into=box.id("Study"), sure=True)
     assert box.rooms["watched"] == [box.id("Study")]
     box.restart_engine()
@@ -467,7 +469,7 @@ def test_a_room_that_was_not_walked_is_walked_first(box):
     box.part.walk = Walk(box, {kitchen: fact((38, 45)), hall: fact(None, (3, 20), (3, 30))})
     box.run(1)
     assert box.do("watch_rooms", ids=[box.id("Study")]).words == "Walk through it first."
-    assert box.do("watch_rooms", ids=[kitchen]).ok
+    assert box.do("watch_rooms", ids=[kitchen]).words == "Only Kitchen is told."
     row = box.room("Kitchen")
     assert (row["word"], row["say"], row["seen"], row["apart"], row["walk"]) == \
         ("well", "Noticed in 38 of 45 seconds on your walk.", [38, 45], [17, 20, "well"], True)

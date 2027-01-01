@@ -195,7 +195,7 @@
 @media (min-width:901px){.rd-live[data-size=narrow] .rd-tips{display:none}}                                     /* the three words for the first visit wait until no drawer makes the picture narrow */
 /* where a card lies at the lower edge, the message of the page stands above it, so "Undo" and the buttons of the card are all free */
 @media (max-width:900px),(max-height:599px){.rd-live.has-card[data-view=""]:not([data-mode=edit]) .rd-said{bottom:calc(84px + var(--card-h,240px) + env(safe-area-inset-bottom))}}
-@media (max-width:900px){.rd-live.has-ask[data-view=""]:not([data-mode=edit]) .rd-said{bottom:calc(84px + var(--ask-h,130px) + env(safe-area-inset-bottom))}}           /* an answer is told above the next question, never on its buttons */
+@media (max-width:900px){.rd-live.has-ask[data-view=""]:not([data-mode=edit]):not(.has-card) .rd-said{bottom:calc(84px + var(--ask-h,130px) + env(safe-area-inset-bottom))}}           /* an answer is told above the next question, never on its buttons */
 @media screen and (max-width:380px){.rd-sel>button:not(.rd-x){padding:0 8px} .rd-sel-name{font-size:15px}}
 
 /* ---- 7. a low window: a card lies on the picture ---- */
