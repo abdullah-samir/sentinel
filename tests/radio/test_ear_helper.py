@@ -248,7 +248,10 @@ def test_a_swap_after_the_board_was_asked(usb, talk):
     t.until("board")
     usb.unplug("1-1.3"), usb.unplug("1-1.4")
     t.plug(SENSOR, "1-1.3")
-    t.write()
+    try:
+        t.write()
+    except BrokenPipeError:                    # on a busy Pi it has said no before it was asked
+        pass
     assert t.until("no")["no"] in (t.kit.SENSOR_GONE, "The board was pulled out. Begin again.")
     nothing_touched(usb, t)
     assert len(usb.touched) == 1

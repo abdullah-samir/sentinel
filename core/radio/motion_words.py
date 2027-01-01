@@ -117,6 +117,12 @@ def falls(n: int, share: int) -> str:
            f"listened {share} % of that time."
 
 
+def caught(n: int) -> str:
+    """What the board gave back before its Wi-Fi library could fall over it."""
+    return f"The board threw away {n} damaged piece{'s' * (n != 1)} of what it heard. Until January 2027 each of " \
+           "them could make it restart."
+
+
 def unread(files: Iterable[str]) -> str:
     return " ".join(f"{LISTS[name]} could not be read. It was kept." for name in files if name in LISTS)
 

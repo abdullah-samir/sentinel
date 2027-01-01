@@ -355,7 +355,7 @@ def test_after_a_long_silence_it_finds_out_anew(tmp_path):
 
 def test_the_restarts_of_the_last_hour_are_told_with_how_much_it_listened(tmp_path):
     lab = on(lab_(tmp_path), 100)
-    assert view(lab)["falls"] == {"n": 0, "last": None, "measured": 100, "say": ""}
+    assert view(lab)["falls"] == {"n": 0, "last": None, "measured": 100, "caught": 0, "say": ""}
     for _ in range(2):
         lab.board.hang()
         lab.run(50)
@@ -366,7 +366,29 @@ def test_the_restarts_of_the_last_hour_are_told_with_how_much_it_listened(tmp_pa
     run = part(lab).run
     run.falls = deque(at - 3600 for at in run.falls)           # an hour later
     lab.run(1)
-    assert view(lab)["falls"] == {"n": 0, "last": None, "measured": falls["measured"], "say": ""}
+    assert view(lab)["falls"] == {"n": 0, "last": None, "measured": falls["measured"], "caught": 0, "say": ""}
+
+
+def test_what_the_board_has_caught_is_told_since_the_radar_was_switched_on(tmp_path):
+    lab = lab_(tmp_path)
+    lab.run(5)
+    lab.board.say(t="guard_blocks", short=7, odd=0)        # before it was switched on
+    on(lab.run(1), 60)
+    assert view(lab)["falls"]["caught"] == 0 and view(lab)["falls"]["say"] == ""
+    lab.board.say(t="guard_blocks", short=8, odd=0)
+    lab.run(1)
+    assert view(lab)["falls"]["say"].startswith("The board threw away 1 damaged piece of what it heard.")
+    lab.board.say(t="guard_blocks", short=19, odd=2)
+    lab.run(1)
+    falls = view(lab)["falls"]
+    assert falls["caught"] == 12 and "threw away 12 damaged pieces" in falls["say"]
+    lab.board.hang()                                                # its own count begins anew, ours goes on
+    lab.run(30)
+    lab.board.say(t="guard_blocks", short=1, odd=0)
+    lab.run(1)
+    falls = view(lab)["falls"]
+    assert falls["n"] == 1 and falls["caught"] == 13
+    assert falls["say"].startswith("The board restarted once in the last hour.") and "13 damaged" in falls["say"]
 
 
 # --- when it is written ---------------------------------------------------------------------------------

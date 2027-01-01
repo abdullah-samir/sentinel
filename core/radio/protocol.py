@@ -240,6 +240,16 @@ class Speed:
 
 
 @dataclass(frozen=True)
+class Blocks:
+    """Since the board's start: how often the chip handed over a block that is shorter than the wave its head
+    announces. The Wi-Fi library falls over each of them, so the addition gives them back first. ``odd``: of
+    another length than the frame in them says; these went through."""
+    short: int = 0
+    odd: int = 0
+    uptime_ms: int = 0
+
+
+@dataclass(frozen=True)
 class Wave:
     """One device's waves in the last second, by the number that the board gave it."""
     number: int
@@ -309,7 +319,7 @@ class Shapes:
 
 
 Line = Union[Status, Roster, Count, Live, Beacons, Proof, Track, Motion, Speed, Waves, Who,
-             Shapes]
+             Shapes, Blocks]
 
 
 def _n(frame: dict, key: str) -> int:
@@ -426,6 +436,10 @@ def _speed(f: dict) -> Optional[Speed]:
     return Speed(baud, _n(f, "up")) if baud else None
 
 
+def _blocks(f: dict) -> Blocks:
+    return Blocks(_n(f, "short"), _n(f, "odd"), _n(f, "up"))
+
+
 def _lists(value: Any, length: int, limit: int = LINES_MAX) -> List[list]:
     return [v for v in value[:limit] if isinstance(v, list) and len(v) == length] \
         if isinstance(value, list) else []
@@ -505,7 +519,8 @@ def _raw(f: dict) -> Shapes:
 KINDS = {"guard_status": _status, "wifi_roster": _roster, "guard_count": _count,
          "guard_live": _live, "guard_beacons": _beacons, "guard_proof": _proof,
          "guard_track": _track, "guard_motion": _motion, "guard_line": _speed,
-         "guard_lines": _waves, "guard_who": _who, "guard_shape": _shapes, "guard_raw": _raw}
+         "guard_lines": _waves, "guard_who": _who, "guard_shape": _shapes, "guard_raw": _raw,
+         "guard_blocks": _blocks}
 
 
 def parse(frame: Any) -> Optional[Line]:

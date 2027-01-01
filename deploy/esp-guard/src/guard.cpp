@@ -1,7 +1,7 @@
 // Sentinel — © 2026 Abdullah Samir. All rights reserved.
 //
 // The addition itself: it stands between a firmware that nobody here has read and the system
-// below it, and only listens. The linker option --wrap sends 19 functions of the ready-made
+// below it, and only listens. The linker option --wrap sends 20 functions of the ready-made
 // libraries through this file (../join/names.txt); no file of the firmware is changed.
 //
 // The promise: what the old program does today it still does, bit for bit on its side of the
@@ -77,6 +77,12 @@ void __real_panicHandler(void*);
 void __real_xt_unhandled_exception(void*);
 void __real_lmacProcessRxSucData(void);
 extern volatile uint32_t pp_wdev_funcs;       // the word (struct Handed), in the chip's own memory
+// For struct Blocks. The library keeps its blocks in a list, and its first word there shows what stands
+// beside the oldest one: the first of the frame that is taken next. It takes them with the first of these
+// two functions and gives them back to the chip with the second. Weak: the stand-in has no such library.
+extern volatile uint32_t wDevCtrl_ptr;
+__attribute__((weak)) void wDev_ProcessRxSucData(void* last, uint32_t blocks);
+__attribute__((weak)) void wDev_DiscardFrame(void* last, uint32_t blocks);
 extern portMUX_TYPE rtc_spinlock;             // the system's own lock around the sensor
 extern void* volatile pxCurrentTCBs[];        // which task runs on each core
 }
@@ -111,6 +117,7 @@ constexpr uint32_t SILENT_MS = 500, CHECK_MS = 5000, STATUS_MS = 30000;
 constexpr uint32_t LEASE_MS = 15 * 60000, TRACK_ENDS_MS = 20 * 60000, TAIL_MS = 1000;
 constexpr uint32_t MEMORY_CHECK_MS = 200, HOUR_MS = 3600000;
 constexpr uint32_t ASIDE_MS = 1000;           // our part of a callback needs some microseconds
+constexpr uint32_t BLOCKS_MS = 30000;         // between two lines about them
 constexpr int ROUNDS = 8;                     // so often we follow somebody who changes his mind
 constexpr uint32_t INSIDE_8BIT = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 
@@ -455,6 +462,25 @@ __attribute__((noinline)) GUARD_FAST void look(const wifi_promiscuous_pkt_t* p, 
   now.inside = 0;
 }
 
+// Stands in the library's own table of functions, in place of the one that takes a received frame out of
+// its blocks (struct Blocks). In the Wi-Fi task, before anybody else has seen the frame.
+Blocks blocks;                                // written in the Wi-Fi task only
+constexpr uint32_t LATER_US = 50;             // does the chip still write there? Only to know it
+GUARD_FAST void before_it_is_taken(void* last, uint32_t many) {
+  Blocks& all = here(blocks);
+  const uint32_t at = Memory::at(Memory::at(reinterpret_cast<uintptr_t>(&wDevCtrl_ptr)));
+  if (all.whole<Memory>(at, reinterpret_cast<uintptr_t>(last), many)) {
+    wDev_ProcessRxSucData(last, many);
+    return;
+  }
+  all.note<Memory>(at, many);
+  esp_rom_delay_us(LATER_US);
+  all.later = Memory::at(Memory::at(at + 4) + Blocks::WAVE_AT);
+  fence();
+  all.shorts++;
+  wDev_DiscardFrame(last, many);
+}
+
 // Stands in the driver while we are on. The old callback comes first, with the untouched
 // buffer, and gets exactly the kinds of frames that its own filter lets through.
 GUARD_FAST void on_frame(void* buf, wifi_promiscuous_pkt_type_t type) {
@@ -674,6 +700,29 @@ const wifi_csi_config_t FIRST_CONFIG = {.lltf_en = true, .htltf_en = true, .stbc
                                         .ltf_merge_en = true, .channel_filter_en = true,
                                         .manu_scale = false, .shift = 0, .dump_ack_en = false};
 
+// Our look at each block goes into that table, or the library's own function back. It is one word,
+// written in one piece: whichever of the two the Wi-Fi task finds there, it is right. Nothing is done
+// where neither of them stands. The library makes the table when Wi-Fi begins and gives its memory back
+// when it ends. Whoever ends it says so first, under the same lock: then it is hands off.
+constexpr uint32_t TAKES = 125;               // the place in the table that `pp_wdev_funcs` shows
+volatile bool watching;                       // ours stands there
+void watch_the_blocks(bool yes) {
+  const uint32_t theirs = reinterpret_cast<uintptr_t>(wDev_ProcessRxSucData);
+  const uint32_t ours = reinterpret_cast<uintptr_t>(before_it_is_taken);
+  if (!theirs) return;                        // no such library
+  portENTER_CRITICAL(&words);
+  const uint32_t table = Memory::at(reinterpret_cast<uintptr_t>(&pp_wdev_funcs));
+  if (!away) {
+    watching = false;
+    if (Handed::is_memory(table)) {           // else there is no Wi-Fi
+      const uint32_t place = table + 4 * TAKES;
+      if (Memory::at(place) == (yes ? theirs : ours)) Memory::put(place, yes ? ours : theirs);
+      watching = Memory::at(place) == ours;
+    }
+  }
+  portEXIT_CRITICAL(&words);
+}
+
 void waves_out() {
   if (!waves_set) return;
   waves_set = false;
@@ -696,6 +745,8 @@ void waves_in() {
   if (r == ESP_FAIL) waves_possible = false;
   if (r != ESP_OK) return;                    // no Wi-Fi yet: tried again with the next check
   waves_set = true;
+  watch_the_blocks(true);                     // before the first wave, and until we are off: frames
+                                              // with a wave may still wait when the waves have ended
   if (__real_esp_wifi_set_csi_rx_cb(on_wave, nullptr) != ESP_OK ||
       __real_esp_wifi_set_csi(true) != ESP_OK) waves_out();
 }
@@ -1037,9 +1088,12 @@ void look_after_the_data(uint32_t now) {
 void housekeeping(uint32_t now) {
   if (fuse.strikes && uptime() >= HOUR_MS) { fuse.strikes = 0; note(fuse.note); }
   if (!on) {
-    if (standing && now - off_ms >= TAIL_MS) stand_down();
+    if (now - off_ms < TAIL_MS) return;
+    if (standing) stand_down();
+    if (watching) watch_the_blocks(false);
     return;
   }
+  if (waves_set) watch_the_blocks(true);      // Wi-Fi may have begun anew, with a new table
   if (now - last_command >= LEASE_MS) { switch_off(now); return; }  // a Pi that does not know us
   Radio& radio = room->radio;
   if (radio.follow.on && now - track_began >= TRACK_ENDS_MS)
@@ -1070,6 +1124,7 @@ uint32_t looks() {                            // changes when something changed 
          (hall && waves_set ? 128u : 0u) | narrow << 8;
 }
 uint32_t looked;                              // ... when the last status went out
+uint32_t blocks_told, blocks_ms;              // what the last line about the blocks knew, and when
 
 bool status_due(uint32_t now) {
   const uint32_t age = now - status_ms;
@@ -1139,7 +1194,7 @@ uint32_t speak(uint32_t now) {
   }
   if (wait) return wait < longest_sleep ? wait : longest_sleep;
 
-  enum { NO, SPEED, STATUS_LINE, EMPTY_PROOF, TRACE, TALK } what = NO;
+  enum { NO, SPEED, STATUS_LINE, EMPTY_PROOF, TRACE, BLOCKS, TALK } what = NO;
   int n = 0;
   if (extra != Say::NOTHING) {
     n = room->talk.next(room->radio, now, uptime(), false, line, extra);
@@ -1156,6 +1211,11 @@ uint32_t speak(uint32_t now) {
     what = TRACE;
     const uint32_t slow = esp_clk_slowclk_cal_get();          // microseconds, 19 binary places
     n = write_trace(line, *told, boot, reset, slow ? 524288000u / slow : 0, uptime());
+  } else if (blocks.news() != blocks_told && (!blocks_told || now - blocks_ms >= BLOCKS_MS)) {
+    what = BLOCKS;                            // the first one at once, then twice a minute at most
+    blocks_ms = now;
+    blocks_told = blocks.news();
+    n = write_blocks(line, blocks, uptime());
   } else if (on) {
     n = room->talk.next(room->radio, now, uptime(), status_due(now), line);
     what = room->talk.what == Say::NOTHING ? NO
@@ -1169,7 +1229,7 @@ uint32_t speak(uint32_t now) {
     if (on) return room->talk.rest(now, longest_sleep);
     // Off: until the next status, or until the old callback goes back to its place.
     const uint32_t age = now - status_ms, rest = age < status_wait ? status_wait - age : 1;
-    return standing && rest > TAIL_MS ? TAIL_MS : rest;
+    return (standing || watching) && rest > TAIL_MS ? TAIL_MS : rest;
   }
 
   const bool talks = what == TALK;
@@ -1198,7 +1258,7 @@ uint32_t speak(uint32_t now) {
     case TRACE:                               // told again with the first `guard on`
       if (out) { told = nullptr; told_off = !told_twice; told_twice = true; }
       break;
-    case NO: break;
+    case BLOCKS: case NO: break;              // what did not go out is told with the next one
   }
   mark(Step::SLEEPS);
   vTaskDelay(1);
@@ -1352,7 +1412,7 @@ esp_err_t __wrap_esp_wifi_get_promiscuous_ctrl_filter(wifi_promiscuous_filter_t*
 // The driver goes, and our callback with it. We come back when the old program registers its own
 // again, or with the next check. If the driver refuses, everything stays as it was.
 esp_err_t __wrap_esp_wifi_deinit(void) {
-  if (!standing && !waves_set) {
+  if (!standing && !waves_set && !watching) {
     const esp_err_t r = __real_esp_wifi_deinit();
     if (r == ESP_OK) old_cb = nullptr;
     return r;

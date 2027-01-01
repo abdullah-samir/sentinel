@@ -19,6 +19,7 @@ from typing import Dict, List, Tuple
 from build import GUARD, Joined, picture
 
 sys.path.insert(0, str(GUARD / "join"))
+import blocks                                                 # noqa: E402
 import check                                                  # noqa: E402
 import compare                                                # noqa: E402
 import restarts                                               # noqa: E402
@@ -27,6 +28,7 @@ from scenes import scenes                                     # noqa: E402
 
 HOST = "host:"                             # found by a host test instead of a scene
 FLASH = "join/check.py"                    # ... or by the proof that no frame waits for the flash
+LIBRARY = "the real library"               # ... or by the real Wi-Fi library, which gets a wrong block
 
 Change = Tuple[str, str, str]              # file, the text there, the text instead
 
@@ -34,7 +36,7 @@ Change = Tuple[str, str, str]              # file, the text there, the text inst
 @dataclass(frozen=True)
 class Fault:
     name: str
-    where: str                             # the scene, "host:" and the test, or FLASH: who finds it
+    where: str                             # the scene, "host:" and the test, FLASH or LIBRARY: who finds it
     changes: Tuple[Change, ...]
 
 
@@ -84,7 +86,7 @@ FAULTS = (
                           "    r = __real_uart_read_bytes(uart, to, n, wait);\n")),
     Fault("data frames all the time while waves are measured", HOST + "trace",
           (("guard_radio.h", "  return since_ms < LEARN_FIRST_MS || since_ms % LEARN_EVERY_MS < LEARN_MS;\n",
-            "  return since_ms >= 0;\n"),)),
+            "  return since_ms | 1;\n"),)),
     Fault("the overwritten word of the chip is not put back", HOST + "trace",
           (("guard_talk.h", "    M::put(word, good);\n", ""),)),
     Fault("a table that Wi-Fi has given back is put back", HOST + "trace",
@@ -204,6 +206,21 @@ FAULTS = (
     Fault("the copy of a wave lies in the flash", FLASH,
           (("guard_radio.h", "GUARD_FAST inline void carriers(",
             "__attribute__((noinline)) inline void carriers("),)),
+    Fault("a short block goes on to the library", HOST + "blocks",
+          (("guard_talk.h", "    if (there < before) return state == 0x40 || (state & 0xf8) == 0x78;\n",
+            ""),)),
+    Fault("a block that has room for its wave alone is long enough", HOST + "blocks",
+          (("guard_talk.h", "    if (there < before) return state", "    if (there < before - LENGTH) return state"),)),
+    Fault("the shortest good block is kept from the library", HOST + "blocks",
+          (("guard_talk.h", "    if (there < before) return state", "    if (there <= before) return state"),)),
+    Fault("the look at each block does not stand in the library's table", LIBRARY,
+          _in_guard("  watch_the_blocks(true);                     // before the first wave",
+                    "                                              // before the first wave")
+          + _in_guard("  if (waves_set) watch_the_blocks(true);", "  ")),
+    Fault("the library's own function does not come back", LIBRARY,
+          _in_guard("    if (watching) watch_the_blocks(false);\n", "")),
+    Fault("a short block is noted, and the library gets it all the same", LIBRARY,
+          _in_guard("  wDev_DiscardFrame(last, many);\n}", "  wDev_ProcessRxSucData(last, many);\n}")),
     Fault("the silence after a change of the speed is too short", HOST + "say",
           (("guard_talk.h", "SILENCE_MS = 26;", "SILENCE_MS = 12;"),)),
     Fault("the speed changes before the last byte is out", "another speed",
@@ -262,6 +279,10 @@ def look_for(fault: Fault, joined: Joined) -> Tuple[bool, str]:
                         check.LinkMap(folder / "firmware.map"), str(folder / "guard.o"),
                         folder / "guard.ci", proof)
         return bool(proof.open), "".join(line.strip() for line in proof.lines)[:160]
+    if fault.where == LIBRARY:
+        folder = joined.variant(copy.name, copy / "src/guard.cpp")
+        bad, _ = blocks.with_the_look(picture(blocks.program(folder / "guard.o", copy.name)), 2)
+        return bool(bad), (bad or [""])[0][:160]
     scene, plain = scenes()[fault.where], picture(joined.plain)
     if scene.name not in _plain:
         _plain[scene.name] = compare.play(plain, scene, False)

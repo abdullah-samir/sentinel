@@ -719,7 +719,7 @@ class House:
                           "measured": {}},
                 "records": {"on": True, "days": 7, "since": self.clock() - 7000, "saved": [], "busy": False},
                 "ears": {"can": True, "full": False, "all": [], "box": None, "offer": [], "leaving": [], "set": None},
-                "kept": {"say": ""}, "falls": {"n": 0, "last": None, "measured": 100, "say": ""}, "rooms": {}}
+                "kept": {"say": ""}, "falls": {"n": 0, "last": None, "measured": 100, "caught": 0, "say": ""}, "rooms": {}}
         return complete(self.over(base), self.clock())
 
     def minutes(self) -> List[Optional[float]]:

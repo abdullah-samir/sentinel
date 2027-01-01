@@ -5,7 +5,7 @@ does not know, and prints one table.
 
     prove.py [--quick | --long [MINUTES]] [--faults] [--beside N] [STEP ...]
 
-STEP: host, joints, real, way, compare, room, restarts, faults, soak. Without a name all but the
+STEP: host, joints, real, blocks, way, compare, room, restarts, faults, soak. Without a name all but the
 last two run. ``--quick`` compares five scenes instead of all, ``--faults`` also plants the known
 mistakes on a copy (each must be found), ``--long`` adds the endurance run, ``--beside`` says how
 many scenes run at the same time (each has a board of its own). Exit 0: every step is as it must
@@ -27,6 +27,7 @@ from typing import Callable, Dict, List, Tuple
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "emulator"))
 
+import blocks                                                 # noqa: E402
 import build                                                  # noqa: E402
 import chip                                                   # noqa: E402
 import compare                                                # noqa: E402
@@ -52,11 +53,13 @@ def joints(tell: Tell, _: argparse.Namespace) -> build.Joined:
     joined = build.Plain().joined()
     # In this build the stand-in brings the Wi-Fi functions itself (the invented radio), and the
     # proof rightly calls that a hole. With the real library, in the step "real", it must not.
-    # The same goes for the words of the temperature sensor (SENS).
+    # The same goes for the words of the temperature sensor (SENS), and for the look at the library's
+    # blocks: there is no such library in this build (the step "blocks" has it).
     bad = [line.strip() for line in joined.said.splitlines() if line.strip().startswith("OPEN")
            and not ((" esp_wifi_" in line or " lmacProcessRxSucData:" in line)
                     and "brings its own function of this name" in line)
-           and not line.strip().endswith("part asks the system for: SENS")]
+           and not line.strip().endswith("part asks the system for: SENS")
+           and "Nobody can look at the blocks" not in line]
     if joined.code not in (0, 1):
         bad = joined.said.strip().splitlines()
     if not joined.untouched:
@@ -76,6 +79,17 @@ def real(tell: Tell, _: argparse.Namespace) -> None:
     tell("the same with the real Wi-Fi library",
          [] if joined.code == 0 else joined.said.strip().splitlines(),
          "linked and looked through, not run")
+
+
+def short_blocks(tell: Tell, asked: argparse.Namespace) -> None:
+    flash = build.picture(blocks.program())
+    with ThreadPoolExecutor(asked.beside) as side_by_side:
+        for kind, (bad, said) in zip(blocks.KINDS, side_by_side.map(
+                lambda k: blocks.with_the_look(flash, k), blocks.KINDS)):
+            tell(f"the library and a wrong block: {blocks.KINDS[kind]}", bad, said)
+        for kind, (fell, said) in zip(blocks.FALLS, side_by_side.map(
+                lambda k: blocks.without_it(flash, k), blocks.FALLS)):
+            tell(f"... without our look the board falls ({kind})", [] if fell else ["it did not"], said)
 
 
 def ways(tell: Tell, _: argparse.Namespace, joined: build.Joined) -> None:
@@ -156,9 +170,10 @@ def main() -> int:
     parser.add_argument("steps", nargs="*", metavar="STEP")
     asked = parser.parse_args()
     steps: Dict[str, Callable] = {
-        "host": host, "joints": joints, "real": real, "way": ways, "compare": comparison,
+        "host": host, "joints": joints, "real": real, "blocks": short_blocks, "way": ways,
+        "compare": comparison,
         "room": rooms, "restarts": starts, "faults": planted, "soak": endurance}
-    wanted = asked.steps or ["host", "joints", "real", "way", "compare", "room", "restarts"]
+    wanted = asked.steps or ["host", "joints", "real", "blocks", "way", "compare", "room", "restarts"]
     wanted += ["faults"] * (asked.faults and "faults" not in wanted)
     wanted += ["soak"] * (bool(asked.long) and "soak" not in wanted)
     asked.long = asked.long or 60.0
@@ -180,7 +195,7 @@ def main() -> int:
     for name in steps:                                        # always in this order
         if name not in wanted:
             continue
-        if name in ("host", "real"):
+        if name in ("host", "real", "blocks"):
             steps[name](tell, asked)
             continue
         if joined is None:

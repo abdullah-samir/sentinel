@@ -63,17 +63,17 @@ power cut, it goes on by itself, with the same names, places and directions, wit
 with what it had learned of each line. When that happens again and again it waits for 5, 10 and at last 30
 minutes before the next try, and says so. A scan, *Find it* and the *Reach test* only pause it.
 
-So does a restart of the sensor board. While the board measures waves, the chip's own Wi-Fi falls now and
-then. The box takes 1.2 seconds of silence for such a fall and presses the board's reset over the cable, the
-same way as a tool that writes a program to it. Nothing is learned anew. Without that the board would hang for
-9 to 15 seconds and then refuse to measure for a minute, ten minutes or an hour.
+So does a restart of the sensor board. With an addition from before 2 January 2027 the board fell now and then
+while it measured waves, and at some times every few seconds: on the evening of 1 January 186 times in 33
+minutes of measuring. The cause is a mistake in the Wi-Fi library of the chip's maker. Now and then the chip
+hands it a piece of what it heard that is shorter than it says, and then the library copies over the whole
+memory. Today's addition looks at each piece first and gives a damaged one back; nothing that the radar could
+have used is in it. *More about this radar* says how many it was. How it was found and what was tried stands in
+`deploy/esp-guard/README.md`. An older addition on your board? The same page says how the new one comes onto it.
 
-Why it falls is not known. One thing that sets it off is known: a burst of traffic. At the place of the first
-box one fills the channel every hour at the same minute, with up to 4,700 frames a second. In 13 such hours
-in which the radar measured (29 and 30 December 2026) the board fell 7 times within 5 seconds of that moment
-and twice more in the minute after it. While the radar was off it never fell then. Other falls came when
-little was going on. If yours falls again and again, look for what sends so much: an internet speed test, a
-backup, a camera.
+Should the board fall all the same, the box takes 1.2 seconds of silence for it and presses the board's reset
+over the cable, the same way as a tool that writes a program to it. Nothing is learned anew. Without that the
+board would hang for 9 to 15 seconds and then refuse to measure for a minute, ten minutes or an hour.
 
 | Measured with the real board | 29 December 2026 | 30 December 2026 |
 |---|---|---|
@@ -453,7 +453,7 @@ The same stands on the page, under *Details*, *How exact is it?*:
 | Something turns steadily | simulated only: A fan that started was told as movement in 11 of 100 seconds of its first two minutes: in 8 of 10 flats never, in one for 19 seconds, in one for nearly two minutes. Then it is known. It was never a breath. | 10 fans in 10 invented flats, the box alone. For the breath 8 fans and 8 pumps in other invented rooms. | A weak fan far from the lines is often not recognised. |
 | Whose a wave is | your board: 4 of 1,000 waves were given to another device. | 5 minutes on this box, with names that the board knew and kept to itself. Three pairs that are most likely one device each are not counted. | While somebody walks beside a device: up to 43 of 1,000, in recordings of others that were mixed to one place. |
 
-It is blind while a scan runs, and for some seconds when the sensor board restarts by itself, which happens now and then while it measures. With one line only it sees who walks near that one way. It never knows who it is.
+It is blind while a scan runs, and for some seconds should the sensor board restart by itself. With one line only it sees who walks near that one way. It never knows who it is.
 
 ## What is proven
 

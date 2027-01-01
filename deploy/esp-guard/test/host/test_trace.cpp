@@ -171,8 +171,8 @@ int main() {
   now.handed = &full;
   now.rest = 3600;
   const int n = write_status(out, now);
-  CHECK(n > 0 && n <= LINE_LONGEST && out[n - 1] == '\n' && strstr(out, "\"mended\":[4294967295,"),
-        "%d", n);
+  CHECK(n > 0 && n <= LINE_LONGEST && out[n - 1] == '\n' &&
+        std::string(out, static_cast<size_t>(n)).find("\"mended\":[4294967295,") != std::string::npos, "%d", n);
   printf("  the longest status: %d bytes\n", n);
   return verdict("trace");
 }

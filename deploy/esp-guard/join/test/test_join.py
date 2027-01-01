@@ -44,6 +44,10 @@ SYSTEM = "volatile int wire;\n" + "".join(
     f"__attribute__((noinline)) int {n}(int a) {{ wire = a + {i}; return wire; }}\n"
     for i, n in enumerate(SYSTEM_NAMES)
 ) + "int uart_driver_install(int a) { return a ? uart_driver_delete(a) : 0; }\n"
+# what the look at each block hands it to
+LIBRARY = "".join(f"__attribute__((noinline)) void {n}(void* a, unsigned b) {{ wire = b + {i}; }}\n"
+                  for i, n in enumerate(check.HANDS_TO))
+SYSTEM += LIBRARY
 START = "void app_main(void); void start(void) { app_main(); }\n"
 CORE = """
 void setup(void); void loop(void);
@@ -68,11 +72,12 @@ INSIDE = '__attribute__((noinline, section(".iram1.guard")))'       # not in the
 
 
 def addition(more: str = "", joint: str = "", frame: str = "", start: str = "",
-             swallows: str = "", wave: str = "", fallen: str = "") -> str:
+             swallows: str = "", wave: str = "", fallen: str = "", look: str = "") -> str:
     """The addition in small. The texts are put in: before everything, into each joint, into the
-    callback, into the start, into the note of a crash; `swallows` is a joint that does not hand on
-    what it gets."""
-    text = "static volatile int seen;\n" + more + "\n"
+    callback, into the start, into the note of a crash, into the look at each block; `swallows` is a
+    joint that does not hand on what it gets."""
+    text = "static volatile int seen;\n" + more + "\n" + "".join(
+        f"__attribute__((weak)) void {n}(void*, unsigned);\n" for n in check.HANDS_TO)
     for name in SYSTEM_NAMES:
         real = "a" if name == swallows else f"__real_{name}(a)"
         # each in a place of its own: a joint that nobody uses is left out of the program
@@ -87,13 +92,20 @@ __attribute__((noinline)) static int file_write(int a) {{ return __real_uart_wri
 {INSIDE} static void on_frame(int a) {{ {frame} seen = seen + a; }}
 {INSIDE} static void on_wave(int a) {{ {wave} seen = seen - a; }}
 {INSIDE} static void fell(int a) {{ {fallen} seen = seen ^ a; }}
+{INSIDE} static void before_it_is_taken(void* a, unsigned n) {{
+  {look}
+  if (n > 9) {{ wDev_ProcessRxSucData(a, n); return; }}
+  esp_rom_delay_us(a, n);
+  wDev_DiscardFrame(a, n);
+}}
+static void (*volatile looks)(void*, unsigned) = before_it_is_taken;
 static void (*volatile hands[2])(int) = {{on_frame, on_wave}};
 static void (*volatile falls)(int) = fell;
 static int (*volatile table)(int) = file_write;
 void __real_app_main(void);
 void __wrap_app_main(void) {{
   {start}
-  hands[0](1); hands[1](2); table(3); falls(4);
+  hands[0](1); hands[1](2); table(3); falls(4); looks(0, 5);
   __real_app_main();
 }}
 """
@@ -451,6 +463,26 @@ def test_what_is_noted_at_a_crash_may_not_need_the_flash(world, capsys, guard):
     assert "when the system gives up would need the flash" in open_points(capsys)
 
 
+@pytest.mark.parametrize(("guard", "said"), ids=["helper", "hidden", "flash", "none"], argvalues=[
+    (addition(FAR, look="n = helper(n);"), "before_it_is_taken goes to helper in the flash"),
+    (addition("static int (*volatile hidden)(int);", look="n = hidden(n);"), "before_it_is_taken"),
+    (addition().replace(INSIDE + " static void before", "__attribute__((noinline)) static void before"),
+     "before_it_is_taken lies in the flash"),
+    (addition().replace("before_it_is_taken", "afterwards"), "before_it_is_taken"),
+])
+def test_the_look_at_every_block_waits_for_nobody(world, capsys, guard, said):
+    world.guard = guard
+    assert world.plain().joined().ask() == 1
+    points = open_points(capsys)
+    assert "What looks at every block would wait for the flash" in points and said in points
+
+
+def test_without_the_library_that_was_read_nobody_looks_at_the_blocks(world, capsys):
+    world.system = SYSTEM.replace(LIBRARY, "")
+    assert world.plain().joined().ask() == 1
+    assert "Nobody can look at the blocks" in open_points(capsys)
+
+
 def test_a_library_that_comes_in_several_makes(world):
     world.plain().joined()
     held = world.known["libraries"]["libsystem.a"]
@@ -562,7 +594,7 @@ def test_another_part_of_the_project_is_not_as_before(world, capsys, what):
 def test_too_much_fixed_memory(world, capsys):
     world.guard = addition("static volatile char room[12500];", start="room[seen] = room[12499];")
     assert world.plain().joined().ask() == 1
-    assert "bytes of fixed memory, only 12160 are allowed" in open_points(capsys)
+    assert "bytes of fixed memory, only 12544 are allowed" in open_points(capsys)
 
 
 def test_the_file_for_the_board_is_another_program(world, capsys):

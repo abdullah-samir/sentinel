@@ -10,7 +10,7 @@ typed, and both must say the same, byte for byte.
     deploy/esp-guard/test/prove.sh --beside 3  three scenes at the same time instead of two
     deploy/esp-guard/test/prove.sh --faults    also plants the known mistakes: each must be found
     deploy/esp-guard/test/prove.sh --long 60   also an hour without a pause
-    deploy/esp-guard/test/prove.sh host        only one step: host joints real compare room restarts faults soak
+    deploy/esp-guard/test/prove.sh host        only one step: host joints real blocks way compare room restarts faults soak
 
 It prints one table. Exit 0: all as it must be, 1: something is wrong, 2: something needed is missing. It never touches the
 board, the serial port or the owner's project. Everything it builds lies in `$ESP_GUARD_BENCH` (without it in
@@ -22,11 +22,12 @@ checksum is compared) and compiles the framework once.
 | `host` | the logic alone, on this Pi, with checks for wrong memory accesses: every kind of frame at every length, floods, the proof rings against their rule, the command reader against a simple model, the longest wait of an old write (41.7 ms), also when the line changes its speed: no byte under way, silence afterwards; whose a wave is, in an invented air in which everybody waits for his turn, with receipts that get lost, frames that are not heard, repetitions, groups; weeks of listening, clocks that run over; the raw waves: byte for byte what the chip gave, with the gains and the time of their own frame, each one once, more of the lines with a beam and only while it lasts, the same share for all others, nothing while the old program speaks; the receipts that nobody can name: each one that has no name and none that has one, at its right access point, half of the rows at most while others wait; what is told after a crash: a whole line that fits, whatever stands in that memory |
 | `joints` | the way in from outside: PlatformIO builds the stand-in, then once more with `join/join.py`; the project's folder and every old part stay as they are; `join/check.py` looks at the result |
 | `real` | the same with the real Wi-Fi library: every joint holds there too. This program is linked, not run |
+| `blocks` | the cause of the real board's falls, and that they have ended: the real Wi-Fi library gets blocks that are shorter than the wave they announce, of four kinds. With the addition's look each one goes back, each good one still brings its frame and its wave, and after `guard off` the library's own function stands in its place again; without the look the board falls. Here only the receiver is invented (`emulator/blocks.cpp`) |
 | `way` | what a usual frame runs through, noted by the emulator step by step: how many instructions, and how many pieces of the slow flash (none is allowed). The second witness beside `join/check.py`, which reads the program |
 | `compare` | the promise: 35 scenes, each a way in which a firmware may read, write, use the Wi-Fi driver or leave little memory |
 | `room` | how much memory and stack the old program loses; that nothing is lost after 100 times on and off, and 100 times with the waves of everybody |
 | `restarts` | on trial every restart brings the old program back, after `guard keep` none does; the memory of crashes; what is told after a fault and after a core that hears no interrupt any more, once, and once more with the first `guard on`; the temperature sensor never answers and the board goes on; the chip's own word is overwritten and every frame still gets through; our task stops in the middle of a line and the old program goes on |
-| `faults` | 50 mistakes planted on a copy: a test that cannot fail proves nothing |
+| `faults` | 57 mistakes planted on a copy: a test that cannot fail proves nothing |
 | `soak` | an hour of floods and questions without a pause |
 
 A busy Pi makes the emulated board stand still for moments that the real one does not know. The old and the new program must

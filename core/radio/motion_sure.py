@@ -269,8 +269,7 @@ MEASURED_ON = ("All figures here are for 2.4 GHz; only your own test counts ever
                "said no movement in two quiet recordings of this box, 10 minutes each, by night; "
                "its rules were mended with the first one. How often it finds somebody there has not "
                "been measured yet.")
-CANNOT = ("It is blind while a scan runs, and for some seconds when the sensor board restarts by "
-          "itself, which happens now and then while it measures. With one line only it sees who walks "
-          "near that one way. It never knows who it is.")
+CANNOT = ("It is blind while a scan runs, and for some seconds should the sensor board restart by itself. "
+          "With one line only it sees who walks near that one way. It never knows who it is.")
 
 __all__ = ["CANNOT", "CURVE", "KNOWN", "Known", "MEASURED_ON", "PROOF", "Sure", "of_walks", "step_of", "with_own"]

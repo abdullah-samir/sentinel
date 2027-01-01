@@ -153,6 +153,7 @@ class Run:
     back: bool = False                                 # the board has begun again and measures nothing yet
     stood: Dict[str, int] = field(default_factory=dict)            # ``Place.stood``, until compared
     falls: Deque[float] = field(default_factory=lambda: deque(maxlen=1000))        # restarts of it
+    caught: int = 0                                    # what would have brought it down, before this run
     bands: str = "both"                                # as in settings.radar_bands
     names: Dict[str, str] = field(default_factory=dict)            # of the networks around
     heard: Deque[bool] = field(default_factory=lambda: deque(maxlen=3600))         # each second: did
