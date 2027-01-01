@@ -131,7 +131,8 @@
 
   /* --- deleting, joining, bringing back: nothing is thrown away, each of them can be undone ------------------------- */
   function gone(r) {
-    var x = H.room(r.id), title = fill(words.gone_ask, { room: x.name });
+    var x = H.room(r.id), title = x && fill(words.gone_ask, { room: x.name });
+    if (!x) return;                              /* another page was quicker */
     function undo() { H.order("room_back", { id: r.id }); }
     H.order("room_gone", { id: r.id }, undo).then(function (a) {
       if (a.ok) { left(r); return; }
