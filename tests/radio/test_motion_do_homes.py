@@ -255,6 +255,22 @@ def test_nothing_that_was_made_at_home_goes_along(box):
     assert [box.room(n)["things"] for n in ("Kitchen", "Hall", "Attic", "Porch")] == [2, 0, 0, 1]
 
 
+def test_rooms_of_the_same_names_are_two_again(box):
+    """Most places have a kitchen. The one in which nothing stands comes back, too: somebody may have drawn it."""
+    home = {n: box.id(n) for n in box.names()}
+    goes(box, OFFICE, DESK)
+    for name in ("Kitchen", "Study"):
+        assert box.do("room_add", name=name).ok
+    there = {n: box.id(n) for n in box.names()}
+    places.set_place(box.config, DESK, "Kitchen")
+    assert box.do("home_same").ok and {n: box.id(n) for n in box.names()} == home
+    assert box.room("Kitchen")["things"] == 3
+    assert box.do("home_new").ok and {n: box.id(n) for n in box.names()} == there
+    assert [box.room(n)["things"] for n in ("Kitchen", "Study")] == [1, 0]
+    goes(box, HOME, LAMP, CAMERA, PLUG)
+    assert {n: box.id(n) for n in box.names()} == home and box.room("Kitchen")["things"] == 2
+
+
 def test_a_wrong_tap_costs_the_place_of_the_box_at_home_nothing(box):
     """With "It is the same home" the place where the box stands comes along behind the other router."""
     study = box.id("Study")
