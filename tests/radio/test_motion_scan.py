@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import random
 from pathlib import Path
+from statistics import median
 
 import pytest
 
 from core import readiness, registry
 from core.config import Config
 from core.radio import motion_math as maths
-from core.radio.motion_math import Fit, Hour, Judge, Seconds, second
+from core.radio.motion_math import FIT_S, KNOWN_FROM, Fit, Hour, Judge, Seconds, second
 from core.radio.part_motion import MotionPart
 from core.workflows import load_workflows
 from reporting import radio
@@ -167,6 +168,19 @@ def test_what_was_not_measured_changes_no_limit():
 def test_it_knows_the_place_after_a_calm_minute_and_not_while_somebody_walks():
     assert not radar(CALM[:59])[2].known and radar(CALM[:60])[2].known
     assert not radar(ABOUT * 20)[2].known
+
+
+def test_the_usual_strength_is_the_middle_of_the_last_minutes_and_follows_each_second():
+    """It is asked for many times between two seconds, so it is worked out once for each of them."""
+    fit, all_ = Fit(), []
+    for n in range(400):
+        rssi = None if n % 9 == 0 else -50 - n % 7 - (20 if n > 250 else 0)
+        fit.second(5, rssi)
+        all_ = [*all_, rssi][-FIT_S:]
+        heard = sorted(x for x in all_ if x is not None)
+        assert fit.rssi == fit.rssi == (int(median(heard)) if len(heard) >= KNOWN_FROM else None), n
+        fit.second(None, -90)                              # a second that was not measured is none
+    assert fit.rssi < -60
 
 
 def test_the_usual_strength_is_the_middle_of_the_last_minutes():
