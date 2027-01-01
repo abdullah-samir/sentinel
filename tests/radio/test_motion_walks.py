@@ -83,7 +83,8 @@ def test_the_heads_of_all_walks_are_read_without_their_looks(config, monkeypatch
     monkeypatch.setattr(files, "read_json", lambda *a, **k: pytest.fail("the whole file was read"))
     heads = Walks(config).heads()
     assert set(heads) == {"w000001", "w000002"}
-    assert heads["w000001"] == Head("w000001", HOME, 1767186000.0, KITCHEN, {"a": -52, "b": -60}, ("w0000aa",))
+    assert heads["w000001"] == Head("w000001", HOME, 1767186000.0, KITCHEN, {"a": -52, "b": -60}, ("w0000aa",),
+                                    stand="s000001")
     assert heads["w000002"].old and heads["w000002"].net == OFFICE and not half.exists()
 
 

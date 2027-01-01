@@ -41,7 +41,7 @@ class Over:
     """A walk that is over, until the place of the box names it and nothing is left to be cleared away."""
     going: Going
     id: str
-    replaces: str = ""                     # the walk that the place had when this one ended
+    replaces: str = ""                     # the walk of this place, with other lines, that goes for it
     said: Optional[Dict[str, Any]] = None  # its file, as soon as it is made
     kept: bool = False                     # it is on the card
 
