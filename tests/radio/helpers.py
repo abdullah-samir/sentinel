@@ -25,6 +25,7 @@ from core.radio.link import Reading
 from core.radio.motion_ask import Pace
 from core.radio.motion_more import Seen
 from core.radio.motion_ears import Ears
+from core.radio.outposts import Outposts
 from core.radio.parts import NO_BOARD, Answer, Part
 from tests.radio import simboard as sim
 from tests.radio.simfar import HIGH, SimFar
@@ -258,8 +259,10 @@ class Lab:
         return engine
 
     def make_ears(self, box) -> Ears:
-        """The extra ears of the radar: none, and no helper that could write a board."""
-        return Ears(box, path=str(self.config.root / "no-kit.sock"))
+        """The extra ears of the radar: none, and no helper that could write a board. Should a test write one into the
+        list, nobody listens for it: no thread that outlives the test, no port, and no look at this machine's network."""
+        silent = Outposts(box.config, box.mono, box.now, around=lambda: None, thread=False)
+        return Ears(box, silent, path=str(self.config.root / "no-kit.sock"))
 
     def finish(self, name: str) -> None:
         """A job that was held open runs now and comes to its end."""
