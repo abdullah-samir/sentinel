@@ -106,8 +106,10 @@ class Things:
         for k, (id_, word) in rooms.items():
             if k in self.waits:
                 self._rooms[k] = id_, spelt[same_room(word)]
-            elif book.home(id_) == book.here:          # who stands in a room of another home stands in none here
+            elif book.home(id_) == book.here:
                 self._rooms[k] = id_, book.name(id_) if book.room(id_) else ""
+            else:                                      # who stands in a room of another home stands in none here
+                self._said.pop(k, None)
 
     # --- who is who ---------------------------------------------------------------------------
     @staticmethod
