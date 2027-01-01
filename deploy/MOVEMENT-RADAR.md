@@ -233,7 +233,8 @@ sensor board begins anew, a walk goes on with your next tap. Not kept are the cl
 ## How it calibrates itself
 
 The part that listens to the raw waves (`core/radio/signals/`) is a process of its own. It starts and ends
-with the radar. If it falls or hangs it is started again three times, and without it the radar works as before.
+with the radar. If it falls or hangs it is started again three times. Without it the page says so and names no
+movement, unless the simple measure of the board is switched on as a backup.
 It needs the newest addition on the board and the quick cable, which the radar keeps while it is on.
 Nobody teaches it, and no number in it was made for one home:
 

@@ -122,7 +122,7 @@ ABOUT: Dict[str, About] = {
     "air": About(
         "Shows live what is sending around you: Wi-Fi, Bluetooth or a microwave oven on 2.4 GHz, "
         "and Wi-Fi on 5 GHz.",
-        "Two small radios listen to about 80 channels one after the other, up to ten times a second, "
+        "Two small radios listen to about 80 channels one after the other, three to nine times a second, "
         "and say for each one whether there is a strong signal. From shape and rhythm the box tells "
         "what is probably sending. The graph counts the Wi-Fi traffic that the big antenna hears. A "
         "recording keeps every look, and the box then studies it: how busy each channel was, what "

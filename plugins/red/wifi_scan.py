@@ -81,8 +81,8 @@ def _priv(args: List[str]) -> List[str]:
     The app/dashboard runs as the unprivileged `sentinel` user, but putting the
     adapter into monitor mode (iw/ip) and capturing (airodump-ng) need root.
     `sudo -n` never prompts — a missing sudoers rule fails fast (rc 1) with a
-    clear message instead of hanging. The tightly-scoped rule (exactly iw, ip,
-    airodump-ng) lives in deploy/sudoers.d/sentinel-wifi."""
+    clear message instead of hanging. The tightly-scoped rule (iw, ip,
+    airodump-ng, and nmap for the scan) lives in deploy/sudoers.d/sentinel-wifi."""
     if os.geteuid() == 0:
         return list(args)
     return ["sudo", "-n", *args]

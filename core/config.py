@@ -2,7 +2,8 @@
 """Runtime configuration for a Sentinel run.
 
 A single dataclass carries every knob the core and plugins read. Defaults are
-safe for the Pi today: mock hardware, unprivileged nmap, offensive modules off.
+safe for the Pi today: mock hardware, unprivileged nmap. The lab authorization is on by
+default, and the scope lock holds always.
 """
 from __future__ import annotations
 

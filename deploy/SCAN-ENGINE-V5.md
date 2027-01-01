@@ -47,7 +47,7 @@ The limits come from measurements, except where the table says so. Every scan mo
 | Port scan over Wi-Fi | 800 packets/s (UDP 300) | Every packet crosses the air at least twice. Only a higher minimum rate, set by the operator, raises it |
 | Timing T0, T1 and T2 | 10, 30 and 100 packets/s | Chosen, not measured: nmap's own versions of them never finish a network. All 65,535 ports would take 11 minutes to two hours per host, so of more than 10,000 ports only the most common are checked, and launcher and report say so |
 | Search for devices over Wi-Fi | 100 broadcasts/s at most, 10 to 40 on a network of up to 1,024 addresses; the plan `classic`, and nmap without root, keep only to the 800 above | Calculated: the access point repeats each one to all its devices at its slowest speed, and 100 a second take about a tenth of the air time. Asking a whole /16 once takes 22 minutes. After twelve times the time of the plan the rest is left out, and the report names it |
-| All small devices together | 300 to 400 packets/s | Microcontrollers answer that without loss; at 1,500/s more than half is lost |
+| All small devices together | 300 to 400 packets/s | Microcontrollers answer that with little or no loss; at 1,500/s more than half is lost |
 | Longest single call over Wi-Fi | 240 s | Then results are saved, neighbours checked and Stop obeyed |
 | Port range on small devices | 10,000 ports | They get their known, usual and smart-home ports instead of all 65,535 |
 | Circuit breaker | one host in seven, at least two | When hosts that answered the first ports stop answering, also after a direct question and 20 s of rest, the long sweep ends for the rest of the run, or does not begin, and the report names them. It names fewer than that too, but goes on |

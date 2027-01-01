@@ -51,7 +51,7 @@
   <div id="data-do" data-part>
     {% if not readonly %}
     <div class="acts">{{ start('/health/data/update', 'Update data now', d.no_update, 'data', 'data-job') }}
-      <span class="muted">{{ d.why or 'Fetches all of it from the internet, which takes some minutes.' }}</span></div>
+      <span class="muted">{{ d.why or 'Fetches all of it from the internet. That takes some minutes, the first time much longer.' }}</span></div>
     {% endif %}
     <p class="small">{{ d.daily.said }}{% if d.daily.command %} <code class="copyable">{{ d.daily.command }}</code>{% endif %}{% if d.daily.next %} Next time: {{ time(d.daily.next) }}.{% endif %}</p>
   </div>

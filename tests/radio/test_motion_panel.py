@@ -784,7 +784,7 @@ def of(lab: Lab) -> Model:
 
 
 def test_a_whole_run_of_the_real_engine_can_be_followed(lab):
-    assert words(of(lab)).startswith("Listening a few seconds ")
+    assert words(of(lab)).startswith("Listening half a minute ")
     lab.run(20)
     assert words(of(lab)).startswith("Quiet now none noticed yet ")
     lab.air.scene("movement")

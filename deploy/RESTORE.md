@@ -161,7 +161,7 @@ the name of your Pi, or `http://` and its number. If neither works, your backup 
 this way in: [The dashboard in your network](README.md#the-dashboard-in-your-network) says which
 line is missing. Until then take the public address, or from your computer
 `ssh -L 8000:127.0.0.1:8000 sentinel@<address of the Pi>` and then <http://127.0.0.1:8000>.
-The password is the one of the old Pi. Under *Reports* are its old reports.
+The password is the one of the old Pi. Under *Runs* are its old reports.
 
 ## When something does not work
 | What you see | What to do |
