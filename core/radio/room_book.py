@@ -224,6 +224,10 @@ class Book:
         old = None if room else self._end(id_)
         return room.name if room else then or (old.name if old else "")
 
+    def names(self, ids: Iterable[str]) -> str:
+        """"Kitchen, Bedroom": where somebody went through, each room once. No name has a comma in it."""
+        return ", ".join(dict.fromkeys(filter(None, map(self.name, ids))))
+
     # --- the rooms of a home; None: of the one of now -------------------------------------------
     def _in(self, home: Optional[str]) -> Tuple[Room, ...]:
         in_ = self.here if home is None else home

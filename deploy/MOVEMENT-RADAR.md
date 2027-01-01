@@ -182,7 +182,8 @@ join changes only what is said. Nothing else throws a walk away but *Forget the 
 all its rooms. After a walk, and after a start, the page says "One moment" until the examination is ready.
 Phones and laptops never count: whoever carries one would teach where the phone is. When a device lies still at
 first and is carried about later in the walk, all that it had taught on this walk goes. In *What happened* (*History*) and in
-the table for a spreadsheet a movement has its room when one was named for more than half of it.
+the table for a spreadsheet a movement has its room when one was named for more than half of it; who went through several
+has those, up to three.
 
 **A doubt that is only told.** Whoever walks through the home makes some line nearly as loud as walking usually
 does there. When not a single one is, step 8 of *How it calculates* says so. The movement counts all the same.

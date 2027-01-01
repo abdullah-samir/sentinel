@@ -581,6 +581,15 @@ def test_what_happened_begins_with_the_room_and_those_of_a_watched_one_stand_out
     assert "Room not known" not in out[2][1] and out[2][0] == "", "before a walk nothing is said about rooms"
 
 
+@needs_node
+def test_who_went_through_two_rooms_is_shown_with_both_and_one_of_them_may_be_watched(section):  # noqa: F811
+    event = {"at": 1e9 - 300, "lasts": 24, "on": False, "much": False, "speed": "", "room": "Kitchen, Study", "in": "", "lines": ["TV"]}
+    out = used(section, "2", """const row = () => { const x = at("events").children.filter(x => x.className !== "rd-day")[0]; return [x.className, kid(x, ".rd-event").children[1].textContent]; };
+      el.dispatchEvent(Object.assign(new Node("x"), { type: "happened", detail: [D.event] })); out.push(row()); live(D.study); await box(); out.push(row()); live(D.bed); await box(); out.push(row());""",
+               views={"event": event, **{name: (h := House().scene("2"), h.ask("watch_rooms", ids=[id_], likely=False), h.view())[2] for name, id_ in (("study", STUDY), ("bed", BED))}})
+    assert out == [["", "Kitchen, Study, likely, 24 s"], ["is-watched", "Kitchen, Study, likely, 24 s"], ["is-else", "Elsewhere: Kitchen, Study, likely, 24 s"]]
+
+
 # --------------------------------------------------------------------------- #
 # names are text, odd data stop nothing, and nothing is written twice
 # --------------------------------------------------------------------------- #

@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import random
 
+import pytest
+
 from core.radio.motion_past import EVENTS, KEPT, Past, letter
 from tests.radio import simworlds as sw
 from tests.radio.simsignals import invented
@@ -70,6 +72,22 @@ def test_a_movement_has_its_room_when_one_was_named_for_most_of_it():
                                "room": "Hall"},                         # of before rooms had ids
                               {"at": 30, "lasts": 4, "much": False, "speed": None, "lines": ["a"]}])
     assert [e["in"] for e in again.events()] == ["", "Hall", "r1ab000"]
+
+
+@pytest.mark.parametrize("seconds, in_, through", [
+    ((("Kitchen", 10), ("", 2), ("Lab", 10)), "", ["Kitchen", "Lab"]),
+    ((("Lab", 7), ("Kitchen", 8), ("Hall", 8)), "", ["Lab", "Kitchen", "Hall"]),
+    ((("Kitchen", 12), ("Hall", 2), ("Lab", 13)), "", ["Kitchen", "Lab"]),         # two seconds on the way are no stay
+    ((("Kitchen", 10), ("Lab", 30)), "Lab", None),                                 # most of it: that one alone
+    ((("Kitchen", 8), ("", 20), ("Lab", 5)), "", None),                            # of most of it nobody knows where it was
+    ((("Kitchen", 2), ("Lab", 2)), "", None)])
+def test_who_goes_from_one_room_into_another_was_in_both(seconds, in_, through):
+    """He is in none of them for most of the time, so nothing was said of the rooms, although each second knew its own."""
+    past = Past()
+    for at, room in enumerate(room for room, n in seconds for _ in range(n)):
+        past.second(at, "moving", False, {"a": .9}, rooms=(room,))
+    [event] = past.events()
+    assert event["in"] == in_ and event.get("through") == through
 
 
 def test_a_movement_does_not_go_on_when_other_lines_were_chosen():

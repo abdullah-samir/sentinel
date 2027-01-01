@@ -24,6 +24,7 @@ MUCH, HOLE = "M", "-"
 EVENTS, JOINED_S = 40, 4                   # so many are kept; a pause so short belongs to one
 LINES, TREMBLES = 3, 1 / 3                 # lines that are named; the share at a line's limit
 LIT = 4                                    # rooms of one second that the page gets: the named one, and three
+THROUGH, PART, PART_S = 3, .2, 3           # rooms that somebody went through: so many, each for such a part of it and so long
 
 
 def letter(share: Optional[float]) -> str:
@@ -54,6 +55,15 @@ class Event:
         room, many = self.rooms.most_common(1)[0] if self.rooms else ("", 0)
         return room if 2 * many > self.last - self.began + 1 else ""
 
+    @property
+    def through(self) -> Tuple[str, ...]:
+        """Whoever goes from one room into another moves in none of them for most of the time. So these are the rooms that
+        were named for a good part of it, in the order in which he came there; () when one was named for most of it, or
+        when they do not say where most of it was."""
+        long = self.last - self.began + 1
+        rooms = [r for r, many in self.rooms.items() if many >= max(PART_S, PART * long)][:THROUGH]
+        return tuple(rooms) if not self.room and 2 * sum(self.rooms[r] for r in rooms) > long else ()
+
     def shown(self, now: int, of: Callable[[str], str] = str) -> Dict[str, Any]:
         """``of``: the row under which the page has a line. A device is named once."""
         loud: Counter = Counter()
@@ -62,7 +72,8 @@ class Event:
         return {"ago": now - self.began, "lasts": self.last - self.began + 1, "much": self.much,
                 "on": now - self.last < JOINED_S and not self.over, "in": self.room,
                 "speed": self.speeds.most_common(1)[0][0] if self.speeds else None,
-                "lines": [k for k, _ in loud.most_common(LINES)]}
+                "lines": [k for k, _ in loud.most_common(LINES)],
+                **({"through": list(self.through)} if self.through else {})}
 
 
 class Events:
@@ -193,7 +204,7 @@ class Past:
     def events(self, of: Callable[[str], str] = str) -> List[Dict[str, Any]]:
         """What happened, the newest first: how many seconds ago it began, how long it lasted, the
         lines that trembled most, the speed that was told most often, and ``in`` which room, if one
-        was named for most of it."""
+        was named for most of it, else ``through`` which ones, if that is known."""
         return self._events.shown(self._last or 0, of)
 
     def shown(self, order: Sequence[str], of: Callable[[str], str] = str, now: Callable[[str], str] = str
