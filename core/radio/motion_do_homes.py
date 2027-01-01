@@ -144,33 +144,39 @@ class HomeOrders(Orders):
         return Answer(True, said)
 
     def _home_apart(self, home: room_book.Home) -> None:
-        """The network of now leaves this home. With it goes what was made behind its router: rooms, whole, and what
-        somebody has put into a room meanwhile. Where such a thing stands in a room of the home, or something of the
-        home in a room that was made here, both have a room of this name from now on. Nothing that was made at home
-        goes, whoever may be around here."""
-        book, net = self._rooms_book, self.places.net
-        # The places where the box stood behind this router, but not one that has only come along (``twin``): that
-        # one goes home (``_another_place`` in ``motion_do_stands.py``).
-        here = [x for x in self.stands.list if x.net == net and not x.twin]
-        goes: Dict[str, List[str]] = {book.now(x.in_): [] for x in here}
-        stays = {book.now(x.in_) for x in self.stands.list if x.net != net}
+        """The network of now leaves this home, and each of the two places has again what was made there: its rooms,
+        and whatever somebody has put into a room there. Was that a room of the other place, then both have one of
+        this name from now on. Who may be around here, and who has a key on the page, says nothing."""
+        config, book, net = self.box.config, self._rooms_book, self.places.net
         ears = {e.mac.lower(): e.network for e in self.extra.book.values()}
-        for entry, (id_, behind) in places.came_by(self.box.config).items():
-            room = book.now(id_)
-            if room and book.home(room) == home.id:
-                goes.setdefault(room, []).append(entry) if ears.get(entry, behind) == net else stays.add(room)
-        for r in book.rooms:                           # also one that has become one with a room of the home
-            if r.home == home.id and r.net == net and book.now(r.id):
-                goes.setdefault(book.now(r.id), [])
-        goes.pop("", None)
-        whole = {r: r not in stays and book.net_of(r) == net for r in goes}
-        new = room_book.apart(self.box.config, whole, self.box.now())
-        places.set_rooms(self.box.config, {k: new[r] for r in new for k in goes[r]})
-        for x in here:
-            x.in_ = new.get(book.now(x.in_), x.in_)
+        # What stands in a room of this home, with that room as it was written down: does it belong to this place?
+        devices = {k: (ears.get(k, behind) == net, id_) for k, (id_, behind) in places.came_by(config).items()
+                   if book.now(id_) and book.home(id_) == home.id}
+        # The box, too. A place that has only come along (``twin``) goes home by itself: ``_another_place`` in
+        # ``motion_do_stands.py``. But not when somebody has said another room here.
+        boxes = {x.id: (x.net == net, x.in_) for x in self.stands.list
+                 if book.now(x.in_) and book.home(x.in_) == home.id
+                 and not any(twin.id == x.twin and twin.in_ == x.in_ for twin in self.stands.list)}
+        here, there = ({book.now(id_) for ours, id_ in (*devices.values(), *boxes.values()) if ours is which}
+                       for which in (True, False))
+        instead = room_book.apart(config, here, there, self.box.now())
+        after = room_book.load(config)
+
+        def then(ours: bool, id_: str) -> str:
+            """Which room this id means at the place to which its thing belongs."""
+            if after.home(id_) == (after.here if ours else home.id):
+                return id_
+            return instead[0 if ours else 1].get(book.now(id_), book.now(id_))
+        places.set_rooms(config, {k: to for k, was in devices.items() if (to := then(*was)) != was[1]})
+        for x in self.stands.list:
+            if x.id in boxes:
+                x.in_ = then(*boxes[x.id])
         self._keep_stand()
+        chosen = self.kept.watched(home.id)
+        for of in (after.here, home.id):
+            self.kept.watch(of, [r for r in chosen.rooms if after.home(r) == of], chosen.likely)
         try:                                           # and the plan that somebody has drawn of them
-            floor_plan.home_apart(self.box.config, home.id, room_book.load(self.box.config).here)
+            floor_plan.home_apart(config, home.id, after.here)
         except OSError as why:
             log.warning("movement radar: the plan of a home could not be moved: %s", why)
 

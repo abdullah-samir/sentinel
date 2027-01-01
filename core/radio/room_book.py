@@ -42,7 +42,7 @@ import unicodedata
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Collection, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from core import device_names
 from core.radio import files
@@ -547,34 +547,45 @@ def same(config, id_: str, now: float = 0.0) -> Book:
     return _change(config, change)
 
 
-def apart(config, along: Mapping[str, bool], now: float = 0.0) -> Dict[str, str]:
-    """The network of now is a place of its own, and no longer one of the home in which it is. ``along``: the
-    rooms (as they are now) that it takes with it. True: nothing of the old home stands in this one, so it goes,
-    with all that was learned in it. False: from now on both homes have a room of this name; if the network had
-    one before it was taken for this home, that one is back. Deleted ones go when they were made there. Returns
-    which room stands for which in the new home: ``{old: new}``."""
-    copies: Dict[str, str] = {}
+def apart(config, goes: Collection[str], stays: Collection[str], now: float = 0.0
+          ) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """The network of now is a place of its own, and no longer one of the home in which it is. Each room belongs
+    to the place where it was made, with all that was learned in it, and so does a deleted one. ``goes``, ``stays``:
+    the rooms (as they are now) in which something of this place stands, and something of the home. Who stands in
+    one that was made at the other place gets one of the same name: the one that had become one with it, or a new
+    one. Returns these for the new home and for the old one: ``{room: the one that stands for it}``."""
+    ours: Dict[str, str] = {}
+    left: Dict[str, str] = {}
 
     def change(book: Book) -> Book:
-        old = book.home_of(book.net)
-        if old is None or set(old.nets) <= {book.net}:
+        net, old = book.net, book.home_of(book.net)
+        if old is None or set(old.nets) <= {net}:
             raise NotDone(NO_HOME)
-        left = replace(old, nets=tuple(n for n in old.nets if n != book.net))
-        new, id_ = _with_home(book._replace(homes=tuple(left if h is old else h for h in book.homes)), book.net, now)
-        end = {r.id: book._end(r.id) or r for r in book.rooms if r.home == old.id}
-        goes = {k for k, r in end.items() if along.get(r.id) or r.gone and book.net_of(k) == book.net}
-        rooms = [replace(r, home=id_) if r.id in goes else r for r in book.rooms]
-        for r in book.shown(old.id):
-            if along.get(r.id) is False:
-                own = next((x for x in rooms if x.into == r.id and x.net == book.net), None)
-                copies[r.id] = own.id if own else _new("r", (x.id for x in rooms))
-                mine = replace(own, home=id_, gone=0.0, into="") if own else \
-                    Room(copies[r.id], r.name, id_, at=now or time.time(), net=book.net)
-                rooms = [*(x for x in rooms if x is not own), mine]
+        rest = replace(old, nets=tuple(n for n in old.nets if n != net))
+        new, id_ = _with_home(book._replace(homes=tuple(rest if h is old else h for h in book.homes)), net, now)
+        rooms = [r for r in book.rooms if r.home != old.id]
+        for home, behind, needs, instead in ((id_, net, goes, ours), (old.id, rest.nets[-1], stays, left)):
+            made = [r for r in book.rooms if r.home == old.id and (r.net == net) == (home == id_)]
+            shown, ids = {same_room(r.name): r.id for r in made if not r.gone}, {r.id for r in made}
+            for r in made:
+                end = book._end(r.id) or r
+                if r.into and end.id in ids:
+                    r = replace(r, into=end.id)
+                elif r.into and end.gone:              # deleted together with the one of the other place
+                    r = replace(r, into="")
+                elif r.into:                           # a room again, or a part of the one that has the name now
+                    there = instead.setdefault(end.id, shown.setdefault(same_room(r.name), r.id))
+                    r = replace(r, gone=0.0, into="") if there == r.id else replace(r, into=there)
+                rooms.append(replace(r, home=home))
+            for r in book.shown(old.id):
+                if r.id in needs and r.id not in ids and r.id not in instead:
+                    instead[r.id] = shown.get(same_room(r.name)) or _new("r", (x.id for x in (*book.rooms, *rooms)))
+                    if same_room(r.name) not in shown:
+                        rooms.append(Room(instead[r.id], r.name, home, at=now or time.time(), net=behind))
         return new._replace(rooms=tuple(rooms), homes=tuple(replace(h, own=True) if h.id == id_ else h
                                                             for h in new.homes))
     _change(config, change)
-    return copies
+    return ours, left
 
 
 def forget_home(config, id_: str) -> Book:
