@@ -300,13 +300,14 @@ class WalkOrders(Orders):
 
     def _finish(self, going: Going) -> None:
         """Beside the engine it joins what was learned there before. Then it is written, and only when it is on the card the
-        place of the box names it, and what it replaces goes."""
+        place of the box names it, and what it replaces goes: a walk with other lines. One that does not fit the strengths
+        of now stays without a place. Perhaps the box was carried and nobody has noticed; then it is found again there."""
         self.walk.draft = None
         here = going.about.stand == self.stand.id
-        stand = self.stand if here else self.stands.of(going.about.stand)
         adds = self.walk.adds_to(going.about.by) if here else going.adds
         adds = adds if adds in self._heads else ""
-        self._over = over = Over(replace(going, adds=adds), adds or going.about.id, stand.walk if stand else "")
+        self._over = over = Over(replace(going, adds=adds), adds or going.about.id,
+                                 self.stand.walk if here and self.walk.fits else "")
         older, book = self.walk.older(over.going), self._book()
         if here:
             self.walk.loads = over.id
@@ -583,7 +584,7 @@ class WalkOrders(Orders):
         return Answer(True, "")
 
     def _do_walk_forget(self, _args: dict) -> Answer:
-        """What the walk at this place has taught is deleted, for good."""
+        """What the walks at this place have taught is deleted, for good."""
         stand, id_ = self.stand, self.stand.walk
         if self._over or self._heads is None or not stand.id:
             return Answer(False, self._just_made() if stand.id else room_book.NO_NET)
@@ -593,8 +594,9 @@ class WalkOrders(Orders):
                 stand.walk = id_
                 return Answer(False, words.NOT_SAVED)
         self._do_walk_stop({})
-        if id_ and not self._has_a_place(id_):
-            self._forget_walk(id_)
+        for x in list(self._heads.values()):
+            if (x.id == id_ or x.stand == stand.id) and not self._has_a_place(x.id):
+                self._forget_walk(x.id)
         self._whose_walk()
         return Answer(True, words.WALK_FORGOTTEN)
 

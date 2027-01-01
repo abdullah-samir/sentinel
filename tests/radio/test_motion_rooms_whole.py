@@ -53,13 +53,14 @@ def test_from_the_waves_of_a_flat_to_the_room_on_the_page(tmp_path, section):  #
         for room in ROOMS:
             assert lab.ask("motion", "walk_in", room=room).ok
             during = flat.goes(room, 12)
-            assert during["rooms"]["walk"]["in"] == room and "likely" not in during["where"]
+            walk = during["rooms"]["walk"]                     # rooms are ids, and each has its name beside it
+            assert {x["id"]: x["name"] for x in walk["rooms"]}[walk["in"]] == room and "likely" not in during["where"]
     assert during["now"] == "moving"
     flat.goes("", .5)
     assert lab.ask("motion", "walk_done").ok
 
     proof = flat.goes("", 15)["rooms"]["proof"]
-    rights, looks = (sum(row[i] for row in proof["rooms"]) for i in (1, 2))
+    rights, looks = (sum(row[k] for row in proof["rooms"]) for k in ("right", "of"))
     assert proof["ok"] and looks >= 30 and rights > .7 * looks, proof
     shown, _, _ = section(lab.view("motion"))
     assert text(next(find(shown, mo="exact-rooms"))).startswith(

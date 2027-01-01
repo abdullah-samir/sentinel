@@ -802,8 +802,9 @@ class Rooms:
         counts, proofs = self._counts, self._learned.proofs
         if self._wants is not None or self._proves:
             return False
-        for some in (counts, self._heard & counts, *(counts - {x} for x in sorted(counts))):
-            if self.run is not None and some and some not in proofs and len(proofs) < PROOFS_MAX:
+        beforehand = (self._heard & counts, *(counts - {x} for x in sorted(counts))) if self.run else ()
+        for some in (counts, *beforehand):
+            if some and some not in proofs and len(proofs) < PROOFS_MAX:
                 self._prove(some)
                 return False
         return True

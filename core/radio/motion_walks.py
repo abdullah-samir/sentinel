@@ -76,15 +76,17 @@ class Head(NamedTuple):
     added: Tuple[str, ...] = ()
     old: bool = False                      # it was taken over from the older program, and no place has it yet
     sound: bool = True                     # it can be read
+    stand: str = ""                        # the place of the box where it was made
 
 
 def head(id_: str, said: Any) -> Head:
     if not isinstance(said, dict) or files.number(said.get("v"), 0) > VERSION:
         return Head(id_, sound=False)
-    net, box, added = said.get("net"), said.get("box"), said.get("added")
+    net, box, added, stand = (said.get(k) for k in ("net", "box", "added", "stand"))
     return Head(id_, net if isinstance(net, str) else "", files.number(said.get("at"), 0.0),
                 box if room_book.is_id(box) else "", strengths(said.get("stood")),
-                tuple(filter(is_id, added)) if isinstance(added, list) else (), said.get("old") is True)
+                tuple(filter(is_id, added)) if isinstance(added, list) else (), said.get("old") is True,
+                stand=stand if isinstance(stand, str) else "")
 
 
 def strengths(table: Any) -> Dict[str, int]:

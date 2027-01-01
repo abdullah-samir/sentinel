@@ -401,6 +401,26 @@ def test_another_walk_is_added_and_one_with_other_lines_replaces_it(box):
     assert box.stand.walk != box.id and box.files == [f"{box.stand.walk}.json"], "the one of before is replaced"
 
 
+def test_who_walks_again_because_the_box_says_so_does_not_lose_the_walk_of_the_place_where_it_was(box):
+    """"It is still in the Hall", he says, but it was carried. So the walk does not fit, and he walks once more. Back at the
+    old place the old walk counts again, and "Forget" means both."""
+    box.to("Kitchen").run(MOVED + SOON)
+    assert box.answer("moved", False).ok
+    box.run(KNOWN)
+    assert box.walk["say"] == walk_words.CHANGED
+    box.walks()
+    new = box.stand.walk
+    assert new != box.id and box.files == sorted([f"{box.id}.json", f"{new}.json"]) and box.walk["say"] == ""
+    hall = box.leaves("Study").stand
+    box.run(motion_do_walk.OWNERS_S + 2 * MINUTE)
+    assert box.stand.walk == box.id and box.walk["proof"] == box.proof and box.names("Lab")
+    box.to("Kitchen").until(lambda: box.stand.walk == new)
+    assert box.stand.walk == new and box.stand is not hall
+    assert box.ask("walk_forget").ok
+    box.run(1)
+    assert box.files == [f"{box.id}.json"], "it has a place of its own now"
+
+
 def test_forget_the_walk_is_the_only_thing_that_deletes_it(box):
     box.begins().goes(*ROOMS, seconds=6)
     box.ask("off")
