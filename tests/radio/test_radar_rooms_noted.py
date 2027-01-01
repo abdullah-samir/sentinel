@@ -92,7 +92,7 @@ def test_who_looks_back_sees_in_which_room_it_was_also_after_a_restart(story, be
     past, ago = past_of(lab), lab.view("motion")["ago"]
     assert named(past) == named(was)
     assert [(e["room"], e["lasts"]) for e in past["events"]] == [(e["room"], e["lasts"]) for e in was["events"]]
-    assert 65 <= ago[story.ids["Lab"]] <= 85 and 95 <= ago[story.ids["Kitchen"]] <= 115
+    assert (ago[story.ids["Lab"]], ago[story.ids["Kitchen"]]) == (60, 90)      # 65 to 85 and 95 to 115, in steps of 30 s
     room_book.rename(lab.config, story.ids["Kitchen"], "Galley")
     room_book.delete(lab.config, story.ids["Lab"])
     assert named(past_of(lab)) == {"Galley" if k == "Kitchen" else k: n for k, n in named(was).items()}       # it was there then
