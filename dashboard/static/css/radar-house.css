@@ -172,7 +172,7 @@
   .rd-tray{bottom:8px;gap:6px 8px;padding:8px 10px} .rd-tray .rd-chip{min-height:44px} .rd-tray h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .rd-sel{left:10px;right:10px;bottom:calc(var(--low,60px) + 14px);transform:none;width:auto;max-width:none;padding:8px 8px 8px 14px} .rd-sel>button:not(.rd-x),.rd-sel-more>button:not(.rd-at){min-height:44px;padding:0 12px} .rd-sel{gap:6px} .rd-sel>button:not(.rd-x){padding:0 10px} .rd-sel .rd-x{margin:0 0 0 -2px} .rd-sel-name{flex:1 1 40px;min-width:40px;max-width:none;margin:0}
   .rd-sel>[data-mo=sel-arrows]{display:inline-block} .rd-sel:not(.has-arrows) .rd-pad{display:none} .rd-pad{order:5} .rd-pad button{width:44px;height:44px} .rd-pad>span{padding:0 8px 0 10px}
-  .rd-sel.is-thing .rd-sel-name{flex:1 1 60%;max-width:none} .rd-sel:is(.is-asking,.is-thing) .rd-x{order:1} .rd-sel:is(.is-asking,.is-thing)>:not(.rd-x):not(.rd-sel-name){order:2} .rd-sel.is-thing>.rd-pad{order:5} .rd-sel.is-asking .rd-sel-ask{flex:1 1 100%} .rd-sel .rd-rename{flex:1 1 100%} .rd-sel .rd-rename input{flex:1 1 60px;width:60px;min-height:44px} .rd-sel .rd-rename .btn,.rd-sel .rd-at{min-height:44px} .rd-sel .rd-at{padding-inline:11px} .rd-sel-more{order:9;gap:6px;max-height:196px}
+  .rd-sel.is-thing .rd-sel-name{flex:1 1 calc(100% - 70px);max-width:none} .rd-sel:is(.is-asking,.is-thing) .rd-x{order:1} .rd-sel:is(.is-asking,.is-thing)>:not(.rd-x):not(.rd-sel-name){order:2} .rd-sel.is-thing>.rd-pad{order:5} .rd-sel.is-asking .rd-sel-ask{flex:1 1 100%} .rd-sel .rd-rename{flex:1 1 100%} .rd-sel .rd-rename input{flex:1 1 60px;width:60px;min-height:44px} .rd-sel .rd-rename .btn,.rd-sel .rd-at{min-height:44px} .rd-sel .rd-at{padding-inline:11px} .rd-sel-more{order:9;gap:6px;max-height:196px}
   .rd-aslist{inset:112px 8px 8px;padding-inline:14px} .rd-aslist select{min-height:44px} .rd-live[data-mode=edit] .rd-said{position:fixed;left:10px;right:10px;top:calc(168px + env(safe-area-inset-top));bottom:auto;width:auto;max-width:none;transform:none}
   /* off: the word and its button in one row, then the plan */
   .rd-live.is-off.has-house[data-view=""]:not([data-mode=edit]) .rd-view{display:flex} .rd-live.is-off.has-house .rd-left{display:none}
@@ -183,11 +183,16 @@
 }
 /* the smallest phone (360 x 640): the facts move together, so the plan keeps its place */
 @media screen and (max-width:900px) and (min-height:600px) and (max-height:700px){.rd-live[data-tab=plan] .rd-left{padding-top:8px} .rd-live[data-tab=plan] .rd-first dd:has(>[data-mo=many]){display:none}
-  .rd-cards{max-height:max(320px,calc(100% - var(--house-b,8px)))}
+  .rd-live .rd-cards{max-height:max(320px,calc(100% - var(--house-b,8px)))}
+  .rd-live.is-back[data-view=""] .rd-time>.rd-far{visibility:hidden} .rd-live.is-back[data-view=""] .rd-back{top:8px;right:8px}                       /* looking back: its buttons stand where the time spans stood, so nothing moves and nothing lies under the bar */
   .rd-live[data-tab=plan][data-view=""]:not(.has-ask):has(.rd-floors:not([hidden])) .rd-last,.rd-live.has-ask[data-tab=plan][data-view=""]:not(.is-back) .rd-time{display:none}}             /* a house with floors: what happened waits in History; a question: the last ten minutes wait until it is answered */
+
+@media screen and (max-width:380px){.rd-sel>button:not(.rd-x){padding:0 8px} .rd-sel-name{font-size:15px}}
 
 /* ---- 7. a low window: a card lies on the picture ---- */
 @media screen and (max-height:599px){.rd-live .rd-view{position:relative} .rd-live .rd-cards{position:absolute;z-index:3;left:0;bottom:0;width:min(340px,100%);max-height:100%;overflow:auto;scrollbar-width:thin;border-radius:var(--r-lg)} .rd-live.has-card .rd-last{visibility:hidden}}
+/* ... and the column beside the plan is too low for everything: the word, the question and what is watched first; what happened waits in History */
+@media screen and (min-width:901px) and (min-height:460px) and (max-height:599px){.rd-live:is(.has-ask,:has([data-mo=told]:not([hidden])))[data-view=""] .rd-what,.rd-live.has-ask[data-view=""] :is(.rd-sure,.rd-first dd:has(>[data-mo=many])){display:none}}
 .rd-view:fullscreen :is(.rd-cards,.rd-toldnow .rd-more,.rd-ask,[data-mo=house-edit]){display:none!important}
 
 /* ---- 8. forced colours. Nothing on the plan moves by itself, so less motion has nothing to switch off ---- */

@@ -251,12 +251,10 @@ window.RadarHouse = (function () {
       n.eye.appendChild(make("path", { d: "M1 8.5S4 3.5 9 3.5s8 5 8 5-3 5-8 5-8-5-8-5z" })); n.eye.appendChild(make("circle", { cx: 9, cy: 8.5, r: 2.3 }));
       n.bars = null;
       if (n.more && !upright) { n.bars = make("g", { "class": "pl-bars" }); [0, 1, 2].forEach(function (i) { n.bars.appendChild(make("rect", { x: 6 * i, y: 8 - 4 * i, width: 4, height: 4 * (i + 1), rx: 1 })); }); }
-      /* how long the one line of a low room may become before it meets something */
       n.room = w - 2 * side;
-      if (!n.more && !upright) keys(at).forEach(function (t) { var p = at[t]; if (S.things[t].room === id && Math.abs(p[4] - (Y - size / 3)) < size + 6) n.room = Math.min(n.room, right ? X - p[3] - 16 : p[3] - X - 16); });
       n.few = open(id, right ? X - few : X, Y - size, few, size + small + 6, 10);
       n.g = g; n.said = said; n.size = size; n.small = small; n.right = right; n.X = X; n.Y = Y; n.upright = upright; n.w = (upright ? h : w) - 2 * side; n.whole = r.name;
-      n.box = upright ? [x + pad, Y - Math.max(long, 64), X + (n.more ? small + 8 : 3), Y] : [right ? X - W : X, Y - size, right ? X : X + (n.more ? W : long + 4), Y + (n.more ? small + 9 : 4)];
+      n.box = upright ? [x + pad, Y - Math.max(long, 64), X + (n.more ? small + 8 : 3), Y] : [right ? X - (n.more ? W : long + 4 + eye) : X, Y - size, right ? X : X + (n.more ? W : long + 4 + eye), Y + (n.more ? small + 9 : 4)];
       n.here = keys(S.things).filter(function (t) { return S.things[t].room === id; }).map(function (t) { return S.things[t].name; });
       g.setAttribute("data-room", id); g.setAttribute("tabindex", "0"); g.setAttribute("role", "button");
       if (said !== r.name) g.appendChild(make("title", {}, r.name));
@@ -309,7 +307,12 @@ window.RadarHouse = (function () {
       /* names: the important things first, each where it covers nothing, best inside its own room; what finds no place keeps its sign alone */
       nodes.taken = nodes.fixed.slice();
       keys(nodes.things).sort(function (a, b) { return rank(a) - rank(b); }).forEach(function (k) { if (!V.few || rank(k) < 3) label(k, nodes.taken); });
+      keys(nodes.rooms).forEach(function (id) { line(nodes.rooms[id]); });
       if (!V.finger) keys(nodes.things).forEach(function (k) { var n = nodes.things[k]; if (!n.shown || n.label.textContent !== n.t.name) n.g.appendChild(make("title", {}, n.t.name)); });          /* for the mouse: the whole name */
+    }
+    /* How long the one line of a room may become, with its word, before it meets a sign or a name */
+    function line(n) {
+      if (!n.more && !n.upright) nodes.taken.forEach(function (b) { if (b !== n.box && b[1] < n.Y + 4 && b[3] > n.Y - n.size) n.room = Math.min(n.room, n.right ? b[2] < n.X ? n.X - b[2] - 6 : n.room : b[0] > n.X ? b[0] - n.X - 6 : n.room); });
     }
     /* A name stands beside its sign, best where no line runs through it, best inside its own room */
     function label(k, taken) {
