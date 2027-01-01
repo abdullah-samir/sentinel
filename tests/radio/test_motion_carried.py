@@ -346,6 +346,21 @@ def test_known_again_by_the_first_few_it_listens_to_those_who_come_later(make, m
     assert box.stand.moved and box.question["id"] == "moved", "three of six"
 
 
+def test_without_a_single_strength_it_does_not_take_the_other_place_of_that_room(box):
+    """Two spots in the study, and a walk belongs to one of them. The box stands at the other one, begins again and hears
+    nobody: that says nothing, also after ten minutes."""
+    study = box.stand
+    assert box.leaves("Kitchen").ask("box_room", id=box.room("Study"), carried=False).ok
+    window = box.run(LATE + 4).stand
+    assert window is not study and window.in_ == study.in_ and len(window.stood) == 5
+    window.before = ""                                     # it came there by way of a third spot, or from a trip
+    assert box.part._keep_stand()
+    box.silent(0, 1, 2, 3)
+    box.lab.air.radios[HOME].on = False
+    box.restart(power=True).run(2 * LATE)
+    assert box.stand.id == window.id and [s.id for s in box.part.stands.list] == [study.id, window.id]
+
+
 def test_it_does_not_wait_for_who_is_left_out_and_never_measured(make):
     """He is heard, but the radar does not listen to him. And nobody is asked for the room while it is still looking."""
     box = make(devices=6).learns()

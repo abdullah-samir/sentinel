@@ -311,10 +311,11 @@ class StandOrders(Orders):
         return bool(here.shown or here.walk or here.tests or self.teacher.taught)
 
     def _look_here(self, run: Run) -> None:
-        """Does the box stand at a place that it knows? As long as this one is new, or nothing was learned here."""
+        """Does the box stand at a place that it knows? As long as this one is new, or nothing was learned here. But first
+        its own strengths have to say whether it still stands where it stood the last time."""
         here, waited = self.stand, self.box.mono() - self._since
         new = here.id == self._new and waited < LATE_S
-        if here.walk or self.walk.walking or self._learned_here() and not new:
+        if here.walk or self.walk.walking or run.stood or self._learned_here() and not new:
             self._perhaps = ""
             return
         places, now, lead = self._known_here(here), self._strengths(run), self.things.lead
