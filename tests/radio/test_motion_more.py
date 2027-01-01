@@ -11,6 +11,7 @@ from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_more import (AFTER_FALL_S, CALM_S, DAY_S, FREE_S, MOST, OF_PHONE, RESTS_S,
                                     STEP_S, STEPS, More, Seen)
 from core.radio.motion_plan import FULL, Turns
+from core.radio.motion_run import LINES_S
 from tests.radio.test_motion_watch import begun, lines, view
 
 GOOD = Seen(1.0, 0, 0.0, MOST, asked=MOST)
@@ -256,7 +257,7 @@ def test_the_choice_is_kept_and_shown_and_can_be_taken_back(lab, tmp_path):
 def test_before_it_is_switched_on_the_page_knows_what_to_warn_of(lab):
     key = some(lab)
     lab.engine.parts["motion"].asker.how[key] = Seen(1.0, usual=80.0)
-    lab.run(2)
+    lab.run(LINES_S + 1)                             # what is said of a device is renewed in such steps
     by = {p["key"]: p["more"] for p in view(lab)["map"]["points"]}
     assert "sleeps" in by[key]["warn"] and "already" in by[ROUTER]["cannot"]
 

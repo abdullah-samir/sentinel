@@ -48,7 +48,7 @@ const rows = () => at("ears-list").children.map(li => li.children.slice(0, 2).ma
 const button = (i, name) => at("ears-list").children[i].children.at(-1).children.find(b => b.textContent === name);
 const chips = n => at(n).children.map(b => b.textContent);
 const chip = (n, name) => at(n).children.find(b => b.textContent === name);
-const verbs = () => asked.map(a => a[0].split("/").pop() + " " + a[1]).filter(v => v !== "plan {}");      /* that one the page sends by itself */
+const verbs = () => asked.map(a => a[0].split("/").pop() + " " + a[1]);
 const ok = async (words = "") => { reply({ ok: true, words }); await settle(); };
 const no = async words => { reply({ ok: false, words }); await settle(); };
 const card = (e, more) => live({ ...D.view, ...more, ears: e });
@@ -174,7 +174,7 @@ def test_forget_asks_once_more_and_says_what_becomes_of_the_password(section):
     out = in_browser(PAGE + """
       const open_ = () => el.querySelectorAll('[role="alertdialog"]').find(q => !q.closest("[hidden]")) || null;
       const ask = () => { const q = open_(); return q && q.children.map(e => e.textContent); }, press = words => open_().all().find(b => b.tag === "button" && b.textContent === words).click();
-      card(D.ears); button(1, "Forget").click(); out.push(verbs().length, ask()); card(D.other); out.push(ask() !== null); press("Keep it"); out.push(ask(), verbs().length);
+      card(D.ears); button(1, "Forget").click(); out.push(asked.length, ask()); card(D.other); out.push(ask() !== null); press("Keep it"); out.push(ask(), asked.length);
       card(D.ears); button(1, "Forget").click(); press("Forget it"); out.push(verbs()); await ok("The ear in Kitchen is forgotten."); out.push(at("said-words").textContent);
       return out;""", page=section(running("still", ears=ears()))[1], view=running("still"), ears=ears(ear()), other=ears(ear(waves=43)))
     assert out[0] == 0 and out[1][0] == "Forget the ear in Kitchen?" and out[1][2] == "Forget itKeep it"

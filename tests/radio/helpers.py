@@ -174,6 +174,9 @@ class SimAsker:
     def seen(self) -> dict:
         return {k: replace(self.how.get(k, Seen(1.0)), asked=r) for k, _, r in self.wishes}
 
+    def usual(self) -> dict:
+        return {k: self.how[k].usual if k in self.how else None for k, _, _ in self.wishes}
+
     def answers(self, key: str) -> Optional[float]:
         return 1.0 if any(k == key for k, _, _ in self.wishes) else None
 

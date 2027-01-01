@@ -383,6 +383,11 @@ class Asker:
         with self._lock:
             return {k: r.rate * r.less for k, r in self._round.rows.items()}
 
+    def usual(self) -> Dict[str, Optional[float]]:
+        """After how many milliseconds each of them usually answers; None: not known yet."""
+        with self._lock:
+            return {k: r.usual for k, r in self._round.rows.items()}
+
     def told(self) -> List[Answer]:
         """Every answer since the last call. Between the question and the answer the device has
         confirmed the question to its access point: that is how ``signals/whose.py`` finds out

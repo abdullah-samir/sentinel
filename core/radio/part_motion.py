@@ -1335,8 +1335,9 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         return self.short("off", why, headline, "none", **own)
 
     def _running(self, run: Run, own: dict, to: str) -> dict:
-        state, headline, why, level = self._words(run)
-        own.update(self._shown(run))
+        disturbed, watch = self._disturbed(run), self._watched(run)
+        state, headline, why, level = self._words(run, disturbed, watch)
+        own.update(self._shown(run, disturbed, watch))
         return self.short(state, why.format(to=to), headline, level, **self._joined(own, run))
 
     def _joined(self, own: dict, run: Optional[Run]) -> dict:
@@ -1365,10 +1366,9 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             return question.answer(yes)
         return Answer(False, words.NO_ANSWER)
 
-    def _words(self, run: Run) -> Tuple[str, str, str, str]:
+    def _words(self, run: Run, disturbed: str, watch: dict) -> Tuple[str, str, str, str]:
         """What is said in large letters, and why: state, headline, why, level."""
         state, headline, why, level = RUNNING[run.now]
-        disturbed, watch = self._disturbed(run), self._watched(run)
         if run.now == "paused":
             headline, why = PAUSED[self._pause() or "scan"]
         elif self._turning(run):
@@ -1384,10 +1384,9 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             headline, why, level = self._not_yet(run, headline, why, level)
         return state, headline, why, level
 
-    def _shown(self, run: Run) -> dict:
+    def _shown(self, run: Run, disturbed: str, watch: dict) -> dict:
         """All other fields of the view while it runs."""
         lines, mono = run.lines, self.box.mono()
-        disturbed, watch = self._disturbed(run), self._watched(run)
         places_ = run.sky.places if run.now in ("moving", "still") and not disturbed \
             and not self._turning(run) else None
         phones = self._phones(run)
@@ -1488,9 +1487,12 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def _points(self, run: Run) -> List[dict]:
         """One entry for each device. What is measured is that of the line that speaks for it."""
-        out, how, all_ = [], self.asker.seen(), run.lines.all
-        more, wished = [getattr(self, name) for name in CALLED["point"]], self._wished()
-        chosen, asked, rates, ears = self.watch.now.chosen, run.turns.asked, self.asker.rates(), self.extra.there
+        out, all_, wished = [], run.lines.all, self._wished()
+        more = [getattr(self, name) for name in CALLED["point"]]
+        chosen, asked, ears = self.watch.now.chosen, run.turns.asked, self.extra.there
+        usual, rates = self.asker.usual(), self.asker.rates()
+        if run.is_due("more", self.box.mono(), LINES_S):
+            self._more_anew()
         for row in self.rows.rows(run.lines):
             x, s = all_[row.stands], run.spots.get(row.key)
             if s is None:                              # it came a moment ago
@@ -1503,13 +1505,15 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
                         "picked": bool(chosen) and any(all_[k].ident in chosen for k in row.lines),
                         "used": x.watched and (x.share is not None or row.key in asked or any(
                             all_[k].share is not None or k in asked for k in row.lines[1:])),
-                        "more": self._asked_more(run, row, how, rates, wished),
+                        "more": self._asked_more(run, row, usual, rates, wished),
                         "carried": x.carried() if device.kind == "phone" else None, "near": device.room,
                         "room": self.things.word(x.ident) if stands else None,
                         "in": self.things.shown(x.ident) if stands else None})
             if ears and (letter := "".join(self.extra.letter_of(all_[k].ident) for k in row.lines)[:1]):
                 out[-1]["ear"] = letter                # it has a sign of its own
-            join(out[-1], filter(None, [fields(run, row) for fields in more]))
+            for fields in more:                        # mostly nobody has anything to add
+                if given := fields(run, row):
+                    join(out[-1], (given,))
         return out
 
     @staticmethod

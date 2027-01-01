@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Callable, Container, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core.device_bonds import Bonds
@@ -151,8 +152,12 @@ class Line:
 
     @property
     def lately(self) -> bool:
-        """Was it measured just now? A second that is missing changes nothing."""
-        return any(v is not None for v in list(self.values)[-LATELY_S:])
+        """Was it measured just now? A second that is missing changes nothing. Asked for each line, some times a
+        second: the newest one is looked at first."""
+        for value in islice(reversed(self.values), LATELY_S):
+            if value is not None:
+                return True
+        return False
 
     def steady(self) -> Optional[bool]:
         """Has it kept its strength for minutes? None: not known, or between the two."""

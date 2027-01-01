@@ -444,6 +444,7 @@ for (const flag of ["hidden", "disabled"]) Object.defineProperty(Node.prototype,
     if (yes) this.attrs[flag] = ""; else delete this.attrs[flag];
     if (yes && flag === "disabled" && active === this) active = document.body;   // as Chromium does
   } });
+const NO_PLAN = { rev: 0, guess: false, floors: [["f1", "Ground floor"]], rooms: {}, things: {}, others: [], more: 0, back: 0, after: false };
 let document, window, body, seen, sensors, phone = null, place = {};          // phone: what a window on a phone has besides; place: the address
 function load(tree) {
   const page = new Node(...tree); streams = []; asked = []; every = []; later = []; seen = {};
@@ -459,7 +460,10 @@ function load(tree) {
     console: { error: (...a) => { throw a[1]; } } };
   const EventSource = class { constructor() { this.on = {}; streams.push(this); }
     addEventListener(w, fn) { this.on[w] = fn; } close() {} };
-  const fetch = (url, how) => new Promise(done => { asked.push([url, how.body ? how.body.get("args") : null]);
+  const fetch = (url, how) => new Promise(done => {
+    if (!D.answers && url.endsWith("/motion/plan")) {                    // the page asks for the plan by itself; who does not look at that (`answers`) has a box without one
+      done({ status: 200, json: () => Promise.resolve({ ok: true, words: "", data: NO_PLAN }) }); return; }
+    asked.push([url, how.body ? how.body.get("args") : null]);
     replies.push(reply = (a, status = 200) => done({ status, json: () => Promise.resolve(a) })); });
   const NOW = class extends Date { static now() { return clock; } };
   const run = src => new Function("document", "window", "EventSource", "fetch", "setInterval",
@@ -685,7 +689,7 @@ def test_every_device_can_be_left_out_and_comes_back(section):
       const off = structuredClone(D.view); off.map.points[1].on = false; live(off); out.push(rows()[2], leave().textContent);
       leave().click(); out.push(asked.at(-1));
       return out;""", page=section(RUNS["moving"])[1], view=RUNS["moving"])
-    assert out[:2] == ["Watching all 4 lines", 0], "nothing is made for a list that nobody sees"
+    assert out[:2] == ["Watching all 4 devices", 0], "nothing is made for a list that nobody sees"
     assert out[2] == [["This box", "it listens to all the others"], ["Router", "access point \u00b7 middle"], ["lamp", "middle"],
                       ["Phone 1", "phone, tablet or laptop \u00b7 middle \u00b7 is being carried"], ["Light 1", "middle \u00b7 waits for its turn"]]
     assert out[3:5] == ["Leave out", ["/api/radio/motion/device", '{"key":"d1","on":false}']]

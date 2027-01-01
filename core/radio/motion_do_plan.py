@@ -28,7 +28,8 @@ from core.radio.motion_things import Thing
 from core.radio.parts import Answer
 from core.radio.room_book import NotDone
 
-HOUR = 3600                                # seconds: "2 min ago" stands in a room for so long
+HOUR, AGO_STEP = 3600, 30                  # seconds: "2 min ago" stands in a room for so long; and in such steps the
+#                                            page is told, or the whole view would be another one in every second
 PLACED_MAX, LOOSE_MAX = 200, 60            # things without a line that the page is told: those that stand in a
 #                                            room, and those of the newest scan that stand in none
 FEW_S = 30.0                               # between two looks for rooms through which few lines pass
@@ -183,7 +184,7 @@ class PlanOrders(Orders):
         for room, at in (*self._lit_card.items(), *self._lit_at.items()):
             id_, ago = self._plan_room(room), int(run.at - at)
             if id_ and id_ != now and 0 <= ago <= HOUR:
-                out[id_] = min(ago, out.get(id_, HOUR))
+                out[id_] = min(max(1, ago - ago % AGO_STEP), out.get(id_, HOUR))       # 0 would be "never"
         return out
 
     def _lit_look_for_few(self, run: Run) -> None:

@@ -432,10 +432,20 @@ def test_the_room_that_is_named_is_lit_and_told_afterwards(walked):
     lab.house.he("")
     lab.run(30)
     v = lab.view("motion")
-    assert v["lit"] == {"named": "", "also": []} and 15 <= v["ago"][ids["Kitchen"]] <= 32
+    assert v["lit"] == {"named": "", "also": []} and v["ago"][ids["Kitchen"]] in (1, 30)
+    told = [lab.run(1).view("motion")["ago"][ids["Kitchen"]] for _ in range(70)]
+    assert told == sorted(told) and set(told[2:]) <= {30, 60, 90, 120} and len(set(told)) <= 4, "in steps of half a minute"
     at = lab.engine.parts["motion"]._lit_at
     at[ids["Kitchen"]] -= 3600                                    # an hour later nobody asks for it any more
     assert ids["Kitchen"] not in lab.run(2).view("motion")["ago"]
+
+
+def test_the_view_is_not_another_one_only_because_time_passes(walked):
+    """Whenever something in it is another one, all of it is written anew and goes to every page that is open."""
+    lab, seen = walked, []
+    for _ in range(41):
+        seen.append({k: x for k, x in lab.run(1).view("motion").items() if k != "at"})
+    assert seen[-1]["ago"] and sum(a == b for a, b in zip(seen, seen[1:])) >= 26
 
 
 def test_movement_in_a_deleted_room_lights_nothing_and_after_bring_back_that_room(walked):

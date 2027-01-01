@@ -8,8 +8,7 @@ import shutil
 
 import pytest
 
-from core.radio.motion_words import UNSURE, likely
-from core.radio.motion_rooms import Guess
+from core.radio.motion_room_words import NOT_SURE, where
 from tests.radio.test_radar_page import (  # noqa: F401 - section and site are fixtures
     EVIL, POINTS, find, in_browser, off, rooms, running, section, site, text)
 
@@ -80,7 +79,7 @@ def test_the_way_to_the_walk_stands_under_set_up(section):
 
 
 def test_a_likely_room_stands_where_the_side_stood(section):
-    say = likely(Guess("Kitchen", .8))
+    say = where("Kitchen", ())
     part, _, _ = section(running("moving", where=say, rooms=rooms(say="", proof=PROOF)))
     assert text(next(find(part, mo="where"))) == say == "Kitchen, likely."
 
@@ -346,7 +345,7 @@ def test_a_room_that_it_names_is_written_large_and_never_after_the_movement(sect
 
 @needs_node
 def test_the_same_shows_with_a_script_as_without_one(section):
-    unsure = running("moving", where=UNSURE, rooms=home("Kitchen", "Hall", "Office", proof=PROOF, unsure=True))
+    unsure = running("moving", where=NOT_SURE, rooms=home("Kitchen", "Hall", "Office", proof=PROOF, unsure=True))
     out = in_browser(PAGE + """
       live(D.unsure); edge(el, "rooms").click(); out.push(at("where").textContent, at("box-room").textContent, at("rooms").children.length); return out;""",
                      page=section(running("still"))[1], still=running("still"), unsure=unsure, id=ID)

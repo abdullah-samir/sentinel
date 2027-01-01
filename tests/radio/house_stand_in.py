@@ -1410,6 +1410,7 @@ class House:
             order = self.order(keys)
             at = {k: i for i, k in enumerate(keys)}
             for i, (state, letters, *more) in enumerate(d["rows"]):
+                more = more[:3]                        # the rooms are those of this home, not those of the real radar below it
                 line = "".join((letters[n] if (n := at.get(k, 999)) < len(letters) else "-") for k in order).rstrip("-")
                 lit = self.was_lit(now - len(d["rows"]) + 1 + i)
                 if state in "mM" and lit is not None and self.noted != "before":

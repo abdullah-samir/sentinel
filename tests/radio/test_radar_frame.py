@@ -87,8 +87,8 @@ def test_the_plan_is_chosen_by_itself_as_soon_as_there_are_two_rooms_and_a_choic
 def test_a_page_of_a_box_without_rooms_is_as_it_was(section):  # noqa: F811
     out = in_browser(CANVAS + DRAWER + """
       live(D.view); out.push(el.dataset.tab, el.className.includes("has-house"), asked.filter(a => a[0].endsWith("/plan")).length);
-      at("tabs").children[2].click(); out.push(el.dataset.tab); return out;""", page=whole(section(RUNS["still"])), view=RUNS["still"])
-    assert out == ["sonar", False, 0, "waves"]
+      at("tabs").children[2].click(); out.push(el.dataset.tab); return out;""", page=whole(section(RUNS["still"])), view=RUNS["still"], answers={})
+    assert out == ["sonar", False, 1, "waves"], "the plan is asked for once: somebody may want to begin one"
 
 
 # --------------------------------------------------------------------------- #
