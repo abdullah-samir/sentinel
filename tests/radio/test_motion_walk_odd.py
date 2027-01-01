@@ -90,7 +90,7 @@ class Radar(WalkOrders):
         self.signals = types.SimpleNamespace(levels=lambda lines: world.levels(), state=lambda at: {"state": "on"})
         self.teacher, self.trial = types.SimpleNamespace(lesson=None), types.SimpleNamespace(stop=lambda: None)
         self.wish, self.run, self._since = types.SimpleNamespace(on=True), None, world.steady
-        self.unkept = False
+        self.unkept, self.unsaved = False, {}
         self._start_walk()
         self._enter_walk(None, NET)
 
