@@ -13,7 +13,6 @@ else is a question. It looks again when the list of the own radios changes, and 
 more it takes apart itself, without a "no". It does nothing by itself while the list of the bonds, or one that was put
 aside, could not be read: there may have been a "no" in it.
 """
-# While the house view is built this file belongs to part O.
 from __future__ import annotations
 
 import logging
@@ -24,10 +23,9 @@ from typing import (Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Op
 from core import device_bonds, device_names
 from core.device_bonds import BOX as BY_BOX, YOU, Bond, Bonds
 from core.device_kinds import ROUTERS, called
-from core.oui import mac_key
 from core.radio import motion_words as words, one_box, places, room_book
 from core.radio.known import Home, Known
-from core.radio.motion_lines import ROUTER, Line
+from core.radio.motion_lines import Line
 from core.radio.motion_map import is_stranger
 from core.radio.motion_one import Row, Whole
 from core.radio.motion_run import AGAIN_S, RANKS, Orders, Question, Run

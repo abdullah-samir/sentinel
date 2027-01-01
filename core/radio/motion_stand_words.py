@@ -6,6 +6,7 @@ from __future__ import annotations
 UNSAVED = "The last change is not saved. The card may be full."
 AGAIN = "Try again"
 SAVED = "It is saved."
+TRIES = "It is tried once more."
 BOX_ROOM = "In which room does this box stand?"
 FACES = "Does the box face the same way as before?"
 FACES_YES = "The directions count again."
@@ -54,5 +55,5 @@ def _in(room: str) -> str:
 
 
 __all__ = ["AGAIN", "BOX_ROOM", "FACES", "FACES_NO", "FACES_YES", "LOOK", "NEW_PLACE", "NO_ROOM", "SAVED",
-           "SEEMS_MOVED", "TOO_LATE", "UNSAVED", "WHICH_ANSWER", "as_before", "back", "is_still", "moved", "same",
+           "SEEMS_MOVED", "TOO_LATE", "TRIES", "UNSAVED", "WHICH_ANSWER", "as_before", "back", "is_still", "moved", "same",
            "stands", "still_there"]

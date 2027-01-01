@@ -1349,7 +1349,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
     def _question(self, run: Optional[Run]) -> Optional[Question]:
         """Many things could be asked at once. The box asks one: the first by its rank that nobody has put
         away."""
-        asked = [x for each in self._each("question", run) for x in each if not self.kept.rests(x[1].id)]
+        asked = [x for each in self._each("question", run) for x in each if not self.kept.rests(x[1].rests_as)]
         return min(asked, key=lambda x: x[0])[1] if asked else None
 
     def _do_answer(self, args: dict) -> Answer:
@@ -1358,8 +1358,8 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         question, yes = self._question(self.run), args.get("yes")
         if question is None or question.id != args.get("id"):
             return Answer(False, words.ANSWERED)
-        if (yes == "later" or yes is False) and question.no == LATER:
-            kept = self.kept.put_away(question.id)
+        if question.no == LATER and yes in (False, "later") or question.later and yes == "later":
+            kept = self.kept.put_away(question.rests_as)
             return Answer(kept, "" if kept else words.NOT_SAVED)
         if yes is True and question.yes or yes is False and question.no:
             return question.answer(yes)

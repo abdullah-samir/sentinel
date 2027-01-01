@@ -253,6 +253,15 @@ def test_not_saved_can_only_be_tried_again(radar):
 
 
 @needs_node
+def test_a_question_that_still_stands_after_its_answer_is_there_again(radar):
+    """"Try again": the box writes beside everything else, and the card may refuse it once more."""
+    h = House().scene("q-unsaved")
+    out = radar(h, ASKED + """press("ask-yes"); await box(); live(D.view); const out = [!!strip()]; run(); live(D.view); out.push(strip()[0]);
+      press("ask-yes"); await box(); live({ ...D.view, question: null }); run(); out.push(strip()); return out;""", {"answer": {"ok": True, "words": "It is tried once more."}})
+    assert out == [False, "The last change is not saved.", None]
+
+
+@needs_node
 def test_the_room_of_the_box_is_tapped_on_the_plan(radar):
     out = radar(House().scene("7"), ASKED + f"""
       press("ask-yes"); run(); const out = [strip(), svg().attrs.class.includes("is-pick"), is()[1]]; press("ask-no"); run(); out.push(strip()[0], svg().attrs.class.includes("is-pick"));

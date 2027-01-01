@@ -5,7 +5,6 @@ out in ``motion_more.py``; whom he has chosen, ``motion_kept.py`` keeps.
 He chooses a device, not a line: the wish hangs on the first of its entries (its lead), and so does what is
 found out. Of a device with two addresses only the one is asked that is heard better: two would cost twice
 and show the same way."""
-# While the house view is built this file belongs to part O.
 from __future__ import annotations
 
 from dataclasses import replace

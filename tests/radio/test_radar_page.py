@@ -12,8 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from core.radio.motion_words import (GOES_ON, IS_OFF, PAUSED, RUNNING, WALK_INVITE, goes_on_in,
-                                     watching)
+from core.radio.motion_words import GOES_ON, IS_OFF, PAUSED, RUNNING, goes_on_in, watching
 from core.radio.parts import complete
 from dashboard.radio import RADAR, scripts
 from tests.radio.helpers import Lab
@@ -35,7 +34,9 @@ def view(state="off", headline="", why="", level="none", **more):
                      "map": {"points": []}, "looked": False, "beside": False, "lines": [], "found": 0,
                      "using": 0, "waits": 0, "helping": [], "where": "", "places": None, "people": None,
                      "carried": None, "round": None, "teach": None, "exam": None, "many": "", "still": [], "still_say": "",
-                     "turning": [], "turning_say": "", "speed": None, "signals": None, "test": None, "watch": None, **more}, 5.0)
+                     "turning": [], "turning_say": "", "speed": None, "signals": None, "test": None, "watch": None,
+                     "question": None, "unread": "", "rooms": rooms(), "alike": [], "ago": {}, "few": [],
+                     "plan": {"rev": 0, "rooms": 0, "guess": False, "stamp": "0.0"}, "lit": {"named": "", "also": []}, **more}, 5.0)
 
 
 def watch(rings=(1, 2, 3), on=4, of=4, only=False, chosen=0, hand=0, quiet="", none=""):
@@ -45,8 +46,12 @@ def watch(rings=(1, 2, 3), on=4, of=4, only=False, chosen=0, hand=0, quiet="", n
 
 
 def point(key, name="", kind="fixed", x=.5, y=.5, **more):
+    stands = None if kind in ("phone", "light") else ""
+    asked = None if kind == "light" else {"on": False, "is": "off", "why": "", "left": 0, "asked": 0, "heard": 0,
+                                          "say": "", "warn": "", "cannot": ""}
     return {"key": key, "name": name, "kind": kind, "x": x, "y": y, "known": True, "ring": 2, "used": True,
-            "on": True, "watched": True, "picked": False, "carried": None, "near": "", **more}
+            "on": True, "watched": True, "picked": False, "carried": None, "near": "", "room": stands, "in": stands,
+            "more": asked, **more}
 
 
 POINTS = [point("router", "Router", "router", .4, .5), point("d1", "lamp", x=.6, y=-.2),
@@ -59,9 +64,11 @@ OFFER = ["Living room", "Kitchen", "Bedroom", "Bathroom", "Hallway"]
 
 
 def rooms(**more):
-    """What the box says of its rooms: here nobody has walked through them yet."""
-    return {"box": "", "offer": OFFER, "given": 0, "say": WALK_INVITE, "proof": None, "now": None,
-            "unsure": False, "gave_up": False, "walk": None, **more}
+    """What the box says of its rooms: here nobody has made one yet."""
+    return {"home": {"id": "", "new": False}, "list": [], "gone": [], "ready": OFFER, "watched": [], "likely": False,
+            "tells": "", "tells_say": {"word": "", "small": "", "note": ""}, "draft": None, "busy": False, "box": "",
+            "box_id": "", "say": "", "proof": None, "now": None, "unsure": False, "gave_up": False, "given": 0,
+            "walk": None, **more}
 
 
 def running(now, **more):

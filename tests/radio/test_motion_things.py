@@ -73,10 +73,15 @@ def low(*macs):
     return [m.lower() for m in macs]
 
 
+def put(things, ident, room):
+    """Into the room of this name, as the order ``room`` does it; "" into none."""
+    things.put_in(ident, room_book.typed(things._box.config, room)[0].id if room else "")
+
+
 # --------------------------------------------------------------------------- in which room
 def test_a_room_has_two_ids_and_one_name(box, things):
-    things.put(LAMP, "Kitchen")
-    things.put(PLUG, "Dining corner")
+    put(things, LAMP, "Kitchen")
+    put(things, PLUG, "Dining corner")
     kitchen, corner = things.written(LAMP), things.written(PLUG)
     room_book.join(box.config, corner, kitchen)
     room_book.rename(box.config, kitchen, "Galley")
@@ -93,19 +98,20 @@ def test_an_access_point_stands_where_the_device_beside_its_address_does(box, th
     places.set_place(box.config, NET.lower(), "Hall, On the wall")
     things.look()
     assert things.word(NEAR.lower()) == "Hall" and things.word(FAR.lower()) == ""
-    things.put(NEAR.lower(), "Study")                      # and there it is written, too
-    assert places.places(box.config)[NET.lower()]["place"] == "Study" and things.word(NET.lower()) == "Study"
-    things.put(NEAR.lower(), "")
-    assert places.places(box.config) == {} and things.word(NEAR.lower()) == ""
+    put(things, NEAR.lower(), "Study")                      # and there it is written, too
+    assert places.places(box.config)[NET.lower()]["place"] == "Study, On the wall" and things.word(NET.lower()) == "Study"
+    put(things, NEAR.lower(), "")                          # out of every room; what is written beside it stays
+    assert [x["place"] for x in places.places(box.config).values()] == ["On the wall"]
+    assert things.word(NEAR.lower()) == things.word(NET.lower()) == ""
 
 
-def test_the_spot_stays_while_the_room_does(box, things):
+def test_the_spot_stays_also_in_another_room(box, things):
     places.set_place(box.config, LAMP, "Kitchen, On a shelf")
     things.look()
-    things.put(LAMP, "kitchen")
+    put(things, LAMP, "kitchen")
     assert places.places(box.config)[LAMP.lower()]["place"] == "Kitchen, On a shelf"
-    things.put(LAMP, "Hall")
-    assert places.places(box.config)[LAMP.lower()]["place"] == "Hall"
+    put(things, LAMP, "Hall")
+    assert places.places(box.config)[LAMP.lower()]["place"] == "Hall, On a shelf"
 
 
 def test_one_spelling_for_one_room_that_of_the_list(box, things):
@@ -113,7 +119,7 @@ def test_one_spelling_for_one_room_that_of_the_list(box, things):
     places.set_place(box.config, LAMP, "Sewing room", 5.0)
     places.set_place(box.config, PLUG, "sewing ROOM", 9.0)
     things.look()
-    assert things.word(LAMP) == things.word(PLUG) == "Sewing room" and things.used() == ["sewing ROOM", "Sewing room"]
+    assert things.word(LAMP) == things.word(PLUG) == "Sewing room"
 
 
 def test_a_room_that_is_only_a_word_has_the_newest_spelling(tmp_path, table):
@@ -132,10 +138,10 @@ def test_who_stands_in_a_room_of_another_home_stands_in_none_here(box, things):
     assert (things.word(LAMP), things.shown(LAMP), things.written(LAMP)) == ("Kitchen", kitchen, kitchen)
     room_book.enter(box.config, "02:00:00:00:99:01")
     things.look()
-    assert (things.word(LAMP), things.shown(LAMP), things.written(LAMP)) == ("", "", "") and things.used() == []
+    assert (things.word(LAMP), things.shown(LAMP), things.written(LAMP)) == ("", "", "")
     room_book.enter(box.config, NET)
     things.look()
-    assert things.shown(LAMP) == kitchen and things.used() == ["Kitchen"]
+    assert things.shown(LAMP) == kitchen and things.word(LAMP) == "Kitchen"
 
 
 def test_a_room_by_its_id_and_all_of_it_taken_back(box, things):
@@ -166,10 +172,10 @@ def test_a_bound_device_has_the_name_and_the_room_of_its_first_entry_that_has_on
     bind(box, things, FAR, NET, NEAR)
     assert {things.lead(m) for m in (FAR, NEAR, NET)} == {NET.lower()} and things.lead(LAMP) == LAMP.lower()
     assert {things.word(m) for m in (FAR, NEAR, NET)} == {"Kitchen"} and things.name(NEAR) == "Old box"
-    things.put(NEAR, "Hall")                               # it is written at the lead, and the others keep what they had
+    put(things, NEAR, "Hall")                               # it is written at the lead, and the others keep what they had
     now = {k: v["place"] for k, v in places.places(box.config).items()}
     assert now == {NET.lower(): "Hall", FAR.lower(): "Kitchen"} and things.word(FAR) == "Hall"
-    things.put(FAR, "")                                    # taken away under all entries, or the kitchen would come up
+    put(things, FAR, "")                                    # taken away under all entries, or the kitchen would come up
     assert places.places(box.config) == {} and things.word(NET) == ""
 
 

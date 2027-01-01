@@ -533,8 +533,7 @@ def home_apart(config, old: str, new: str) -> None:
     book = room_book.load(config)
     nets = next((h.nets for h in book.homes if h.id == new), ())
     # Where a room was made says it, not where it is now: some of them stay joined to those of the other home.
-    ours = {r.id for r in book.rooms                                       # J: ``Room.net`` comes with part R
-            if (net in nets if (net := getattr(r, "net", "")) else r.home == new)}
+    ours = {r.id for r in book.rooms if (r.net in nets if r.net else r.home == new)}
 
     def drawn_there(plan: Plan) -> bool:
         return 2 * sum(r in ours for r in plan.rooms) > len(plan.rooms)

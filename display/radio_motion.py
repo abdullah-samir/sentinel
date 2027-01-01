@@ -41,7 +41,7 @@ WORDS = {"begins": ("Listening", "a few seconds", "It answers soon."),
          "unsure": ("Cannot tell", "no clear answer yet", "It goes on by itself."),
          "disturbed": ("Disturbed", "cannot tell now", "It goes on by itself."),
          "paused": ("Paused", "a scan is running", "It goes on by itself."),
-         "part": ("Quiet", "on {n} lines", "Moved {t} ago."),
+         "part": ("Quiet", "on {n} devices", "Moved {t} ago."),
          "nothing": ("No line left", "nothing to watch", "Choose at least one.")}
 READING = ("Reading", "", "It goes on by itself.")
 NEVER = "none noticed yet"                     # nothing has moved since it was switched on
@@ -252,7 +252,7 @@ class MotionPanel(RadioPart):
             "all" if len(named) == len(RINGS) else "+".join(RINGS[n] for n in named) or "none"
         asked = m.job and m.job.what == "radio watch"
         return parts.row("lines", "Lines", value=which, ok="next",
-                         sub="One moment" if asked else f"{on:.0f} of {of:.0f} watched",
+                         sub="One moment" if asked else f"{on:.0f} of {of:.0f} devices",
                          on_ok=lambda app: self.ask(app, "watch", next=True))
 
     def _rooms(self, m: Model, v: dict) -> List[Block]:

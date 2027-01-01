@@ -13,7 +13,6 @@ The places themselves, and how one is known again, are in ``motion_stands.py``; 
   in which room the box stands nobody tells him another one.
 
 ``self.stand`` is the place of now. Whenever it is another one, every ``_moved_*`` is called."""
-# While the house view is built this file belongs to part S.
 from __future__ import annotations
 
 import logging
@@ -45,8 +44,9 @@ class StandOrders(Orders):
         self._carried_from: Optional[Tuple[float, Stand]] = None       # "I carried it", and when that was
         self._rooms_of: Tuple[int, room_book.Book] = (-1, room_book.Book())        # see _book
         # What could not be written although nobody has asked for it: a name, and what tries it again. True: it is on
-        # the card now. Every part may put something here, and the owner is told that something is not saved.
-        self.unsaved: Dict[str, Callable[[], bool]] = {}
+        # the card now; None: it is being tried beside the engine. Every part may put something here, and the owner is
+        # told that something is not saved.
+        self.unsaved: Dict[str, Callable[[], Optional[bool]]] = {}
         self._unsaved_due = 0.0
 
     def _enter_stands(self, run: Optional[Run], net: str) -> None:
@@ -147,13 +147,16 @@ class StandOrders(Orders):
         if self.places.net and not self._keep_all():
             self.unsaved["stands"] = self._keep_all
 
-    def _write_again(self) -> bool:
-        self.unsaved = {name: again for name, again in self.unsaved.items() if not again()}
-        return not self.unsaved
+    def _write_again(self) -> Optional[bool]:
+        """As each of them says it; of all of them: False when one of them could not be saved, else None when one is
+        still being tried."""
+        said = {name: again() for name, again in self.unsaved.items()}
+        self.unsaved = {name: again for name, again in self.unsaved.items() if not said[name]}
+        return False if False in said.values() else None if None in said.values() else True
 
     def _save_again(self, _yes: bool) -> Answer:
         done = self._write_again()
-        return Answer(done, say.SAVED if done else words.NOT_SAVED)
+        return Answer(done is not False, say.SAVED if done else say.TRIES if done is None else words.NOT_SAVED)
 
     def _many(self, run: Run) -> bool:
         """Are there devices enough beside the router that it would help to know where they stand?"""

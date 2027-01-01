@@ -16,7 +16,7 @@ ONE_MOMENT = "One moment."
 NO_DRAFT = "There is no walk that waits."
 WHAT = "Go on, finish it, or drop it?"
 TOO_LITTLE = "That is too little to finish. Go into at least two rooms twice."
-UNSAVED, AGAIN = "Your walk is not saved. The card may be full.", "Try again"
+UNSAVED = "Your walk is not saved. The card may be full."
 
 # Why a walk that was interrupted cannot go on.
 ELSEWHERE = "The box stands somewhere else now, so the walk cannot go on."

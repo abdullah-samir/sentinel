@@ -420,8 +420,8 @@ def test_nothing_jumps_while_the_answer_changes():
 # which lines count
 # --------------------------------------------------------------------------- #
 def test_quiet_is_said_of_the_lines_that_are_watched_and_never_of_the_whole_place():
-    assert words(shown("part")).startswith("Quiet on 6 lines  Moved 3 min ago.")
-    assert words(shown("chosen")).startswith("Quiet on 2 of 3 lines  None noticed yet.")
+    assert words(shown("part")).startswith("Quiet on 6 devices  Moved 3 min ago.")
+    assert words(shown("chosen")).startswith("Quiet on 2 of 3 devices  None noticed yet.")
     assert words(shown("nothing")).startswith("No line left nothing to watch  Choose at least one.")
     assert "Quiet" not in words(shown("nothing"))
     for state in ("part", "chosen", "nothing"):
@@ -429,8 +429,8 @@ def test_quiet_is_said_of_the_lines_that_are_watched_and_never_of_the_whole_plac
 
 
 def test_the_row_says_which_lines_count():
-    row = {"still": "Lines all 8 of 8 watched", "part": "Lines near+middle 6 of 8 watched",
-           "chosen": "Lines chosen (3) 3 of 8 watched", "nothing": "Lines none 0 of 8 watched"}
+    row = {"still": "Lines all 8 of 8 devices", "part": "Lines near+middle 6 of 8 devices",
+           "chosen": "Lines chosen (3) 3 of 8 devices", "nothing": "Lines none 0 of 8 devices"}
     for state, said in row.items():
         block = next(b for b in blocks(shown(state)) if b.name == "lines")
         assert texts(block) == said

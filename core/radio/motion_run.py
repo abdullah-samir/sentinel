@@ -184,7 +184,7 @@ class Orders:
     place: "Place"                         # ... and the one of now: who has which key there
     stands: "Stands"                       # the places where the box stands and stood ...
     stand: "Stand"                         # ... and the one of now, never None
-    unsaved: Dict[str, Callable[[], bool]]             # what could not be written, and what tries it again
+    unsaved: Dict[str, Callable[[], Optional[bool]]]   # what could not be written, and what tries it again
     things: "Things"                       # the devices of the home: who is who, and in which room each stands
     rows: "Rows"                           # ... and which of the lines of now belong to one of them
     walk: "RoomWalk"                       # the walk, and what it has taught
@@ -243,9 +243,15 @@ class Question(NamedTuple):
     no: str = ""                           # "": there is only one. ``LATER`` puts the question away
     opens: str = ""                        # what the page opens after "yes"; "": it sends the answer, and is done
     answer: Callable[[bool], Answer] = lambda yes: Answer(True)            # what follows, when nothing opens
+    later: str = ""                        # the name under which it may be put away, although "no" means something
+    #                                        else: that of the one walk, so that the next one is asked about
 
     def shown(self) -> Dict[str, str]:
         return {"id": self.id, "say": self.say, "yes": self.yes, "no": self.no, "opens": self.opens}
+
+    @property
+    def rests_as(self) -> str:
+        return self.later or self.id
 
 
 LATER = "Not now"                          # as the word for "no": the question comes again after thirty days

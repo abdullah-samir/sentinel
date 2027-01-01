@@ -12,7 +12,6 @@ files in ``motion_walks.py``. Here all of them come together with the place wher
 * **Whatever takes long or touches the card is done beside the engine** (``Desk``), one piece after the other. In
   between the page says "One moment."
 * **A walk that no place names** is not lost either (:meth:`WalkOrders._nobodys_walk`)."""
-# While the house view is built this file belongs to part W.
 from __future__ import annotations
 
 import logging
@@ -25,7 +24,7 @@ from core.radio.motion_one import Row
 from core.radio.motion_rooms import BOX, FEW_ROOMS, MANY_ROOMS, ROOMS_MAX, ROOMS_MIN, plain
 from core.radio.motion_run import LATER, RANKS, Orders, Question, Run
 from core.radio.motion_stands import Stand, which
-from core.radio.motion_walk import YOUNG_S, About, Ears, Going, RoomWalk, finished, read, seconds_ago
+from core.radio.motion_walk import YOUNG_S, About, Going, RoomWalk, finished, read, seconds_ago
 from core.radio.motion_walks import AGAIN_S, DRAFT, Desk, Head, Walks, head, new_id, too_many
 from core.radio.parts import Answer
 from core.radio.room_book import same_room
@@ -70,6 +69,10 @@ class WalkOrders(Orders):
         """Also in every second of a day in which nobody uses the radar. So nothing here looks at a file, and what is as it
         was a second ago costs one comparison."""
         self._desk.turn()
+        if self._not_kept():
+            self.unsaved["walk"] = self._keep_again        # the owner hears of it (``motion_do_stands.py``)
+        else:
+            self.unsaved.pop("walk", None)
         self._heed_rooms()
         self._whose_walk()
         mono = self.box.mono()
@@ -131,13 +134,12 @@ class WalkOrders(Orders):
         return {}
 
     def _question_walk(self, run: Optional[Run]) -> List[Tuple[int, Question]]:
-        out = [self._ask_to_save()] if self._over and "keep" in self._desk.failed else []
         if self.walk.draft and not self.walk.busy:
-            out += self._ask_draft(run)
-        elif run and self._wants_walk(run):
+            return self._ask_draft(run)
+        if run and self._wants_walk(run):
             say = walk_words.INVITE if self.walk.fits else walk_words.CHANGED
-            out.append((RANKS["walk"], Question("walk", say, walk_words.BEGIN, LATER, opens="walk")))
-        return out
+            return [(RANKS["walk"], Question("walk", say, walk_words.BEGIN, LATER, opens="walk"))]
+        return []
 
     def _end_walk(self, run: Run) -> None:
         self._interrupt()
@@ -405,11 +407,18 @@ class WalkOrders(Orders):
             stand.walk = before
         self._whose_walk()
 
-    def _ask_to_save(self) -> Tuple[int, Question]:
-        def again(_yes: bool) -> Answer:
-            self._desk.hurry()
-            return Answer(True, "")
-        return RANKS["unsaved"], Question("unsaved", walk_words.UNSAVED, walk_words.AGAIN, answer=again)
+    def _not_kept(self) -> bool:
+        """Is there a walk that the card has refused: one that is over, or one that waits?"""
+        failed = self._desk.failed
+        return bool(failed) and (self._over is not None and "keep" in failed
+                                 or self.walk.draft is not None and "draft" in failed)
+
+    def _keep_again(self) -> Optional[bool]:
+        """Somebody wants it to be tried once more. It is done beside the engine, so nobody knows yet whether it goes."""
+        if not self._not_kept():
+            return True
+        self._desk.hurry()
+        return None
 
     # --- a walk that was interrupted -------------------------------------------------------------
     def _can_go_on(self, run: Optional[Run]) -> Tuple[bool, str]:
@@ -448,7 +457,8 @@ class WalkOrders(Orders):
             # A moment ago the second button may have been "Finish": nobody drops a walk because of that.
             before = on or self.box.mono() - self._draft_could < JUST_S
             return self._do_walk_more({"do": ("on" if yes_ else "finish") if before else "finish" if yes_ else "drop"})
-        return [(RANKS["draft"], Question("draft", walk_words.interrupted(draft.twice, why), yes, no, answer=answer))]
+        return [(RANKS["draft"], Question("draft", walk_words.interrupted(draft.twice, why), yes, no, answer=answer,
+                                          later=f"draft {draft.about.id}"))]
 
     def _do_walk_more(self, args: dict) -> Answer:
         """What becomes of the walk that was interrupted: ``do`` "on", "finish" or "drop"."""

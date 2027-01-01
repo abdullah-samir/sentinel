@@ -38,7 +38,6 @@ from core.radio.motion_one import Rows, age
 from core.radio.room_book import same_room
 
 BOX = "box"                                # the box itself, as an entry and as a key
-OFFER = 30                                 # places that somebody has named, to be offered again
 CARRIED = ("phone", "computer")            # these stand only where the owner says so
 
 
@@ -142,8 +141,6 @@ class Things:
         d = book.by_key(own) or book.by_mac(own)
         return tuple(dict.fromkeys((*self.bonds.of(d.key), own))) if d else (own,)
 
-    _entries = entries                     # J: parts L and R still call it so; goes with them
-
     def name(self, ident: str) -> str:
         """What the owner calls this device, "" when he calls it nothing."""
         return self.bonds.first(self._names, self.entry(ident)) or ""
@@ -205,34 +202,17 @@ class Things:
             self._placed[ident] = (self.bonds.first(self._said, self.entry(ident)) or {}).get("place", "")
         return self._placed[ident]
 
-    def put(self, ident: str, room: str) -> None:
-        """Into the room of this name, "" into none. The spot ("on a shelf") stays while the room does. It is
-        written at the lead; who is taken out of his room is it under all his entries, or an old room of
-        another one would come up. OSError and ValueError as in ``places.set_place``."""
-        config, room = self._box.config, places.room_of(room)
-        if room and same_room(self.word(ident)) == same_room(room):
-            return
-        first, *others = self.entries(ident)
-        if room and self.bonds.bond(first):
-            others = []                    # they keep what they have, for the day when they are taken apart
-        places.forget(config, others if room else [first, *others])
-        if room:
-            places.set_place(config, first, room, self._box.now())
-        self.look()
-
     def put_in(self, ident: str, id_: str) -> Dict[str, Optional[dict]]:
-        """Into the room with this id, "" into none, as :meth:`put`; but what is written beside the room stays.
-        Returns what ``places.put_back`` needs to undo it."""
-        first, *others = self._entries(ident)
+        """Into the room with this id, "" into none; what is written beside the room ("on a shelf") stays. It is
+        written at the lead; who is taken out of his room is it under all his entries, or an old room of another
+        one would come up. Returns what ``places.put_back`` needs to undo it. OSError and ValueError as in
+        ``places.set_rooms``."""
+        first, *others = self.entries(ident)
         if id_ and self.bonds.bond(first):
-            others = []
+            others = []                    # they keep what they have, for the day when they are taken apart
         before = places.set_rooms(self._box.config, {**dict.fromkeys(others, ""), first: id_}, self._box.now())
         self.look()
         return before
-
-    def used(self) -> List[str]:
-        """The owner's own words for rooms, the newest first."""
-        return list(dict.fromkeys(filter(None, map(places.room_of, places.used(self._said, OFFER)))))
 
     # --- what the page calls it -----------------------------------------------------------------
     def _router(self) -> str:

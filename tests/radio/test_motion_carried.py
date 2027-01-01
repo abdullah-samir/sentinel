@@ -287,7 +287,7 @@ def test_who_says_little_is_written_down_later(box, monkeypatch):
 
 
 def test_one_metre_aside_it_is_the_same_place_and_small_moves_lose_nothing(box):
-    """Six times 4 dB: each step is the same place. Whether the walk still counts its own strengths say (part W)."""
+    """Six times 4 dB: each step is the same place. Whether the walk still counts its own strengths say."""
     study = box.stand.id
     for n in range(1, 7):
         box.to("Study", beside=4 * n).run(3)
@@ -488,7 +488,7 @@ def test_two_buildings_with_a_place_each(box):
 
 # --------------------------------------------------------------------------- a new router at home
 def joins(box, net=HOME_2, home_of=HOME):
-    """As part R does it: this network belongs to that home."""
+    """As the list of rooms does it: this network belongs to that home."""
     config, one = box.lab.config, room_book.load(box.lab.config).home_of(home_of)
 
     def change(book):
@@ -526,7 +526,7 @@ def test_a_new_router_and_he_says_the_room_before_anybody_knows_the_home(box):
     assert box.ask("box_room", id=box.room("Study")).ok
     config, made = box.lab.config, room_book.load(box.lab.config).home_of(HOME_2)
 
-    def change(book):                                      # part R: the home that was made here goes into the known one
+    def change(book):                                      # the home that was made here goes into the known one
         home = book.home_of(HOME)
         rooms = [room_book.replace(r, into=book.named("Study", home.id).id, gone=1.0) if r.home == made.id else r for r in book.rooms]
         rooms = [room_book.replace(r, home=home.id) if r.home == made.id else r for r in rooms]
@@ -576,7 +576,7 @@ def test_a_wrong_tap_on_the_same_home_and_then_another_place(box, on):
     box.part.stand.directions.hand["00:00:5e:00:54:77"] = (.1, .9)
     home = room_book.load(config).home_of(HOME)
 
-    def change(book):                                      # as part R does it: the network leaves, and one room is made there
+    def change(book):                                      # the network leaves, and one room is made there
         homes = [room_book.replace(h, nets=(HOME,)) if h.id == home.id else h for h in book.homes]
         made = room_book.Home("h0000aa", (OFFICE,), own=True)
         return book._replace(homes=(*homes, made), rooms=(*book.rooms, room_book.Room("r0000aa", "Desk", "h0000aa")))
@@ -765,7 +765,7 @@ def test_a_list_that_cannot_be_read_is_kept_and_the_place_of_now_is_known_from_t
     path.write_bytes(raw)
     box.restart(power=True)
     assert path.with_suffix(".damaged").read_bytes() == raw and box.card(STANDS)["list"][0]["id"] == id_
-    assert box.has() == {**box.learned, "walk": "", "tests": {}}       # part W finds the place of a walk that nobody names
+    assert box.has() == {**box.learned, "walk": "", "tests": {}}       # the walk finds its place by itself when nobody names it
     assert box.view["unread"] == "The list of places of the box could not be read. It was kept."
 
 

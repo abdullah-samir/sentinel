@@ -10,7 +10,6 @@ once a second it hears ``rev`` and ``stamp``, and when one of them is not the on
 Nobody has to draw a plan. As soon as there are two rooms the box lays them out: a guess that is shown and not
 saved. The first change makes it the owner's.
 """
-# While the house view is built this file belongs to part L.
 from __future__ import annotations
 
 import math
@@ -21,7 +20,7 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequ
 from core.radio import files, floor_plan, motion_words as words, outpost_book, places, room_book
 from core.radio.floor_plan import BOX, FEW, SITTING_S, Plan, Plans, Rect, laid_out, size_of
 from core.radio.motion_lines import ROUTER
-from core.radio.motion_lit import USUAL, Lit, lit
+from core.radio.motion_lit import Lit, lit
 from core.radio.motion_map import Spot
 from core.radio.motion_one import Row
 from core.radio.motion_run import LATER, RANKS, SCENE, Orders, Question, Run
@@ -158,8 +157,7 @@ class PlanOrders(Orders):
 
     def _plan_box(self) -> str:
         """In which room the box stands."""
-        stand = getattr(self, "stand", None)           # J: part S has it; until then the place does
-        return self._plan_room(stand.in_ if stand else self.place.room_id)
+        return self._plan_room(self.stand.in_)
 
     def _plan_in(self, entry: str) -> str:
         """In which room a device or the box stands."""
@@ -177,8 +175,7 @@ class PlanOrders(Orders):
             return Lit()
         chances, guess = walk.rooms.all_chances, walk.guess(by)
         into = {room: self._plan_room(room) for room in chances}
-        return lit(chances, getattr(walk, "temper", USUAL), into, {*into.values()} - {""},      # J: walk.temper
-                   self._plan_room(guess.room) if guess else "")
+        return lit(chances, walk.temper, into, {*into.values()} - {""}, self._plan_room(guess.room) if guess else "")
 
     def _lit_ago(self, run: Run, now: str) -> Dict[str, int]:
         """How many seconds ago each room was named last, but for the one that is named now."""
@@ -242,8 +239,7 @@ class PlanOrders(Orders):
     def _plan_entries(self, entry: str) -> Tuple[str, ...]:
         """Under which entries something may stand about this device, the first one that counts: the same as for its
         name and its room, so an access point and the router beside whose address its own is have one place."""
-        entries = getattr(self.things, "entries", None) or self.things._entries                # J: part O
-        return (BOX,) if entry == BOX else entries(entry)
+        return (BOX,) if entry == BOX else self.things.entries(entry)
 
     def _plan_key(self, plan: Plan, entry: str, room: str) -> str:
         """Under which of its entries this device has a place in this room: the first that has one."""
@@ -416,13 +412,11 @@ class PlanOrders(Orders):
     # --- what the card is told of the devices, and what it still knows --------------------------------
     def _card_row(self, key: str) -> str:
         """The key of the row under which the page shows this line."""
-        row_of = getattr(getattr(self, "rows", None), "row_of", str)           # J: part O has them; until then
-        return row_of(key)                                                     # each line is a row of its own
+        return self.rows.row_of(key)
 
     def _card_rows(self, run: Run) -> List[str]:
         """The keys of all rows, in the order of the page."""
-        rows = getattr(getattr(self, "rows", None), "rows", None)              # J
-        return [r.key for r in rows(run.lines)] if rows is not None else run.lines.order()
+        return [r.key for r in self.rows.rows(run.lines)]
 
     def _card_bound(self, keys: Iterable[str]) -> Dict[str, str]:
         """Those of these lines that the page has under another one."""
@@ -448,13 +442,12 @@ class PlanOrders(Orders):
         """The devices as the card gets them: an entry for each LINE, also when it is one device with others, so
         that all of it is still there when somebody takes that apart. A line without a point on the picture has
         that of its row, and all lines of a device have its name."""
-        called = getattr(self, "_called", None) or (lambda key: run.lines.all[key].name)       # J: part O
         out = []
         for key in run.lines.order():
             x = run.lines.all[key]
             s = run.spots.get(key) or run.spots.get(self._card_row(key)) or Spot(0.0, 1.0, False)
             if x.kind != "light":
-                out.append({**dict(zip(SCENE, (key, called(key), x.kind, s.x, s.y, s.known, x.ring or 3, x.band))),
+                out.append({**dict(zip(SCENE, (key, self._called(key), x.kind, s.x, s.y, s.known, x.ring or 3, x.band))),
                             "id": x.ident})
         return out
 

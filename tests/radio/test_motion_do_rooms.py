@@ -392,7 +392,7 @@ def test_only_rooms_that_there_are_can_be_watched(box):
 
 
 class Walk:
-    """What part W will say of a walk that counts here."""
+    """What a walk that counts here has shown."""
 
     def __init__(self, box, facts, speaks=True, busy=False):
         self.said, self.does, self.busy = facts, speaks, busy
@@ -413,7 +413,7 @@ def fact(seen=(40, 45), apart=(17, 20), told=(17, 19)):
 
 
 def lights(monkeypatch, lit):
-    """What part L says in each second from now on."""
+    """These rooms are lit in each second from now on."""
     monkeypatch.setattr(MotionPart, "_second_plan", lambda self, run, moves: setattr(self, "lit", lit if moves else Lit()))
 
 

@@ -420,7 +420,6 @@ def test_who_has_gone_back_to_his_own_drawing_after_a_wrong_tap_takes_nothing_fr
     assert left.rooms == of_known.rooms and [p.rooms for p in left.before] == [older.rooms] and not left.after
 
 
-@pytest.mark.skipif("net" not in room_book.Room.__dataclass_fields__, reason="part R notes where a room was made")
 @pytest.mark.parametrize("elsewhere", [(), ("Study",), ("Kitchen", "Study")])
 def test_what_was_drawn_goes_by_where_its_rooms_were_made(config, elsewhere):
     """Not by where they are. After "It is the same home" rooms of one name are one, and after "This is another place"

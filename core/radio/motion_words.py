@@ -12,7 +12,7 @@ from core.radio.motion_cloud import Cloud
 from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_map import Spot, angle_of, apart
 from core.radio.motion_people import Lesson, School
-from core.radio.motion_rooms import Guess, Proof
+from core.radio.motion_rooms import Proof
 from core.radio.motion_test import Trial
 
 if TYPE_CHECKING:
@@ -173,9 +173,6 @@ def people(n: int, most: bool) -> str:
 
 
 # --- which room --------------------------------------------------------------------------------
-WALK_INVITE = "Walk through your rooms once, and it can tell which one."
-WALK_MOVED = "The box was moved, so the walk through your rooms does not count any more. Walk " \
-             "through them once again."
 WALK_OTHER_LINES = "It names no room now: the walk was made with other devices than those you watch."
 WALK_FIRST = "Stop the walk through the rooms first."
 NO_SUCH_ROOM = "That room is not part of this walk."
@@ -185,24 +182,8 @@ NO_ROOM_THERE = "Only a device that stands somewhere has a room."
 WALK_NO_LINES = "It needs at least two devices that stand somewhere and are heard now."
 NO_WALK = "No walk is going on."
 WALK_FORGOTTEN = "What it learned on the walks is forgotten. The rooms of the devices stay."
-UNSURE = "Not sure which room."
 MANY_VISITS = 20                           # so many had the invented walks of which two of three passed;
 #                                            with 7 only 8 of 44 did (box alone, 8 devices)
-CLOSE = .25                                # the second room is told from here on
-
-
-def stands_in(name: str, room: str) -> str:
-    return f"{name}: {room}." if room else f"{name} has no room now."
-
-
-def close(guess: Optional[Guess]) -> str:
-    """The second likely room when it is nearly as likely, else ""."""
-    return guess.second if guess and guess.second_sure >= CLOSE else ""
-
-
-def likely(guess: Guess) -> str:
-    other = close(guess)
-    return f"{guess.room}, likely, or {other}." if other else f"{guess.room}, likely."
 
 
 def walk(here: str, waits: bool, paused: bool, enough: bool, missed: str) -> str:

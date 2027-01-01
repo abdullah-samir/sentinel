@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 
 from core.radio import files, places, room_book
-from core.radio.motion_rooms import Guess, Level, Proof, Rooms
+from core.radio.motion_rooms import Level, Proof, Rooms
 from core.radio.motion_walk import (FORGOTTEN_S, LATE_S, QUIET_S, YOUNG_S, About, Going, RoomWalk, finished, read,
                                     seconds_ago)
 from core.radio import motion_walk, motion_walk_words as walk_words, motion_words as words
@@ -443,11 +443,6 @@ def test_the_result_stands_beside_chance_and_says_what_follows():
     assert "cannot tell your rooms apart" in words.proved(none)[1] and words.when_sure(none) == ""
     short = words.proved(replace(none, visits=9))[1]           # that proves nothing about the box
     assert "not enough" in short and "Another walk" in short and "cannot" not in short
-
-
-def test_the_second_room_is_told_only_when_it_is_close():
-    assert words.likely(Guess("Lab", .6, "Hall", .3)) == "Lab, likely, or Hall."
-    assert words.likely(Guess("Lab", .8, "Hall", .1)) == "Lab, likely."
 
 
 # --------------------------------------------------------------------------- with the whole radar

@@ -10,12 +10,11 @@ Joining is one write into the list of rooms (``room_book.same``). Walks and plac
 network, and devices the ids of their rooms, so all of that follows by itself.
 
 ``RoomOrders`` in ``motion_do_rooms.py`` is made of this class: there are its hooks."""
-# While the house view is built this file belongs to part R.
 from __future__ import annotations
 
 import logging
 from collections import Counter
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from core.radio import floor_plan, motion_room_words as words, outpost_book, places, room_book, room_first
 from core.radio.motion_run import RANKS, Orders, Question, Run

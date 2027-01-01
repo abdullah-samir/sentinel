@@ -8,8 +8,8 @@ import shutil
 
 import pytest
 
-from core.radio import files, motion_do_walk, motion_math, motion_rooms, motion_walk_words as walk_words, \
-    motion_words as words, places, room_book
+from core.radio import files, motion_do_walk, motion_math, motion_rooms, motion_stand_words as stand_words, \
+    motion_walk_words as walk_words, motion_words as words, places, room_book
 from core.radio.motion_run import RANKS
 from core.radio.motion_stands import FILE as STANDS
 from core.radio.motion_walk import YOUNG_S
@@ -317,6 +317,28 @@ def test_the_second_button_never_means_drop_it_for_whoever_saw_finish(make):
     assert box.walk["proof"] and box.files == [f"{box.stand.walk}.json"]
 
 
+def test_later_puts_this_walk_away_and_not_the_next_one(make):
+    """"Later" in the dialogue of the walk. The box asks no more about it, also after a restart, and it goes on waiting
+    under "Set up"; whoever interrupts another walk some days later is asked about that one."""
+    box = make()
+
+    def interrupted():
+        box.begins().goes(*ROOMS, *ROOMS, "Kitchen")
+        box.ask("off")
+        box.ask("on")
+        assert box.until(lambda: box.walk["draft"]["on"]).question["id"] == "draft"
+    interrupted()
+    assert box.answer("draft", "later").ok
+    box.run(1)
+    assert "draft" not in str(box.question) and box.walk["draft"]["on"] is True
+    box.restart()
+    box.until(lambda: box.walk["draft"]["on"])
+    assert "draft" not in str(box.question) and box.walk["draft"]["on"] is True
+    assert box.ask("walk_more", do="drop").ok
+    box.run(1).listens()
+    interrupted()
+
+
 def test_before_the_clock_is_set_nobody_knows_how_old_it_is(make):
     """This Pi begins in the past (SPEC 5.3)."""
     box = make()
@@ -458,24 +480,31 @@ def test_what_cannot_be_saved_is_not_forgotten(box, monkeypatch):
     assert counts(box)
 
 
+def full(patch):
+    """The card takes no walk any more."""
+    real = files.write_raw
+
+    def writes(path, *a, **k):
+        if "walks" in str(path):
+            raise OSError("full")
+        real(path, *a, **k)
+    patch.setattr(files, "write_raw", writes)
+
+
 def test_a_walk_that_cannot_be_written_counts_all_the_same_and_the_owner_is_told(make, monkeypatch):
     box = make()
     assert box.ask("box_room", id=box.room("Hall")).ok
     box.begins().goes(*ROOMS, *ROOMS, seconds=6)
     real = files.write_raw
-
-    def full(path, *a, **k):
-        if "walks" in str(path):
-            raise OSError("full")
-        real(path, *a, **k)
-    monkeypatch.setattr(files, "write_raw", full)
+    full(monkeypatch)
     assert box.ask("walk_done").ok
     box.home.he("")
     box.run(4)
     assert box.walk["proof"]["ok"] and box.stand.walk == "" and box.names("Kitchen")
-    assert box.question == {"id": "unsaved", "say": walk_words.UNSAVED, "yes": "Try again", "no": "", "opens": ""}
-    assert not box.ask("walk", rooms=list(ROOMS)).ok
-    assert box.answer("unsaved").ok
+    assert box.question == {"id": "unsaved", "say": stand_words.UNSAVED, "yes": "Try again", "no": "", "opens": ""}
+    assert box.ask("walk", rooms=list(ROOMS)).words == walk_words.UNSAVED
+    said = box.answer("unsaved")
+    assert said.ok and said.words == stand_words.TRIES, "it is done beside the engine, so nobody knows yet"
     box.run(1)
     assert box.question["id"] == "unsaved", "it is still full"
     monkeypatch.setattr(files, "write_raw", real)
@@ -485,6 +514,21 @@ def test_a_walk_that_cannot_be_written_counts_all_the_same_and_the_owner_is_told
     proof = box.walk["proof"]
     box.restart()
     assert box.walk["proof"] == proof
+
+
+def test_an_interrupted_walk_that_the_card_refuses_is_told_and_saved_as_soon_as_there_is_room(make, monkeypatch):
+    """Until then it is only in memory, and would be lost with the next power cut."""
+    box = make()
+    box.begins().goes(*ROOMS, seconds=6)
+    with monkeypatch.context() as patch:
+        full(patch)
+        box.goes("Kitchen", "Lab", seconds=6)
+        assert "unsaved" not in str(box.question), "while he walks nobody disturbs him: it is tried again, and there is a later visit"
+        box.ask("off")
+        box.run(2)
+        assert box.question["id"] == "unsaved" and box.walk["draft"]
+    box.run(12)
+    assert box.part.unsaved == {} and "unsaved" not in str(box.question) and box.files == ["draft.json"]
 
 
 @pytest.mark.parametrize("after", range(5))

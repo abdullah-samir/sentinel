@@ -9,7 +9,6 @@ is in ``motion_room_words.py``.
 
 **What is not on the card does not count.** Each order writes first and answers then. A room that is deleted or
 joined only gets a mark in the list, so all of this can be taken back, and nothing that was learned is lost."""
-# While the house view is built this file belongs to part R.
 from __future__ import annotations
 
 import logging
@@ -421,10 +420,8 @@ class RoomOrders(HomeOrders):
 
     def _keys_in_room(self, run: Run, room: str) -> List[str]:
         """The devices of this room that are heard now, as the page calls them."""
-        rows = getattr(self, "rows", None)             # J: part O has it
-        here = [x.key for x in run.lines.all.values() if x.kind in ("router", "fixed")
-                and self.things.shown(x.ident) == room]
-        return list(dict.fromkeys(map(rows.row_of, here) if rows else here))
+        return list(dict.fromkeys(self.rows.row_of(x.key) for x in run.lines.all.values()
+                                  if x.kind in ("router", "fixed") and self.things.shown(x.ident) == room))
 
     def _walked_rooms(self) -> Dict[str, Walked]:
         """What the walk that counts here has shown of each of its rooms, {} without one."""
