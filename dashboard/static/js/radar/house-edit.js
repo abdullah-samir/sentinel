@@ -15,7 +15,7 @@
   if (!R || !H || !D) return;
   var OFTEN = 400, AGAIN = 5000, STEPS = 50, PART = 60, EIGHT = 8, NEAR = 6, FINGER = 10, LEAST = .5, MOST = 4;              /* ms; things in one order; pixels until a drag begins; zoom */
   var el = null, f = {}, words, v = {}, S = null, base = null, V = {}, undo = [], redo = [], hold = null, dragged = false, fingers = {}, pinch = null, frame = 0;
-  var flying = false, timer = null, careful = false, carries = false, trouble = "", views = 0, handing = false, question = null, me;                    /* careful: an undo waits to be sent; carries: the box was carried to its new room; views: since the last answer */
+  var flying = false, timer = null, careful = false, carries = false, trouble = "", pulled = false, views = 0, handing = false, question = null, me;                    /* careful: an undo waits to be sent; carries: the box was carried to its new room; pulled: something from the tray hangs on the finger; views: since the last answer */
 
   function keys(x) { return Object.keys(x || {}); }
   function clone(x) { return JSON.parse(JSON.stringify(x)); }
@@ -94,7 +94,7 @@
     clearTimeout(timer);
     if (flying || !base || !S) return;
     d = diff(base, S);
-    if (!d) { careful = false; state("saved"); return; }
+    if (!d) { careful = false; state("saved"); H.hush(save); return; }                  /* "Not saved yet" is not true any more */
     if (!trouble) state("saving");
     k = keys(d["in"])[0];
     if (k) { stands(k, d["in"][k], k === "box" && carries); return; }
@@ -334,13 +334,14 @@
     c.addEventListener("pointerdown", function (e) { from = e.button > 0 ? null : [e.clientX, e.clientY]; c.pulled = false; try { c.setPointerCapture(e.pointerId); } catch (x_) { /* it has gone */ } });
     c.addEventListener("pointermove", function (e) {                                     /* pulled out of the tray: it hangs on the finger until it is let go on the plan */
       if (!from || !ghost && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 12) return;
-      if (!ghost) { ghost = R.make("span", "rd-pulled rd-chip " + c.className.replace("rd-chip", "")); ghost.appendChild(R.make("i")); ghost.appendChild(R.make("span", "", x.name)); el.appendChild(ghost); c.pulled = true; }
+      if (!ghost) { pulled = true; ghost = R.make("span", "rd-pulled rd-chip " + c.className.replace("rd-chip", "")); ghost.appendChild(R.make("i")); ghost.appendChild(R.make("span", "", x.name)); el.appendChild(ghost); c.pulled = true; }
       ghost.style.left = e.clientX + "px"; ghost.style.top = e.clientY + "px";
     });
     function end(e) {
       var r = f.house.getBoundingClientRect(), was = ghost, p;
-      from = null; if (ghost) el.removeChild(ghost); ghost = null; setTimeout(function () { c.pulled = false; }, 60);
-      if (!was || e.type !== "pointerup" || e.clientY > f["edit-tray"].getBoundingClientRect().top || e.clientY < f["edit-bar"].getBoundingClientRect().bottom) return;
+      from = null; if (ghost) { el.removeChild(ghost); pulled = false; } ghost = null; setTimeout(function () { c.pulled = false; }, 60);
+      if (!was || !edits()) return;
+      if (!(kind === "room" ? S.rooms : S.things)[id] || e.type !== "pointerup" || e.clientY > f["edit-tray"].getBoundingClientRect().top || e.clientY < f["edit-bar"].getBoundingClientRect().bottom) { draw(); return; }
       p = H.house.picture.steps(e.clientX - r.left, e.clientY - r.top); V.carry = "";
       if (kind === "room") { lay(id, p); choose(id); return; }
       if (!D.under(S, V.floor, p[0], p[1])) { H.say(words.over); draw(); return; }
@@ -351,7 +352,7 @@
   }
   function tray() {
     var t = f["edit-tray"], rooms = keys(S.rooms).filter(function (id) { return !S.rooms[id].at; }), all = keys(S.things), loose = all.filter(function (k) { return !S.things[k].room; }), lost = all.filter(function (k) { var r = S.rooms[S.things[k].room]; return r && !r.at; }).length, is, held, b;
-    show(t, !V.list); if (V.list) return;
+    show(t, !V.list); if (V.list || pulled) return;                                      /* made anew it would lose what hangs on the finger */
     is = JSON.stringify([rooms.map(function (id) { return S.rooms[id].name; }), loose.map(function (k) { return [S.things[k].name, S.things[k].kind, S.things[k].none]; }), lost, V.carry, V.all, V.open === "new"]);
     if (t.dataset.is === is) return;
     held = t.contains(document.activeElement) ? document.activeElement.textContent : ""; t.dataset.is = is; R.clear(t);
@@ -533,7 +534,8 @@
     now = take(); if (same(now, base)) return;
     base = now; S = clone(base);
     if (!S.floors.some(function (q) { return q[0] === V.floor; })) V.floor = S.floors[0][0];
-    if (V.sel && !S.rooms[V.sel] && !S.things[V.sel]) V.sel = ""; if (V.carry && !S.things[V.carry]) V.carry = "";
+    if (V.sel && !S.rooms[V.sel] && !S.things[V.sel]) { V.sel = ""; if (/^(name|more|arrows)$/.test(V.open)) V.open = ""; }                  /* somebody has deleted it: no field for its name either */
+    if (V.carry && !S.things[V.carry]) V.carry = "";
     draw();
   }
 

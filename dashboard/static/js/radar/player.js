@@ -42,7 +42,7 @@
       p = together({ keys: list(p.keys).map(String), points: list(p.points), rows: list(p.rows), home: String(p.home || ""), ids: Array.isArray(p["in"]) ? p["in"] : null, who: String(p.who || ""), also: String(p.also || "") });
       p.rows.forEach(function (_, i) { if (from + i >= 0 && from + i < HOUR) h[from + i] = [p, i]; });
     });
-    hours[k] = h; read = {};
+    hours[k] = h; read = {}; if (a.names && typeof a.names === "object") Object.assign(called, a.names);          /* each hour brings the names of its own rooms */
     Object.keys(hours).map(Number).sort(function (x, y) { return Math.abs(x - k) - Math.abs(y - k); }).slice(KEEP).forEach(function (far) { delete hours[far]; });
   }
   function load(k) {
@@ -63,7 +63,6 @@
       });
   }
   function begin(a) {                            /* the first answer: what the whole record is */
-    called = a.names && typeof a.names === "object" ? a.names : {};
     events = L.events(a.events).sort(function (x, y) { return x.at - y.at; });
     strip = { from: start, to: start + total, slots: letters(list(a.marks)) };
     R.text(f.from, L.when(start)); R.text(f.to, L.sameDay(start, start + total) ? L.clock(start + total) : L.when(start + total));

@@ -393,7 +393,8 @@ Never noted are the breath of somebody (only that somebody kept still), and anyt
 other networks. Kept are also the examples of *Teach* and of the walk through the rooms: numbers without a
 time, and when the walk ended (*Forget* deletes them). And the room of each device and of the box, which lines
 you chose, where the devices stand around the box, and how their waves usually look, all of it for your own
-network. A read-only dashboard shows only whether the radar is on. A pet or somebody behind the wall counts
+network. And your rooms, also the deleted ones, and the plan that you drew. A read-only dashboard shows only whether
+the radar is on, and in which rooms extra ears stand and whether they work. A pet or somebody behind the wall counts
 too. It is no alarm system.
 Tell the people there that it is on.
 

@@ -15,6 +15,7 @@
                                           has worked, that is to be seen anyway, and only a refusal is told; `mine`: see there
      RadarHome.say(words, undo, bad)      that message: ten seconds with "Undo"; `bad`: it is not saved, "Try again"
                                           stays there until somebody has pressed it
+     RadarHome.hush(undo)                 no message any more; with `undo` only when it is still the one with that button
      RadarHome.halves(words)              [the question, what will happen]: what the box asks is one text (`question`, `data.ask`)
 
    Here is also said, once in each browser, that a file of the box could not be read (`unread` in the view). */
@@ -70,7 +71,7 @@
   function fresh() { return !!me.plan && !flying && stamp === record(v.plan).stamp; }
 
   /* --- the one message of the page ----------------------------------------------------------------------------------- */
-  function hush() { clearTimeout(ends); back = null; if (f.said) f.said.hidden = true; }
+  function hush(of) { if (of && of !== back) return; clearTimeout(ends); back = null; if (f.said) f.said.hidden = true; }
   function say(words, undo, bad) {               /* undo: what "Undo" does; bad: it is not saved, `undo` is then "Try again" */
     if (!f.said || !words) return;
     hush(); back = undo || null;
@@ -78,7 +79,7 @@
     f["said-undo"].hidden = !undo;
     f.said.className = "rd-msg rd-said" + (bad ? " is-bad" : "") + (undo && !bad ? " has-undo" : "");
     f.said.hidden = false;
-    if (!bad) ends = setTimeout(hush, LONG);
+    if (!bad) ends = setTimeout(function () { hush(); }, LONG);
   }
   function unread() {
     var now = word(v.unread), said = heard;
