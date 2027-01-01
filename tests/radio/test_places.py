@@ -177,3 +177,13 @@ def test_behind_which_router_a_device_came_into_its_home(config):
     files.write_json(places.path(config), {k: {x: y for x, y in v.items() if x != "net"} for k, v in raw.items()})
     assert behind() == {LAMP: NET, PLUG: OFFICE}, "a text from before: where the room was made"
     assert places.set_place(config, PLUG, "On a shelf") and behind() == {LAMP: NET}
+
+
+def test_a_device_of_the_office_gets_its_room_while_the_box_is_at_home(config):
+    """On Assets. The room is one of the office, and so the device belongs there."""
+    room_book.add(config, "Kitchen")
+    files.write_json(files.folder(config) / "motion-place.json", {"nets": {OFFICE: {"keys": {PLUG: "d1"}}, NET: {"keys": {}}}})
+    places.set_place(config, PLUG, "Lab")
+    book = room_book.load(config)
+    assert places.came_by(config)[PLUG][1] == OFFICE and book.home(places.rooms(config)[PLUG][0]) == book.home_of(OFFICE).id
+    assert book.net == NET and [r.name for r in book.shown()] == ["Kitchen"]
