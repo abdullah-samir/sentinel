@@ -568,8 +568,9 @@ def apart(config, along: Mapping[str, bool], now: float = 0.0) -> Dict[str, str]
             if along.get(r.id) is False:
                 own = next((x for x in rooms if x.into == r.id and x.net == book.net), None)
                 copies[r.id] = own.id if own else _new("r", (x.id for x in rooms))
-                rooms = [x for x in rooms if x is not own] + [replace(own, home=id_, gone=0.0, into="") if own else Room(
-                    copies[r.id], r.name, id_, at=now or time.time(), net=book.net)]
+                mine = replace(own, home=id_, gone=0.0, into="") if own else \
+                    Room(copies[r.id], r.name, id_, at=now or time.time(), net=book.net)
+                rooms = [*(x for x in rooms if x is not own), mine]
         return new._replace(rooms=tuple(rooms), homes=tuple(replace(h, own=True) if h.id == id_ else h
                                                             for h in new.homes))
     _change(config, change)
