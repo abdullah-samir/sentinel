@@ -12,12 +12,13 @@ from core.radio.outpost_kit import NO_CHOICE, Shown, carry
 from dashboard.radio import snapshot
 from tests.radio.test_radar_pictures import drawn
 from tests.radio.test_radar_page import (  # noqa: F401 - section and site are fixtures
-    EVIL, POINTS, find, in_browser, off, point, running, section, site, text)
+    EVIL, OFFER, POINTS, find, in_browser, off, point, running, section, site, text)
 
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 CHAIN = running("still", signals={"state": "on", "breath_in": None, "learned": 100, "say": ""})
 GOOD = "It hears 6 of 9 devices that keep their place often enough. The place is good."
+TO_CHOOSE = ["Kitchen", "Office", *(word for word in OFFER if word != "Kitchen")]      # of the ears, then the ready words
 
 
 def ear(letter="b", room="Kitchen", **more) -> dict:
@@ -47,7 +48,7 @@ const rows = () => at("ears-list").children.map(li => li.children.slice(0, 2).ma
 const button = (i, name) => at("ears-list").children[i].children.at(-1).children.find(b => b.textContent === name);
 const chips = n => at(n).children.map(b => b.textContent);
 const chip = (n, name) => at(n).children.find(b => b.textContent === name);
-const verbs = () => asked.map(a => a[0].split("/").pop() + " " + a[1]);
+const verbs = () => asked.map(a => a[0].split("/").pop() + " " + a[1]).filter(v => v !== "plan {}");      /* that one the page sends by itself */
 const ok = async (words = "") => { reply({ ok: true, words }); await settle(); };
 const no = async words => { reply({ ok: false, words }); await settle(); };
 const card = (e, more) => live({ ...D.view, ...more, ears: e });
@@ -152,7 +153,7 @@ def test_an_ear_gets_another_room_also_while_the_radar_is_off(section):
       card(D.ears); out.push(shown("roomer"));
       chip("roomer-chips", "Office").click(); out.push(verbs(), shown("roomer"));
       return out;""", page=section({**off(), "ears": ears(ear())})[1], view=off(), ears=ears(ear()))
-    assert out[:4] == [True, "In which room is this ear now?", ["Kitchen", "Office"], False]
+    assert out[:4] == [True, "In which room is this ear now?", TO_CHOOSE, False]
     assert out[4:] == [True, ['ears_place {"letter":"b","room":"Office"}'], False]
 
 
@@ -173,7 +174,7 @@ def test_forget_asks_once_more_and_says_what_becomes_of_the_password(section):
     out = in_browser(PAGE + """
       const open_ = () => el.querySelectorAll('[role="alertdialog"]').find(q => !q.closest("[hidden]")) || null;
       const ask = () => { const q = open_(); return q && q.children.map(e => e.textContent); }, press = words => open_().all().find(b => b.tag === "button" && b.textContent === words).click();
-      card(D.ears); button(1, "Forget").click(); out.push(asked.length, ask()); card(D.other); out.push(ask() !== null); press("Keep it"); out.push(ask(), asked.length);
+      card(D.ears); button(1, "Forget").click(); out.push(verbs().length, ask()); card(D.other); out.push(ask() !== null); press("Keep it"); out.push(ask(), verbs().length);
       card(D.ears); button(1, "Forget").click(); press("Forget it"); out.push(verbs()); await ok("The ear in Kitchen is forgotten."); out.push(at("said-words").textContent);
       return out;""", page=section(running("still", ears=ears()))[1], view=running("still"), ears=ears(ear()), other=ears(ear(waves=43)))
     assert out[0] == 0 and out[1][0] == "Forget the ear in Kitchen?" and out[1][2] == "Forget itKeep it"
@@ -209,10 +210,10 @@ def test_the_steps_lead_from_the_button_to_the_room(section):
     assert out[1:4] == [True, False, ["Plug the new board in", "Plug the new board into a free USB socket of the box.",
                                       False, "Cancel"]]
     assert out[4] == ["Choose its room", "This board can be an ear.", True, "Cancel"]
-    assert out[5:7] == ["Choose a room", True] and out[7] == ["Kitchen", "Office"]
+    assert out[5:7] == ["Choose a room", True] and out[7] == TO_CHOOSE
     assert out[8:11] == ["It will use the Wi-Fi Lab-WiFi, like this box.", False, "ESP32-S3, 16 MB"]
     assert out[11:13] == ["Write the board for Office", False]
-    assert out[13:15] == ["Write the board for My den", ["My den", "Kitchen", "Office"]]
+    assert out[13:15] == ["Write the board for My den", ["My den", *TO_CHOOSE]]
     assert out[15] == 'ears_write {"room":"My den"}'
     assert out[16:19] == [["Writing the board", "It is being written. Do not pull it out.", False, ""], "40", "40%"]
     assert out[19] == ["Carry it to its room", carry("My den"), False, "Close",
