@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.radio import files, motion_math, motion_stands, motion_words as words, room_book
+from core.radio import files, motion_do_stands, motion_math, motion_stands, motion_words as words, room_book
 from core.radio.motion_place import PLACE, WISH
 from core.radio.motion_run import TAUGHT
 from core.radio.motion_stands import FILE as STANDS
@@ -311,6 +311,52 @@ def test_who_is_known_one_after_the_other_still_shows_that_it_was_carried(make, 
     box.until(lambda: box.stand.moved, 70)
     assert box.stand.moved and box.run(1).question["id"] == "moved", "three of six"
     assert box.answer("moved", False).ok and box.stand.id == study.id and whole(box)
+
+
+def test_a_minute_after_it_was_put_down_the_card_knows_how_strong_they_arrive(box):
+    """Somebody takes its battery out and puts it somewhere else. It must not say that it stands in the kitchen."""
+    box.leaves("Kitchen").run(1)
+    assert box.ask("box_room", id=box.room("Kitchen"), carried=True).ok
+    kitchen = box.stand.id
+    box.until(lambda: len(box.stand.stood) == 5).run(1)
+    assert [len(x["stood"]) for x in box.card(STANDS)["list"] if x["id"] == kitchen] == [5]
+    box.to("Hall").restart(power=True).until(lambda: box.stand.id != kitchen).run(1)
+    assert box.stand.moved and box.question["id"] == "moved"
+
+
+def test_known_again_by_the_first_few_it_listens_to_those_who_come_later(make, monkeypatch):
+    """Four of six lamps are known in the attic, and on average they arrive as they did in the study. The others say that it
+    is not the study. As long as they are on their way it waits two minutes, and when they come later it asks."""
+    box = make(devices=6).learns()
+    study = box.until(lambda: len(box.stand.stood) == 7).stand
+    was, later, real = dict(study.stood), {m.lower() for m in box.macs[3:5]}, type(box.part)._strengths
+    monkeypatch.setattr(type(box.part), "_strengths", staticmethod(lambda run: {
+        k: dbm for k, dbm in real(run).items() if k not in later}))
+    box.leaves("Kitchen").answer("moved")
+    monkeypatch.setattr(motion_do_stands, "SOON_S", 2 * SOON)
+    box.behind(OFFICE, 20).to("Attic").behind(HOME)
+    box.lab.air.radios[box.macs[0]].rssi += 4              # 16 dB weaker than in the study, and the other three are the same
+    while box.lab.steady - box.part._since < 2 * SOON - 3: # it looks once more before it may ask him anything
+        box.run(1)
+    assert len(box.part._strengths(box.part.run)) == 5 and box.stand is not study, "two are still on their way"
+    box.until(lambda: box.stand is study)
+    assert box.stand is study and study.stood[box.macs[0].lower()] == was[box.macs[0].lower()], "nothing is written over"
+    monkeypatch.setattr(type(box.part), "_strengths", staticmethod(real))
+    box.until(lambda: box.stand is not study).run(1)
+    assert box.stand.moved and box.question["id"] == "moved", "three of six"
+
+
+def test_it_does_not_wait_for_who_is_left_out_and_never_measured(make):
+    """He is heard, but the radar does not listen to him. And nobody is asked for the room while it is still looking."""
+    box = make(devices=6).learns()
+    study = box.until(lambda: len(box.stand.stood) == 7).stand
+    assert box.ask("device", key=box.part.things.key(box.macs[5].lower()), on=False).ok
+    box.leaves("Kitchen").answer("moved")
+    box.behind(OFFICE, 20).to("Study").behind(HOME)
+    asked = set()
+    while box.stand is not study and box.lab.steady - box.part._since < SOON + 4:
+        asked.add((box.run(1).question or {}).get("id"))
+    assert box.stand is study and box.lab.steady - box.part._since < SOON and not asked & {"box-room", "walk"}
 
 
 def test_switched_off_before_it_was_noticed_the_place_keeps_its_own_strengths(make):

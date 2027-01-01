@@ -425,9 +425,11 @@ class Lines:
         self.own = None
 
     def who(self, said: protocol.Who, book: Known, home: Home, names: Mapping[str, str],
-            at: float) -> None:
+            at: float) -> List[str]:
         """The board says who has which number. ``names``: of the networks, by the address of
-        their access point. A list may come in several parts, so who is missing is not gone."""
+        their access point. A list may come in several parts, so who is missing is not gone; and
+        a device may stand in it before its access point. Gives the keys of those who have no line
+        any more, because that one is at another place."""
         for row in said.rows:
             before = self._rows_of.get(row.number)
             if before is not None and (before.mac, before.point, before.own) != (
@@ -435,6 +437,12 @@ class Lines:
                 self._no_light(row.number)                     # nobody can find it again
                 self._by_number.pop(row.number, None)          # it is somebody else's now
             self._rows_of[row.number] = row
+        away = {row.number for row in said.rows if row.ap and row.mac in home.elsewhere}
+        gone = {n: k for n, k in self._by_number.items() if k in self.all and self.all[k].kind != "light"
+                and n in self._rows_of and self._rows_of[n].point in away}
+        for number, key in gone.items():
+            del self._by_number[number], self.all[key]
+        for row in said.rows:
             if row.mac and (row.mac in home.own or self._ours(row, home)):
                 self._no_light(row.number)                     # as long as the network was not known he was a stranger
             if row.mac and row.mac in home.own:
@@ -453,6 +461,7 @@ class Lines:
         for key, line in list(self.all.items()):
             if line.number is not None and self._by_number.get(line.number) != key:
                 line.number = None
+        return [key for key in gone.values() if key not in self.all]
 
     def _no_light(self, number: int) -> None:
         old = self._by_number.get(number, "")

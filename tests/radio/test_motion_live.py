@@ -389,6 +389,17 @@ def test_a_silent_board_is_a_pause_and_never_calm(fitted):
     assert now(fitted) == "still" and pings(fitted) and view(fitted)["fitted"]
 
 
+def test_on_the_road_where_nobody_is_heard_it_does_not_give_up_asking(fitted):
+    """An older addition that knows nothing of everybody's waves is left alone after four tries. This one has told them."""
+    there = [r for r in fitted.air.radios.values() if r.on]
+    for r in there:
+        r.on = False
+    assert now(fitted.run(60)) != "still"
+    for r in there:
+        r.on = True
+    assert now(fitted.run(60)) == "still"
+
+
 def test_a_pulled_cable_ends_the_pings_at_once_and_it_goes_on_when_it_is_back(fitted):
     fitted.plugged = False
     fitted.run(1)
