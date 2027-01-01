@@ -432,10 +432,11 @@ class Lines:
             before = self._rows_of.get(row.number)
             if before is not None and (before.mac, before.point, before.own) != (
                     row.mac, row.point, row.own):
-                old = self._by_number.pop(row.number, "")      # it is somebody else's now
-                if old in self.all and self.all[old].kind == "light":
-                    del self.all[old]                          # nobody can find it again
+                self._no_light(row.number)                     # nobody can find it again
+                self._by_number.pop(row.number, None)          # it is somebody else's now
             self._rows_of[row.number] = row
+            if row.mac and (row.mac in home.own or self._ours(row, home)):
+                self._no_light(row.number)                     # as long as the network was not known he was a stranger
             if row.mac and row.mac in home.own:
                 self.own = row.number
                 continue                                       # the Pi itself
@@ -452,6 +453,11 @@ class Lines:
         for key, line in list(self.all.items()):
             if line.number is not None and self._by_number.get(line.number) != key:
                 line.number = None
+
+    def _no_light(self, number: int) -> None:
+        old = self._by_number.get(number, "")
+        if old in self.all and self.all[old].kind == "light":
+            del self.all[old], self._by_number[number]
 
     def _join(self, row: protocol.Sender, book: Known, home: Home, names: Mapping[str, str],
               at: float) -> str:

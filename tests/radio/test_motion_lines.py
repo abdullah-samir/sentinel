@@ -63,6 +63,20 @@ def test_a_device_of_an_own_access_point_is_ours_also_when_the_board_does_not_sa
     assert [x.name for x in all_.all.values()] == ["Router", "lamp"]
 
 
+def test_who_was_a_stranger_until_the_network_was_known_is_no_light_any_more():
+    """After a trip the board names nobody at first. Else the box would go on hearing itself as a sender of another network,
+    so near that it says nothing but "calm"."""
+    out = Lines("", lambda mac: "")
+    out.who(Who((Sender(0, "", 0, False), Sender(1, "", 0, False), Sender(2, "", 0, False))), BOOK, HOME, {}, 0.0)
+    assert [x.kind for x in out.all.values()] == ["light"] * 3
+    out.moved_on(ROUTER)
+    out.router(1.0, "Router", "192.0.2.1", -50)
+    out.who(Who((Sender(0, ROUTER, 0, True), Sender(1, LAMP, 0, True), Sender(2, PI, 0, True))), BOOK, HOME, {}, 1.0)
+    assert [x.name for x in out.all.values()] == ["Router", "lamp"]
+    says(out, 2, at=1.0)
+    assert out.with_number(2) is None, "what the box sends itself is no line"
+
+
 def test_an_access_point_of_another_place_is_none_of_ours_here_although_the_board_still_says_so():
     """It remembers four that it was told. In the office those at home are still among them, with all whom it has heard
     there, and nobody of them stands in the office."""
