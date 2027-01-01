@@ -6,9 +6,12 @@
    as new as the page: so beside its word stands when it was true, the script replaces it at once by
    what the box says now, and the buttons are grey until that runs. The pictures need the
    script; without it the word, the facts and the last hour are there. The first view fills the window:
-   the picture, on it the word and what happened last, below it the time before now. All the rest is in a drawer
-   that five buttons open (rd-drawer, js/radar/drawer.js). A read-only dashboard is for
-   showing to others: it says on or off, never whether something moves at home.
+   the picture (the plan of the home, the Sonar or the waves), on it the word and what happened last, below it the time
+   before now. All the rest is in a drawer that six buttons open (rd-drawer, js/radar/drawer.js). A read-only
+   dashboard is for showing to others: it says on or off, never whether something moves at home.
+
+   Everything about rooms and the plan is in two files of its own, radar/house.html (what lies on the picture) and
+   radar/rooms.html (the view Rooms and the sheet "More"): here stands only where each piece belongs.
 
    What it notices stands on the box's card: how far to look back, saving a time span, the saved records and how long
    everything is kept come from the script (strip.js, span.js, happened.js, records.js), because times are told
@@ -18,10 +21,14 @@
    radio-live, radio-said and one section with data-part. #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% import "radar/house.html" as house %}
+{% import "radar/rooms.html" as roomlist %}
 {% block title %}Radar{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="/static/css/radio.css?v={{ asset_v }}">
 <link rel="stylesheet" href="/static/css/radar.css?v={{ asset_v }}">
+{% for name in ("shared", "house", "rooms") %}<link rel="stylesheet" href="/static/css/radar-{{ name }}.css?v={{ asset_v }}">
+{% endfor -%}
 {% endblock %}
 {% block content %}
 {# --- all words, for this file and for the scripts ----------------------------------- #}
@@ -46,13 +53,14 @@
            "none_1": "No movement noticed in the 1 minute it measured.",
            "gap": "Not measured for {gap} minutes.", "gap_1": "Not measured for 1 minute.",
            "nothing": "No minute with an answer in the last hour."},
-  "caption": {"sonar": "Every light that runs to the box is a radio wave that has arrived. A line that trembles is disturbed: something moves near it. The green fog is a hint around such lines, not a place and not a person.",
+  "caption": {"plan": "The plan is your drawing. A green room is the likeliest one, not a certain one. The lines show between which two devices something moved, not where somebody went.",
+              "sonar": "Every light that runs to the box is a radio wave that has arrived. A line that trembles is disturbed: something moves near it. The green fog is a hint around such lines, not a place and not a person.",
               "room": "The same place, seen from the side. Drag to turn it. Where a line is disturbed, it trembles and the floor below it rises. The green fog is a hint around such lines, not a place and not a person.",
               "waves": "Every line is one measurement of the radio waves, ten in a second, the newest at the top. In a still room they all look alike. What moves bends them, and that shines green.",
               "lanes": "One lane for each device, the newest at the top. A thin lane is calm, a wide green one is disturbed: something moves near the way to this device.",
               "round": "Each curve is one device: the further out, the stronger the box hears it in this direction. Behind your back it gets weak, and that tells where the device stands.",
               "hour": "One strip for each device, one column for each minute. The higher it is, the longer something moved near this line."},
-  "look": {"sonar": "A disc with the box in the middle and the devices around it", "room": "The same devices on a floor, seen from the side",
+  "look": {"plan": "", "sonar": "A disc with the box in the middle and the devices around it", "room": "The same devices on a floor, seen from the side",
            "waves": "The measured waves, flowing downwards", "hour": ""},
   "stage": {"reading": "Reading", "paused": "Paused", "restart": "Back in a few seconds", "silent": "Waiting for the sensor board", "begins": "Listening. It fits itself to this place."},
   "kind": {"router": "Access point", "fixed": "Device that stands still", "phone": "Phone, tablet or laptop", "light": "Sender of another network", "ear": "An extra ear of the radar"},
@@ -191,12 +199,16 @@
 {% set kept = v.kept.say if v.kept is mapping and v.kept.say is string else "" %}{% set falls = v.falls.say if v.falls is mapping and v.falls.say is string else "" %}
 {% set b = v.bands if v.bands is mapping else {} %}{% set five = b.five if b.five is mapping else {} %}{% set on = b.lines if b.lines is mapping else {} %}
 {% set hand = count(w.hand) | int %}{% set part = count(w.on) | int < count(w.of) | int %}
-<section class="radar rd-live{{ ' is-off' if not runs }}" id="radar" data-part="motion" aria-label="Movement radar">
-{# The address says which view of the drawer is open: known before anything is drawn, so nothing jumps. Without
-   scripts there is no data-view, and all views stand below each other as an ordinary page. #}
+{% set planned = v.plan.rooms if v.plan is mapping else 0 %}{# so many rooms lie on the plan, or on the guess of the box #}
+<section class="radar rd-live{{ ' is-off' if not runs }}{{ ' has-house' if count(planned) | int >= 2 }}" id="radar" data-part="motion" aria-label="Movement radar">
+{# The address says which view of the drawer is open, and this browser which picture somebody chose last: known before
+   anything is drawn, so nothing jumps (then drawer.js and show.js go on). Without scripts there is no data-view, and all
+   views stand below each other as an ordinary page. #}
 <script>(function (at) {
-  var radar = document.getElementById("radar"), view = /^(about-motion|ears-guide)$/.test(at) ? "help" : /^(history|devices|setup|details|calc|exact|help)$/.test(at) ? at : "";
+  var radar = document.getElementById("radar"), view = /^(about-motion|ears-guide)$/.test(at) ? "help" : /^(rooms|history|devices|setup|details|calc|exact|help)$/.test(at) ? at : "", tab = "", house = /\bhas-house\b/.test(radar.className);
   radar.dataset.view = view; radar.dataset.size = !view ? "" : /^(calc|exact|help)$/.test(view) ? "wide" : "narrow";
+  try { tab = localStorage.getItem("sentinel_radar_tab"); } catch (e) { /* then the box decides */ }
+  radar.dataset.tab = tab === "sonar" || tab === "waves" ? tab : house ? "plan" : "sonar";
 })(location.hash.slice(1));</script>
 
 {# ===== the first view: the picture, and on it the word and what happened last ===== #}
@@ -222,11 +234,14 @@
         <span class="mo-odd" data-mo="disturbed"{{ " hidden" if not (v.disturbed is string and v.disturbed) }}>{{ v.disturbed if v.disturbed is string }}</span>
       </div>
       <div class="mo-tile rd-then" data-mo="then" hidden><b class="r-big" data-mo="then-word"></b><span class="mo-small" data-mo="then-when"></span><span class="mo-say" data-mo="then-lines"></span></div>
+      {{ house.told() }}
       <div class="rd-notes">
+        {{ house.note() }}
         <p class="mo-say" data-mo="why"{{ " hidden" if not (runs and v.why is string and v.why) }}>{{ v.why if runs and v.why is string }}</p>
         <p class="mo-hint" data-mo="hint"{{ " hidden" if not (v.hint is string and v.hint) }}>{{ v.hint if v.hint is string }}</p>
         <p class="mo-say" data-mo="turning"{{ " hidden" if not (v.turning_say is string and v.turning_say) }}>{{ v.turning_say if v.turning_say is string }}</p>
         {% set rooms = v.rooms if v.rooms is mapping else {} %}{% set ask = rooms.say if runs and rooms.say is string else "" %}
+        {# P1: these two are questions of the box now (view.question, house.question below) and go away #}
         <p class="mo-turn" data-mo="walk-invite"{{ " hidden" if not ask }}><span data-mo="walk-ask">{{ ask }}</span> <button type="button" class="btn sm" data-mo="walk-open" disabled>Walk through the rooms</button></p>
         <p class="mo-turn" data-mo="unturned" hidden><span data-mo="unturned-words"></span> <button type="button" class="btn sm" data-mo="look2">Look round</button></p>
       </div>
@@ -237,11 +252,18 @@
   <div class="rd-picture" data-mo="pictures" hidden>
     <div class="rd-stage" data-mo="stage">
       <canvas data-mo="canvas" role="img" aria-label=""></canvas>
-      <div class="rd-tabs" data-mo="tabs" role="group" aria-label="Which picture">
-        <button type="button" class="rd-tab" data-tab="sonar" aria-pressed="true">Sonar</button><button type="button" class="rd-tab" data-tab="room" aria-pressed="false">Room</button><button type="button" class="rd-tab" data-tab="waves" aria-pressed="false">Waves</button>
+      {{ house.plan() }}
+      {# one row at the top of the picture: floors, tools, tabs. Nothing lies at the lower edge, so the plan gets the height #}
+      <div class="rd-top" data-mo="house-top" data-words='{{ house.words | tojson }}'>
+        {{ house.floors() }}
+        <div class="rd-tabs" data-mo="tabs" role="group" aria-label="Which picture">
+          <button type="button" class="rd-tab" data-tab="plan" aria-pressed="false">Plan</button><button type="button" class="rd-tab" data-tab="sonar" aria-pressed="false">Sonar</button><button type="button" class="rd-tab" data-tab="waves" aria-pressed="false">Waves</button>
+        </div>
+        <div class="rd-tools">{{ house.tools() }}<button type="button" class="rd-tab rd-tool" data-mo="from-side" aria-pressed="false" title="From the side">{{ icon("tilt") }}<span class="rd-roomy">From the side</span></button><button type="button" class="rd-tab" data-mo="hot" aria-pressed="false">Last hour</button><button type="button" class="rd-tab rd-tool" title="The picture alone, large" data-mo="large" hidden><span>Large</span><span class="rd-less">Smaller</span>{{ icon("large") }}</button></div>
       </div>
-      <div class="rd-tools"><button type="button" class="rd-tab" data-mo="hot" aria-pressed="false">Last hour</button><button type="button" class="rd-tab" data-mo="large" hidden><span>Large</span><span class="rd-less">Smaller</span></button></div>
+      {{ house.editing() }}
       <span class="mo-chip" data-mo="chip" hidden></span>
+      {# P1: today's card of a device. It moves into house.cards(), lower left, as the design draws it #}
       <div class="mo-card" data-mo="card" hidden>
         <canvas data-mo="card-print" aria-hidden="true"></canvas>
         <div><b data-mo="card-name"></b><span data-mo="card-about"></span> <span data-mo="card-rate"></span>
@@ -296,6 +318,7 @@
 
   {# --- what happened (js/radar/happened.js): here the newest two, in History all of it (drawer.js moves it) --- #}
   <div class="rd-last" data-mo="what-here">
+    {{ house.question() }}
     <div class="rd-what" data-mo="what" hidden>
       <div class="rd-what-head"><h2>What happened</h2><button type="button" class="rd-more" data-mo="events-all" data-open="history" aria-label="All that happened">All</button><button type="button" class="btn sm" data-mo="events-earlier" hidden>Earlier</button></div>
       <p class="mo-say" data-mo="events-none">No movement so far.</p>
@@ -304,7 +327,9 @@
     </div>
   </div>
 
-  {# --- in which room a device, the box or an extra ear stands: a dialogue over everything --- #}
+  {{ house.cards() }}
+
+  {# --- in which room a device, the box or an extra ear stands: a dialogue over everything (js/radar/rooms.js, P2) --- #}
   <div class="rd-roomer" data-mo="roomer" tabindex="-1" role="dialog" aria-labelledby="rd-roomer-h" hidden>
     <h3 id="rd-roomer-h" data-mo="roomer-title"></h3>
     <p class="rd-chips" data-mo="roomer-chips"></p>
@@ -317,6 +342,9 @@
 {# ===== the drawer: everything else, one view at a time (js/radar/drawer.js) ===== #}
 <div class="rd-drawer" id="rd-drawer" data-mo="drawer">
 <button type="button" class="rd-close" data-mo="drawer-close" aria-label="Close">{{ icon("x") }}</button>
+{# P2: from here to the end of the drawer everything is yours #}
+
+{{ roomlist.page(rooms) }}
 
 <section class="rd-page" data-name="history" aria-labelledby="rd-history">
   <h2 class="rd-title" id="rd-history" tabindex="-1">History</h2>
@@ -605,13 +633,17 @@
 </section>
 </div>
 
-{# ===== the buttons at the right edge, on a phone at the lower one ===== #}
+{# ===== the buttons at the right edge; on a phone at the lower one, where "More" holds the last three ===== #}
 <nav class="rd-rail" data-mo="rail" aria-label="More of the radar">
-  {%- for name, pic, says in (("history", "history", "History"), ("devices", "devices", "Devices"), ("setup", "setup", "Set up"), ("details", "bars", "Details"), ("help", "question", "Help")) %}
+  {%- for name, pic, says in (("rooms", "rooms", "Rooms"), ("history", "history", "History"), ("devices", "devices", "Devices"), ("setup", "setup", "Set up"), ("details", "bars", "Details"), ("help", "question", "Help")) %}
   <button type="button" class="rd-go" data-open="{{ name }}" aria-expanded="false" aria-controls="rd-drawer">{{ icon(pic) }}<span>{{ says }}</span></button>
   {%- endfor %}
+  <button type="button" class="rd-go" data-mo="more" aria-expanded="false" aria-controls="rd-sheet">{{ icon("more") }}<span>More</span></button>
   <button type="button" class="rd-go rd-out" data-do="off" data-mo="off"{{ " hidden" if not runs }} disabled>{{ icon("power") }}<span>Switch off</span></button>
 </nav>
+{{ roomlist.sheet(runs) }}
+{# --- the one message of the page, for both halves: RadarHome.say(words, undo, bad), js/radar/home.js --- #}
+<p class="rd-msg rd-said" data-mo="said" role="status" aria-live="polite" hidden><span data-mo="said-words"></span><button type="button" class="btn sm" data-mo="said-undo" hidden>Undo</button><i></i></p>
 {% endif %}
 </section>
 <div id="radio-board" data-csrf="{{ csrf_token }}" data-readonly="{{ 'yes' if readonly }}" data-only="motion" hidden></div>

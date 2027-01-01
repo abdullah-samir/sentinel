@@ -1,6 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""The drawer of the page Radar (templates/radar.html, js/radar/drawer.js): five buttons and their
-views, the address of each of them, and that nothing of the page is lost without them."""
+"""The drawer of the page Radar (templates/radar.html, js/radar/drawer.js): six buttons and their
+views, the address of each of them, what lies over a view, and that nothing of the page is lost without them."""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,7 @@ from tests.radio.test_radar_page import (AGAIN, NO_BUTTON, RUNS, STATIC, _Tree, 
                                          section, text)  # noqa: F401 - section is a fixture
 
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-VIEWS = {"history": "History", "devices": "Devices", "setup": "Set up", "details": "Details", "help": "Help"}
+VIEWS = {"rooms": "Rooms", "history": "History", "devices": "Devices", "setup": "Set up", "details": "Details", "help": "Help"}
 PARTS = {"details": "Now", "calc": "How it calculates", "exact": "How exact is it?"}
 CHAIN = {"signals": {"state": "on", "say": "", "learned": 100}}
 
@@ -57,7 +57,7 @@ def test_every_button_has_its_view_and_every_view_its_button(section):  # noqa: 
         for n in pages:                                      # its heading takes the focus and names it
             [title] = [h for h in tagged(n, "h2") if h[1].get("id") == n[1]["aria-labelledby"]]
             assert text(title) == VIEWS[n[1]["data-name"]] and title[1]["tabindex"] == "-1"
-        details = [n for n in pages[3][2] if not isinstance(n, str) and "data-name" in n[1]]
+        details = [n for n in pages[list(VIEWS).index("details")][2] if not isinstance(n, str) and "data-name" in n[1]]
         assert [n[1]["data-name"] for n in details] == list(PARTS)
         for name, says in PARTS.items():
             [b] = find(part, mo="part-" + name)
@@ -100,7 +100,7 @@ def test_a_read_only_page_has_no_drawer(section):  # noqa: F811
 DRAWER = """
       const el = load(D.page), at = n => mo(el, n), out = [], go = n => at("rail").querySelector(`[data-open="${n}"]`);
       const after = () => { const all = later; later = []; all.forEach(fn => fn && fn()); };
-      const key = (k, target) => seen.keydown.forEach(fn => fn({ key: k, target: target || active }));
+      const key = (k, target) => seen.keydown.forEach(fn => fn({ key: k, target: target || active, preventDefault() {} }));
       const now = () => [el.dataset.view, el.dataset.size, at("rail").children.filter(b => b.getAttribute("aria-expanded") === "true").map(b => b.dataset.open).join(),
         at("parts").children.filter(b => b.getAttribute("aria-pressed") === "true").map(b => b.dataset.mo).join()];
       const held = () => active === body ? "" : active.dataset.mo || active.dataset.open || active.attrs.id;
@@ -176,7 +176,7 @@ def test_a_part_that_has_nothing_to_say_is_not_there(section):  # noqa: F811
     assert out == [["exact", "wide", "details", "part-exact"], True, True, "calc", "exact", "details"]
 
 
-ADDRESS = {"": ["", ""], "#history": ["history", "narrow"], "#devices": ["devices", "narrow"], "#setup": ["setup", "narrow"],
+ADDRESS = {"": ["", ""], "#rooms": ["rooms", "narrow"], "#history": ["history", "narrow"], "#devices": ["devices", "narrow"], "#setup": ["setup", "narrow"],
            "#details": ["details", "narrow"], "#exact": ["exact", "wide"], "#help": ["help", "wide"],
            "#about-motion": ["help", "wide"], "#ears-guide": ["help", "wide"], "#rd-save": ["", ""], "#<b>": ["", ""]}
 

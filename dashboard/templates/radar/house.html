@@ -1,0 +1,42 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Pieces of the page Radar (radar.html): everything that lies on its large picture once the home has rooms.
+   radar.html only says where each piece stands. Styles: radar-house.css; scripts: js/radar/house.js, house-edit.js,
+   cards.js, question.js.
+
+   P1: this file is yours. The names (data-mo) are those of build/design/picture/DESIGN-PAGE.md, chapter 2.
+   Take care: data-mo="plan" is the recording in the time strip; the plan of the home is "house". #}
+{% from "_icons.html" import icon %}
+
+{# --- all words of these pieces, for the scripts: JSON.parse(f["house-top"].dataset.words) ----------------- #}
+{% set words = {
+  "none": "No room is on the plan yet."} %}
+
+{# P1: the plan. js/radar/house.js draws it once, then changes only attributes. It has the place of the canvas #}
+{% macro plan() %}<svg class="rd-house" data-mo="house" role="group" aria-label="Plan of your home"></svg>{% endmacro %}
+
+{# P1: the floors as pills, only on a phone; a wide window has the small floors inside the plan #}
+{% macro floors() %}<div class="rd-floors" data-mo="floors" role="group" aria-label="Floor" hidden></div>{% endmacro %}
+
+{# P1: the tools of the plan, first in .rd-tools. Shown only while the tab is Plan, also while the radar is off #}
+{% macro tools() %}<button type="button" class="rd-tab rd-tool" data-mo="house-edit" hidden>{{ icon("pen") }}<span>Edit<span class="rd-wide-only"> the plan</span></span></button>{% endmacro %}
+
+{# P1: editing, a mode of the same picture: section[data-mode=edit] #}
+{% macro editing() %}<div class="rd-edit" data-mo="edit-bar" role="toolbar" aria-label="Your plan" hidden></div>
+      <div class="rd-sel" data-mo="edit-sel" role="toolbar" aria-label="What is chosen" hidden></div>
+      <div class="rd-tray" data-mo="edit-tray" hidden></div>
+      <div class="rd-aslist" data-mo="edit-aslist" hidden></div>{% endmacro %}
+
+{# P1: "Watching only Study", under the word; then the figures of the walk among the notes #}
+{% macro told() %}<p class="rd-toldnow" data-mo="told" hidden></p>{% endmacro %}
+{% macro note() %}<p class="mo-say" data-mo="told-note" hidden></p>{% endmacro %}
+
+{# P1: the ONE question of the box (view.question), above "What happened"; on a phone under the time strip #}
+{% macro question() %}<div class="rd-ask rd-one" data-mo="ask" role="group" aria-labelledby="rd-ask-say" hidden>
+      <p id="rd-ask-say"><b data-mo="ask-say"></b></p>
+      <p data-mo="ask-then" hidden></p>
+      <div class="r-acts"><button type="button" class="btn primary" data-mo="ask-yes"></button><button type="button" class="btn" data-mo="ask-no"></button></div>
+    </div>{% endmacro %}
+
+{# P1: the cards of a room, a device, the box, and the list under a dot, all in one place. Today's card of a
+   device (data-mo="card", in radar.html, still on the picture) moves in here #}
+{% macro cards() %}<div class="rd-cards" data-mo="cards" hidden></div>{% endmacro %}

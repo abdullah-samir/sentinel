@@ -211,8 +211,9 @@ def without(node, name):
 
 
 def leads(node):
-    """A button that only opens a view of the drawer or a row in it: always there (tests/radio/test_radar_drawer.py)."""
-    return "data-open" in node[1] or node[1].get("data-mo", "").startswith("part-") or \
+    """A button that only opens a view of the drawer, a row in it or the sheet "More": always there
+    (tests/radio/test_radar_drawer.py)."""
+    return "data-open" in node[1] or node[1].get("data-mo", "").startswith("part-") or node[1].get("data-mo") == "more" or \
         node[1].get("class", "").split(" ")[0] in ("rd-say", "rd-step")
 
 

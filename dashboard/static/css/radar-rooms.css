@@ -1,0 +1,9 @@
+/* Sentinel - © 2026 Abdullah Samir. All rights reserved.
+   What the drawer of the page Radar shows of rooms and devices: the view Rooms with its two lenses, the rows of the
+   devices, several entries that are one device, the walk, Help. Loaded after radar.css, radar-shared.css and
+   radar-house.css, only on that page. Green (--moves) is movement and nothing else; red only for deleting.
+
+   P2: this file is yours: build/design/drawers/drawers.css. The edge, the bar of the phone and the sheet "More" are in
+   radar.css already. Mind .rd-in: radar.css has one (the line "In it: ..." of the save form), so write .rd-event .rd-in. */
+.rd-rooms{list-style:none;margin:0;padding:0} .rd-rm{padding:10px 0;border-top:1px solid var(--hairline)} .rd-rm:first-child{border-top:0} .rd-rm>b{font-weight:600} .rd-rm-in{display:block;font-size:13px;color:var(--muted)}
+.rd-empty{display:grid;justify-items:center;gap:4px;margin:10px 0 6px;padding:26px 20px 22px;border:1px dashed var(--border-strong);border-radius:var(--r-lg);text-align:center} .rd-empty b{font:700 19px/1.3 var(--font-display)} .rd-empty p{margin:0;max-width:30ch;font-size:14.5px;line-height:1.45;color:var(--ink-dim)}

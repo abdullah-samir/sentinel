@@ -1,0 +1,35 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Pieces of the page Radar (radar.html): the view Rooms of its drawer, and the sheet "More" of a phone.
+   radar.html only says where each piece stands. Styles: radar-rooms.css; scripts: js/radar/roomlist.js, hour.js, one.js.
+
+   P2: this file is yours. The names (data-mo) are those of build/design/drawers/DESIGN-PAGE.md, chapter 2. The other
+   views (History, Devices, Set up, Help) stand in radar.html below "the drawer": that part of it is yours as well. #}
+{% from "_icons.html" import icon %}
+
+{# --- all words of these pieces, for the scripts: JSON.parse(f["rooms-page"].dataset.words) ------------------ #}
+{% set words = {
+  "none": ["No rooms yet", "Add the rooms of your home. You do not need a plan."]} %}
+
+{# P2: the view Rooms, two lenses of one list. What the server writes is what stands there without scripts: the
+   names and how each room is noticed. `rooms`: view.rooms #}
+{% macro page(rooms) %}{% set all = rooms.list if rooms.list is sequence and rooms.list is not string else [] %}
+<section class="rd-page" data-name="rooms" data-mo="rooms-page" data-words='{{ words | tojson }}' aria-labelledby="rd-rooms">
+  <div class="rd-titles"><h2 class="rd-title" id="rd-rooms" tabindex="-1">Rooms</h2>
+    {# P2: rooms-lens, "Now" and "Last hour" #}
+    <div class="rd-far" data-mo="rooms-lens" role="group" aria-label="Which time" hidden></div></div>
+  {# P2: the lens "Now": what is told, the question "home", the box's room (box-line, now in Devices), the list, a new room,
+     the walk, another place #}
+  <div data-mo="rooms-now">
+    <div class="rd-empty" data-mo="rooms-none"{{ " hidden" if all }}><b data-mo="rooms-none-word">{{ words.none[0] }}</b><p data-mo="rooms-none-say">{{ words.none[1] }}</p></div>
+    <ul class="rd-rooms" data-mo="rooms">{% for r in all if r is mapping %}<li class="rd-rm" data-id="{{ r.id }}"><b>{{ r.name }}</b> <span class="rd-rm-in">{{ r.say if r.say is string }}</span></li>{% endfor %}</ul>
+  </div>
+  {# P2: the lens "Last hour", GET /api/radar/rooms #}
+  <div data-mo="rooms-hour" hidden></div>
+</section>{% endmacro %}
+
+{# P2: "More" at the end of the bar of a phone. drawer.js opens and closes it #}
+{% macro sheet(runs) %}<div class="rd-sheet" id="rd-sheet" data-mo="more-sheet" role="group" aria-label="More" hidden>
+  <button type="button" data-open="details">{{ icon("bars") }}<span>Details</span></button>
+  <button type="button" data-open="help">{{ icon("question") }}<span>Help</span></button>
+  <button type="button" class="rd-sheet-off" data-do="off" data-mo="sheet-off"{{ " hidden" if not runs }} disabled>{{ icon("power") }}<span>Switch the radar off</span></button>
+</div>{% endmacro %}

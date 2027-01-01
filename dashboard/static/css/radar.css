@@ -1,7 +1,9 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    The page Radar and the page of a saved record: first the pieces of both, at the end how each of them is
    arranged. Movement is the one bright green of the page, and always another word, too, so it can be told from
-   calm without colours. What is not here comes from radio.css. */
+   calm without colours. What is not here comes from radio.css. Only for the page Radar and loaded after this one:
+   radar-shared.css (questions, messages, switches, rows), radar-house.css (the plan and all that lies on the picture),
+   radar-rooms.css (what the drawer shows of rooms and devices). */
 .main:has(.radar){max-width:none;padding-top:18px;padding-bottom:40px}
 .radar{overflow-wrap:break-word;--moves:#4ADE80;--deep:#080d17;--high:clamp(430px,calc(100vh - 262px),1180px)} .radar:focus{outline:none} .radar [hidden]{display:none!important}
 .rd-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;min-height:34px;margin-bottom:12px} .rd-head h1{margin:0}
@@ -20,7 +22,7 @@
 .rd-hand{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-dim)}
 .rd-pick{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:55;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;width:max-content;max-width:calc(100vw - 24px);padding:12px 16px;font-size:14px;background:rgba(17,24,38,.97);border:1px solid var(--cyan-600);border-radius:var(--r);box-shadow:var(--shadow-2)}
 .rd-stage{position:relative;height:var(--high);border-radius:var(--r-lg);overflow:hidden;background:radial-gradient(ellipse at 50% 46%,#0d1829,var(--deep) 74%);box-shadow:inset 0 0 0 1px rgba(126,172,208,.12)}
-.rd-stage>canvas{position:absolute;inset:0;width:100%;height:100%;border:0;background:none;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;transition:opacity var(--dur-slow)}
+.rd-stage>:is(canvas,svg){position:absolute;inset:0;width:100%;height:100%;border:0;background:none;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;transition:opacity var(--dur-slow)}
 .rd-stage.is-old>canvas{opacity:.42} .is-back .rd-stage{box-shadow:inset 0 0 0 2px var(--violet)}
 .rd-tabs,.rd-tools{position:absolute;top:14px;display:flex;gap:4px;padding:4px;border-radius:var(--r-pill);background:rgba(10,16,27,.72);border:1px solid rgba(126,172,208,.18)} .rd-tabs{left:14px} .rd-tools{right:14px}
 .rd-tab{min-height:32px;padding:4px 15px;border:0;border-radius:var(--r-pill);background:none;color:var(--ink-dim);font:600 13px var(--font-sans);cursor:pointer;transition:background var(--dur),color var(--dur)}
@@ -34,7 +36,7 @@
 @keyframes rd-in{from{opacity:0;transform:translateY(8px)}}
 
 /* --- off: the empty disc behind the words -------------------------------------------------------- */
-.is-off :is(.rd-tabs,.rd-tools){display:none} .is-off .rd-stage>canvas{opacity:.5}
+.is-off .rd-tabs,.is-off .rd-tools>:not([data-mo=house-edit]),.is-off:not(.has-house) .rd-top{display:none} .is-off .rd-stage>canvas{opacity:.5}
 .rd-off{z-index:1;width:min(470px,calc(100% - 32px));display:grid;gap:14px;justify-items:start;padding:28px 30px;border:1px solid var(--border-strong);border-radius:var(--r-lg);background:rgba(13,18,29,.9);box-shadow:var(--shadow-2)}
 .rd-off .r-big{font-size:clamp(26px,3vw,36px);line-height:1.1} .rd-off .r-why{margin:0;font-size:15px} .rd-off .btn.primary{min-height:44px;padding:0 26px;font-size:15px}
 
@@ -145,8 +147,8 @@
   .rd-stage{height:min(104vw,74vh)} .mo-tile{min-height:104px;padding:8px 0 8px 14px} .rd-events{flex:none;min-height:0;max-height:340px} .rd-event{min-height:42px;align-items:center} .rd-keep{min-height:40px} .rd-save{grid-template-columns:minmax(0,1fr)} .rd-save-b{padding:16px 0 0;border-left:0;border-top:1px solid var(--hairline)}}
 @media (max-width:700px){.rd-pick{width:calc(100vw - 24px)}
   .rd-save{padding:16px 14px} .rd-chip{min-height:42px;padding:6px 14px} .rd-log-ends .btn{min-height:40px} .rd-plan .btn,.rd-done .btn{min-height:40px} .rd-save .r-acts .primary{flex:1} .rd-rec-acts .btn,.rd-rename .btn{min-height:42px} .rd-files a{padding:9px 0}
-  .main:has(.radar){padding-top:calc(62px + env(safe-area-inset-top))} .rd-stage{margin:0 -16px;border-radius:0} .rd-tabs{left:10px;top:10px} .rd-tools{right:10px;top:10px} .rd-tab{padding:4px 11px;font-size:12.5px} .rd-tools [data-mo=large],.rd-replay .rd-tools{display:none}
-  .rd-stage{height:auto;min-height:0;display:flex;flex-direction:column} .rd-stage>canvas{position:relative;height:calc(100vw + 46px)} .mo-card,.rd-tips{position:static;width:auto;max-width:none;margin:0 12px 12px;box-shadow:none} .rd-tips{display:grid;justify-items:start;gap:12px} .rd-tips ol{grid-template-columns:minmax(0,1fr)}
+  .main:has(.radar){padding-top:calc(62px + env(safe-area-inset-top))} .rd-stage{margin:0 -16px;border-radius:0} .rd-tools{right:10px;top:10px} .rd-tab{padding:4px 11px;font-size:12.5px} .rd-tools [data-mo=large],.rd-tools:not(:has(>:not([hidden],[data-mo=large]))){display:none}
+  .rd-stage{height:auto;min-height:0;display:flex;flex-direction:column} .rd-stage>:is(canvas,svg){position:relative;height:calc(100vw + 46px)} .mo-card,.rd-tips{position:static;width:auto;max-width:none;margin:0 12px 12px;box-shadow:none} .rd-tips{display:grid;justify-items:start;gap:12px} .rd-tips ol{grid-template-columns:minmax(0,1fr)}
   .rd-off{padding:22px 20px} .rd-lane{padding:0 14px}
   .mo-strips li{grid-template-columns:88px minmax(0,1fr);gap:8px} .mo-hours .mo-ends{padding-left:96px} .mo-hours{padding:12px 10px} .mo-dev{grid-template-columns:12px minmax(0,1fr) 54px 88px}}
 @media (prefers-reduced-motion:reduce){.radar *{transition:none!important;animation:none!important}}
@@ -165,7 +167,7 @@
 
 .radar .mo-guide{scroll-margin-top:20px}
 /* while somebody turns there is only the picture with the mark; while they teach or walk, no other questions */
-[data-guide=round] :is(.rd-now,.rd-tabs,.rd-tools,.rd-time,.rd-last),:is([data-guide=teach],[data-guide=walk]) .rd-notes{display:none!important}
+[data-guide=round] :is(.rd-now,.rd-top,.rd-time,.rd-last),:is([data-guide=teach],[data-guide=walk]) .rd-notes{display:none!important}
 /* "Test it": words instead of numbers */
 .mo-tries .mo-num{min-height:62px;align-content:center} .mo-tries .mo-num b{font-size:15px;line-height:1.2}
 @media (max-width:560px){.mo-tries{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -216,6 +218,11 @@
 .rd-live{--rail:92px;--left:292px;--gap:20px;--open:0px;--soft:rgba(126,172,208,.16);position:relative;background:radial-gradient(ellipse 62% 74% at 53% 44%,#10203a,#0a1220 58%,transparent 100%)}
 .rd-live .rd-tab{white-space:nowrap} .rd-live .rd-view{display:flex;flex-direction:column;gap:12px} .rd-live .rd-stage{height:clamp(320px,calc(100vh - 210px),640px);background:none;box-shadow:none}
 .rd-live h1{margin:0 0 12px;font:600 13px/1 var(--font-sans);letter-spacing:.02em;color:var(--muted)}
+/* which picture: the plan of the home, the Sonar or the waves (data-tab, js/radar/show.js). They have the same place */
+.rd-live[data-tab=plan] .rd-stage>canvas,.rd-live:not([data-tab=plan]) .rd-house{display:none}
+/* one row at its top: floors, tabs, tools. What stands in it is each time what belongs to that picture */
+.rd-top{position:absolute;z-index:2;left:14px;right:14px;top:14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;pointer-events:none} .rd-top>*{position:static;pointer-events:auto} .rd-top>.rd-tools{margin-left:auto} .rd-tools:not(:has(>:not([hidden]))){display:none}
+.rd-top>.rd-tools .rd-tab{padding:4px 11px} .rd-tool{display:inline-flex;align-items:center;justify-content:center;gap:7px} .rd-tool .ic{flex:none;width:17px;height:17px;vertical-align:0} .rd-top [data-mo=large]>span:first-child,.rd-roomy{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 /* the word, where, how many, how sure */
 .rd-live .mo-tile{min-height:0;gap:3px;padding:2px 0 4px 16px} .rd-live .mo-tile .r-big{font-size:38px;line-height:1.04} .rd-live .mo-tile.is-part .r-big{font-size:30px} .rd-live .mo-small{min-height:0;font-size:15.5px}
 .rd-first{display:block;margin:10px 0 6px} .rd-first dt{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)} .rd-first dd{margin:0 0 5px;font-size:15px;color:var(--ink-dim)}
@@ -237,6 +244,10 @@
 .rd-go{flex:1 1 0;min-width:0;min-height:52px;display:grid;justify-items:center;align-content:center;gap:3px;padding:4px 1px;border:1px solid transparent;border-radius:var(--r);background:none;color:var(--ink-dim);font:600 11.5px/1.2 var(--font-sans);cursor:pointer;transition:background var(--dur),color var(--dur)}
 .rd-go .ic{width:22px;height:22px;vertical-align:0} .rd-go:hover{color:var(--ink);background:rgba(34,211,238,.07)} .rd-go[aria-expanded=true]{color:var(--cyan-2);background:rgba(34,211,238,.14);border-color:rgba(34,211,238,.28)}
 .rd-out{color:var(--muted)} .rd-out:hover{color:#ffb0b8;background:rgba(255,77,94,.09)} :is(.rd-go,.rd-more,.rd-close,.rd-say,.rd-step):focus-visible{outline:2px solid var(--cyan);outline-offset:-2px}
+/* on a phone the last of five buttons is "More": a sheet with Details, Help and Switch off, and a veil over all the rest */
+.rd-rail>[data-mo=more]{display:none} .rd-sheet{position:fixed;z-index:70;left:8px;right:8px;bottom:calc(68px + env(safe-area-inset-bottom));display:grid;gap:2px;padding:9px}
+.rd-sheet::before{content:"";position:fixed;inset:0;z-index:-2;background:rgba(5,8,13,.58)} .rd-sheet::after{content:"";position:absolute;inset:0;z-index:-1;border:1px solid var(--border-strong);border-radius:var(--r-lg);background:var(--surface-2);box-shadow:var(--shadow-2)}
+.rd-sheet button{display:grid;grid-template-columns:24px minmax(0,1fr);gap:14px;align-items:center;min-height:52px;padding:6px 14px;border:0;border-radius:var(--r);background:none;color:var(--ink);font:600 15.5px var(--font-sans);text-align:left;cursor:pointer} .rd-sheet button:is(:hover,:focus-visible){background:var(--surface-3);outline:none} .rd-sheet .ic{width:22px;height:22px;vertical-align:0;color:var(--ink-dim)} .rd-sheet .rd-sheet-off{border-top:1px solid var(--hairline);border-radius:0 0 var(--r) var(--r);color:var(--ink-dim)}
 /* a dialogue goes on while the drawer is closed or shows something else: its button says so */
 .rd-live:is([data-guide=round],[data-guide=teach],[data-guide=test],[data-guide=walk]):not([data-view=setup]) .rd-go[data-open=setup] .ic{color:var(--cyan-2);animation:rd-beat 2s var(--ease) infinite}
 /* the drawer: one view at a time */
@@ -244,7 +255,7 @@
 .rd-title{margin:0;padding:15px 48px 10px 0;font:700 22px/1.2 var(--font-display);letter-spacing:0;text-transform:none;color:var(--ink)} .rd-title:focus{outline:none} .rd-titles{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;padding-right:48px} .rd-titles .rd-title{padding-right:0} .rd-titles .rd-far{margin:5px 0 0} .rd-titles{padding-bottom:14px}
 .rd-close{position:absolute;z-index:3;top:9px;right:9px;display:grid;place-items:center;width:40px;height:40px;border:0;border-radius:50%;background:none;color:var(--ink-dim);cursor:pointer} .rd-close .ic{width:20px;height:20px} .rd-close:hover{background:var(--surface-3);color:var(--ink)}
 .rd-live[data-view] :is(.rd-page,.rd-part),.rd-live[data-view=""] .rd-drawer{display:none}
-.rd-live[data-view=history] [data-name=history],.rd-live[data-view=devices] [data-name=devices],.rd-live[data-view=setup] [data-name=setup],.rd-live[data-view=help] [data-name=help],.rd-live:is([data-view=details],[data-view=calc],[data-view=exact]) .rd-page[data-name=details],.rd-live[data-view=details] .rd-part[data-name=details],.rd-live[data-view=calc] [data-name=calc],.rd-live[data-view=exact] [data-name=exact]{display:block}
+.rd-live[data-view=rooms] [data-name=rooms],.rd-live[data-view=history] [data-name=history],.rd-live[data-view=devices] [data-name=devices],.rd-live[data-view=setup] [data-name=setup],.rd-live[data-view=help] [data-name=help],.rd-live:is([data-view=details],[data-view=calc],[data-view=exact]) .rd-page[data-name=details],.rd-live[data-view=details] .rd-part[data-name=details],.rd-live[data-view=calc] [data-name=calc],.rd-live[data-view=exact] [data-name=exact]{display:block}
 .rd-live:not([data-view]) :is(.rd-rail,.rd-close,.rd-more,.rd-titles .rd-far,.rd-steps canvas,.mo-hours,.rd-line,.rd-so,[data-mo=list-title]){display:none}
 .rd-group{padding:16px 0} .rd-title+.rd-group,.rd-title+[hidden]+.rd-group,.rd-title+[hidden]+[hidden]+.rd-group,.rd-title+[hidden]+[hidden]+[hidden]+.rd-group{padding-top:4px} .rd-group+.rd-group{border-top:1px solid var(--hairline)} .rd-page>.mo-say{margin:4px 0 12px}
 .rd-h,.rd-live .rd-all h2{margin:0 0 10px;font:600 15px/1.3 var(--font-sans);letter-spacing:0;text-transform:none;color:var(--ink)} .rd-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin-bottom:8px} .rd-row .rd-h{margin:0}
@@ -293,14 +304,20 @@
 @media (min-width:901px){.rd-live .rd-view{display:grid;grid-template-columns:var(--left) minmax(0,1fr);grid-template-rows:1fr auto;gap:12px var(--gap)} .rd-live .rd-picture{grid-area:1/2/3/3} .rd-left{grid-area:1/1} .rd-last{grid-area:2/1} .rd-live :is(.rd-time,.rd-pick){grid-column:1/3} .rd-live .rd-off{grid-area:1/2/3/3;place-self:center}
   :where(.rd-live) .rd-time:not([hidden]){display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 14px;align-items:center} :where(.rd-live) .rd-time>*{grid-column:2} :where(.rd-live) .rd-time>.rd-far{grid-column:1;margin:0} :where(.rd-live) .rd-time>.rd-plan{grid-column:1/3;order:-1;margin-bottom:8px}}
 
+/* ... and down to 460 pixels all of its first view stands above the bar, so the bar covers nothing; a long text beside the picture
+   scrolls by itself. 95 pixels are the bar and what is free around it */
+@media screen and (min-width:901px) and (min-height:460px) and (max-height:599px){.main:has(.rd-live){padding-bottom:6px} .rd-live .rd-view{height:calc(100vh - 95px);grid-template-rows:minmax(0,1fr) auto auto} .rd-live .rd-rail{margin-top:8px}
+  .rd-left{min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent} .rd-live .rd-picture{min-height:0} .rd-live .rd-stage{height:100%} .rd-last li:not(.rd-day)~li:not(.rd-day){display:none}}
+
 /* --- wide: nothing scrolls but the drawer --- */
 @media screen and (min-width:901px) and (min-height:600px){
   body .main:has(.rd-live[data-view]){display:flex;flex-direction:column;height:100vh;height:100dvh;padding:0} .main:has(.rd-live[data-view])>.banner{flex:none;margin:12px 20px} .main:has(.rd-live[data-view])>footer{display:none}
   .rd-live[data-view]{flex:1 1 0;min-height:0;overflow:clip}
   .rd-live[data-size=narrow]{--open:clamp(310px,calc(100% - var(--rail) - var(--left) - 2*var(--gap)),450px)} .rd-live[data-size=wide]{--open:calc(100% - var(--rail) - var(--left) - 2*var(--gap))}
   .rd-live[data-view] .rd-view{position:absolute;inset:0 calc(var(--rail) + var(--open)) 0 0;grid-template:minmax(0,1fr) auto/minmax(0,1fr);gap:0} .rd-live[data-view] :is(.rd-picture,.rd-left,.rd-last,.rd-off){grid-area:1/1} .rd-live[data-view] :is(.rd-time,.rd-pick){grid-area:2/1;margin:0 14px 14px var(--gap)}
-  .rd-live[data-view] .rd-stage{height:100%;border-radius:0} .rd-live[data-view] .rd-stage>canvas{left:calc(var(--left) + var(--gap));width:calc(100% - var(--left) - var(--gap))} .rd-live[data-view] .rd-stage:has([data-tab=waves][aria-pressed=true])>canvas{top:var(--gap);height:calc(100% - var(--gap))} .rd-live[data-view][data-guide=round] .rd-stage>canvas{left:0;width:100%}
-  .rd-live[data-view] .rd-tabs{left:auto;right:14px;top:var(--gap)} .rd-live[data-view] .rd-tools{top:auto;bottom:12px} .rd-live .rd-tab{min-height:36px}
+  .rd-live[data-view] .rd-stage{height:100%;border-radius:0} .rd-live[data-view] .rd-stage>:is(canvas,svg){left:calc(var(--left) + var(--gap));width:calc(100% - var(--left) - var(--gap))} .rd-live[data-view][data-tab=waves] .rd-view .rd-stage>canvas{top:var(--gap);height:calc(100% - var(--gap))} .rd-live[data-view][data-guide=round] .rd-stage>canvas{left:0;width:100%}
+  /* the tools stand beside the tabs; those of the Sonar at the other end, because the disc is highest between them */
+  .rd-live[data-view] .rd-top{left:calc(var(--left) + 2*var(--gap));right:14px;top:var(--gap);flex-wrap:nowrap} .rd-top>.rd-floors{order:1;margin-right:auto} .rd-top>.rd-tools{order:2} .rd-top>.rd-tabs{order:3} .rd-live[data-tab=sonar] .rd-top>.rd-tools{order:0;margin:0 auto 0 0} .rd-live .rd-tab{min-height:36px}
   .rd-live[data-view] .rd-left{z-index:1;align-self:start;width:calc(var(--left) + 2*var(--gap));max-height:calc(100% - 152px);padding:var(--gap) var(--gap) 8px;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent;pointer-events:none} .rd-left>*{pointer-events:auto} .rd-live[data-view] .rd-last{z-index:1;align-self:end;width:var(--left);margin:0 0 12px var(--gap)}
   /* what lies on the picture now and then; the card of a tapped device takes the place of what happened last */
   .rd-live .mo-chip{left:calc(50% + (var(--left) + var(--gap))/2)} .rd-live .mo-card{left:var(--gap);bottom:12px;width:340px;grid-template-columns:84px minmax(0,1fr);z-index:2} .rd-live .mo-card canvas{width:84px;height:84px} .rd-view:has(.mo-card:not([hidden])) .rd-last{display:none} .rd-live .rd-tips{left:calc(var(--left) + 2*var(--gap));bottom:66px;z-index:1}
@@ -311,31 +328,32 @@
   .rd-live:is([data-view=calc],[data-view=exact]) .rd-page[data-name=details]{display:flex;flex-direction:column} .rd-live[data-view=calc] [data-name=calc]{flex:1 0 auto;display:flex;flex-direction:column} .rd-part .rd-line,.rd-so{flex:none}
   /* with a drawer the ranges stand above the strip; beside a wide one there is a small picture between the word and what happened */
   .rd-live:where([data-view]):not([data-view=""]) .rd-time:not([hidden]){grid-template-columns:minmax(0,1fr)} .rd-live:where([data-view]):not([data-view=""]) .rd-time>*{grid-column:1} .rd-live:where([data-view]):not([data-view=""]) .rd-time>.rd-far{justify-self:start;margin-bottom:8px}
-  .rd-live[data-size=wide] .rd-view{display:flex} .rd-live[data-size=wide] .rd-left{flex:0 1 auto;max-height:none;min-height:0} .rd-live[data-size=wide] .rd-picture{flex:1 1 0;min-height:150px} .rd-live[data-size=wide] .rd-stage>canvas{left:0;width:100%}
-  .rd-live[data-size=wide] :is(.rd-time,.rd-pick,.rd-tabs,.rd-tools,.rd-tips,.mo-card){display:none} .rd-live[data-size=wide] .rd-last{align-self:start;margin-bottom:22px} .rd-live[data-size=wide] .mo-chip{left:50%;width:calc(100% - 28px);max-width:max-content}
+  .rd-live[data-size=wide] .rd-view{display:flex} .rd-live[data-size=wide] .rd-left{flex:0 1 auto;max-height:none;min-height:0} .rd-live[data-size=wide] .rd-picture{flex:1 1 0;min-height:150px} .rd-live[data-size=wide] .rd-stage>:is(canvas,svg){left:0;width:100%}
+  .rd-live[data-size=wide] :is(.rd-time,.rd-pick,.rd-top,.rd-tips,.mo-card){display:none} .rd-live[data-size=wide] .rd-last{align-self:start;margin-bottom:22px} .rd-live[data-size=wide] .mo-chip{left:50%;width:calc(100% - 28px);max-width:max-content}
   body.has-live .main:has(.rd-live[data-view]){padding-bottom:64px}
 }
 /* a drawer in a window that is not so wide: the picture stands below the word */
 @media screen and (min-width:901px) and (max-width:1420px) and (min-height:600px){
   .rd-live[data-size=narrow]{--open:clamp(310px,calc(100% - var(--rail) - var(--left) - 2*var(--gap)),420px)}
   .rd-live[data-size=narrow] .rd-view{display:flex;flex-direction:column} .rd-live[data-size=narrow] .rd-left{flex:0 1 auto;width:auto;max-height:50%} .rd-live[data-size=narrow] .rd-picture{flex:1 1 0;min-height:150px}
-  .rd-live[data-size=narrow] .rd-stage>canvas{left:0;top:44px;width:100%;height:calc(100% - 44px)} .rd-live[data-size=narrow] .rd-last{display:none} .rd-live[data-size=narrow] .mo-card{max-height:calc(100% - 60px)} .rd-live[data-size=narrow] .rd-tabs{left:var(--gap);right:auto;top:0} .rd-live[data-size=narrow] .rd-tools{top:0;bottom:auto} .rd-live[data-size=narrow] :is(.rd-tabs,.rd-tools) .rd-tab{padding:4px 9px;font-size:12.5px}
+  .rd-live[data-size=narrow] .rd-stage>:is(canvas,svg){left:0;top:44px;width:100%;height:calc(100% - 44px)} .rd-live[data-size=narrow] .rd-last{display:none} .rd-live[data-size=narrow] .mo-card{max-height:calc(100% - 60px)} .rd-live[data-size=narrow] .rd-top{left:var(--gap);top:0} .rd-live[data-size=narrow] .rd-top .rd-tab{padding:4px 9px;font-size:12.5px}
 }
 @media screen and (min-width:901px) and (max-width:1100px){.rd-live{--rail:80px;--left:250px;--gap:16px} .rd-live .mo-tile .r-big{font-size:33px} .rd-live[data-view] .rd-go{font-size:12px} .rd-live .rd-sure{grid-template-columns:auto 64px minmax(min-content,1fr)} .rd-live[data-size=narrow] :is(.rd-tools,.mo-ends .mo-above){display:none} .rd-live[data-size=narrow] .rd-time .rd-tab{padding:4px 7px;font-size:12.5px} .rd-titles .rd-tab{padding:4px 10px}}
 /* --- a phone: the word, the picture, the time and what happened last fill one screen; the buttons are at the lower edge, and the
    drawer takes the place of the picture --- */
 @media (max-width:900px){.rd-live .rd-time>.rd-far{display:grid;grid-template-columns:repeat(5,1fr)} .rd-live .rd-time .rd-tab{padding:4px 2px} .rd-live .rd-tab,.rd-more{min-height:44px} .rd-more{min-width:52px} .rd-live .rd-last .rd-event{min-height:44px}
   .rd-close{width:44px;height:44px;top:5px;right:5px} .rd-live :is(.btn,.rd-keep,.rd-at,.rd-chip,.air-chip-b,.mo-num,select,summary,input){min-height:44px} .rd-drawer .rd-event{min-height:44px}
-  .rd-beside-it{display:none} .rd-rail{padding:4px 4px max(4px,env(safe-area-inset-bottom))} .rd-rail>*{flex:1 1 auto} .rd-out{margin-left:3px;border-left:1px solid var(--border);border-radius:0}}
-@media (max-width:319px){.rd-live :is(.rd-tabs,.rd-tools) .rd-tab{padding:4px 9px}}
+  .rd-beside-it{display:none} .rd-rail{padding:4px 4px max(4px,env(safe-area-inset-bottom))} .rd-rail>*{flex:1 1 0;min-height:54px} .rd-rail>:is([data-open=details],[data-open=help],.rd-out){display:none} .rd-rail>[data-mo=more]{display:grid}}
+@media (max-width:319px){.rd-live .rd-top .rd-tab{padding:4px 9px}}
 @media screen and (max-width:900px) and (min-width:320px) and (min-height:600px){
   body .main:has(.rd-live[data-view]){display:flex;flex-direction:column;height:100vh;height:100dvh;padding:0} .main:has(.rd-live[data-view])>.banner{flex:none;margin:8px 12px} .main:has(.rd-live[data-view])>footer{display:none}
   .rd-live[data-view]{flex:1 1 0;min-height:0;display:flex;flex-direction:column;overflow:clip} .rd-live[data-view] .rd-view{flex:1 1 0;min-height:0;gap:0;overflow:auto} .rd-live[data-view] .rd-rail{position:relative;flex:none;margin:0}
   .rd-left{flex:none;padding:12px 16px 6px} .rd-live h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%)}
-  .rd-live .mo-tile{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;align-items:baseline;padding:0 0 0 14px} .rd-live .mo-tile .r-big{grid-column:1/3;font-size:clamp(26px,8.4vw,34px)} .rd-live .mo-tile.is-part .r-big{font-size:26px} .rd-live .mo-small{grid-area:3/1;font-size:14px;color:var(--muted)} .rd-live .rd-then>*{grid-column:1/3;grid-row:auto}
-  .rd-first{grid-area:2/1/3/3;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px;margin:2px 0 0} .rd-first dd{margin:0;font-size:14px} .is-moving .rd-first [data-mo=named].is-room{font-size:18px} .rd-live .rd-sure{grid-area:3/2;grid-template-columns:auto 54px auto;gap:0 8px;margin:0} .mo-tile .rd-sure b{font-size:16px} .mo-odd{grid-column:1/3}
+  /* the word, where, then in one row since when and how sure; what is too long for that row takes one of its own */
+  .rd-live .mo-tile{flex-direction:row;flex-wrap:wrap;justify-content:flex-start;gap:2px 14px;align-items:baseline;padding:0 0 0 14px} .rd-live .mo-tile :is(.r-big,.rd-first,.mo-odd),.rd-live .rd-then>*{flex:1 1 100%} .rd-live .mo-tile .r-big{font-size:clamp(26px,8.4vw,34px)} .rd-live .mo-tile.is-part .r-big{font-size:26px} .rd-live .mo-small{order:2;flex:1 1 auto;font-size:14px;color:var(--muted)} .rd-live .rd-then>.mo-small{order:0;flex:1 1 100%}
+  .rd-first{order:1;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px;margin:2px 0 0} .rd-first dd{margin:0;font-size:14px} .is-moving .rd-first [data-mo=named].is-room{font-size:18px} .rd-live .rd-sure{order:3;flex:0 1 auto;grid-template-columns:auto 54px auto;gap:0 8px;margin:0} .mo-tile .rd-sure b{font-size:16px} .mo-odd{order:4}
   .rd-notes{max-height:92px;overflow:auto} .rd-now{gap:8px}
-  .rd-live .rd-picture{flex:1 1 0;min-height:170px} .rd-live[data-view] .rd-stage{display:block;height:100%;margin:0;overflow:visible} .rd-live[data-view] .rd-stage>canvas{position:absolute;height:100%} .rd-live .rd-tabs{left:10px;top:4px} .rd-live .rd-tools{right:10px;top:4px} .rd-live :is(.rd-tabs,.rd-tools,.rd-far){padding:0;gap:0} .rd-live :is(.mo-card,.rd-tips){position:absolute;left:8px;right:8px;bottom:8px;width:auto;max-height:calc(100% - 16px);margin:0;overflow:auto}
+  .rd-live .rd-picture{flex:1 1 0;min-height:170px} .rd-live[data-view] .rd-stage{display:block;height:100%;margin:0;overflow:visible} .rd-live[data-view] .rd-stage>:is(canvas,svg){position:absolute;height:100%} .rd-live .rd-top{left:10px;right:10px;top:4px} .rd-live :is(.rd-tabs,.rd-tools,.rd-far,.rd-floors){padding:0;gap:0} .rd-live :is(.mo-card,.rd-tips){position:absolute;left:8px;right:8px;bottom:8px;width:auto;max-height:calc(100% - 16px);margin:0;overflow:auto}
   /* the card of a device stands where the time is, so the device stays in sight and can be dragged */
   .rd-live .mo-card{bottom:-182px;max-height:236px;z-index:2} .rd-live .rd-view:has(.mo-card:not([hidden])) :is(.rd-time,.rd-last){visibility:hidden}
   /* looking back: its buttons stand where the last thing that happened stood, so nothing moves under the finger */
@@ -345,7 +363,7 @@
   .rd-live[data-view] .rd-drawer{flex:1 1 0;min-height:0;margin:0;padding:0;border-width:1px 0 0;border-radius:var(--r-lg) var(--r-lg) 0 0;overflow:hidden} :where([data-view]) .rd-page{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;padding:0 16px 20px} .rd-page>.rd-title{position:sticky;top:0;z-index:2;margin:0 -16px;padding:13px 60px 8px 16px;background:linear-gradient(#0f1623 82%,transparent)}
   /* with an open drawer the word takes a line or two */
   .rd-live[data-view]:not([data-view=""]) .rd-view{flex:none;max-height:45%} .rd-live:where([data-view]):not([data-view=""]) :is(.rd-picture,.rd-last,.rd-notes,.rd-off,.mo-small,.mo-tile .rd-sure,.rd-time>*){display:none} .rd-live:where([data-view]):not([data-view=""]) .rd-time{border:0;background:none;padding:0;margin:0}
-  .rd-live:where([data-view]):not([data-view=""]) .rd-left{padding:9px 16px 8px} .rd-live[data-view]:not([data-view=""]) .mo-tile{display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-start;gap:0 12px} .rd-live:where([data-view]):not([data-view=""]) .mo-tile .r-big,.rd-live:where([data-view]):not([data-view=""]) .mo-tile.is-part .r-big{font-size:21px} .rd-live:where([data-view]):not([data-view=""]) .rd-first{margin:0} .rd-live:where([data-view]):not([data-view=""]) .rd-first dd:not([data-mo=named]){display:none} .is-moving .rd-first [data-mo=named].is-room{font-size:17px}
+  .rd-live:where([data-view]):not([data-view=""]) .rd-left{padding:9px 16px 8px} .rd-live[data-view]:not([data-view=""]) .mo-tile{gap:0 12px} .rd-live[data-view]:not([data-view=""]) .mo-tile>*{flex:0 1 auto} .rd-live:where([data-view]):not([data-view=""]) .mo-tile .r-big,.rd-live:where([data-view]):not([data-view=""]) .mo-tile.is-part .r-big{font-size:21px} .rd-live:where([data-view]):not([data-view=""]) .rd-first{margin:0} .rd-live:where([data-view]):not([data-view=""]) .rd-first dd:not([data-mo=named]){display:none} .is-moving .rd-first [data-mo=named].is-room{font-size:17px}
   /* ... but the strip is there while a time span is chosen on it, and what is being saved can be stopped */
   .rd-live[data-view=history]:has(.rd-save:not([hidden])) .rd-time:not([hidden]){margin:0 10px 8px;padding:6px 8px 0;border:1px solid var(--soft);background:rgba(12,18,30,.74)} .rd-live[data-view=history]:has(.rd-save:not([hidden])) .rd-time>.rd-far{display:grid} .rd-live[data-view=history]:has(.rd-save:not([hidden])) .rd-time>.rd-strip{display:block} .rd-live[data-view=history]:has(.rd-save:not([hidden])) .rd-time>.mo-ends:not([hidden]){display:flex}
   .rd-live[data-view=history] .rd-time>.rd-plan:not([hidden]){display:flex;margin:0 10px 8px}
@@ -353,17 +371,20 @@
   .rd-live[data-guide=round][data-view=setup] .rd-view{flex:1 1 0;max-height:none} .rd-live[data-guide=round][data-view=setup] .rd-picture{display:block} .rd-live[data-guide=round][data-view=setup] .rd-left{display:none} .rd-live[data-guide=round][data-view=setup] .rd-drawer{flex:0 1 auto;max-height:58%;overflow:auto} .rd-live[data-guide=round][data-view=setup] .rd-page{position:static} .rd-live[data-guide=round] .rd-page>.rd-title{display:none}
   body.has-live .main:has(.rd-live[data-view]){padding-bottom:64px}
 }
+/* a small phone (360 x 640): the picture gives way first, then the notes and "Nothing to count now.", so the time never lies under the bar */
+@media screen and (max-width:900px) and (min-width:320px) and (min-height:600px) and (max-height:700px){.rd-live .rd-picture{min-height:120px} .rd-notes{max-height:54px} .mo-tile:not(.is-moving) .rd-first dd:has(>[data-mo=many]){display:none} .rd-live .rd-strip canvas{height:38px} .rd-live .rd-time .mo-ends{min-height:22px} .rd-live .mo-card{bottom:-170px}}
 @media screen and (max-width:820px) and (min-width:320px) and (min-height:600px){body .main:has(.rd-live[data-view]){padding-top:calc(54px + env(safe-area-inset-top))}}
 /* off: only the card in the middle, and the strip where there is one; all that happened stands in History */
 .is-off .rd-last,.rd-live.is-off:is([data-size=narrow],[data-size=wide]) .mo-lead{display:none} .rd-live.is-off .rd-off{align-self:center;justify-self:center;margin:auto;max-width:min(480px,100% - 28px);max-height:calc(100% - 24px);overflow:auto} .rd-live.is-off .rd-stage>canvas{left:0;width:100%}
 @media screen and (min-width:901px) and (min-height:600px){.rd-live.is-off[data-view] .rd-view{display:grid} .rd-live.is-off[data-view] .rd-picture{height:100%}}
 @media screen and (max-width:900px) and (min-width:320px) and (min-height:600px){.rd-live.is-off[data-view=""] .rd-view{display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,1fr)} .rd-live.is-off .rd-left{grid-area:1/1} .rd-live.is-off :is(.rd-picture,.rd-off){grid-area:2/1} .rd-live.is-off .rd-time{grid-area:3/1}}
 /* large: the picture and the word */
-.rd-live .rd-view:fullscreen{display:grid;grid-template:minmax(0,1fr)/minmax(300px,27vw) minmax(0,1fr);gap:0 26px;overflow:hidden} .rd-live .rd-view:fullscreen .rd-left{grid-area:1/1;align-self:center;width:auto;max-height:100%} .rd-live .rd-view:fullscreen .rd-picture{grid-area:1/2;height:100%} .rd-live .rd-view:fullscreen .rd-stage{height:100%} .rd-live .rd-view:fullscreen .rd-stage>canvas{left:0;width:100%;height:100%}
+.rd-live .rd-view:fullscreen{display:grid;grid-template:minmax(0,1fr)/minmax(300px,27vw) minmax(0,1fr);gap:0 26px;overflow:hidden} .rd-live .rd-view:fullscreen .rd-left{grid-area:1/1;align-self:center;width:auto;max-height:100%} .rd-live .rd-view:fullscreen .rd-picture{grid-area:1/2;height:100%} .rd-live .rd-view:fullscreen .rd-stage{height:100%} .rd-live .rd-view:fullscreen .rd-stage>:is(canvas,svg){left:0;width:100%;height:100%}
 .rd-live .rd-view:fullscreen :is(h1,.rd-last,.mo-lead){display:none} .rd-live .rd-view:fullscreen .rd-first dd{font-size:clamp(17px,1.4vw,26px)} .rd-live .rd-view:fullscreen .rd-first [data-mo=named].is-room{font-size:clamp(24px,2.1vw,46px)} .rd-live .rd-view:fullscreen .mo-tile .r-big{font-size:clamp(40px,3.6vw,88px)} .rd-live .rd-view:fullscreen .mo-small{font-size:clamp(17px,1.4vw,26px)}
 @media (max-width:900px) and (orientation:portrait){.rd-live .rd-view:fullscreen{grid-template:auto minmax(0,1fr)/minmax(0,1fr)} .rd-live .rd-view:fullscreen .rd-picture{grid-area:2/1}}
 /* the message of a running scan, and an answer of the box: beside the buttons, not over them */
 @media screen and (min-width:901px) and (min-height:600px){body.has-live:has(.rd-live) #live-indicator{left:250px;right:20px;bottom:9px;max-width:none;display:flex;align-items:center;gap:14px;padding:7px 12px} body:has(.rd-live) #live-indicator :is(#li-what,.li-note){margin:0}  body:has(.rd-live) #li-what{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} body:has(.rd-live) .r-said{bottom:216px}}
 @media (max-width:900px){body:has(.rd-live) .r-said{width:max-content;max-width:calc(100vw - 24px);bottom:calc(76px + env(safe-area-inset-bottom))} body.has-live:has(.rd-live) #live-indicator{display:flex;align-items:center;justify-content:space-between;padding:7px 12px;bottom:calc(6px + env(safe-area-inset-bottom))} body.has-live:has(.rd-live) :is(#li-what,.li-note){display:none}}
+@media screen and (min-width:1240px) and (min-height:600px){.rd-live[data-view=""] .rd-roomy{position:static;width:auto;height:auto;overflow:visible;clip-path:none}}
 @media (forced-colors:active){.rd-go[aria-expanded=true],.is-open :is(.rd-step,.rd-say),.rd-tab[aria-pressed=true]{border:2px solid Highlight} .rd-learn i{border:1px solid}}
-@media print{.rd-rail,.rd-close,.rd-more,.rd-live :is(.rd-tabs,.rd-tools,.rd-tips){display:none!important} .rd-live,.rd-drawer{background:none}}
+@media print{.rd-rail,.rd-close,.rd-more,.rd-live :is(.rd-top,.rd-tips){display:none!important} .rd-live,.rd-drawer{background:none}}
