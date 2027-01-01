@@ -516,6 +516,41 @@ def test_the_first_plan_after_a_guess_carries_all_floors_and_rooms(edited):
 
 
 @needs_node
+def test_rooms_added_quickly_one_after_the_other_are_all_on_the_first_plan(edited):
+    """The box has the second room already when the first plan arrives, and that one does not have it. It was refused, the page
+    took the guess of the box for a plan, and from then on everything was refused and thrown away: "That does not fit on the plan."."""
+    h = House().scene("6")
+    kitchen, hall = (h.ask("room_add", name=n) for n in ("Kitchen", "Hall"))
+    early = h.ask("plan_put", rev=0, floors=[["f1", "Ground floor"]], rooms={kitchen.data["id"]: ["f1", 0, 0, 6, 5]})
+    assert not early.ok and early.data["other"] is True and early.data["guess"] is True and hall.data["id"] in early.data["rooms"]
+    out = edited(House().scene("6"), """
+      const word = n => at("sel-extra").children.filter(b => b.textContent === n)[0]; word("Kitchen").click(); await box(); const was = Object.values(plan_().rooms)[0].at;
+      word("Hall").click(); after(); await saved(); const out = [puts().map(p => p[1]), was, Object.values(plan_().rooms).map(r => [r.name, r.at]), shown("said") && at("said-words").textContent, at("edit-saved").textContent];
+      press_key("ArrowDown", room(D.hall)); await saved(); out.push(puts().at(-1)[1]); return out;""",
+                 {"room_add": [{"ok": a.ok, "data": a.data} for a in (kitchen, hall)],
+                  "plan_put": [{"ok": early.ok, "words": early.words, "data": early.data}, {"ok": True, "data": {"rev": 1}}, {"ok": True, "data": {"rev": 2}}]}, hall=hall.data["id"])
+    first, second = out[0]
+    assert set(first["rooms"]) == {kitchen.data["id"]} and second["rev"] == 0 and second["floors"] == [["f1", "Ground floor"]]
+    assert second["rooms"] == {kitchen.data["id"]: ["f1", *out[1]], hall.data["id"]: ["f1", *out[2][1][1]]}, "what was put stays where it was put"
+    assert [n for n, _ in out[2]] == ["Kitchen", "Hall"] and out[3] is False and out[4] == "Saved"
+    assert out[5]["rev"] == 1 and set(out[5]["rooms"]) == {hall.data["id"]}, "and it goes on as with every other plan"
+    assert h.ask("plan_put", **second).ok, "the box takes it"
+
+
+@needs_node
+def test_a_room_of_which_the_page_knew_nothing_waits_in_the_tray_when_the_first_plan_is_saved(edited):
+    """Somebody has added it on another page. What was drawn here stays, and it goes with all rooms."""
+    h = House().scene("23")
+    other = h.ask("room_add", name="Attic")
+    sent = {"rev": 0, "floors": h.ask("plan").data["floors"], "rooms": {k: v for k, v in h.ask("plan").data["rooms"].items() if k != other.data["id"]}}
+    early = h.ask("plan_put", **sent)
+    assert not early.ok and early.data["guess"] is True
+    out = edited(House().scene("23"), f"""press_key("ArrowRight", room("{KITCHEN}")); const x = plan_().rooms["{KITCHEN}"].at[0]; await saved(); return [x, puts().map(p => p[1].rooms), plan_().rooms["{KITCHEN}"].at[0]];""",
+                 {"plan_put": [{"ok": False, "words": early.words, "data": early.data}, {"ok": True, "data": {"rev": 1}}]})
+    assert len(out[1]) == 2 and out[1][1][other.data["id"]] is None and out[1][1][KITCHEN][1] == out[0] == out[2]
+
+
+@needs_node
 def test_the_tray_has_what_is_not_on_the_plan_and_a_tap_on_a_room_puts_it_there(edited):
     out = edited(House().scene("1"), f"""
       const chip = n => at("edit-tray").querySelectorAll("button").filter(b => b.textContent === n)[0], out = [chips()]; chip("Toothbrush charger").click(); out.push(shown("sel-ask"), svg().attrs.class.includes("is-pick"), chip("Toothbrush charger").attrs["aria-pressed"]);

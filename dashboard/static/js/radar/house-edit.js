@@ -54,9 +54,17 @@
     return g;
   }
   function taken(plan) {                         /* the whole plan in an answer: rooms of devices are not in it, they stay */
-    base.rev = plan.rev; base.none = false; base.floors = clone(plan.floors);
+    base.rev = plan.rev; base.none = plan.guess === true || !plan.rev; base.floors = clone(plan.floors);
     keys(base.rooms).forEach(function (id) { var at = plan.rooms[id]; base.rooms[id].at = at ? at.slice(1) : null; if (at) base.rooms[id].floor = at[0]; });
     keys(base.things).forEach(function (k) { var at = plan.things[k]; base.things[k].uv = at && at[0] === base.things[k].room ? at.slice(1) : null; });
+  }
+  /* Nobody has drawn yet, so the first plan has to carry every room, and the box has one that was not in it: somebody added it a moment
+     ago, mostly on this page itself. That is no quarrel. It goes again with all of them; one that this page did not know is in the tray */
+  function missed(plan, sent) {
+    if (!base.none || plan.guess !== true) return false;
+    if (!keys(plan.rooms).some(function (id) { return !(id in (sent || {})); })) return false;
+    keys(plan.rooms).forEach(function (id) { [S, base].forEach(function (P) { if (!P.rooms[id]) P.rooms[id] = { name: H.name(id), floor: plan.rooms[id][0], at: null }; }); });
+    return true;
   }
   function hand() {                              /* on to home.js: the drawer and the live plan have it, too */
     var rooms = {}, things = {};
@@ -111,7 +119,8 @@
       flying = false; views = 0;
       if (!a.ok) {
         careful = careful || back;
-        if (a.data.other) { taken(a.data); hand(); refused(a); }                    /* somebody else changed the same: theirs stays */
+        if (a.data.other && missed(a.data, args.rooms)) { if (edits()) draw(); save(); }
+        else if (a.data.other) { taken(a.data); hand(); refused(a); }               /* somebody else changed the same: theirs stays */
         else if (!failed(a)) refused(a);
         return;
       }
@@ -207,6 +216,7 @@
       if (!a.ok || !id) { H.say(a.words); return ""; }
       if (!S.rooms[id]) S.rooms[id] = { name: name, floor: V.floor, at: null };
       if (!base.rooms[id]) base.rooms[id] = clone(S.rooms[id]);
+      S.rooms[id].name = base.rooms[id].name = name;
       lay(id, at);
       return id;
     });

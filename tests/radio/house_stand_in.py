@@ -1198,8 +1198,8 @@ class House:
         first = book.plan is None
         if first:
             all_ = set(self._plan()["rooms"])
-            if "floors" not in args or not all_ <= set(args.get("rooms") or ()):
-                return Answer(False, NOT_SO)                           # the first one carries all floors and rooms
+            if len(all_) > 1 and ("floors" not in args or not all_ <= set(args.get("rooms") or ())):       # the first one carries all floors and rooms
+                return Answer(False, CHANGED if "floors" in args else NOT_SO, {**self._whole(), "other": True})
             book.plan = Plan(rev=0)
         whole = self._plan()
         for what, said in (args.get("was") or {}).items():
