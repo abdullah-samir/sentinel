@@ -518,6 +518,33 @@ def test_what_is_not_saved_is_kept_and_tried_again_and_the_page_says_so(edited):
 
 
 @needs_node
+def test_not_saved_is_no_longer_said_when_it_has_been_saved(edited):
+    """Whoever has pressed "Done" meanwhile reads it in the message of the page, which stays there by itself."""
+    lost = {"ok": False, "lost": True, "words": "The box did not answer. Try again."}
+    out = edited(House().scene("1"), f"""
+      const out = []; press_key("ArrowRight", room("{KITCHEN}")); after(); await box(); press("edit-done"); await box(); out.push(shown("said"), at("said-words").textContent);
+      await saved(); out.push(puts().length > 1, shown("said")); return out;""", {"plan_put": [lost, lost, {"ok": True, "data": {"rev": 15}}]})
+    assert out[0] is True and out[1].startswith("Not saved yet.") and out[2:] == [True, False]
+
+
+@needs_node
+def test_what_hangs_on_the_finger_is_let_go_also_when_something_new_comes_into_the_tray(edited):
+    """The tray was made anew below the finger, and what hung on it stayed in the picture for ever."""
+    h = House().scene("1")
+    view = h.view()
+    more = json.loads(json.dumps(view))
+    for n, name in enumerate(("Store", "Attic")):
+        (view if not n else more)["rooms"]["list"].append({**view["rooms"]["list"][0], "id": f"r00000{n}", "name": name, "things": 0, "box": False})
+    more["rooms"]["list"].insert(-1, view["rooms"]["list"][-1])
+    out = edited(h, """
+      const turn_ = async x => { for (let i = 0; i < 3; i++) await turn(x); }, loose = () => at("edit-tray").querySelectorAll("[data-off]").map(c => c.textContent), hangs = () => el.querySelectorAll(".rd-pulled").length;
+      const move = (c, type, y) => c.send(type, { pointerId: 3, button: 0, type, clientX: 200, clientY: y }), out = [];
+      await turn_(D.one); out.push(loose()); const c = at("edit-tray").querySelector("[data-off]"); move(c, "pointerdown", 540); move(c, "pointermove", 300); out.push(hangs());
+      await turn_(D.two); out.push(loose(), hangs()); move(c, "pointerup", 20); out.push(hangs(), loose()); return out;""", one=view, two=more)
+    assert out == [["Store"], 1, ["Store"], 1, 0, ["Store", "Attic"]]
+
+
+@needs_node
 def test_two_pages_at_once_both_changes_are_on_the_plan(edited):
     h = House().scene("1")
     h.quicker = True
