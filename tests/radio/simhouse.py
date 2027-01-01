@@ -366,7 +366,7 @@ class House(Walker):
             "asks how it faces": part.stand.faces, "walk": proof and plain_proof(proof),
             "walk that is not over": {r["id"]: r["n"] for r in walk if r["n"]},
             "tests": dict(part.trial.results), "lessons": bool(exam and exam.ok),
-            "neighbours": part.stand.beside.near(*map(self.key, (2, 4))) > 0,
+            "neighbours": part.stand.beside.near(*map(self.key, (2, 3))) > 0,
             "questions put away": sorted(q for q in ("walk", "plan", "look", "box-room") if part.kept.rests(q)),
             "records": sorted(x["name"] for x in motion_book.saved(self.lab.config))}
 
@@ -486,7 +486,7 @@ class House(Walker):
         spot.hand = {"5": (.5, .5)}
         self.learned()
         for _ in range(10):
-            part.place.beside.second([self.key(2), self.key(4)])
+            part.place.beside.second([self.key(2), self.key(3)])
         part.trial.results["alone"] = (9, 10)
         assert part._keep_stand()
         spot.tests, spot.beside = {"alone": (9, 10)}, True
