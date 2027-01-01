@@ -43,7 +43,7 @@
   function moves(id) { return lit().named === id ? "named" : list(lit().also).indexOf(id) >= 0 ? "also" : ago(id) ? "ago" : ""; }
   function there(id, whole) {
     var n = H.things().filter(function (t) { return t["in"] === id && t.kind !== "box" && t.name; }).map(function (t) { return t.name; });
-    return !n.length ? words.nothing : whole || n.length <= 3 ? n.join(", ") : fill(words.more, { names: n[0], n: n.length - 1 });
+    return !n.length ? H.plan ? words.nothing : "" : whole || n.length <= 3 ? n.join(", ") : fill(words.more, { names: n[0], n: n.length - 1 });
   }
   function tile() { var i = R.make("i", "rd-grade"); i.setAttribute("aria-hidden", "true"); [1, 2, 3].forEach(function () { i.appendChild(R.make("i")); }); return i; }
 
@@ -63,9 +63,9 @@
     look(r.li, "rd-rm" + (is === "named" ? " is-lit" : is === "also" ? " is-also" : "") + (whole ? " is-open" : "") + (r.asks ? " is-asked" : ""));
     look(r.tile, "rd-grade" + (guessed(x) ? " is-guess" : "")); set(r.tile, "data-word", words.grade[x.word] ? x.word : "unknown");
     R.text(r.name, x.name); R.text(r.now, is === "ago" ? when : is ? words.now[is] : ""); show(r.now, is);
-    R.text(r.about, (one ? "" : says + " \u00b7 ") + things);
+    R.text(r.about, [one ? "" : says, things].filter(Boolean).join(" \u00b7 "));                   /* before the plan is here nobody knows whether nothing stands there */
     set(r.head, "aria-expanded", String(whole));
-    set(r.head, "aria-label", [x.name + ".", is === "ago" ? fill(words.says.ago, { t: when }) : is ? words.says[is] : "", one ? "" : says + ".", things + "."].filter(Boolean).join(" "));
+    set(r.head, "aria-label", [x.name + ".", is === "ago" ? fill(words.says.ago, { t: when }) : is ? words.says[is] : "", one ? "" : says + ".", things && things + "."].filter(Boolean).join(" "));
     show(r.watch, !one); set(r.watch, "aria-pressed", String(mine)); R.text(r.said, mine ? words.watching : words.watch);
     look(r.watch, "rd-rm-watch" + (x.word === "not walked" && !mine ? " is-shut" : "")); set(r.watch, "aria-label", fill(words.watch_only, { room: x.name }));
     show(r.more, whole); if (whole) inside(r, x, i, of);

@@ -24,6 +24,10 @@
 .rd-ask.is-in{animation:rd-in var(--dur) var(--ease-out)}
 /* what the view Rooms says of the watched rooms, and of a home of one room, is not said beside the picture at the same time */
 .rd-live[data-view=rooms]:has([data-mo=rooms-now]:not([hidden])) :is([data-mo=told],[data-mo=told-note],[data-mo=one-room]){display:none}
+/* the picture beside an open drawer: with several floors its tools take a second row, else the tabs would lie under the drawer;
+   on a phone the two lines of "The radar is off" are both to be seen */
+@media screen and (min-width:901px) and (min-height:600px){.rd-live[data-size=narrow] .rd-top:has(>.rd-floors:not([hidden])){flex-wrap:wrap;justify-content:flex-end;row-gap:8px}}
+@media screen and (max-width:900px){.rd-live.is-off[data-view]:not([data-view=""]) .rd-off{max-height:none}}
 /* the message of the page lies over the lower edge of an open drawer: what is behind it is held back */
 .rd-live[data-view]:not([data-view=""]) .rd-said{box-shadow:0 0 0 8px rgba(15,22,35,.92),0 -20px 28px 10px rgba(15,22,35,.8),var(--shadow-2)}
 
