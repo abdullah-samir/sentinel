@@ -370,10 +370,25 @@ def test_what_the_board_gives_back_before_it_can_fall_is_counted_and_sometimes_w
             lab.run(30)
     assert board.caught == 9
     assert caplog.text.count("gave back blocks") == 1 and "made up" in caplog.text
+    lab.plugged = False                                    # the cable is out for a moment: the board goes on
+    lab.run(3)
+    lab.plugged = True
     lab.run(600)
     lab.board.say(t="guard_blocks", short=10)
     lab.run(1)
     assert board.caught == 10 and not board.fault and board.addition.on
+    lab.board.say(t="guard_blocks", short=2)               # fewer: it has begun again, and nobody saw it
+    lab.run(1)
+    assert board.caught == 12
+
+
+def test_blocks_of_an_odd_length_alone_are_no_danger(tmp_path, caplog):
+    lab = Lab(tmp_path, Listener, addition=True).run(5)
+    with caplog.at_level("INFO", "sentinel.radio"):
+        lab.board.say(t="guard_blocks", short=0, odd=123456)
+        lab.run(1)
+    assert "met blocks of an odd length" in caplog.text and "brought it down" not in caplog.text
+    assert lab.engine.board.caught == 0
 
 
 def test_frames_that_the_board_had_lost_before_are_not_blamed_on_the_addition(tmp_path):

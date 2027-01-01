@@ -21,6 +21,7 @@ struct Chip {                                 // what stands beside the blocks, 
 };
 static uint32_t beside(uint32_t k) { return LIST + 12 * k; }
 
+static uint32_t the_end(uint32_t blocks) { return beside(blocks - 1); }
 // One frame in so many blocks, all but the last one full.
 static void lay(uint32_t written, uint32_t wave, uint32_t blocks, uint32_t tail, uint32_t rest = 0) {
   for (uint32_t k = 0; k < blocks; k++) {
@@ -57,9 +58,9 @@ int main() {
       const uint32_t full = (wave + 3) & ~3u;
       for (uint32_t there = 0; there <= 4095; there += there < 1200 ? 1 : 97) {
         lay(there, wave, blocks, 0, blocks > 1 ? 1 + roll(SIZE) : 0);
-        const bool good = b.whole<Chip>(LIST, blocks);
+        const bool good = b.whole<Chip>(LIST, the_end(blocks), blocks);
         const uint64_t behind = written_behind(blocks, room);
-        CHECK(good == (there >= 48 + full), "%u there, wave %u, %u blocks", there, wave, blocks);
+        CHECK(good == (there >= 48 + full && there <= SIZE), "%u there, wave %u, %u blocks", there, wave, blocks);
         CHECK(!good || !behind, "%u there, wave %u, %u blocks: %llu behind", there, wave, blocks,
               static_cast<unsigned long long>(behind));
         if (good) taken++; else kept++;
@@ -67,28 +68,38 @@ int main() {
       }
     }
   }
-  CHECK(taken > 900000 && kept > 800000 && worst > FAR, "%u taken, %u not, worst %llu",
+  CHECK(taken > 800000 && kept > 800000 && worst > FAR, "%u taken, %u not, worst %llu",
         taken, kept, static_cast<unsigned long long>(worst));
   CHECK(!b.shorts && !b.many && !b.word, "a look alone notes nothing of a short one");
 
   // the shortest frames that there are: a receipt with and without its wave, a frame of the head alone
   lay(48 + 14, 0, 1, 14);
-  CHECK(b.whole<Chip>(LIST, 1));
+  CHECK(b.whole<Chip>(LIST, LIST, 1));
   lay(48 + 128 + 14, 128, 1, 14);
-  CHECK(b.whole<Chip>(LIST, 1));
+  CHECK(b.whole<Chip>(LIST, LIST, 1));
   lay(48, 0, 1, 0);
-  CHECK(b.whole<Chip>(LIST, 1));
+  CHECK(b.whole<Chip>(LIST, LIST, 1));
   lay(48 + 14, 128, 1, 14);                   // what the board fell over: a wave that is not there
-  CHECK(!b.whole<Chip>(LIST, 1) && written_behind(1, room) > FAR && room == 65470, "%u", room);
+  CHECK(!b.whole<Chip>(LIST, LIST, 1) && written_behind(1, room) > FAR && room == 65470, "%u", room);
   lay(128 + 20, 128, 1, 14);                  // ... here the library asks for 20 bytes, and writes 44
-  CHECK(!b.whole<Chip>(LIST, 1) && written_behind(1, room) > FAR && room == 20, "%u", room);
+  CHECK(!b.whole<Chip>(LIST, LIST, 1) && written_behind(1, room) > FAR && room == 20, "%u", room);
+
+  // ... more than there is room for, in the first block or in the last one; nothing in the last one
+  for (const uint32_t rest : {0u, 1u, SIZE - 1, SIZE, SIZE + 1, 4095u}) {
+    lay(SIZE, 128, 2, 14, rest);
+    CHECK(b.whole<Chip>(LIST, the_end(2), 2) == (rest && rest <= SIZE), "%u", rest);
+  }
+  lay(SIZE, 128, 1, SIZE - 176);
+  CHECK(b.whole<Chip>(LIST, LIST, 1));
+  lay(SIZE + 1, 128, 1, SIZE - 175);
+  CHECK(!b.whole<Chip>(LIST, LIST, 1));
 
   // ... and what it takes the head alone of, or nothing: as the library itself decides it
   for (uint32_t state = 0; state < 256; state++) {
     lay(68, 128, 1, state << 24 | 20);
-    CHECK(b.whole<Chip>(LIST, 1) == (state == 64 || (state >= 120 && state < 128)), "%u", state);
+    CHECK(b.whole<Chip>(LIST, LIST, 1) == (state == 64 || (state >= 120 && state < 128)), "%u", state);
     lay(48 + 128 + 20, 128, 1, state << 24 | 20);
-    CHECK(b.whole<Chip>(LIST, 1), "%u", state);
+    CHECK(b.whole<Chip>(LIST, LIST, 1), "%u", state);
   }
 
   // what is noted of it
@@ -108,15 +119,15 @@ int main() {
   for (const uint32_t wave : {0u, 128u, 384u}) {
     for (uint32_t frame = 10; frame < 1600; frame += 13) {
       lay(48 + wave + frame, wave, 1, frame);
-      CHECK(b.whole<Chip>(LIST, 1) && !b.news(), "%u", frame);
+      CHECK(b.whole<Chip>(LIST, LIST, 1) && !b.news(), "%u", frame);
       lay(48 + wave + frame, wave, 1, 0x41000000 | (frame + 1));
-      CHECK(b.whole<Chip>(LIST, 1) && !b.news(), "%u", frame);
+      CHECK(b.whole<Chip>(LIST, LIST, 1) && !b.news(), "%u", frame);
       lay(48 + wave + frame, wave, 2, frame + 1, 9);
-      CHECK(b.whole<Chip>(LIST, 2) && !b.news(), "%u", frame);
+      CHECK(b.whole<Chip>(LIST, the_end(2), 2) && !b.news(), "%u", frame);
     }
   }
   lay(48 + 128 + 300, 128, 1, 0x00005000 | 304);
-  for (int k = 0; k < 3; k++) CHECK(b.whole<Chip>(LIST, 1));
+  for (int k = 0; k < 3; k++) CHECK(b.whole<Chip>(LIST, LIST, 1));
   CHECK(b.odd == 3 && b.news() == 3 && b.odd_word == Chip::list[0] && b.odd_behind == 0x5130 &&
         Blocks::wave(b.odd_head) == 128, "%u", b.odd);
 

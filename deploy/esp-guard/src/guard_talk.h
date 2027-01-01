@@ -455,7 +455,9 @@ struct Handed {
 // (espressif/esp-csi, pull request 273). No version of the library asks.
 //
 // So every block is looked at before the library gets it. A short one goes back to the chip, as the
-// library itself does it with a broken frame. No wave is lost by that: there is none in it. M: the memory.
+// library itself does it with a broken frame. No wave is lost by that: there is none in it. The same for
+// two more that the library could not bear, and that the chip should never write: more in a block than it
+// has room for, and a last block of several with nothing in it. M: the memory.
 struct Blocks {
   static constexpr uint32_t HEAD = 44, LENGTH = 4, WAVE_AT = 28;
   uint32_t shorts;                            // so many went back
@@ -466,18 +468,25 @@ struct Blocks {
                                               // a moment later
   uint32_t odd, odd_word, odd_head, odd_behind;               // long enough, but the frame says another
                                               // length than the chip has written: only counted
+  static constexpr uint32_t room(uint32_t word) { return word & 0xfff; }
   static constexpr uint32_t written(uint32_t word) { return word >> 12 & 0xfff; }
   static constexpr uint32_t wave(uint32_t head) { return ((head >> 8 & 0x3ff) + 3) & ~3u; }
 
-  // at: what stands beside the first block: {how long it is, how much is written, whose; where; next}.
-  template <class M> GUARD_TINY bool whole(uint32_t at, uint32_t blocks) {
-    const uint32_t there = written(M::at(at)), block = M::at(at + 4);
+  // at, last: what stands beside the first and the last block of a frame: {how much room it has, how much
+  // is written, whose it is; where it lies; the next one}.
+  template <class M> GUARD_TINY bool whole(uint32_t at, uint32_t last, uint32_t blocks) {
+    const uint32_t beside = M::at(at), there = written(beside), block = M::at(at + 4);
     const uint32_t before = HEAD + LENGTH + wave(M::at(block + WAVE_AT));       // the frame
     const uint32_t says = M::at(block + before - LENGTH), state = says >> 24;
     // Of a frame that the radio could not read the library takes the head alone, or nothing.
     if (there < before) return state == 0x40 || (state & 0xf8) == 0x78;
-    if (blocks == 1 && !state && there - before != (says & 0xfff)) {
-      odd_word = M::at(at);
+    if (there > room(beside)) return false;
+    if (blocks != 1) {
+      const uint32_t end = M::at(last);
+      return written(end) && written(end) <= room(end);
+    }
+    if (!state && there - before != (says & 0xfff)) {
+      odd_word = beside;
       odd_head = M::at(block + WAVE_AT);
       odd_behind = says;
       odd++;

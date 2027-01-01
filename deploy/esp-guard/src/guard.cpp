@@ -469,7 +469,7 @@ constexpr uint32_t LATER_US = 50;             // does the chip still write there
 GUARD_FAST void before_it_is_taken(void* last, uint32_t many) {
   Blocks& all = here(blocks);
   const uint32_t at = Memory::at(Memory::at(reinterpret_cast<uintptr_t>(&wDevCtrl_ptr)));
-  if (all.whole<Memory>(at, many)) {
+  if (all.whole<Memory>(at, reinterpret_cast<uintptr_t>(last), many)) {
     wDev_ProcessRxSucData(last, many);
     return;
   }
@@ -702,17 +702,25 @@ const wifi_csi_config_t FIRST_CONFIG = {.lltf_en = true, .htltf_en = true, .stbc
 
 // Our look at each block goes into that table, or the library's own function back. It is one word,
 // written in one piece: whichever of the two the Wi-Fi task finds there, it is right. Nothing is done
-// where neither of them stands.
+// where neither of them stands. The library makes the table when Wi-Fi begins and gives its memory back
+// when it ends. Whoever ends it says so first, under the same lock: then it is hands off.
 constexpr uint32_t TAKES = 125;               // the place in the table that `pp_wdev_funcs` shows
-bool watching;                                // ours stands there
+volatile bool watching;                       // ours stands there
 void watch_the_blocks(bool yes) {
   const uint32_t theirs = reinterpret_cast<uintptr_t>(wDev_ProcessRxSucData);
-  const uint32_t table = Memory::at(reinterpret_cast<uintptr_t>(&pp_wdev_funcs));
-  if (!theirs || !Handed::is_memory(table)) return;           // no such library; no Wi-Fi yet
-  const uint32_t place = table + 4 * TAKES;
   const uint32_t ours = reinterpret_cast<uintptr_t>(before_it_is_taken);
-  if (Memory::at(place) == (yes ? theirs : ours)) Memory::put(place, yes ? ours : theirs);
-  watching = Memory::at(place) == ours;
+  if (!theirs) return;                        // no such library
+  portENTER_CRITICAL(&words);
+  const uint32_t table = Memory::at(reinterpret_cast<uintptr_t>(&pp_wdev_funcs));
+  if (!away) {
+    watching = false;
+    if (Handed::is_memory(table)) {           // else there is no Wi-Fi
+      const uint32_t place = table + 4 * TAKES;
+      if (Memory::at(place) == (yes ? theirs : ours)) Memory::put(place, yes ? ours : theirs);
+      watching = Memory::at(place) == ours;
+    }
+  }
+  portEXIT_CRITICAL(&words);
 }
 
 void waves_out() {
@@ -1404,7 +1412,7 @@ esp_err_t __wrap_esp_wifi_get_promiscuous_ctrl_filter(wifi_promiscuous_filter_t*
 // The driver goes, and our callback with it. We come back when the old program registers its own
 // again, or with the next check. If the driver refuses, everything stays as it was.
 esp_err_t __wrap_esp_wifi_deinit(void) {
-  if (!standing && !waves_set) {
+  if (!standing && !waves_set && !watching) {
     const esp_err_t r = __real_esp_wifi_deinit();
     if (r == ESP_OK) old_cb = nullptr;
     return r;

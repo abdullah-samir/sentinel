@@ -689,3 +689,25 @@ def test_the_bridge_and_the_emulated_board(tmp_path):
         finally:
             bridge.stop()
 
+
+
+def test_what_the_board_says_about_the_blocks_that_it_gave_back(tmp_path):
+    """The line of ``struct Blocks`` by the board's own code: the Pi finds both counts in it."""
+    if not shutil.which("g++"):
+        pytest.skip("no g++ on this machine: the board's code cannot be compiled here")
+    source, program = tmp_path / "blocks.cpp", tmp_path / "blocks"
+    source.write_text(f"""#include "{ROOT}/deploy/esp-guard/src/guard_talk.h"
+#include <cstdio>
+using namespace guard;
+int main() {{
+  char out[LINE_LONGEST + 1];
+  Blocks b = {{}};
+  fwrite(out, 1, static_cast<size_t>(write_blocks(out, b, 7)), stdout);
+  b.shorts = 31; b.many = 1; b.word = 0xC003E8A4; b.head = 0x8000; b.odd = 2;
+  fwrite(out, 1, static_cast<size_t>(write_blocks(out, b, 5000)), stdout);
+}}""")
+    subprocess.run(["g++", *FLAGS, "-o", str(program), str(source)], check=True)
+    nothing, some = subprocess.run([str(program)], capture_output=True, check=True).stdout.splitlines(True)
+    assert read([nothing, some]) == [protocol.Blocks(0, 0, 7), protocol.Blocks(31, 2, 5000)]
+    word, head = (int(json.loads(some)["last"][k], 16) for k in (1, 4))
+    assert word >> 12 & 0xfff == 62 and head >> 8 & 0x3ff == 128     # what was there, and the wave it announced

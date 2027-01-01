@@ -192,7 +192,6 @@ class Board:
             self._radios, self.addition, self.last = esp_link.RadioWatch(), None, None
             self.other_version, self.since = False, self._engine.mono() if open_ else None
             self._uptime = self.temp_at = self._hot = self._pressed = self._waves = None
-            self._caught = 0
             self._booted, self._engine.lost_asks = True, 0     # it may have another program now
             self._beats.clear()
         self.open, self.why = open_, "" if open_ else why
@@ -214,8 +213,8 @@ class Board:
                 self._hot = self._hot or round(self._engine.now(), 1)
             elif said.temp < heat.COOLED:
                 self._hot = None
-        if isinstance(said, protocol.Blocks):
-            self.caught += max(0, said.short - self._caught)
+        if isinstance(said, protocol.Blocks):          # fewer than before: it has begun again unseen
+            self.caught += said.short - (self._caught if said.short >= self._caught else 0)
             self._caught = said.short
         if isinstance(said, protocol.Status):
             self.other_version = said.version != protocol.VERSION
@@ -705,10 +704,10 @@ class Engine:
         self.board.frame(frame)
         if frame.get("t") == "guard_trace":            # once after a fall: why it falls is not known
             log.warning("radio: where the board fell: %.600s", json.dumps(frame, default=str))
-        elif frame.get("t") == "guard_blocks" and mono >= self._due["blocks"]:
+        elif isinstance(self.said, protocol.Blocks) and mono >= self._due["blocks"]:
             self._due["blocks"] = mono + TOLD_EVERY
-            log.info("radio: the board gave back blocks that would have brought it down: %.400s",
-                     json.dumps(frame, default=str))
+            log.info("radio: the board %s: %.400s", "gave back blocks that would have brought it down"
+                     if self.said.short else "met blocks of an odd length", json.dumps(frame, default=str))
         if isinstance(self.said, protocol.Roster):
             self._guard(self.presence.feed, self.said, mono)
         elif isinstance(self.said, protocol.Proof) and self.said.part == self.said.of - 1:
