@@ -150,9 +150,9 @@ examination had said 78 to 82. A room in which nobody walked is never named. "Ki
 **What it is worth.** A walk counts at the place of the box where it was made, for the lines that you watched then, and as
 long as the devices arrive as strong as they did on that day. When one of these is not so it waits, and the page says why;
 when the box is back it counts again. Each place has its own walk, and twelve of them are kept. A second walk at the
-same place adds to the first. A new name for a room, a deletion or a join changes only what is said. Nothing but *Forget
-the walk* throws one away, and a place that is forgotten with all its rooms takes its walks along. After a walk, and after
-a start, the page says "One moment" until the examination is ready.
+same place adds to the first, and one for which you watch other lines replaces it. A new name for a room, a deletion or a
+join changes only what is said. Nothing else throws a walk away but *Forget the walk*, and a place that is forgotten with
+all its rooms. After a walk, and after a start, the page says "One moment" until the examination is ready.
 Phones and laptops never count: whoever carries one would teach where the phone is. When a device lies still at
 first and is carried about later in the walk, all that it had taught on this walk goes. In *What happened* (*History*) and in
 the table for a spreadsheet a movement has its room when one was named for more than half of it.
