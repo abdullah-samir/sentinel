@@ -490,8 +490,10 @@ class Lines:
         return line
 
     def keep(self, ident: str, letter: str, wish: str = "") -> str:
-        """The key of this device: his old one, else ``wish`` if nobody has it, else a new one."""
-        key, taken = self.keys.pop(ident, ""), {*self.keys.values(), *self.all}
+        """The key of this device: that of its line when it has one now, else his old one, else ``wish`` if nobody has
+        it, else a new one."""
+        old, there = self.keys.pop(ident, ""), next((k for k, x in self.all.items() if x.ident == ident), "")
+        key, taken = there or old, {*self.keys.values(), *self.all} - {there}
         if key[:1] != letter or key in taken:
             key = wish if wish[:1] == letter and wish not in taken else self._unused(letter)
         self.keys[ident] = key                         # the one that came last is the last one

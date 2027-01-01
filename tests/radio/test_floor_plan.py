@@ -420,27 +420,31 @@ def test_who_has_gone_back_to_his_own_drawing_after_a_wrong_tap_takes_nothing_fr
     assert left.rooms == of_known.rooms and [p.rooms for p in left.before] == [older.rooms] and not left.after
 
 
-@pytest.mark.skipif(not hasattr(room_book, "apart"), reason="part R takes homes apart")
-@pytest.mark.parametrize("along", [{}, {"Kitchen": False}, {"Kitchen": True, "Study": True}])
-def test_what_was_drawn_goes_by_where_its_rooms_were_made(config, along):
-    """Rooms of the same names were joined, and not all of them are back: nothing stood in some. Or rooms of the known
-    home have gone along, because nobody knew any more who stands there. Each keeps his drawing."""
-    plans, homes = {}, []
-    for n, net in enumerate((ROUTER, OTHER)):
-        room_book.enter(config, net)
-        rooms = [room_book.add(config, name).id for name in ("Kitchen", "Study")]
-        homes.append(room_book.load(config).here)
-        plans[n] = Plan(rooms={r: Rect("f1", 5 * i, n, 4, 4) for i, r in enumerate(rooms)})
-        put(config, homes[n], plans[n])
-    known, new = homes
-    room_book.same(config, known)
-    assert mp.home_moved(config, new, known) == mp.OTHERS_COUNT
-    book = room_book.load(config)
-    room_book.apart(config, {book.named(name).id: yes for name, yes in along.items()})
-    here = room_book.load(config).here
-    mp.home_apart(config, known, here)
-    for n, home in enumerate((known, here)):
-        assert [p.rooms for p in mp.load(config).of(home).all()] == [plans[n].rooms]
+@pytest.mark.skipif("net" not in room_book.Room.__dataclass_fields__, reason="part R notes where a room was made")
+@pytest.mark.parametrize("elsewhere", [(), ("Study",), ("Kitchen", "Study")])
+def test_what_was_drawn_goes_by_where_its_rooms_were_made(config, elsewhere):
+    """Not by where they are. After "It is the same home" rooms of one name are one, and after "This is another place"
+    they need not all be where they were: each of the two keeps his drawing."""
+    ids = {(home, name): f"r0000{n}{m}" for n, home in enumerate((FLAT, OFFICE))
+           for m, name in enumerate(("Kitchen", "Study"))}
+    nets = {FLAT: ROUTER, OFFICE: OTHER}
+    plans = {home: Plan(rooms={ids[home, name]: Rect("f1", 5 * i, n, 4, 4) for i, name in enumerate(("Kitchen", "Study"))})
+             for n, home in enumerate(nets)}
+    for home, plan in plans.items():
+        put(config, home, plan)
+    assert mp.home_moved(config, OFFICE, FLAT) == mp.OTHERS_COUNT and mp.load(config).homes == [FLAT]
+
+    def there(home, name):
+        """One of the office is still joined to that of the flat, and one of the flat is in the office."""
+        if name not in elsewhere:
+            return room_book.Room(ids[home, name], name, home, net=nets[home])
+        return room_book.Room(ids[home, name], name, FLAT, gone=5.0, into=ids[FLAT, name], net=OTHER) if home == OFFICE \
+            else room_book.Room(ids[home, name], name, OFFICE, net=ROUTER)
+    room_book.make_again(config, room_book.Book(tuple(there(*key) for key in ids),
+                                                tuple(room_book.Home(h, (net,)) for h, net in nets.items()), OTHER))
+    mp.home_apart(config, FLAT, OFFICE)
+    for home, plan in plans.items():
+        assert [p.rooms for p in mp.load(config).of(home).all()] == [plan.rooms]
 
 
 # --------------------------------------------------------------------------- laid out by itself
