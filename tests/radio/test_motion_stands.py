@@ -407,3 +407,12 @@ def test_when_it_was_another_home_after_all_the_old_place_has_its_name_again():
                              "directions": Directions({}, {NAMES[5]: (.1, .9)}, False)}
     assert stands.as_before(s) is twin and twin.id == id_ and s.id != id_
     assert stands.last(HOME) is twin and stands.last(OFFICE) is s and not s.twin
+
+
+def test_under_which_key_the_page_knows_a_device_of_several_entries_belongs_to_the_network():
+    places = Places()
+    places.enter(HOME).rows.update({"a": "d2", "b": "router"})
+    places.enter(OFFICE).rows["c"] = "d9"
+    later = Places(*json.loads(json.dumps([places.written()])), again(places.stands))
+    assert later.enter(HOME).rows == {"a": "d2", "b": "router"} and later.enter(OFFICE).rows == {"c": "d9"}
+    assert "rows" not in Places({"nets": {HOME: {"rows": {"a": 5, "b": "x"}}}}).written()["nets"][HOME]

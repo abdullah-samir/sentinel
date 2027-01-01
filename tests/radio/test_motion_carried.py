@@ -749,7 +749,7 @@ def test_look_round_is_offered_last_and_only_when_it_would_help(make):
 
 def test_the_hint_does_not_ask_for_a_round_that_may_not_be_needed(box):
     carried_away(box)
-    assert box.view["hint"] == "The box was moved, or so it seems. What it knew of directions waits until it is back."
+    assert box.view["hint"] == "The box was moved, or so it seems. What it learned there waits."
     box.answer("moved", True)
     assert "Look round" in box.run(1).view["hint"]
     box.to("Study").back().run(1)

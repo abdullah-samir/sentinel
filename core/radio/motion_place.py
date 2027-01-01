@@ -35,6 +35,8 @@ LASTED_S = 600.0
 WAITS = (0.0, 0.0, 300.0, 600.0, 1800.0)
 _KEY = re.compile(r"[dp][1-9]\d{0,4}")
 Keys = Dict[str, str]                      # Line.ident -> key on the page; the one that came last is the last one
+Rows = Dict[str, str]                      # of a device of several entries: its first entry -> the key under which the
+#                                            page knows it (``motion_one.Rows``)
 
 
 def _of_the_stand(name: str) -> property:
@@ -42,12 +44,13 @@ def _of_the_stand(name: str) -> property:
 
 
 class Place:
-    """One network: who has which key on the page there, and the place where the box stands. What the radar asks
-    of that place all the time it can ask here."""
+    """One network: who has which key on the page there, and, while the box is in it, the place where it stands. What
+    the radar asks of that place all the time it can ask here."""
 
-    def __init__(self, keys: Optional[Keys] = None, stand: Optional[Stand] = None) -> None:
+    def __init__(self, keys: Optional[Keys] = None, rows: Optional[Rows] = None) -> None:
         self.keys: Keys = {} if keys is None else keys
-        self.stand = Stand() if stand is None else stand
+        self.rows: Rows = {} if rows is None else rows
+        self.stand = Stand()
 
     directions, north, beside = map(_of_the_stand, ("directions", "north", "beside"))
     stood, room, room_id = map(_of_the_stand, ("stood", "room", "in_"))
@@ -65,10 +68,10 @@ class Places:
                  meant: Callable[[str, str], str] = lambda net, word: "") -> None:
         nets = stored.get("nets") if isinstance(stored, dict) else None
         self.stands = Stands() if stands is None else stands
-        self._keys: Dict[str, Keys] = {}
+        self._nets: Dict[str, Place] = {}              # the one used last is the last one
         for net, said in list(nets.items())[-NETS_MAX:] if isinstance(nets, dict) else ():
             if isinstance(said, dict) and 0 < len(net) <= IDENT_MAX:
-                self._keys[net], head = _read_keys(said), _read_head(said)
+                self._nets[net], head = Place(_read_keys(said), _read_rows(said)), _read_head(said)
                 head.in_ = head.in_ or head.room and meant(net, head.room)
                 self.stands.take(net, head, str(said.get("stand") or ""))
         self.net, self.now = "", Place()
@@ -76,7 +79,7 @@ class Places:
     @property
     def last(self) -> str:
         """The network that was used last, "" when the box has not been in any."""
-        return next(reversed(self._keys), "")
+        return next(reversed(self._nets), "")
 
     def enter(self, net: str, home: Callable[[str], str] = _nobody, heard: Mapping[str, str] = {}) -> Place:
         """The box is behind this router now. ``home``: to which home a router belongs, "" for none; ``heard``: who
@@ -86,13 +89,13 @@ class Places:
         home, too, because nobody has carried it by that. Else it was carried, and stands at a new place until it
         turns out that it is one of the old ones (``motion_do_stands.py``)."""
         first, former = not self.net, self.net or self.last
-        keys, here = self._keys.pop(net, None), self.stands.last(former)
+        place, here = self._nets.pop(net, None), self.stands.last(former)
         shown = self.now.stand if first else None      # what somebody has put there before the network was known
-        self.net, self.now = net, Place(self.now.keys if keys is None and first else keys or {})
+        self.net, self.now = net, place or (self.now if first else Place())
         self.now.keys.update(heard)
-        self._keys[net] = self.now.keys
-        while len(self._keys) > NETS_MAX:
-            del self._keys[next(iter(self._keys))]
+        self._nets[net] = self.now
+        while len(self._nets) > NETS_MAX:
+            del self._nets[next(iter(self._nets))]
         if net == former:
             self.put(here or self.stands.new())
         elif here and home(net) and home(net) == home(former):
@@ -109,7 +112,7 @@ class Places:
             self.now.stand = stand                     # nobody knows yet where that is
             return
         if stand.net not in ("", self.net):
-            self._call(stand, self._keys.get(stand.net, {}))
+            self._call(stand, self._nets.get(stand.net, Place()).keys)
         self.now.stand = self.stands.use(stand, self.net, instead)
 
     def forget_rooms(self, nets: Iterable[str]) -> None:
@@ -125,14 +128,14 @@ class Places:
             key: new.keep(ident, key[:1], key) for ident, key in before.items() if key in known}})
 
     def written(self) -> Dict[str, Any]:
-        return {"nets": {net: _written(keys, self.stands.last(net)) for net, keys in self._keys.items()}}
+        return {"nets": {net: _written(place, self.stands.last(net)) for net, place in self._nets.items()}}
 
 
-def _written(keys: Keys, stand: Optional[Stand]) -> Dict[str, Any]:
+def _written(place: Place, stand: Optional[Stand]) -> Dict[str, Any]:
     s = stand or Stand()
-    return {"keys": dict(list(keys.items())[-KEYS_MAX:]), **faced(s.directions, s.north),
-            "beside": s.beside.written(), "stood": s.stood, "room": s.room,
-            **({"in": s.in_} if s.in_ else {}), **({"stand": s.id} if s.id else {})}
+    more = {"in": s.in_, "stand": s.id, "rows": dict(list(place.rows.items())[-KEYS_MAX:])}
+    return {"keys": dict(list(place.keys.items())[-KEYS_MAX:]), **faced(s.directions, s.north),
+            "beside": s.beside.written(), "stood": s.stood, "room": s.room, **{k: v for k, v in more.items() if v}}
 
 
 def _read_keys(said: Mapping[str, Any]) -> Keys:
@@ -142,6 +145,11 @@ def _read_keys(said: Mapping[str, Any]) -> Keys:
         if isinstance(key, str) and _KEY.fullmatch(key) and key not in keys.values():
             keys[ident] = key
     return keys
+
+
+def _read_rows(said: Mapping[str, Any]) -> Rows:
+    return {entry: key for entry, key in table(said, "rows")
+            if isinstance(key, str) and (key == ROUTER or _KEY.fullmatch(key))}
 
 
 def _read_head(said: Mapping[str, Any]) -> Stand:

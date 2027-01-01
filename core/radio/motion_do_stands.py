@@ -155,10 +155,11 @@ class StandOrders(Orders):
         done = self._write_again()
         return Answer(done, say.SAVED if done else words.NOT_SAVED)
 
-    @staticmethod
-    def _many(run: Run) -> bool:
+    def _many(self, run: Run) -> bool:
         """Are there devices enough beside the router that it would help to know where they stand?"""
-        return sum(x.watched and x.kind == "fixed" for x in run.lines.all.values()) > 1
+        lead = self.things.lead
+        return len({lead(x.ident) for x in run.lines.all.values() if x.watched and x.kind == "fixed"}
+                   - {lead(self._router_line(run))}) > 1
 
     def _book(self) -> room_book.Book:
         """The list of rooms. This is asked every second, so its file is only looked at when ``things`` has noticed that
@@ -390,13 +391,12 @@ class StandOrders(Orders):
             self._measure_anew(run)
         self._look_here(run)
 
-    @staticmethod
-    def _just_now(run: Run) -> bool:
+    def _just_now(self, run: Run) -> bool:
         """Was the box carried just now? Then the usual strengths of the last minutes are not those of the last seconds:
         they are still those of the old place. After a start they were measured at the new one."""
         lines = [x for x in run.lines.all.values() if x.kind != "phone" and x.rssi is not None]
         return carried({x.ident: x.fit.rssi for x in lines if x.fit.rssi is not None},
-                       {x.ident: x.rssi for x in lines}) is not False
+                       {x.ident: x.rssi for x in lines}, self.things.lead) is not False
 
     def _measure_anew(self, run: Run) -> None:
         """The box stands somewhere else, so the way of every line through the rooms is another one."""
