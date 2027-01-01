@@ -597,7 +597,7 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
             run.air.frame(f, self.box.board.channel, run.at)       # else it hears itself
         if isinstance(said, protocol.Who):
             self._time(run, at)
-            run.lines.who(said, self.box.known(), self.box.home(), self._names(), run.at)
+            self._lines_gone(run, run.lines.who(said, self.box.known(), self.box.home(), self._names(), run.at))
         elif isinstance(said, protocol.Waves):
             self._time(run, at)
             run.lines_at, run.asked = run.at, 0
@@ -1275,14 +1275,15 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def _everybody(self, wanted: bool, said: protocol.Status, mono: float) -> None:
         """The lines of everybody are lent for 20 seconds at a time. An older addition answers
-        such a command with its status and nothing else: after some tries it is left alone."""
+        such a command with its status and nothing else: after some tries it is left alone. One that
+        has given them before only hears nobody now."""
         run = self.run
         if not wanted:
             if self._waves_on:
                 self._waves_on = False
                 self.box.board.send(protocol.command("waves", "off"))
             return
-        if run.asked < TRIES and run.is_due("waves", mono, LEASE_S):
+        if (run.asked < TRIES or run.lines.many) and run.is_due("waves", mono, LEASE_S):
             self._waves_on = True
             run.asked += 1
             limit = self.signals.loudest                       # above it there is only the box

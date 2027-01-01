@@ -30,12 +30,12 @@ def test_what_the_ears_are_told_is_of_the_dashboard_and_not_of_the_scan():
 
 def test_a_scan_never_opens_the_port_of_the_ears(wire, witness, monkeypatch):      # noqa: F811
     """With the real thread and a real socket, and a scan in a thread of its own beside it."""
+    wire.out.stop()                                        # the dashboard starts once more, and now it is counted
     opened, started, real, start = [], [], outposts.listen, threading.Thread.start
     monkeypatch.setattr(outposts, "listen", lambda *a: opened.append(
         threading.current_thread().name) or real(*a))
     monkeypatch.setattr(threading.Thread, "start", lambda t: started.append(
         (threading.current_thread().name, t.name)) or start(t))
-    wire.out.stop()                                        # the dashboard starts once more
     wire.out = out = outposts.Outposts(wire.config, around=wire.out._around, port=wire.port)
     out.want(WHO)
     ear = _plugged(wire)

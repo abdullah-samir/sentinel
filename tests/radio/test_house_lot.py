@@ -109,7 +109,8 @@ class Evening:
     def asks_more(self):
         """Nobody is left out here: with six lamps one less is enough that some of the spots are not told apart."""
         h, n = self.h, str(self.lot.randrange(LAMPS))
-        if h.part.run is None or h.key(n) not in h.part.run.lines.all:
+        line = h.part.run.lines.all.get(h.key(n)) if h.part.run else None
+        if line is None or not line.ip:                    # the radar looks for new addresses once a minute
             return None
         now = set(h.mind.more.get(h.net, ()))
         h.does("more", key=h.key(n), on=n not in now)
@@ -254,7 +255,8 @@ class Evening:
             mind.more[to] = list(mind.more[self.net])
         mind.of[to], mind.net, self.net = home, to, to
         if to not in h.met:
-            h.scans()
+            h.scans().until(lambda: len(h.stand.stood) > 5, 130)
+            assert len(h.stand.stood) > 5, "a minute after they can be asked it knows how strong they arrive here"
         for _ in range(2):                                 # before the strengths are compared, and after that
             assert not h.stand.moved and (h.stand.id == id_ if id_ else not h.stand.worth), "nobody has touched the box"
             h.until(lambda: not h.part.run.stood, LATE)

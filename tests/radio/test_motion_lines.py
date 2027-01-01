@@ -92,6 +92,22 @@ def test_an_access_point_of_another_place_is_none_of_ours_here_although_the_boar
     assert LAPTOP.lower() in out.keys, "at home it is"
 
 
+@pytest.mark.parametrize("parts", [1, 2])
+def test_who_stands_in_the_list_before_that_access_point_is_not_here_either(parts):
+    """The board numbers them as it has heard them, and a long list comes in two parts. Until the second one is there nobody
+    knows where the access point of the first ones is."""
+    there, rows = replace(HOME, elsewhere=frozenset({THEIRS})), (
+        Sender(0, ROUTER, 0, True), Sender(2, LAPTOP, 8, True), Sender(3, LAMP, 0, True), Sender(8, THEIRS, 8, True))
+    out, gone = Lines(ROUTER, lambda mac: ""), []
+    out.router(0.0, "Router", "192.0.2.1", -50)
+    for part in (rows,) if parts == 1 else (rows[:3], rows[3:]):
+        gone += out.who(Who(part), BOOK, there, {}, 0.0)
+    assert [(x.name, x.kind) for x in out.all.values() if x.kind != "light"] == [("Router", "router"), ("lamp", "fixed")]
+    assert out.with_number(2) is None or out.with_number(2).kind == "light"
+    assert len(gone) == parts - 1, "whoever had a line until then is named, so that nobody asks him any more"
+    assert out.who(Who(rows), BOOK, there, {}, 1.0) == [] and [x.kind for x in out.all.values()].count("light") == 2
+
+
 def test_a_number_that_somebody_else_gets_does_not_take_over_what_was_measured():
     all_ = lines(Sender(1, LAMP, 0, True), Sender(2, "", 7, False))
     says(all_, 1, seconds=5)

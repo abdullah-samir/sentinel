@@ -239,8 +239,11 @@ class StandOrders(Orders):
             return
         if carried(self.stand.stood, self._strengths(run), self.things.lead):
             self._box_moved(run)
-        else:
-            self._stands_so(run, anew=False)
+            return
+        known = len(self.stand.stood)
+        self._stands_so(run, anew=False)
+        if len(self.stand.stood) > known:              # its battery may be empty in a moment, and it is carried then
+            self._keep_place()
 
     def _last_strengths(self, run: Optional[Run]) -> None:
         """The box leaves, and this is the last moment for a place that has none."""
@@ -322,7 +325,7 @@ class StandOrders(Orders):
             if place is None:                          # or was it not? Where few devices tell a place only he knows
                 place, how = self._never_left(places, now), ASK
         self._perhaps = place.id if place and how == ASK else ""
-        if place and how == SAME:
+        if place and how == SAME and not (waited < SOON_S - SOON_EACH and self._some_come(run, place, now)):
             log.info("movement radar: the box is back at a place that it knows")
             self.stands.sure(place)
             self._back(run, place)
@@ -335,9 +338,16 @@ class StandOrders(Orders):
         off = apart(before.stood, now, self.things.lead) if before else []
         return before if off and sum(off) / len(off) <= SAME_DB else None
 
+    @staticmethod
+    def _some_come(run: Run, place: Stand, now: Dict[str, int]) -> bool:
+        """Is somebody measured whom this place knows, and it takes some seconds more until it is known how strong he
+        arrives? They become known one after the other, and the first few may fit by chance."""
+        return any(x.strengths and x.ident in place.stood and x.ident not in now for x in run.lines.all.values())
+
     def _back(self, run: Optional[Run], place: Stand, faces: bool = False, must: bool = False) -> bool:
-        """The box stands at this old place, with the strengths of now. ``faces``: nobody has carried it, so it faces
-        the same way as before. ``must``: the owner says so, and the strengths may be quite others."""
+        """The box stands at this old place. How strong all arrived there stays as it is known, or those who are heard later
+        could not say any more that it is another one. ``faces``: nobody has carried it, so it faces the same way as
+        before. ``must``: the owner says so, and the strengths of now count, which may be quite others."""
         here, undo = self.stand, self._to_take_back()
         self._lessons_rest(here)
         if not faces:
@@ -346,8 +356,6 @@ class StandOrders(Orders):
         now = self._strengths(run) if run else {}
         if must:                                       # nobody knows them for a minute after the box was carried, nor
             place.stood = now or here.stood            # while the radar is off: then they are measured when they can be
-        else:
-            place.stood = {**place.stood, **now}
         place.moved, place.router = False, self._router_line(run) if now else here.router
         if not self._go_to(run, place, None if here.walk else here, must):
             undo()
