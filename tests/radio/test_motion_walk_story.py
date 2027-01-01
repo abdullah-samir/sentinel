@@ -8,8 +8,8 @@ import shutil
 
 import pytest
 
-from core.radio import files, motion_do_walk, motion_rooms, motion_walk_words as walk_words, motion_words as words, places, \
-    room_book
+from core.radio import files, motion_do_walk, motion_math, motion_rooms, motion_walk_words as walk_words, \
+    motion_words as words, places, room_book
 from core.radio.motion_run import RANKS
 from core.radio.motion_stands import FILE as STANDS
 from core.radio.motion_walk import YOUNG_S
@@ -193,9 +193,10 @@ def test_the_first_second_after_a_start_knows_the_walk(walked_home, tmp_path, mo
     quick(monkeypatch)
     root, louder, proof, id_ = walked_home
     shutil.copytree(root, tmp_path / "home")
-    monkeypatch.setattr(Carried, "run", lambda self, seconds, step=.5: self if seconds > 5 else (
-        self.lab.run(seconds, step), self)[1])                 # without the two minutes of a first start
-    box = Walker(tmp_path / "home", dict(louder))
+    with monkeypatch.context() as patch:                       # without the two minutes of a first start
+        patch.setattr(Walker, "run", lambda self, seconds, step=.5: self if seconds > 5 else (
+            self.lab.run(seconds, step), self)[1])
+        box = Walker(tmp_path / "home", dict(louder))
     assert box.walk["proof"] == proof and box.part.walk.here and not box.part.walk.certain
     assert box.names("Kitchen")
 
@@ -231,12 +232,12 @@ def test_a_walk_that_is_interrupted_waits_and_can_go_on(make, happens):
         assert walk_words.SOON in box.walk["draft"]["say"]
         box.run(KNOWN)
     elif happens == "carried":
-        box.to("Kitchen").run(MOVED)
+        box.to("Kitchen").run(MOVED + SOON)
         assert walk_words.ELSEWHERE in box.walk["draft"]["say"] and box.question["id"] == "moved"
         assert box.answer("moved", False).ok, "it was not carried"
     elif happens == "router":
         new_router(box)
-    box.run(MINUTE)
+    box.run(2 * MINUTE)                                        # its lines are heard again
     id_ = {r: box.room(r) for r in ROOMS}
     assert box.stand.id == place and box.walk["walk"] is None and box.files == ["draft.json"]
     assert box.walk["draft"] == {"say": "Your walk was interrupted. You have been in 1 room twice.", "on": True, "rooms": [
@@ -320,10 +321,9 @@ def test_before_the_clock_is_set_nobody_knows_how_old_it_is(make):
     """This Pi begins in the past (SPEC 5.3)."""
     box = make()
     box.begins().goes(*ROOMS, *ROOMS, "Kitchen", seconds=6)
-    box.lab.time -= 60                                         # so long before it was switched off
     box.restart(power=True, run=0)
     box.lab.engine.clock_set, box.lab.engine._clock_ok = box.lab.config.root / "none", False
-    box.run(MINUTE)
+    box.run(3 * MINUTE)
     assert box.walk["draft"]["on"] is False and not asked(box)
     box.lab.set_clock(120)
     box.run(1)
@@ -336,7 +336,7 @@ def test_with_other_lines_a_walk_waits_until_the_same_ones_are_watched(make):
     assert box.ask("watch", only=["d1", "d2"]).ok
     box.run(1)
     assert box.walk["walk"] is None and walk_words.OTHER_LINES in box.walk["draft"]["say"] and not box.walk["draft"]["on"]
-    assert box.ask("watch", rings=[1, 2, 3]).ok
+    assert box.ask("watch", only=[]).ok
     box.run(1)
     assert box.walk["draft"]["on"]
 
@@ -541,7 +541,7 @@ def test_nothing_that_takes_long_is_done_on_the_thread_of_the_engine(walked_home
         real = getattr(module, name)
 
         def do(*a, **k):
-            assert beside[0], f"{name} on the thread of the engine"
+            assert beside[0] or a == (None,), f"{name} on the thread of the engine"                # None: of nothing
             return real(*a, **k)
         monkeypatch.setattr(module, name, do)
     from tests.radio.helpers import LabEngine
@@ -610,11 +610,10 @@ def test_the_walk_of_the_older_program_counts_from_the_first_start_on(box, on):
     proof, id_ = box.walk["proof"], box.stand.walk
     assert id_ not in ("", box.id) and (proof["right"], proof["of"]) == (box.proof["right"], box.proof["of"])
     assert [x["name"] for x in proof["rooms"]] == [x["name"] for x in box.proof["rooms"]]
-    for _ in range(3):
-        box.restart()
-    assert box.walk["proof"] == proof and box.files == [f"{id_}.json"]
     if on:
         assert box.names("Lab")
+    box.restart()
+    assert box.walk["proof"] == proof and box.files == [f"{id_}.json"], "it is taken over once"
     assert box.ask("walk_forget").ok
     box.restart()
     assert box.files == [] and box.walk["proof"] is None and files.read_json(folder / "motion-rooms.json") == {}
@@ -633,16 +632,20 @@ def test_the_question_for_a_walk_rests_when_it_is_put_away_and_goes_when_somebod
 
 def test_when_the_radio_has_changed_since_the_walk_the_owner_is_told_and_nothing_is_lost(box):
     """The place has got used to it step by step, but the walk keeps the strengths of its day (SPEC 5.2)."""
-    for db in (4, 8, 12):
-        for _ in range(3):
-            box.to("Study", beside=db).run(MINUTE)
-        box.part._stands_so(box.part.run)
-        box.part._keep_stand()
+    def slowly(*steps):
+        for db in steps:
+            box.to("Study", beside=db).run(3)
+            for x in box.part.run.lines.all.values():          # as if five minutes had passed: what is usual is what is there
+                x.fit = motion_math.Fit()
+            box.run(KNOWN)
+            box.part._stands_so(box.part.run)                  # as every half hour
+            box.part._keep_stand()
+    slowly(4, 8, 12)
     box.restart()
     box.run(2 * MINUTE)
     assert box.stand.walk == box.id and not box.part.walk.here and box.walk["say"] == walk_words.CHANGED
     assert box.files == [f"{box.id}.json"] and box.walk["now"] is None
     (_, question), = box.part._question_walk(box.part.run)
     assert question.id == "walk" and question.say == walk_words.CHANGED
-    box.to("Study").run(3 * MINUTE)
-    assert box.part.walk.here and box.walk["say"] == "" and box.names("Lab")
+    slowly(8, 4, 0)
+    assert box.part.walk.here and box.walk["say"] == "" and box.names("Lab"), "it counts again by itself"

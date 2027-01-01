@@ -55,7 +55,7 @@ class WalkOrders(Orders):
         self._over: Optional[Over] = None
         self._drafted: Any = None          # what the card has of the walk that goes on, or gets just now
         self._turns = 0                    # decisions about files so far
-        self._stood_at = ""                # the place of the box, when it was another one last
+        self._marked: Any = None           # the place that is kept for a walk that is not over, and which one
         self._heeded: Any = None           # what was said of the rooms and the ears when it was looked at last
         self._again_due = self._owners_due = 0.0
         self._draft_could = -1e9           # when the walk that waits could go on for the last time
@@ -78,6 +78,7 @@ class WalkOrders(Orders):
         elif mono >= self._owners_due:
             self._nobodys_walk(run)
         self.walk.look()
+        self._mark_place()
         if self.walk.going or self.walk.draft:
             self._keep_draft(run)
             if self.walk.draft and self._can_go_on(run)[0]:
@@ -87,16 +88,30 @@ class WalkOrders(Orders):
         pass
 
     def _moved_walk(self, run: Optional[Run]) -> None:
-        """A place that was only taken for another one is gone from the list. A walk that was made there belongs to the
-        one that it is."""
-        was, self._stood_at = self._stood_at, self.stand.id
-        if self.stand.id and self.stands.of(was) is None:
-            for x in filter(None, (self.walk.draft, self._over and self._over.going)):
-                if x.about.stand == was:
-                    x.about = replace(x.about, stand=self.stand.id)
+        """A walk that is not over goes along with its place, whatever that has turned out to be: the mark of the place
+        says where it is now (:meth:`_mark_place`)."""
+        for x in filter(None, (self.walk.draft, self._over and self._over.going)):
+            there = self.stands.of(x.about.stand)
+            if there is None or there.begun != x.about.id:
+                there = next((s for s in self.stands.list if s.begun == x.about.id), None)
+                if there:
+                    x.about = replace(x.about, stand=there.id)
                     if x is self.walk.draft:
                         self._write_draft(x)
         self._whose_walk()
+        self._mark_place()
+
+    def _mark_place(self) -> bool:
+        """The place where somebody has begun a walk is kept as long as the walk is not over, also when he has said
+        nothing else there. True: another one is marked now."""
+        going = self.walk.going or self.walk.draft or self._over and self._over.going
+        mark = (going.about.stand, going.about.id) if going else ("", "")
+        if mark == self._marked or self._heads is None:        # nobody has looked yet whether one waits
+            return False
+        self._marked = mark
+        for s in self.stands.list:
+            s.begun = mark[1] if s.id == mark[0] else ""
+        return True
 
     def _fell_walk(self, run: Run) -> None:
         pass
@@ -212,6 +227,7 @@ class WalkOrders(Orders):
             else:
                 self.walk.draft = draft
         self._whose_walk()
+        self._mark_place()
 
     def _walk_of_before(self, found: Optional[Head]) -> None:
         """The walk of the older program is one of ours now."""
@@ -505,6 +521,8 @@ class WalkOrders(Orders):
             self.things.look()             # the walk may have made some of its rooms
             self._heed_rooms()
             self._only_the_walk()
+            if self._mark_place() and stand.begun and not stand.walk:
+                self._keep_stand()
         return Answer(not why, why)
 
     def _rooms_meant(self, said: Any) -> List[str]:
