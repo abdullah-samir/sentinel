@@ -239,3 +239,12 @@ def test_every_place_says_whose_it_is_and_the_files_are_loaded(section):  # noqa
     assert "radar-house.css" in record and "radar-rooms" not in record, "a saved record has the plan, and no drawer"
     [shown] = find(section(of(House().scene("2")))[0], mo="rooms")
     assert text(shown).startswith("Living room Noticed in 41 of 45 seconds on your walk.") and shown[2][0][1]["data-id"] == "r1a2b3c"
+
+
+def test_the_page_comes_packed_and_a_browser_may_keep_it(section, site):  # noqa: F811
+    """With all that its drawers can show it is 130 kB, on every opening."""
+    section(of(House().scene("2")))
+    packed, plain = site.get("/radar"), site.get("/radar", headers={"Accept-Encoding": "identity"})
+    assert packed.headers["content-encoding"] == "gzip" and int(packed.headers["content-length"]) < 50_000 < len(packed.content)
+    assert "content-encoding" not in plain.headers and int(plain.headers["content-length"]) == len(plain.content)
+    assert not any("no-store" in x.headers.get("cache-control", "") for x in (packed, plain)) and packed.headers["vary"] == "Accept-Encoding"

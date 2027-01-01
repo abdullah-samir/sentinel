@@ -11,7 +11,8 @@
      RadarHome.rooms(), .room(id), .name(id)      as the owner has ordered and called them
      RadarHome.things()                   everything that stands somewhere: [{key, name, kind, in, ear, line, point}]
      RadarHome.took(data)                 the page has an answer with a newer plan already (plan_put, plan_back)
-     RadarHome.order(verb, args, undo)    an order whose answer is told as the message of the page
+     RadarHome.order(verb, args, undo, mine)      an order whose answer is told as the message of the page; `undo` false: when it
+                                          has worked, that is to be seen anyway, and only a refusal is told; `mine`: see there
      RadarHome.say(words, undo, bad)      that message: ten seconds with "Undo"; `bad`: it is not saved, "Try again"
                                           stays there until somebody has pressed it
      RadarHome.halves(words)              [the question, what will happen]: what the box asks is one text (`question`, `data.ask`)
@@ -86,12 +87,12 @@
     if (now && said !== now) say(now);
   }
   /* An order that is told in this message and not at the foot of the page. What the box asks back (`data.ask`,
-     `data.join`) is no message: whoever has ordered it asks. */
-  function order(verb, args, undo) {
+     `data.join`, `data.full`) is no message: whoever has ordered it asks. `mine(a)`: he tells this refusal himself, too. */
+  function order(verb, args, undo, mine) {
     return R.ask("motion", verb, args || {}, true).then(function (a) {
       var again = !a.ok && (a.lost || /could not be saved/i.test(a.words));
-      if (a.ok) say(a.words, undo);
-      else if (!a.data.ask && !a.data.join) say(a.words, again ? function () { order(verb, args, undo); } : null, again);
+      if (a.ok) { if (undo !== false) say(a.words, undo); }
+      else if (!a.data.ask && !a.data.join && !a.data.full && !(mine && mine(a))) say(a.words, again ? function () { order(verb, args, undo, mine); } : null, again);
       return a;
     });
   }

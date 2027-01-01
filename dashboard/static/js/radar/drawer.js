@@ -3,7 +3,7 @@
    time, and Details has three parts (now, calc, exact). Which one is open stands on the section as data-view, and as
    data-size how much room it takes; the style sheet does the rest. A small script in the template has set both already
    from the address, before anything was drawn. Other scripts hear "view" when it has changed: what cannot be seen draws
-   and asks for nothing (inside.js, list.js, roomlist.js). On a phone the last button is "More": a sheet with Details,
+   and asks for nothing (inside.js, list.js, roomlist.js, one.js). On a phone the last button is "More": a sheet with Details,
    Help and Switch off.
 
    The view stands in the address, so a reload keeps it and a link can lead to it. Opening is a step in the
@@ -19,8 +19,8 @@
   "use strict";
   var R = window.Radio;
   if (!R) return;
-  var WIDE = ["calc", "exact", "help"], PARTS = ["details", "calc", "exact"], VIEWS = ["rooms", "history", "devices", "setup", "help"].concat(PARTS), INSIDE = { "about-motion": "help", "ears-guide": "help" };
-  var el = null, f = {}, view = "", opener = null, before = null, chose = false, away = false, going = false, buttons = [], over = [];                   /* over: what lies over the view, {name, shut, stays}, the last one on top */
+  var WIDE = ["calc", "exact"], PARTS = ["details", "calc", "exact"], VIEWS = ["rooms", "history", "devices", "setup", "help"].concat(PARTS), INSIDE = { "about-motion": "help", "ears-guide": "help" };
+  var el = null, f = {}, view = "", opener = null, before = null, going = false, buttons = [], over = [];                   /* over: what lies over the view, {name, shut, stays}, the last one on top */
 
   function has(list, x) { return list.indexOf(x) >= 0; }
   function fits(query) { return !!window.matchMedia && window.matchMedia(query).matches; }
@@ -96,10 +96,12 @@
     if (going) { going = false; write(); return; }
     var at = String(location.hash || "").slice(1), was = view, to = INSIDE[at] && document.getElementById(at), is = steps(), now = has(VIEWS, is[0]) ? is[0] : "";
     clear(function (_, i) { return i >= is.length - (now ? 1 : 0); });                  /* the back gesture: what lay on top has no step any more */
+    if (view !== was) { later(); return; }       /* a dialogue was closed, and the page is where it was opened */
     if (show(now) && !view && was) back(was);
     later();
-    if (to) { to.scrollIntoView({ block: "start" }); if (to.tabIndex === -1) to.focus({ preventScroll: true }); }
+    if (to) lands(to);
   }
+  function lands(to) { if (to.tagName === "DETAILS") to.open = true; to.scrollIntoView({ block: "start" }); if (to.getAttribute("tabindex") !== null) to.focus({ preventScroll: true }); }              /* a question of Help */
 
   /* --- opening and closing ------------------------------------------------------------------------------------ */
   function open(name, quiet) {                   /* quiet: the focus goes somewhere else */
@@ -126,7 +128,7 @@
       if (e && e.preventDefault) e.preventDefault();
       var to = document.getElementById(name);
       open(INSIDE[name] || name, true);
-      if (INSIDE[name] && to) { to.scrollIntoView({ block: "start" }); to.focus({ preventScroll: true }); } else title().focus();
+      if (INSIDE[name] && to) lands(to); else title().focus();
     };
   }
 
@@ -137,14 +139,6 @@
     before = null;
     if (to === null || view !== "setup" || to === "setup") return;
     if (to) open(to); else close();
-  }
-  function choosing(e) {                         /* devices are tapped in the picture: on a phone it must be in sight */
-    var on = !!e.detail.picks;
-    if (on === chose) return;
-    chose = on;
-    if (on) { away = phone(); if (away) close(); return; }
-    if (away && !el.dataset.guide) open("devices", true);
-    if (view === "devices") f.choose.focus({ preventScroll: true });
   }
   /* One of several is open: the eight steps of the calculation, and what "How exact is it?" knows */
   function rows(list) {
@@ -180,10 +174,10 @@
       document.addEventListener("keydown", function (e) {
         if (e.key !== "Escape" || e.defaultPrevented) return;
         if (over.length) { e.preventDefault(); over.pop().shut(); later(); return; }
-        /* a dialogue, a name that is typed or a choice ends first */
-        if (view && !chose && f.roomer.hidden && !(e.target && e.target.closest && e.target.closest("form, .mo-guide"))) close();
+        /* a dialogue or a name that is typed ends first */
+        if (view && !(e.target && e.target.closest && e.target.closest("form, .mo-guide"))) close();
       });
-      el.addEventListener("guide", guided); el.addEventListener("choosing", choosing);
+      el.addEventListener("guide", guided);
       el.addEventListener("ears", function () { open("setup", true); });                                /* ears.js: an ear is being set up */
       el.addEventListener("saving", function () { open("history", true); document.getElementById("rd-save-h").focus(); });      /* span.js */
       el.addEventListener("calc", function () { open("calc"); });                                       /* the card of a device */

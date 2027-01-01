@@ -27,8 +27,8 @@ or *Devices*.
 6. If you want numbers of people, press **Teach**: one minute for each number, and then all of it again.
 7. If it is to name rooms, walk through them once with your phone: see *Which room* below.
 
-**Which lines count** you choose under *Devices*: switch *Near*, *Middle* or *Far* off (strength, not
-metres), or press *Choose lines*, tap devices and *Watch only these*. Every other device is out at once: not
+**Which devices count** you choose under *Devices*: press *Choose*, then tick devices and press *Watch only
+these*, or switch *Near*, *Middle* or *Far* off (strength, not metres). Every other device is out at once: not
 asked, in no answer, only a faint sign in the picture. But it stays known, so nothing begins anew when it is
 back. Single lines beat the rings, and what was left out by hand stays out. The box keeps the choice for each
 network. On the panel the row *Lines* goes from all to near, near and middle, and the chosen ones.
@@ -48,6 +48,12 @@ recordings of others 25 of 30 lines showed a walk with 5 answers a second alread
 named no better. The box goes up in three steps, goes back by itself when the device answers late, when the board has
 just restarted or when the air is full, and says so. Five devices at most; a phone gets 10 a second. The router has no
 such switch: it sends with every question to anybody.
+
+**The view Rooms** lists your rooms in your own order: how well movement in each was noticed on your walk, what stands
+there, and when something moved there last. A tap opens a row: *Rename*, *Join with*, *Delete*, and two buttons for the order.
+*Last hour* shows for each room the minutes in which the radar named it; what it could not name stands below as *Room not
+known*, and minutes without a measurement stay empty. *Watch* has only movement in this room told. On the panel the row
+*Rooms* does the same, one room after the other, and the large word there is about the watched room.
 
 **Begin anew**, at the end of *Set up*, learns again what is usual on each line: press it when something runs now that belongs to
 the place, a fan for example. The room of the box, the directions, the walk and everything else stay.
@@ -120,7 +126,8 @@ Nobody has to draw a plan, and nobody types metres. Without any of this the rada
 
 **The rooms of the devices.** In the list under *Devices*, and on a device that you tap in the picture, stands
 the room it is in. It is the same place as on *Assets* and in *Find it*. The room of the box stands above the
-list; it belongs to the place where the box stands, and comes back with it. Both help, neither is needed.
+list under *Rooms*; it belongs to the place where the box stands, and comes back with it. Both help, neither is
+needed.
 
 **A room is a thing of its own.** Add one by its name, call it otherwise, delete it, join it to another one. The new
 name is on every page at once, on *Assets*, in *Find it*, in reports and on the panel, and nothing that was learned

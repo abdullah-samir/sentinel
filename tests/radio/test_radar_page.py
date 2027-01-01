@@ -258,10 +258,9 @@ def test_the_buttons_of_each_state_are_grey_until_the_script_runs(section):
               **{n: {} for n in NO_BUTTON},
               **{n: {"Look round": True, "Teach": True, "Test it": True, "Begin anew": True, "Switch off": True,
                       "Use the old simple measure as a backup: off": True,
-                      **{b: True for b in ("Near", "Middle", "Far", "Choose lines")},
-                      "Walk through the rooms": True, "Which room?": True, **({"Hide the others": True} if RUNS[n]["watch"]["on"] < 4 else {}), **({"Use them again": True} if RUNS[n]["watch"]["hand"] else {}),
-                      **({} if RUNS[n]["watch"]["every"] else {"All lines again": True}),
-                      **({b: True for b in ("Both", "2.4 GHz", "5 GHz")} if "bands" in RUNS[n] and RUNS[n]["bands"]["five"]["there"] else {})}
+                      "Choose": True, "Walk through the rooms": True, **({"Hide the others": True} if RUNS[n]["watch"]["on"] < 4 else {}), **({"Use them again": True} if RUNS[n]["watch"]["hand"] else {}),
+                      **({} if RUNS[n]["watch"]["every"] else {"All devices again": True}),
+                      **({b: True for b in ("Both", "2.4 GHz", "5 GHz")} if RUNS[n].get("bands", {}).get("of") in ("2.4", "5") else {})}
                  for n in RUNS}}
     assert {name: buttons(section(v)[0]) for name, v in VIEWS.items()} == wanted
 
@@ -344,6 +343,7 @@ def test_no_word_promises_or_counts_what_nobody_measured(section):
         words = re.sub(r"\{\w+\} %", "", words)             # how much of the noise is known: measured
         assert not re.search(r"\b(nobody|no one|intruder|person|safe|all clear|score|the Pi)\b|%|!",
                              words, re.I), name
+        # how strong a line arrives is measured, too: in the opened row of a device, and in its card
         assert not re.search(r"837|841|843|\bdBm?\b", str(part).replace("{dbm} dBm, ", "")), name
 
 
@@ -469,6 +469,7 @@ const pass = seconds => {
 };
 const settle = async () => { for (let i = 0; i < 30; i++) await null; };
 const mo = (el, name) => el.querySelector(`[data-mo="${name}"]`);
+const edge = (el, name) => mo(el, "rail").querySelector(`[data-open="${name}"]`);          // a button at the edge; the picture has some that open a view, too
 const tile = el => ["word", "small"].map(n => mo(el, n).textContent)
   .concat(mo(el, "tile").className.includes("is-moving"));
 """
@@ -501,7 +502,7 @@ def test_the_script_turns_every_state_into_what_the_server_writes(section):
     for name, found in zip(VIEWS, out):
         for part in found:
             for p in (part, pages[name][0]):
-                for only in ("tile", "beside", "where", "devices", "list-title", "past", "events", "what", "sure", "sure-name", "caption"):
+                for only in ("tile", "beside", "where", "devices", "past", "events", "what", "sure", "sure-name", "caption"):
                     for n in find(p, mo=only):
                         n[2].clear()
             assert text(part, True) == text(pages[name][0], True), name
@@ -669,22 +670,20 @@ def test_the_last_hour_has_a_strip_for_each_line_and_says_it_in_words(section):
 def test_every_device_can_be_left_out_and_comes_back(section):
     out = in_browser("""
       const el = load(D.page); live(D.view);
-      const rows = () => mo(el, "devices").children.map(li => li.children.map((e, i) => (i === 1 ? e.children[0] : e).textContent));     // its room: test_radar_rooms_page
-      const out = [mo(el, "list-title").textContent, rows().length];
-      el.querySelector('[data-open="devices"]').click(); out.push(rows());
-      const lamp = mo(el, "devices").children[1], press = lamp.querySelector(".btn");
-      press.click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle();
-      const off = structuredClone(D.view); off.map.points[1].on = false; live(off); out.push(rows()[1]);
-      press.click(); out.push(asked.at(-1));
+      const rows = () => mo(el, "devices").children.map(li => li.querySelector(".rd-dev-head").children.slice(1, 3).map((e, i) => (i ? e : e.children[0]).textContent));     // its room: test_radar_rooms_page
+      const out = [mo(el, "watching").textContent, rows().length];
+      edge(el, "devices").click(); out.push(rows());
+      const lamp = mo(el, "devices").children[2], leave = () => lamp.querySelector('[data-leave="d1"]'); lamp.querySelector(".rd-dev-head").click(); out.push(leave().textContent);
+      leave().click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle();
+      const off = structuredClone(D.view); off.map.points[1].on = false; live(off); out.push(rows()[2], leave().textContent);
+      leave().click(); out.push(asked.at(-1));
       return out;""", page=section(RUNS["moving"])[1], view=RUNS["moving"])
-    assert out[:2] == ["All devices (4)", 0], "nothing is made for a list that nobody sees"
-    assert out[2] == [["Router", "access point, middle", "", "Leave out"],
-                      ["lamp", "stands still, middle", "", "Leave out"],
-                      ["Phone 1", "phone, tablet or laptop, middle, being carried", "", "Leave out"],
-                      ["Light 1", "middle, waits for its turn", "", "Leave out"]]
-    assert out[3] == ["/api/radio/motion/device", '{"key":"d1","on":false}']
-    assert out[4] == ["lamp", "stands still, middle, left out", "", "Use again"]
-    assert out[5] == ["/api/radio/motion/device", '{"key":"d1","on":true}']
+    assert out[:2] == ["Watching all 4 lines", 0], "nothing is made for a list that nobody sees"
+    assert out[2] == [["This box", "it listens to all the others"], ["Router", "access point \u00b7 middle"], ["lamp", "middle"],
+                      ["Phone 1", "phone, tablet or laptop \u00b7 middle \u00b7 is being carried"], ["Light 1", "middle \u00b7 waits for its turn"]]
+    assert out[3:5] == ["Leave out", ["/api/radio/motion/device", '{"key":"d1","on":false}']]
+    assert out[5:7] == [["lamp", "left out"], "Use again"]
+    assert out[7] == ["/api/radio/motion/device", '{"key":"d1","on":true}']
 
 
 # --------------------------------------------------------------------------- #
@@ -701,7 +700,7 @@ BAR = """
 @needs_node
 def test_the_three_switches_ask_for_the_rings_and_say_how_many_lines_count(section):
     out = in_browser(BAR + """
-      live(D.still); out.push(bar());
+      live(D.still); out.push(bar(), at("rings").hidden); edge(el, "devices").click(); at("choose").click();         // the rings are a quick way of choosing
       const [near, middle, far] = at("rings").children;
       far.click(); out.push(asked.at(-1), far.disabled); reply({ ok: true, words: "" }); await settle(); out.push(far.disabled);
       live(D.part); out.push(bar(), at("word").textContent); pulse({ now: "still", lasts: 4, moved: null }); out.push(at("word").textContent, at("where").textContent);
@@ -712,6 +711,7 @@ def test_the_three_switches_ask_for_the_rings_and_say_how_many_lines_count(secti
       live(D.none); pulse({ now: "unsure", lasts: 4 }); out.push(tile(el), at("where").textContent, at("why").textContent);
       return out;""", page=section(RUNS["still"])[1], none=RUNS["none left"], **{k: RUNS[k] for k in ("still", "part", "chosen")})
     assert out[0] == {"rings": "1 1 1", "says": "Watching all 4 devices", "all": False, "others": None, "hand": None}
+    assert out.pop(1) is True
     assert out[1:4] == [["/api/radio/motion/watch", '{"rings":[1,2]}'], True, False]
     assert out[4] == {"rings": "1 1 0", "says": "Watching 3 of 4 devices", "all": True, "others": "Hide the others", "hand": None}
     assert out[5:8] == ["Reading", "Quiet on the 3 lines you watch", "No line that you watch is disturbed now."]
@@ -727,7 +727,7 @@ def test_the_page_says_how_many_lines_each_band_has_and_how_5_ghz_is_heard(secti
         page = section(RUNS[name])[0]
         [said], [switch] = find(page, mo="bands-say"), find(page, mo="bands")
         return None if "hidden" in said[1] else " ".join(text(said).split()), "hidden" not in switch[1]
-    assert says("both bands") == ("3 lines on 2.4 GHz, 1 line on 5 GHz. " + HEARS, True)
+    assert says("both bands") == ("3 lines on 2.4 GHz, 1 line on 5 GHz. " + HEARS, False), "both count: the switch waits under Choose"
     assert says("only 5 GHz") == ("1 line on 5 GHz. " + HEARS, True)
     assert says("2.4 GHz disturbed")[0].endswith("so only the lines on 5 GHz count.")
     assert says("no ear for 5 GHz") == ("4 lines on 2.4 GHz. Measuring on 5 GHz is not installed.", False)
@@ -738,13 +738,13 @@ def test_the_page_says_how_many_lines_each_band_has_and_how_5_ghz_is_heard(secti
 def test_the_switch_for_the_bands_and_every_line_says_its_band_in_words(section):
     out = in_browser(BAR + """
       const on = () => at("bands").hidden ? null : at("bands").children.map(b => b.attrs["aria-pressed"] === "true" ? 1 : 0).join("");
-      live(D.none); out.push(on()); live(D.both); out.push(on()); el.querySelector('[data-open="devices"]').click();
-      out.push(at("devices").children.map(li => li.children[1].textContent));
+      live(D.none); edge(el, "devices").click(); at("choose").click(); out.push(on()); live(D.both); out.push(on());
+      out.push(at("devices").children.map(li => li.querySelector(".rd-dev-head").children[2].textContent));
       const five = at("bands").children[2]; five.click(); out.push(asked.at(-1), five.disabled); reply({ ok: true, words: "" }); await settle(); out.push(five.disabled);
-      live(D.only); out.push(on()); return out;""", page=section(RUNS["still"])[1],
+      live(D.only); out.push(on()); at("chosen-end").click(); out.push(on()); live(D.both); out.push(on()); return out;""", page=section(RUNS["still"])[1],
                      none=RUNS["no ear for 5 GHz"], both=RUNS["both bands"], only=RUNS["only 5 GHz"])
-    assert out[:2] == [None, "100"] and out[4:] == [True, False, "001"]
-    assert out[2][0].startswith("access point, middle, 2.4 GHz") and out[2][1].startswith("stands still, middle, 5 GHz")
+    assert out[:2] == [None, "100"] and out[4:] == [True, False, "001", "001", None], "one band alone is always in sight"
+    assert out[2][1].startswith("access point \u00b7 middle \u00b7 2.4 GHz") and out[2][2].startswith("middle \u00b7 5 GHz")
     assert out[3] == ["/api/radio/motion/bands", '{"of":"5"}']
 
 
@@ -760,29 +760,29 @@ def test_the_old_simple_score_is_a_switch_that_is_off(section):
 
 
 @needs_node
-def test_lines_are_chosen_one_by_one_with_a_tick_in_the_picture_or_in_the_list(section):
+def test_devices_are_chosen_one_by_one_with_a_tick_in_the_picture_or_in_the_list(section):
     out = in_browser(BAR + """
-      const rows = () => at("devices").children.map(li => [li.children[0].textContent, li.querySelector(".btn").hidden ? "" : li.querySelector(".btn").textContent, li.className.includes("is-picked")]);
-      const go = () => [at("pick-go").textContent, at("pick-go").disabled];
+      const head = i => at("devices").children[i].querySelector(".rd-dev-head"), rows = () => [1, 2, 3, 4].map(i => [head(i).children[1].children[0].textContent, head(i).attrs["aria-checked"] || null]);      // the first row is the box
+      const go = () => [at("chosen").hidden, at("chosen-go").disabled, at("pick-go").textContent];
       const v = structuredClone(D.view); v.map.points[3].on = v.map.points[3].watched = false; live(v);
-      el.querySelector('[data-open="devices"]').click(); at("choose").click(); out.push(at("pickbar").hidden, go(), el.dataset.view, rows());
-      at("devices").children[1].send("click", { target: null });                         // anywhere on the row
-      el.send("pick", { detail: "router" }); el.send("pick", { detail: "p1" }); el.send("pick", { detail: "p1" });      // in the picture
+      edge(el, "devices").click(); at("choose").click(); out.push(at("pickbar").hidden, go(), el.dataset.view, rows());
+      head(2).click(); el.send("pick", { detail: "router" }); el.send("pick", { detail: "p1" }); el.send("pick", { detail: "p1" });      // in the list, and in the picture
       out.push(go(), rows());
-      at("devices").children[3].send("click", { target: null }); out.push(go());          // left out by hand: it stays out
-      at("pick-go").click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle(); out.push(at("pickbar").hidden, rows()[1]);
-      v.map.points[1].picked = v.map.points[0].picked = true; live(structuredClone(v)); at("choose").click(); out.push(go());        // the ones of the last time
-      at("pick-end").click(); out.push(at("pickbar").hidden, asked.length);
-      at("choose").click(); live(D.off); out.push(at("pickbar").hidden, at("choice").hidden);
+      head(4).click(); out.push(go()[2]);                                                  // left out by hand: it can be bound, but it stays out
+      at("chosen-go").click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle(); out.push(at("chosen").hidden, rows()[1]);
+      v.map.points[1].picked = v.map.points[0].picked = true; live(structuredClone(v)); at("choose").click(); out.push(go()[2]); at("chosen-end").click();        // nobody binds by mistake what he watched the last time
+      v.watch.only = true; live(structuredClone(v)); at("choose").click(); out.push(go()[2]);                                                                   // ... but while only they are watched they are ticked
+      at("chosen-end").click(); out.push(at("chosen").hidden, asked.length);
+      at("choose").click(); live(D.off); out.push(at("chosen").hidden, at("choice").hidden);
       return out;""", page=section(RUNS["still"])[1], view=RUNS["still"], off=off())
-    assert out[:3] == [False, ["Watch only these (0)", True], "devices"], "beside the picture the list stays"
-    assert out[3] == [["Router", "Choose", False], ["lamp", "Choose", False], ["Phone 1", "Choose", False], ["Light 1", "", False]]
-    assert out[4] == ["Watch only these (2)", False]
-    assert out[5] == [["Router", "Chosen", True], ["lamp", "Chosen", True], ["Phone 1", "Choose", False], ["Light 1", "", False]]
-    assert out[6] == ["Watch only these (2)", False]
+    assert out[:3] == [True, [False, True, "Watch only these (0)"], "devices"], "one bar, and with the drawer open it is in there"
+    assert out[3] == [["Router", "false"], ["lamp", "false"], ["Phone 1", "false"], ["Light 1", "false"]]
+    assert out[4] == [False, False, "Watch only these (2)"]
+    assert out[5] == [["Router", "true"], ["lamp", "true"], ["Phone 1", "false"], ["Light 1", "false"]]
+    assert out[6] == "Watch only these (2)"
     assert out[7] == ["/api/radio/motion/watch", '{"only":["router","d1"]}']
-    assert out[8:10] == [True, ["lamp", "Leave out", False]]
-    assert out[10:] == [["Watch only these (2)", False], True, 1, True, True]
+    assert out[8:10] == [True, ["lamp", None]]
+    assert out[10:12] == ["Watch only these (0)", "Watch only these (2)"] and out[12:] == [True, 1, True, True]
 
 
 GUIDE = """
@@ -807,7 +807,7 @@ def test_look_round_leads_step_by_step_and_stop_ends_it_on_the_box(section):
       at("guide-end").click(); out.push(asked.at(-1), shown(), active.dataset.mo);
       return out;""", page=section(RUNS["still"])[1], view=RUNS["still"],
                      steps=[[steps[0], 7.2], [steps[1], 31], [steps[2], 12], [done, None]])
-    assert out[0] is None and out[1] == ["Look round", "", None, ["Begin", "Stop"]] and out[2] is False
+    assert out[0] is None and out[1] == ["Look round", "", None, ["Begin", "Close"]] and out[2] is False
     assert out[3] == ["/api/radio/motion/round", "{}"]
     assert out[4][0] == "Get ready" and out[4][2] == "8" and out[4][3] == ["Stop"]
     assert out[5] == ["Turn to the right", "Turn slowly with the mark, once round.", "31", ["Stop"]]
@@ -823,7 +823,7 @@ def test_stop_ends_the_turn_on_the_box_and_the_next_one_begins_anew(section):
       live({ ...D.view, round: { step: "failed", say: "Stopped." } }); at("look").click(); out.push(shown());
       live({ ...D.view, round: { step: "ready", say: "" } }); live({ ...D.view, round: { step: "failed", say: "Stopped." } }); out.push(shown());
       return out;""", page=section(RUNS["still"])[1], view=RUNS["still"])
-    assert out == ["/api/radio/motion/round_stop", ["Look round", "", None, ["Begin", "Stop"]],
+    assert out == ["/api/radio/motion/round_stop", ["Look round", "", None, ["Begin", "Close"]],
                    ["That did not work", "Stopped.", None, ["Once more", "Close"]]]
 
 

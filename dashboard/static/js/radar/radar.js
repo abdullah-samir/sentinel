@@ -170,8 +170,8 @@
     show(f["hint-off"], hint); R.text(f["hint-off"], hint);
 
     show(f.top, runs); show(f.off, runs); show(f["sheet-off"], runs);
-    R.each([f.side, f.acts, f.over, f.anew, f.look, f["walk-start"], f.teach, f.test, f.beside, f.fitted, f.hour, f.hourlane, f.list, f["exact-test"]], function (e) { show(e, runs); });
-    show(f["devices-off"], !runs); show(f["setup-off"], !runs);
+    R.each([f.side, f.acts, f.over, f.anew, f.look, f["walk-start"], f.teach, f.test, f.beside, f.fitted, f.hour, f.hourlane, f["exact-test"]], function (e) { show(e, runs); });
+    show(f["setup-off"], !runs);
     show(f["part-calc"], !f.calc.hidden); show(f["part-details"], runs || v.kept && wordsOf(v.kept.say) || v.falls && wordsOf(v.falls.say));
     var own = v.test && typeof v.test === "object" && Array.isArray(v.test.total) && v.test.step === "choose" ? wordsOf(v.test.say) : "";
     if (own || !runs) R.text(f["exact-own"], own || words.exact);

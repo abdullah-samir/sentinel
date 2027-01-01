@@ -73,7 +73,9 @@
   'narrower': '<path d="M4 12h5M7 9.5 9.5 12 7 14.5M20 12h-5M17 9.5 14.5 12l2.5 2.5M12 5v14"/>',
   'wider': '<path d="M10 12H3.5M6 9.5 3.5 12 6 14.5M14 12h6.5M18 9.5l2.5 2.5-2.5 2.5M12 5v14"/>',
   'lower': '<path d="M12 4v5M9.5 7 12 9.5 14.5 7M12 20v-5M9.5 17l2.5-2.5 2.5 2.5M5 12h14"/>',
-  'higher': '<path d="M12 10V3.5M9.5 6 12 3.5 14.5 6M12 14v6.5M9.5 18l2.5 2.5 2.5-2.5M5 12h14"/>'
+  'higher': '<path d="M12 10V3.5M9.5 6 12 3.5 14.5 6M12 14v6.5M9.5 18l2.5 2.5 2.5-2.5M5 12h14"/>',
+  'faster': '<path d="M6 12l6-6 6 6M6 19l6-6 6 6"/>',
+  'map': '<path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5v-13L15 6.5z"/><path d="M9 4v13M15 6.5v13"/>'
 } %}
 {% macro icon(name, cls='ic') -%}
 <svg class="{{ cls }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">{{ _ICONS.get(name, _ICONS['box']) | safe }}</svg>

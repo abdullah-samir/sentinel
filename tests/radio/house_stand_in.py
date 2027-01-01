@@ -910,7 +910,9 @@ class House:
         return Answer(True, f"{r.name} is deleted, so the whole home is told again." if alone else f"{r.name} is deleted.")
 
     def _do_room_join(self, args: Dict[str, Any]) -> Answer:
-        r, into = self._room(args), self._room(args, "into")
+        """Also one that was deleted: its name may belong to another room by now, and `room_back` said so."""
+        r, into = self.rooms.get(args.get("id", "")), self._room(args, "into")
+        r = r if r is not None and r.home == self.here else None
         if r is None or into is None or r is into or self.walk:
             return Answer(False, NOT_THERE if r is None or into is None else FINISH_FIRST if self.walk else "That is the same room.")
         if args.get("sure") is not True:
