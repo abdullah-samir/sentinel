@@ -467,10 +467,13 @@ struct Blocks {
                                               // be without a wave, and with the announced one; and `head`
                                               // a moment later
   uint32_t odd, odd_word, odd_head, odd_behind;               // long enough, but the frame says another
-                                              // length than the chip has written: only counted
+                                              // length than the chip has written (body()): only counted
   static constexpr uint32_t room(uint32_t word) { return word & 0xfff; }
   static constexpr uint32_t written(uint32_t word) { return word >> 12 & 0xfff; }
   static constexpr uint32_t wave(uint32_t head) { return ((head >> 8 & 0x3ff) + 3) & ~3u; }
+  // So much of a frame does the chip write: without the 4 bytes of its check sum, and up to the next
+  // whole word (seen on the real board, 2 Jan 2027).
+  static constexpr uint32_t body(uint32_t length) { return ((length & 0xfff) - 1) & ~3u; }
 
   // at, last: what stands beside the first and the last block of a frame: {how much room it has, how much
   // is written, whose it is; where it lies; the next one}.
@@ -485,7 +488,7 @@ struct Blocks {
       const uint32_t end = M::at(last);
       return written(end) && written(end) <= room(end);
     }
-    if (!state && there - before != (says & 0xfff)) {
+    if (!state && there - before != body(says)) {
       odd_word = beside;
       odd_head = M::at(block + WAVE_AT);
       odd_behind = says;

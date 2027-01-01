@@ -88,9 +88,10 @@ def with_the_look(flash: Path, kind: int) -> Tuple[List[str], str]:
             return [f"the board fell after {now.get('bad')} wrong blocks"], ""
         bad: List[str] = []
         good = now["played"] - now["bad"] - before["played"]
-        for what in ("frames", "waves"):
-            if abs(good - (now[what] - before[what])) > UNDERWAY:
-                bad.append(f"{now[what] - before[what]} {what} of {good} good blocks")
+        unread = now["bad"] if kind not in FALLS else 0      # these come as well, without a wave
+        for what, due in (("frames", good + unread), ("waves", good)):
+            if abs(due - (now[what] - before[what])) > UNDERWAY:
+                bad.append(f"{now[what] - before[what]} {what} of {due}")
         found = 0 if kind not in FALLS else now["bad"]
         # The line about them comes at once for the first one, then twice a minute.
         said = _last(chip, "guard_blocks")

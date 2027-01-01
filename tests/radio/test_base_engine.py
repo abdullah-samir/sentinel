@@ -387,8 +387,7 @@ def test_blocks_of_an_odd_length_alone_are_no_danger(tmp_path, caplog):
     with caplog.at_level("INFO", "sentinel.radio"):
         lab.board.say(t="guard_blocks", short=0, odd=123456)
         lab.run(1)
-    assert "met blocks of an odd length" in caplog.text and "brought it down" not in caplog.text
-    assert lab.engine.board.caught == 0
+    assert "blocks" not in caplog.text and lab.engine.board.caught == 0
 
 
 def test_frames_that_the_board_had_lost_before_are_not_blamed_on_the_addition(tmp_path):
