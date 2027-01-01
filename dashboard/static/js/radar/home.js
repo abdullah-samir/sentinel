@@ -7,10 +7,10 @@
    (a name, the room of a device). Whoever draws hears "plan" on the section when a new answer is there.
 
      RadarHome.plan                       the last answer of the order `plan`, null before the first
+     RadarHome.fresh()                    it is that of the newest view: nothing newer is on its way
      RadarHome.rooms(), .room(id), .name(id)      as the owner has ordered and called them
      RadarHome.things()                   everything that stands somewhere: [{key, name, kind, in, ear, line, point}]
      RadarHome.took(data)                 the page has an answer with a newer plan already (plan_put, plan_back)
-     RadarHome.fresh()                    the plan here is that of the newest view: nothing newer is on its way
      RadarHome.order(verb, args, undo)    an order whose answer is told as the message of the page
      RadarHome.say(words, undo, bad)      that message: ten seconds with "Undo"; `bad`: it is not saved, "Try again"
                                           stays there until somebody has pressed it
