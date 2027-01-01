@@ -203,6 +203,7 @@ class HomeOrders(Orders):
             return self._room_refused(why)
         except OSError:
             return Answer(False, room_book.NOT_SAVED)
+        self._walks_gone(old.nets)
         self._rooms_changed()
         return Answer(True, words.FORGOTTEN)
 
