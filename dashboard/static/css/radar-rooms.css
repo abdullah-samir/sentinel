@@ -22,6 +22,8 @@
 .rd-page.is-asking :is(.rd-rm,.rd-dev,.rd-group,.rd-told,.rd-boxline,.rd-add,.rd-ready,.rd-other,.rd-choice,.rd-offer,.rd-empty,.rd-titles .rd-far,.rd-ear,.rd-ear-add,.rd-visits,.rd-res,.rd-how,.rd-doors,.mo-teach,.rd-chosen-row):not(.is-asked){opacity:.36;pointer-events:none}
 .rd-page.is-asking .mo-guide>:is(.r-acts,.rd-drop){display:none}                    /* the buttons of a dialogue wait: the question has its own */
 .rd-ask.is-in{animation:rd-in var(--dur) var(--ease-out)}
+/* what the view Rooms says of the watched rooms, and of a home of one room, is not said beside the picture at the same time */
+.rd-live[data-view=rooms]:has([data-mo=rooms-now]:not([hidden])) :is([data-mo=told],[data-mo=told-note],[data-mo=one-room]){display:none}
 /* the message of the page lies over the lower edge of an open drawer: what is behind it is held back */
 .rd-live[data-view]:not([data-view=""]) .rd-said{box-shadow:0 0 0 8px rgba(15,22,35,.92),0 -20px 28px 10px rgba(15,22,35,.8),var(--shadow-2)}
 
