@@ -92,7 +92,9 @@ def _today(config, rec: Mapping[str, Any], parts: Sequence[Mapping[str, Any]]) -
     """``parts`` of a record, its events and its ``names`` with the rooms as they are today: two that were joined
     since are one. The home, too, may have become one with another since; then its rooms are in that one."""
     there, then = room_book.load(config), rec["rooms"]
-    homes = {p["home"]: home for p in rec["parts"] for r in p.get("in", ()) if (home := there.home(r))}
+    alone = {h.id for h in there.homes}                # one that is there is itself, whatever became of a room of it
+    homes = {p["home"]: home for p in rec["parts"] if p["home"] not in alone
+             for r in p.get("in", ()) if (home := there.home(r))}
     events = [{**e, "in": there.now(e["in"]) or e["in"], "room": there.name(e["in"], then.get(e["in"], e["room"]))}
               if e["in"] else e for e in rec["events"]]
     used = dict.fromkeys(r for p in parts for r in p.get("in", ()))

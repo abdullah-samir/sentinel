@@ -28,8 +28,8 @@ A thing goes by the key that its name and its place have, too (``device_names.ke
 that are one device by the first one of them (``core/device_bonds.py``). An extra ear is a device like others.
 
 **It is the work of an evening.** It is on the card before anybody says "saved", an old one can be brought
-back, also after a restart, and that can be taken back. Nobody else gets it: it is in no public backup, no
-record, no download and no log.
+back, also after a restart, and that can be taken back. Should the card damage the file, the one before it counts
+(``floor-plan.last.json``). Nobody else gets it: it is in no public backup, no record, no download and no log.
 
 Everything but the last part is pure arithmetic: no files, no clock and no numpy, because the dashboard's
 process loads this.
@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
 import threading
 from dataclasses import dataclass, field, replace
@@ -452,11 +453,16 @@ def _read(said: Mapping[str, Any], whole: bool = True) -> Plan:
 
 # --- the file ------------------------------------------------------------------------------------------
 _lock = threading.RLock()                  # Assets writes on a thread of its own when a key changes
-_known: Dict[str, Tuple[tuple, Plans]] = {}
+_known: Dict[str, Tuple[tuple, Plans, bool]] = {}      # ... and whether the file itself could be read
 
 
 def path(config) -> Path:
     return files.folder(config) / "floor-plan.json"
+
+
+def last_path(config) -> Path:
+    """The file as it was before its last change."""
+    return path(config).with_name("floor-plan.last.json")
 
 
 def load(config) -> Plans:
@@ -464,7 +470,9 @@ def load(config) -> Plans:
     file = path(config)
     mark, where = files.stamp(file), str(file)
     if where not in _known or _known[where][0] != mark:
-        _known[where] = mark, Plans(files.read_json(file))
+        said = files.read_json(file)
+        good = isinstance(said, dict) and files.number(said.get("v"), 0) <= VERSION
+        _known[where] = mark, Plans(said if good else files.read_json(last_path(config))), good
     return _known[where][1]
 
 
@@ -475,8 +483,24 @@ def change(config, how: Callable[[Plans], Plans]) -> Plans:
         old = load(config)
         new = how(old)
         if new is not old:
-            files.keep(path(config), new.written())
+            file = path(config)
+            if _known[str(file)][2]:
+                _stays(file, last_path(config))
+            files.keep(file, new.written())
         return new
+
+
+def _stays(file: Path, last: Path) -> None:
+    """The present file gets a second name, under which it is still there when the next one has taken its place. That
+    costs nothing, because nothing is copied, and the two lie in different places of the card."""
+    between = last.with_suffix(".tmp")
+    try:
+        files.unlink(between)
+        os.link(file, between)
+        os.replace(between, last)
+    except OSError:
+        pass                                           # not on this card: then there is only the one
+    files.unlink(between)                              # still there when it was the same file already
 
 
 def home_moved(config, old: str, new: str) -> str:
@@ -536,6 +560,7 @@ def home_apart(config, old: str, new: str) -> None:
 def home_gone(config, home: str) -> None:
     """The home was forgotten with all that is in it. ``OSError`` as :func:`change`."""
     change(config, lambda plans: plans.put(home, None) if plans.of(home) else plans)
+    files.unlink(last_path(config))                    # it is still in there
 
 
 def key_moved(config, old: str, new: str) -> None:
@@ -548,5 +573,5 @@ def key_moved(config, old: str, new: str) -> None:
 
 
 __all__ = ["BEFORE_MAX", "BOX", "FEW", "FLOOR_FULL", "FLOOR_USED", "NOT_SO", "Plan", "Plans", "Rect", "SITTING_S",
-           "Spot", "change", "home_apart", "home_gone", "home_moved", "key_moved", "laid_out", "load", "path",
-           "size_of", "touch"]
+           "Spot", "change", "home_apart", "home_gone", "home_moved", "key_moved", "laid_out", "last_path", "load",
+           "path", "size_of", "touch"]
