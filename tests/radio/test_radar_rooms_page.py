@@ -213,7 +213,7 @@ def test_a_reload_or_another_phone_comes_back_into_the_walk_and_stop_asks_first(
 def test_a_walk_without_a_visit_is_stopped_at_once_and_one_that_is_put_aside_goes_on(section):
     out = in_browser(PAGE + """
       const after = () => { const all = later; later = []; all.forEach(fn => fn && fn()); }, key = k => seen.keydown.forEach(fn => fn({ key: k, target: active, preventDefault() {} }));
-      box(D.walking); after(); key("Escape"); out.push(shown("walk"), verbs().length); box(D.walking); el.querySelector('[data-open="setup"]').click(); out.push(shown("walk"), at("walk-start-says").textContent, at("walk-start-row").className); at("walk-start").click(); out.push(shown("walk"));
+      box(D.walking); after(); key("Escape"); out.push(shown("walk"), verbs().length); box(D.walking); edge(el, "setup").click(); out.push(shown("walk"), at("walk-start-says").textContent, at("walk-start-row").className); at("walk-start").click(); out.push(shown("walk"));
       at("walk-stop").click(); out.push(ask(), verbs()); return out;""", page=section(running("still"))[1], still=running("still"), id=ID, walking=home("Kitchen", "Hall", walk=walk("Kitchen", "Hall")))
     assert out[:2] == [False, 0] and out[2:5] == [False, "It goes on.", "is-first"], "it goes on, and Set up says so"
     assert out[5:] == [True, None, ["walk_stop {}"]]
@@ -224,8 +224,8 @@ def test_a_walk_that_was_interrupted_goes_on_is_finished_or_dropped(section):
     draft = {"say": "Your walk was interrupted. You have been in 1 room twice.", "on": True, "rooms": [*visits("Kitchen", n=2), *visits("Hall", n=1), *visits("Office")]}
     out = in_browser(PAGE + """
       const visits_ = () => at("walk-visits").children.map(li => [li.className, li.attrs["aria-label"]]);
-      box(D.draft); out.push(shown("walk"), at("walk-start-says").textContent); el.querySelector('[data-open="setup"]').click(); out.push(shown("walk"), at("walk-title").textContent, at("walk-say").textContent, visits_(), buttons(), shown("walk-or"));
-      at("walk-later").click(); out.push(shown("walk"), verbs().length); el.querySelector('[data-open="setup"]').click(); el.querySelector('[data-open="setup"]').click(); out.push(shown("walk")); at("walk-start").click(); at("walk-on").click(); out.push(verbs().at(-1)); await no("That is not possible now."); out.push(at("walk-lost").textContent);
+      box(D.draft); out.push(shown("walk"), at("walk-start-says").textContent); edge(el, "setup").click(); out.push(shown("walk"), at("walk-title").textContent, at("walk-say").textContent, visits_(), buttons(), shown("walk-or"));
+      at("walk-later").click(); out.push(shown("walk"), verbs().length); edge(el, "setup").click(); edge(el, "setup").click(); out.push(shown("walk")); at("walk-start").click(); at("walk-on").click(); out.push(verbs().at(-1)); await no("That is not possible now."); out.push(at("walk-lost").textContent);
       at("walk-finish").click(); out.push(verbs().at(-1)); await ok(); out.push(at("walk-title").textContent, shown("walk-wait")); box(D.proof); out.push(at("walk-title").textContent);
       box(D.away); out.push(at("walk-say").textContent, buttons()); at("walk-drop").click(); out.push(ask()); press("Drop it"); out.push(verbs().at(-1)); await ok(); out.push(shown("walk"), at("said-words").textContent); return out;""",
                      page=section(running("still"))[1], still=running("still"), id=ID, draft=home("Kitchen", "Hall", "Office") | {"draft": draft},
@@ -243,7 +243,7 @@ def test_a_walk_that_was_interrupted_goes_on_is_finished_or_dropped(section):
 @needs_node
 def test_later_puts_the_question_of_the_box_away_as_well(section):
     draft = {"say": "Your walk was interrupted. You have been in 2 rooms twice.", "on": True, "rooms": visits("Kitchen", "Hall", n=2)}
-    out = in_browser(PAGE + """live(D.asks); el.querySelector('[data-open="setup"]').click(); at("walk-later").click(); out.push(verbs()); return out;""", page=section(running("still"))[1], still=running("still"), id=ID,
+    out = in_browser(PAGE + """live(D.asks); edge(el, "setup").click(); at("walk-later").click(); out.push(verbs()); return out;""", page=section(running("still"))[1], still=running("still"), id=ID,
                      asks=running("still", rooms=home("Kitchen", "Hall") | {"draft": draft}, question={"id": "draft", "say": draft["say"], "yes": "Go on", "no": "Finish with what there is", "opens": ""}))
     assert out == [['answer {"id":"draft","yes":"later"}']]
 
@@ -277,7 +277,7 @@ def test_what_the_walk_has_shown_can_be_read_while_the_radar_is_off(section):
 def test_teach_asks_for_people_and_the_walk_has_an_item_of_its_own(section):
     """The two chips People and Rooms are gone: the walk stands above Teach in the same list."""
     out = in_browser(PAGE + """
-      box(D.home); el.querySelector('[data-open="setup"]').click(); at("teach").click(); out.push(shown("guide"), shown("walk")); el.send("walk-open"); out.push(shown("guide"), shown("walk"));
+      box(D.home); edge(el, "setup").click(); at("teach").click(); out.push(shown("guide"), shown("walk")); el.send("walk-open"); out.push(shown("guide"), shown("walk"));
       at("walk-close").click(); at("teach").click(); out.push(shown("guide"), shown("walk"), verbs().length); live({ ...D.still, rooms: D.home, teach: D.done }); at("forget").click(); out.push(ask()); press("Forget them"); out.push(verbs()); return out;""",
                      page=section(running("still"))[1], still=running("still"), home=home("Kitchen", "Hall"), id=ID, done={"step": "choose", "what": "people", "n": None, "turn": 1, "proposed": None, "done": [[0, 1]], "say": ""})
     assert out[:7] == [True, False, False, True, True, False, 0]
@@ -289,7 +289,7 @@ def test_how_it_calculates_has_the_line_beside_its_usual_and_a_doubt_that_only_c
     view = running("moving", signals={"state": "on", "say": ""})
     out = in_browser("""Object.defineProperty(Node.prototype, "getContext", { get() {     // only the steps have a canvas here
         return (this.dataset.mo || "").startsWith("calc") ? () => ({}) : undefined; } });""" + PAGE + """
-      live(D.view); el.querySelector('[data-open="details"]').click(); at("part-calc").click();
+      live(D.view); edge(el, "details").click(); at("part-calc").click();
       const say = (lines, doubt) => { let t = Date.now(); while (Date.now() - t < 500);
         pulse({ now: "moving", rooms: { in: null, lines, chances: {} }, doubt }); out.push(at("calc-n8").textContent); };
       const key = at("calc-line").value; out.push(key);
@@ -316,7 +316,7 @@ def test_every_device_that_stays_has_a_room_to_press_and_phones_have_none(sectio
     view = running("still", map={"points": ROOMS_OF}, rooms=home("Kitchen", "Hall", "Office"))
     out = in_browser(PAGE + """
       live(D.view); const chip_of = i => at("devices").children[i + 1].querySelector(".rd-at");          // the box is the first row
-      el.querySelector('[data-open="devices"]').click(); out.push([0, 1, 2, 3].map(i => chip_of(i).hidden ? null : chip_of(i).textContent));
+      edge(el, "devices").click(); out.push([0, 1, 2, 3].map(i => chip_of(i).hidden ? null : chip_of(i).textContent));
       chip_of(1).click(); out.push(shown("roomer"), at("roomer-title").textContent, chips("roomer-chips"), shown("roomer-none"));
       chip("roomer-chips", "Hall").click(); out.push(verbs().at(-1), shown("roomer")); await ok();
       chip_of(0).click(); out.push(shown("roomer-none")); at("roomer-name").value = D.evil; at("roomer-own").send("submit", { preventDefault() {} }); out.push(verbs().at(-1)); await ok();
@@ -347,7 +347,7 @@ def test_a_room_that_it_names_is_written_large_and_never_after_the_movement(sect
 def test_the_same_shows_with_a_script_as_without_one(section):
     unsure = running("moving", where=UNSURE, rooms=home("Kitchen", "Hall", "Office", proof=PROOF, unsure=True))
     out = in_browser(PAGE + """
-      live(D.unsure); el.querySelector('[data-open="rooms"]').click(); out.push(at("where").textContent, at("box-room").textContent, at("rooms").children.length); return out;""",
+      live(D.unsure); edge(el, "rooms").click(); out.push(at("where").textContent, at("box-room").textContent, at("rooms").children.length); return out;""",
                      page=section(running("still"))[1], still=running("still"), unsure=unsure, id=ID)
     part, _, _ = section(unsure)
     assert out == [text(next(find(part, mo="where"))), text(next(find(part, mo="box-room"))), len(next(find(part, mo="rooms"))[2])]

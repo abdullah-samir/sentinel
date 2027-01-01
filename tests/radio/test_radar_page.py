@@ -468,6 +468,7 @@ const pass = seconds => {
 };
 const settle = async () => { for (let i = 0; i < 30; i++) await null; };
 const mo = (el, name) => el.querySelector(`[data-mo="${name}"]`);
+const edge = (el, name) => mo(el, "rail").querySelector(`[data-open="${name}"]`);          // a button at the edge; the picture has some that open a view, too
 const tile = el => ["word", "small"].map(n => mo(el, n).textContent)
   .concat(mo(el, "tile").className.includes("is-moving"));
 """
@@ -670,7 +671,7 @@ def test_every_device_can_be_left_out_and_comes_back(section):
       const el = load(D.page); live(D.view);
       const rows = () => mo(el, "devices").children.map(li => li.querySelector(".rd-dev-head").children.slice(1, 3).map((e, i) => (i ? e : e.children[0]).textContent));     // its room: test_radar_rooms_page
       const out = [mo(el, "watching").textContent, rows().length];
-      el.querySelector('[data-open="devices"]').click(); out.push(rows());
+      edge(el, "devices").click(); out.push(rows());
       const lamp = mo(el, "devices").children[2], leave = () => lamp.querySelector('[data-leave="d1"]'); lamp.querySelector(".rd-dev-head").click(); out.push(leave().textContent);
       leave().click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle();
       const off = structuredClone(D.view); off.map.points[1].on = false; live(off); out.push(rows()[2], leave().textContent);
@@ -698,7 +699,7 @@ BAR = """
 @needs_node
 def test_the_three_switches_ask_for_the_rings_and_say_how_many_lines_count(section):
     out = in_browser(BAR + """
-      live(D.still); out.push(bar(), at("rings").hidden); el.querySelector('[data-open="devices"]').click(); at("choose").click();         // the rings are a quick way of choosing
+      live(D.still); out.push(bar(), at("rings").hidden); edge(el, "devices").click(); at("choose").click();         // the rings are a quick way of choosing
       const [near, middle, far] = at("rings").children;
       far.click(); out.push(asked.at(-1), far.disabled); reply({ ok: true, words: "" }); await settle(); out.push(far.disabled);
       live(D.part); out.push(bar(), at("word").textContent); pulse({ now: "still", lasts: 4, moved: null }); out.push(at("word").textContent, at("where").textContent);
@@ -736,7 +737,7 @@ def test_the_page_says_how_many_lines_each_band_has_and_how_5_ghz_is_heard(secti
 def test_the_switch_for_the_bands_and_every_line_says_its_band_in_words(section):
     out = in_browser(BAR + """
       const on = () => at("bands").hidden ? null : at("bands").children.map(b => b.attrs["aria-pressed"] === "true" ? 1 : 0).join("");
-      live(D.none); el.querySelector('[data-open="devices"]').click(); at("choose").click(); out.push(on()); live(D.both); out.push(on());
+      live(D.none); edge(el, "devices").click(); at("choose").click(); out.push(on()); live(D.both); out.push(on());
       out.push(at("devices").children.map(li => li.querySelector(".rd-dev-head").children[2].textContent));
       const five = at("bands").children[2]; five.click(); out.push(asked.at(-1), five.disabled); reply({ ok: true, words: "" }); await settle(); out.push(five.disabled);
       live(D.only); out.push(on()); at("chosen-end").click(); out.push(on()); live(D.both); out.push(on()); return out;""", page=section(RUNS["still"])[1],
@@ -763,7 +764,7 @@ def test_devices_are_chosen_one_by_one_with_a_tick_in_the_picture_or_in_the_list
       const head = i => at("devices").children[i].querySelector(".rd-dev-head"), rows = () => [1, 2, 3, 4].map(i => [head(i).children[1].children[0].textContent, head(i).attrs["aria-checked"] || null]);      // the first row is the box
       const go = () => [at("chosen").hidden, at("chosen-go").disabled, at("pick-go").textContent];
       const v = structuredClone(D.view); v.map.points[3].on = v.map.points[3].watched = false; live(v);
-      el.querySelector('[data-open="devices"]').click(); at("choose").click(); out.push(at("pickbar").hidden, go(), el.dataset.view, rows());
+      edge(el, "devices").click(); at("choose").click(); out.push(at("pickbar").hidden, go(), el.dataset.view, rows());
       head(2).click(); el.send("pick", { detail: "router" }); el.send("pick", { detail: "p1" }); el.send("pick", { detail: "p1" });      // in the list, and in the picture
       out.push(go(), rows());
       head(4).click(); out.push(go()[2]);                                                  // left out by hand: it can be bound, but it stays out

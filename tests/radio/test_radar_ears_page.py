@@ -284,7 +284,7 @@ def test_how_it_calculates_lets_one_choose_whose_waves_are_shown(section):
         return (this.dataset.mo || "").startsWith("calc") ? () => ({}) : undefined; } });""" + PAGE + """
       const ear = () => at("calc-ear"), names = () => ear().children.map(o => o.textContent), last = () => verbs().filter(v => v.startsWith("inside")).at(-1);
       const beat = async p => { ticks += 1000; pulse({ now: "still", ...p }); if (reply) await ok(); };
-      live(D.view); el.querySelector('[data-open="details"]').click(); at("part-calc").click(); await ok();
+      live(D.view); edge(el, "details").click(); at("part-calc").click(); await ok();
       at("calc-line").value = "d1"; at("calc-line").send("change"); await ok(); out.push(last());
       await beat({}); out.push(shown("calc-by"));                                  // no ear
       await beat(D.two); out.push(shown("calc-by"), names(), ear().value);
