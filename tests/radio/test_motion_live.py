@@ -115,7 +115,7 @@ def test_from_the_press_to_yes_and_no(lab):
     assert lab.watch("motion", 1) == [] and not pings(lab)
 
     answer = lab.ask("motion", "on")
-    assert answer.ok and answer.words == "Switched on. The first answer comes in a few seconds."
+    assert answer.ok and answer.words == "Switched on. The first answer usually comes within half a minute."
     p = pulse(lab)
     assert (p["now"], p["lasts"], p["moved"], p["much"]) == ("begins", 0, None, False)
     v = view(lab)

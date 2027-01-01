@@ -39,7 +39,7 @@ JAMMED = "The jamming alarm has found a disturbance. Until it is over, the radar
 IS_OFF = ("Switched off", "It is off until you switch it on.")
 # What is shown while it runs: state, headline, why, level.
 RUNNING = {
-    "begins": ("waiting", "Listening", "The first answer comes in a few seconds.", "none"),
+    "begins": ("waiting", "Listening", "The first answer usually comes within half a minute.", "none"),
     "still": ("ok", "Quiet now", "", "none"),
     "moving": ("ok", "Movement now", "", "note"),
     "unsure": ("waiting", "Cannot tell now",

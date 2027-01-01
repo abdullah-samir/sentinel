@@ -100,7 +100,7 @@ written all the same.
 | `sentinel wifi-check` | Looks at the Wi-Fi adapter for monitor mode, and its driver, and says who can listen on 2.4 and on 5 GHz |
 | `sentinel dashboard` | Runs the dashboard here; `--host` and `--port` change 127.0.0.1 and 8000 |
 | `sentinel dashboard-setpass` | Sets the admin password |
-
+| `sentinel tools` | The installed tools with their versions. `--check` looks for newer ones on the internet, `--update NAME` updates them, `--update all` every one that has an update; refused while a scan runs |
 | `sentinel radio [FEATURE]` | What the [radio features](../deploy/RADIO.md) hear now: one line for each, or everything about one. `--json` for programs |
 | `sentinel tripwire` | The [Tripwire](../deploy/TRIPWIRE.md): `status`, `cases`, `on`, `off`, `test`. `--json` for programs. It ends with the same status as `sentinel radio` |
 

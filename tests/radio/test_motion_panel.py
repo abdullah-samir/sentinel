@@ -586,7 +586,7 @@ def test_who_is_not_watched_is_not_on_the_small_sonar():
 
 class Asked(list):
     """Stands in for the way to the engine and keeps what was asked."""
-    answer = Answer(True, "Switched on. The first answer comes in a few seconds.")
+    answer = Answer(True, "Switched on. The first answer usually comes within half a minute.")
 
     def __call__(self, config, key, verb, args, by):
         self.append((key, verb, args, by))

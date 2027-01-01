@@ -643,7 +643,7 @@ def test_odd_and_hostile_data_do_not_stop_the_script(section):
       return out;""", page=section(RUNS["still"])[1], odd=odd, pulse=pulse("moving"),
                      still=RUNS["still"], evil=blocked("ok", EVIL, EVIL, place=EVIL))
     assert not any(EVIL in words for words in out[:len(odd)])
-    assert out[len(odd):] == ["", "", "", "", "the first answer comes in a few seconds",
+    assert out[len(odd):] == ["", "", "", "", "the first answer usually comes within half a minute",
                                "nothing since it was switched on", EVIL, 1]
 
 

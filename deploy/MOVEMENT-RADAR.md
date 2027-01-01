@@ -15,8 +15,8 @@ the same button, the cross or Escape closes it again. *Switch off* stands apart 
 or *Devices*.
 
 1. Put the box where it is to stay and press **Switch on**. No scan, no list and no certain network is
-   needed. The first answer comes within seconds, and after a minute it knows how restless each line
-   usually is.
+   needed. The first answer usually comes within half a minute, and after a minute it knows how
+   restless each line usually is.
 2. Press **Look round** once. Hold the box at your chest and turn with the mark on the screen: 40 seconds
    to the right, 40 seconds back.
 3. Walk about, and look at the picture: the lines that you disturb light up.

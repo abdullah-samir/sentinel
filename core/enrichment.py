@@ -37,7 +37,7 @@ RETIRED_CATEGORIES: FrozenSet[str] = frozenset({"os_fingerprint"})
 # NSE script categories a run may select (E3) — the FULL standard nmap set, with
 # per-category descriptions + a danger/gated model in core.nse. The gated ones
 # (dos/exploit/brute/fuzzer/auth/intrusive) only actually run when the offensive
-# (lab-authorization) gate is open, and `external` never does. The non-"max" profiles
+# (lab-authorization) gate is open; `external` runs only when somebody picks it by name. The non-"max" profiles
 # keep a safe default set; "max" has all but the crash tier and what leaves the scope.
 from core.nse import ALL_NSE_CATEGORIES as NSE_CATEGORY_CHOICES  # noqa: E402
 from core.nse import DEFAULT_ON_NSE_CATEGORIES  # noqa: E402

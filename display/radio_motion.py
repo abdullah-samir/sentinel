@@ -33,7 +33,7 @@ from display.radio_parts import RadioPart, RadioSheet, radio_part
 RUNNING = ("begins", "still", "moving", "unsure", "paused")     # what "now" can be besides "off"
 
 # The large word, the line below it, and the line below the curve.
-WORDS = {"begins": ("Listening", "a few seconds", "It answers soon."),
+WORDS = {"begins": ("Listening", "half a minute", "It answers soon."),
          "still": ("Quiet now", "moved {t} ago", "It can miss who sits."),
          "breath": ("Keeps still", "{r} breaths a min", "Somebody, or a pet."),
          "little": ("Movement", "a little", "Your hand counts too."),

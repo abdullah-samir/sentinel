@@ -192,7 +192,7 @@ ABOUT: Dict[str, About] = {
          "A phone with this page open, for its compass and steps",
          "Extra ears, if you want: ESP32-S3 boards in other rooms, not tried on a real board yet"),
         ("Put the box where it is to stay and press \"Switch on\". Nothing has to be prepared: whatever "
-         "can be heard joins by itself, on any Wi-Fi. The first answer comes within seconds.",
+         "can be heard joins by itself, on any Wi-Fi. The first answer usually comes within half a minute.",
          "Press \"Look round\" and turn with the box at your chest, once round and once back. Then the "
          "picture knows left and right.",
          "Watch only a part of the place if you want: under Devices press \"Choose\" and tick them, or "
