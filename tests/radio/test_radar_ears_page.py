@@ -3,6 +3,7 @@
 own scripts, run in node beside a box that only answers what a test tells it to."""
 from __future__ import annotations
 
+import re
 import shutil
 
 import pytest
@@ -12,7 +13,7 @@ from core.radio.outpost_kit import NO_CHOICE, Shown, carry
 from dashboard.radio import snapshot
 from tests.radio.test_radar_pictures import drawn
 from tests.radio.test_radar_page import (  # noqa: F401 - section and site are fixtures
-    EVIL, OFFER, POINTS, find, in_browser, off, point, running, section, site, text)
+    EVIL, OFFER, POINTS, find, in_browser, off, point, running, section, site, text, STATIC)
 
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
@@ -186,6 +187,18 @@ def test_forget_asks_once_more_and_says_what_becomes_of_the_password(section):
 # --------------------------------------------------------------------------- #
 # the set-up
 # --------------------------------------------------------------------------- #
+@needs_node
+def test_who_sets_up_an_ear_sees_nothing_else_there_and_that_costs_no_time(section):
+    """What else stands in Set up steps aside. A rule with :has() did that, and a browser looked through the whole page for it at
+    every change: 30 ms on this Pi, three times a second, more than all scripts together."""
+    out = in_browser(PAGE + """const alone = () => el.className.split(" ").includes("has-ear-set"); card(D.none); out.push(alone()); card(D.plug); out.push(alone()); card(D.none); out.push(alone()); return out;""",
+                     page=section(running("still", ears=ears()))[1], view=running("still"), none=ears(), plug=ears(set=step("plug", "Plug the new board into a free USB socket of the box.")))
+    assert out == [False, True, False]
+    css = (STATIC / "css" / "radar.css").read_text(encoding="utf-8")
+    assert ".has-ear-set .rd-ears>:not(.rd-ear-set)" in css and ".rd-page>.mo-guide:not([hidden])~.rd-group" in css
+    assert not re.search(r":has\([^)]*(mo-guide|rd-ear-set)", css)
+
+
 @needs_node
 def test_the_steps_lead_from_the_button_to_the_room(section):
     out = in_browser(PAGE + """

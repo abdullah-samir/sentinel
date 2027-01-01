@@ -89,6 +89,7 @@ def test_a_new_choice_counts_as_if_it_had_been_made_before():
     (LIKELY, {"maybe": ["Study"], "likely": True}, "Movement, perhaps in Study", ""),
     (LIKELY, {"maybe": ["Study"]}, "Movement", "Not sure in which room. It may be Study."),
     (LIKELY, {"maybe": ["Study", "Hall"]}, "Movement", "Not sure in which room. It may be Study or Hall."),
+    (LIKELY, {"maybe": ["Study"], "named": "Kitchen", "also": ["Study", "Hall"]}, "Movement", "Kitchen, likely. Or Study or Hall."),      # as the plan shows it
     (ELSEWHERE, {"named": "Kitchen", "also": ["Hall"]}, "Movement elsewhere", "Kitchen, likely"),
     (ELSEWHERE, {"also": ["Kitchen", "Hall"]}, "Movement elsewhere", "Not sure: Kitchen or Hall."),
     (UNSURE, {}, "Movement", "It cannot say in which room."),

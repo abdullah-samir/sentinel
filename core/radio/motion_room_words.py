@@ -66,8 +66,11 @@ def told(state: str, room: str, maybe: Sequence[str], named: str, also: Sequence
         return f"Movement in {room}", ""
     if state == LIKELY:
         some = listed(maybe)
-        return (f"Movement, perhaps in {some}", "") if likely else \
-            ("Movement", f"Not sure in which room. It may be {some}.")
+        if likely:
+            return f"Movement, perhaps in {some}", ""
+        if named and named not in maybe:               # the plan shows another one as the likely room in this second
+            return "Movement", where(named, [*maybe, *(r for r in also if r not in maybe)])
+        return "Movement", f"Not sure in which room. It may be {some}."
     if state == ELSEWHERE:
         return "Movement elsewhere", f"{named}, likely" if named else where("", also)
     if state == UNSURE:

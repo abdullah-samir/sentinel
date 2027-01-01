@@ -59,7 +59,7 @@
   /* --- the set-up, step by step ----------------------------------------------------------------------------- */
   function drawSet() {
     var s = e.set && typeof e.set === "object" ? e.set : null, now = s ? word(s.step) : "", others, own;
-    show(f["ears-set"], s);
+    show(f["ears-set"], s); el.classList.toggle("has-ear-set", !!s);
     if (now !== step) {
       if (now === "choose") { room = word(s.before) ? known(s.before) : null; net = ""; }
       if (now && !step) { el.dispatchEvent(new CustomEvent("ears")); f["ears-set"].focus({ preventScroll: true }); if (f["ears-set"].getBoundingClientRect().top < 0) f["ears-set"].scrollIntoView({ block: "start" }); }
