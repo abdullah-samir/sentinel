@@ -8,6 +8,7 @@ import re
 
 import pytest
 
+from core.radio.motion_room_words import on_the_walk
 from tests.radio.house_stand_in import BED, HALL, KITCHEN, LIVING, NOT_SAVED, STUDY, House
 from tests.radio.test_base_shown import site  # noqa: F401 - a fixture
 from tests.radio.test_radar_drawer import needs_node, whole
@@ -75,12 +76,12 @@ def test_before_a_walk_nothing_looks_measured_and_the_walk_is_offered(section): 
     assert out[3:] == ["setup", "walk", "Walk through the rooms", "rooms"], "afterwards the page is as it was"
 
 
-CARDS = {"2": ["Your walk: right in 41 of 60 looks", "Of 30 Dec. It names a room when it is sure.", "Open"],
+CARDS = {"2": ["Your walk: right in 41 of 60 looks", "Of 30 Dec. In daily life it is right less often.", "Open"],
          "22": ["One moment", "The box works out whether it can tell your rooms apart.", ""],
          "19": ["Your walk was interrupted", "You have been in 3 rooms twice. Study and Bedroom are missing.", "Open"],
          "19b": ["Your walk was interrupted", "The box stands somewhere else now, so the walk cannot go on.", "Open"],
          "away": ["The box stands somewhere else now", "What it learned on the walk waits until it is back.", "Open"],
-         "8": ["Your walk: right in 41 of 60 looks", "Of 30 Dec. It names a room when it is sure.", "Open"]}
+         "8": ["Your walk: right in 41 of 60 looks", "Of 30 Dec. In daily life it is right less often.", "Open"]}
 
 
 @needs_node
@@ -244,10 +245,32 @@ def test_a_tap_watches_a_room_and_a_card_says_what_is_told(section):  # noqa: F8
       at("rooms-told-all").click(); await box(); out.push(sent.at(-1), said()); at("said-undo").click(); await box(); out.push(sent.at(-1));""",
                views={"study": STUDY, "kitchen": KITCHEN, "told": h.view()}, watch_rooms=[said(h.ask("watch_rooms", ids=[STUDY], likely=False)), OK, OK, OK, {**OK, "words": "The whole home is told."}, OK])
     assert out[:3] == [True, f'watch_rooms {{"ids":["{STUDY}"],"likely":false}}', False]
-    assert out[3:7] == [True, "Only Study is told.", "On your walk: 11 of 12 looks there, 4 of 48 elsewhere. It is no alarm system.", ["true", "Watching", "Watch only Study"]]
+    assert out[3:7] == [True, "Only Study is told.", on_the_walk((11, 12), (4, 48)) + " It is no alarm system.", ["true", "Watching", "Watch only Study"]]
     assert out[7] is None, "the card stands there: it is not said twice"
     assert out[8:11] == [f'watch_rooms {{"ids":["{STUDY}","{KITCHEN}"],"likely":false}}', f'watch_rooms {{"ids":["{STUDY}"],"likely":true}}', 'watch_rooms {"ids":[],"likely":false}']
     assert out[11:] == ['watch_rooms {"ids":[],"likely":false}', ["The whole home is told.", "Undo"], f'watch_rooms {{"ids":["{STUDY}"],"likely":false}}']
+
+
+@needs_node
+def test_also_when_it_is_only_likely_says_what_that_brings_and_only_then(section):  # noqa: F811
+    h = House().scene("5")
+    off, _ = h.view(), h.ask("watch_rooms", ids=[STUDY], likely=True)
+    out = used(section, h, """go("rooms").click(); const then = () => seen_(at("rooms-told-then")) && at("rooms-told-then").textContent;
+      out.push(at("rooms-told-likely").attrs["aria-checked"], then()); live(D.off); await box(); out.push(at("rooms-told-likely").attrs["aria-checked"], then());""", views={"off": off})
+    assert out == ["true", "Then more is told from there, and much from elsewhere: \"perhaps in Study\" was right in 22 of 100 seconds (invented flats).", "false", False]
+
+
+@needs_node
+def test_the_card_of_the_walk_names_the_rooms_that_were_left_out(section):  # noqa: F811
+    """They were on the walk, and too little was noticed there: the box never names them, and a walk there helps."""
+    v = House().scene("2").view()
+    v["rooms"]["proof"]["at"] = 1_798_650_000.0
+    for r in v["rooms"]["list"]:
+        if r["id"] in (HALL, BED):
+            r.update(walk=True, seen=[2, 40], apart=None, word="hardly")
+    v["rooms"]["proof"]["rooms"] = [r for r in v["rooms"]["proof"]["rooms"] if r["id"] not in (HALL, BED)]
+    out = used(section, "2", """live(D.left); go("rooms").click(); out.push(at("rooms-walk-say").textContent);""", views={"left": v})
+    assert out == ["Of 30 Dec. Too little was noticed in Hall and Bedroom."]
 
 
 @needs_node

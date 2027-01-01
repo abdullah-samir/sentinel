@@ -540,7 +540,7 @@ def test_the_word_comes_from_the_pulse_and_never_stays_when_it_stops(section):
     assert out == [reading, ["Quiet now", "last movement 119 s ago", False],
                    ["Quiet now", "last movement 2 min ago", False],
                    ["Quiet now", "last movement over 1 h ago", False],
-                   ["Quiet now", "none noticed since it was switched on", False],
+                   ["Quiet now", "nothing since it was switched on", False],
                    ["Movement now", "a little, for 0 s", True],
                    ["Movement now", "much, for 0 s", True],
                    ["Cannot tell", "no clear answer yet", False],
@@ -644,7 +644,7 @@ def test_odd_and_hostile_data_do_not_stop_the_script(section):
                      still=RUNS["still"], evil=blocked("ok", EVIL, EVIL, place=EVIL))
     assert not any(EVIL in words for words in out[:len(odd)])
     assert out[len(odd):] == ["", "", "", "", "the first answer comes in a few seconds",
-                               "none noticed since it was switched on", EVIL, 1]
+                               "nothing since it was switched on", EVIL, 1]
 
 
 def test_the_scripts_write_no_html():

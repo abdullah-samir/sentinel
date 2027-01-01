@@ -210,16 +210,17 @@ KNOWN: Tuple[Known, ...] = (
           "tremble is measured, the fog is only a hint.",
           "simulated", "done/show.md, 27 Dec 2026"),
     Known("Which room",
-          "After two walks with taps, about 20 visits in all, one box alone named a room in 41 to "
-          "52 of 100 looks, and was then right in 63 to 67 of 100. Naming the largest room every "
-          "time would be right in 35 to 39.",
-          "32 invented flats with 3 to 5 rooms and 8 devices, 12 of them once more with harder "
-          "waves. In 15 of the 44 the walks did not pass their examination, so no room was named. "
-          "After only 7 short visits it was so in 36 of the 44, and in the others the room was right "
-          "in 46 to 61 of 100.",
-          "Rooms beside each other, few devices, moved furniture, two who walk in different rooms. "
-          "The examination had promised 78 to 82 of 100: expect less than your walk says.",
-          "simulated", "radar-deep/work/exam/proof.log, 31 Dec 2026"),
+          "After a walk of half a minute in each room, three times, one box alone named a room in 91 "
+          "of 100 seconds with movement. It was the right one in 65 of 100; by chance it would be 22. "
+          "In 85 of 100 the right one was named or stood beside it as \"or here\".",
+          "6 invented flats with 4 or 5 rooms and 12 devices, with which no rule was chosen. After "
+          "the walk somebody lived there for 4 minutes. All 6 walks passed their examination, after "
+          "two rounds 5. Of 10 short ones, two rounds and 13 seconds in each room, 7 did not, so no "
+          "room was named.",
+          "The first two seconds in another room (right in 27 of 100), somebody who stands still (60), "
+          "few devices, moved furniture, two who walk in different rooms. The walk had promised 89 of "
+          "100: expect less than it says.",
+          "simulated", "house/build/M/RESULT.md, 31 Dec 2026"),
     Known("At least 2",
           "Never said of one alone in the last check. One who walks while another one sits: "
           "found in 10 of 12 places, there for 3 to 37 of 100 seconds.",
@@ -248,11 +249,13 @@ KNOWN: Tuple[Known, ...] = (
           "It needs a line with 50 waves a second, else it says nothing.",
           "simulated", "done/movers.md, 27 Dec 2026"),
     Known("Something turns steadily",
-          "A fan that starts counted as movement in 15 of 100 looks, for up to 2 minutes. Then "
-          "it is known. It was never a breath.",
-          "8 invented fans and 8 pumps in invented rooms.",
+          "A fan that started was told as movement in 11 of 100 seconds of its first two minutes: in "
+          "8 of 10 flats never, in one for 19 seconds, in one for nearly two minutes. Then it is "
+          "known. It was never a breath.",
+          "10 fans in 10 invented flats, the box alone. For the breath 8 fans and 8 pumps in other "
+          "invented rooms.",
           "A weak fan far from the lines is often not recognised.",
-          "simulated", "done/check6.md, 27 Dec 2026"),
+          "simulated", "house/build/M/RESULT.md and done/check6.md, 31 Dec 2026"),
     Known("Whose a wave is",
           "4 of 1,000 waves were given to another device.",
           "5 minutes on this box, with names that the board knew and kept to itself. Three "

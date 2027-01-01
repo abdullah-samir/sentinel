@@ -46,7 +46,7 @@
     if (room && near) go.title = near;
     go.appendChild(said);
     go.addEventListener("click", function () {
-      if (window.RadarTime && window.RadarTime.holds(e.at)) window.RadarTime.watch(e.at);
+      if (window.RadarTime && window.RadarTime.holds(e.at)) window.RadarTime.watch(e);
       else if (window.RadarSpan) window.RadarSpan.choose(e.at - 60, e.at + e.lasts + 60);
     });
     if (is) { keep = R.make("a", "rd-keep is-saved", words.watch); keep.href = "/radar/record/" + encodeURIComponent(is.id); }

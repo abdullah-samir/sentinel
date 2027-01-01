@@ -331,7 +331,7 @@ window.RadarHouse = (function () {
         return { q: q, t: t, bad: t[3] + Math.min(3, crossed(q[0], q[1], q[2], q[3])) + (q[0] < r[0] + 3 || q[2] > r[0] + r[2] - 3 || q[1] < r[1] + 3 || q[3] > r[1] + r[3] - 2 ? 1.5 : 0) };
       }).sort(function (a, b) { return a.bad - b.bad; }).some(function (o) {
         var q = o.q, t = o.t;
-        if (q[0] < 2 || q[2] > me.size[0] - 2 || taken.some(function (b) { return q[0] < b[2] && b[0] < q[2] && q[1] < b[3] && b[1] < q[3]; })) return false;
+        if (q[0] < 2 || q[2] > me.size[0] - 2 || q[1] < 0 || q[3] > me.size[1] || taken.some(function (b) { return q[0] < b[2] && b[0] < q[2] && q[1] < b[3] && b[1] < q[3]; })) return false;
         taken.push(q); n.box = q; set(n.label, "x", fixed(t[0])); set(n.label, "y", fixed(t[1])); set(n.label, "text-anchor", t[2]); say(n.label, said);
         return n.shown = true;
       });

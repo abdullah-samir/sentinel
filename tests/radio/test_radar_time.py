@@ -68,3 +68,14 @@ def test_when_the_devices_stand_elsewhere_the_ten_minutes_come_anew_and_the_pict
       answer = box(300, [[.5, .5, .1, .1, 0, 1]]); start(); view(0); pulse(0); look(100); const out = [scene.back !== null, asked];
       view(0); out.push(asked); view(1); out.push(scene.back); pulse(0); out.push(asked); return out;""")
     assert out == [True, 1, 1, None, 2]
+
+
+@pytest.mark.parametrize("named, shows", [("b", "Bedroom, likely."), ("k", "Kitchen, likely."), ("", "Kitchen, likely.")])
+def test_a_tap_on_a_movement_shows_it_in_the_room_that_its_row_names(named, shows):
+    """Somebody went from the kitchen into the bedroom, and there he stayed. The row says "Bedroom", so the picture must not
+    stand still in the kitchen. Without a room it shows the movement two seconds after it began."""
+    out = told("""
+      const row = n => ["m", "z", [], null, [], [n, -1, -1, -1]]; words.past.likely = "{room}, likely.";
+      answer = { keys: ["a"], "in": ["k", "b"], names: { k: "Kitchen", b: "Bedroom" }, events: [], rows: Array.from({ length: 40 }, (_, i) => i < 10 ? ["s", "0"] : row(i < 18 ? 0 : 1)) };
+      start(); view(0); pulse(0); window.RadarTime.watch({ at: now / 1000 - 29, lasts: 30, "in": "%s" }); return [f["then-lines"].textContent, scene.back];""" % named)
+    assert out[0] == shows and (out[1] >= 18) is (named == "b")

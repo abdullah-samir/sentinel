@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from core import device_names
-from core.radio import motion_words as words
+from core.radio import motion_room_words as room_words, motion_words as words
 from core.radio.parts import Answer, complete
 from tests.radio.house_fields import FIELDS, HOUR, LOG, ORDERS, PAST, PLAN, PULSE, RECORD, faults, rules
 
@@ -440,8 +440,8 @@ class House:
         named, also = self.lit(s)
         mine = [i for i in (named, *also) if i in watched]
         looks = [self.rooms[i].apart for i in watched if self.rooms[i].apart]
-        note = "On your walk: {} of {} looks there, {} of {} elsewhere.".format(
-            *(sum(x[i] for x in looks) for i in range(4))) if looks and self.walks() else ""
+        a, b, c, d = (sum(x[i] for x in looks) for i in range(4)) if looks else (0, 0, 0, 0)
+        note = room_words.on_the_walk((a, b), (c, d)) if looks and self.walks() else ""
 
         def say(tells: str, word: str, small: str = "") -> Tuple[str, Dict[str, str]]:
             return tells, {"word": word, "small": small, "note": note}
@@ -688,8 +688,8 @@ class House:
         right, all_, always = sum(r.apart[0] for r in of), sum(r.apart[1] for r in of), self.now_id(b.always)
         said = f"Right in {right} of {all_} looks of your walk." + (
             f" Always saying {self.name(always)} would be right in {b.always_right}." if always else "")
-        return {"ok": True, "say": said, "then": "From now on it names a room when it is sure, about half of the time.",
-                "sure": "When it was sure, it was right in 9 of 10 looks.", "short": f"Rooms: right in {right} of {all_}.",
+        return {"ok": True, "say": said, "then": f"From now on it names a room when it is sure, about half of the time. {words.HARDER}",
+                "sure": "When it named a room, it was right in 9 of 10 looks.", "short": f"Rooms: right in {right} of {all_}.",
                 "right": right, "of": all_, "at": b.walked, "always": {"id": always, "name": self.name(always),
                                                                       "right": b.always_right} if always else None,
                 "rooms": [{"id": r.id, "name": r.name, "right": r.apart[0], "of": r.apart[1]} for r in of]}

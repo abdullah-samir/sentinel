@@ -41,7 +41,7 @@
            "breath": ["Somebody keeps still", "about {r} breaths a minute"]},
   "watched": {"only": "Watching only {rooms}", "quiet": "Quiet", "moves": "Movement", "lasts": "for {l}"},
   "speed": {"slow": "slowly", "walk": "walking", "quick": "quickly"},
-  "never": "none noticed since it was switched on", "never_part": "no movement noticed on them",
+  "never": "nothing since it was switched on", "never_part": "no movement noticed on them",
   "fitted": "Fitted to this place.", "rough": "Rough so far: it still fits itself to this place.",
   "moving": "Your hand counts too, if you are beside the box.",
   "long": "Not true? Then a fan may be running, or the box was moved: begin anew.",
@@ -75,7 +75,7 @@
   "rest": "The radar is off", "exact": "Not done yet.",
   "sure": {"moving": "{n} of {of} lines tremble", "together": "Only all {of} lines together show it, none by itself", "still": "All {of} lines are calm", "one": "The only line is calm", "none": "No line is measured now",
            "learns": "It knows {n} % of the noise here", "waves": "{n} waves a second",
-           "percent": "{n} %", "moving_": "estimated", "still_": "of walks would show, estimated"},
+           "percent": "{n} %", "moving_": "for movement, estimated", "still_": "of walks would show, estimated"},
   "past": {"play": "Play", "pause": "Pause", "ago": "ago", "at": "at {t}", "live": "now", "drag": "Drag to look back", "shows": "The picture shows that moment",
            "likely": "{room}, likely.", "also": "Or {rooms}.", "unsure": "Not sure: {rooms}.", "or": "or", "unnoted": "In which room was not noted then.", "moved": "It moved", "quiet": "Quiet", "kept": "Somebody kept still", "unknown": "Not known", "paused": "Paused",
            "none": "The last ten minutes will stand here", "trembled": "Near the line to {to}.", "more": " and {n} more"},
@@ -126,12 +126,12 @@
                      "takes": {"alone": "80 s", "still": "2 min", "walk": "70 s", "two": "2 min 15 s"},
                      "right": "right in {r} of {n}", "total": "Together: right in {r} of {n} tests here."}},
   "rooms": {"title": {"choose": "Walk through the rooms", "run": "Where are you?", "draft": "Your walk was interrupted", "busy": "One moment", "result": "What the walk has shown"},
-            "say": "Go into each room twice and tap it when you are in. Walk about there for half a minute. The box stays where it is.",
+            "say": "Go through all rooms twice, better three times, half a minute each. Tap the room when you go in. The box stays where it is.",
             "gave_up": "The last walk ended by itself: no room was tapped for half an hour. You can begin again.",
             "few": "Choose at least two rooms.", "many": "A walk takes twelve rooms. Leave out those that matter least.", "chosen": "{n} rooms, about {n} minutes.", "go": "Begin", "again": "Walk once more",
             "inside": "you are here", "inside_title": "You are in {room}", "inside_of": "You are in {room}.", "visit": "{n} visit", "visits": "{n} visits", "of_visits": "{name}, {n} of 2 visits", "each": "{r} of {n}",
             "missing": "{names} are missing.", "missing_1": "{names} is missing.", "and": " and ",
-            "right": "Right in {r} of {n} looks", "always": "Always saying {room} would be right in {r}.", "busy": "The box works out whether it can tell your rooms apart.",
+            "right": "Right in {r} of {n} looks", "always": "Always saying {room} would be right in {r}.", "left": "Too little was noticed in {rooms}. Walk there once more.", "never": "not named", "busy": "The box works out whether it can tell your rooms apart.",
             "waits": "The box has not heard that yet. It is sent again.", "lost": "The box did not hear your last tap. Tap the room again.",
             "sure_stop": ["Stop without a result?", "The visits so far are lost.", "Stop", "Go on"], "sure_drop": ["Drop this walk?", "The visits so far are lost.", "Drop it", "Keep it"], "dropped": "The walk is dropped.",
             "sure_forget": ["Forget the walk?", "The radar names no room until you walk again. This cannot be taken back.", "Forget the walk", "Keep it"],
@@ -470,7 +470,7 @@
     <ul class="rd-visits" data-mo="walk-visits" aria-label="How often you were in each room" hidden></ul>
     <div class="rd-wait" data-mo="walk-wait" hidden></div>
     <div class="mo-teach" data-mo="walk-result" hidden>
-      <p class="rd-walk-big" data-mo="walk-right"></p><p class="rd-walk-then" data-mo="walk-then"></p>
+      <p class="rd-walk-big" data-mo="walk-right"></p><p class="rd-walk-then" data-mo="walk-then"></p><p class="rd-walk-left" data-mo="walk-left" hidden></p>
       <ul class="rd-res" data-mo="walk-each" aria-label="How well it noticed each room, and in how many looks it named it rightly"></ul>
       <details class="rd-how"><summary>How it was counted</summary><p data-mo="walk-sure"></p><p>A look is two seconds of a visit. Each was judged by what the other rounds of the walk had taught, never by its own.</p></details>
     </div>

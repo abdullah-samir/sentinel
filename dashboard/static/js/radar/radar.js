@@ -123,7 +123,8 @@
     (Array.isArray(r.list) ? r.list : []).forEach(function (x) { if (x) names[x.id] = wordsOf(x.name); });
     only = strings(r.watched).map(function (id) { return names[id]; }).filter(wordsOf);
     show(f.told, only.length); if (only.length) R.text(f["told-say"], fill(words.watched.only, { rooms: only.join(", ") }));
-    say(f["told-note"], only.length ? says.note : ""); show(f["one-room"], v.plan && v.plan.rooms === 1 && Array.isArray(r.list) && r.list.length === 1);
+    /* here only the figures of this walk, and that they are less in daily life; how much less stands in Rooms */
+    say(f["told-note"], only.length ? wordsOf(says.note).replace(/(Daily life is harder):.*$/, "$1.") : ""); show(f["one-room"], v.plan && v.plan.rooms === 1 && Array.isArray(r.list) && r.list.length === 1);
   }
   /* When it moved last, in seconds before now, where the pulse does not know it because the radar has just begun again:
      the newest thing in the list of what happened (time.js) outlasts that */

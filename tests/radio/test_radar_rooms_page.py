@@ -17,8 +17,8 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 ID = {"Kitchen": "r5b2c3d", "Hall": "r77aa01", "Office": "r0c4d1e", "Attic": "r1a2b3c"}
 WALKED = 1_798_650_000.0                                  # 30 December
 PROOF = {"ok": True, "say": "Right in 31 of 45 looks of your walk. Always saying Kitchen would be right in 15.",
-         "then": "From now on it names a room when it is sure.",
-         "sure": "When it was sure enough to name a room, it was right in 20 of 24 looks. On other days it is right less often.",
+         "then": "From now on it names a room when it is sure. Daily life is harder: in invented flats 89 of 100 became 65.",
+         "sure": "When it named a room, it was right in 20 of 24 looks.",
          "short": "Rooms: right in 31 of 45 looks, always one room: 15.", "right": 31, "of": 45, "at": WALKED,
          "always": {"id": ID["Kitchen"], "name": "Kitchen", "right": 15},
          "rooms": [{"id": ID["Kitchen"], "name": "Kitchen", "right": 12, "of": 15}, {"id": ID["Hall"], "name": "Hall", "right": 19, "of": 30}]}
@@ -248,7 +248,9 @@ def test_later_puts_the_question_of_the_box_away_as_well(section):
 
 
 @needs_node
-def test_the_result_says_how_often_it_was_right_beside_chance(section):
+def test_the_result_says_how_often_it_was_right_and_what_daily_life_makes_of_it(section):
+    """Passed: what follows, and that daily life is harder. How often always the same room would be right stands in "How it
+    was counted"; only when the walk was not enough does it stand in front, because it says why."""
     out = in_browser(PAGE + """
       box(D.walked); el.send("walk-open");
       out.push(at("walk-title").textContent, at("walk-right").textContent, at("walk-then").textContent, at("walk-sure").textContent, at("walk-each").children.map(li => [li.children[0].dataset.word, li.children[1].children.map(e => e.textContent), li.children[2].textContent]));
@@ -256,13 +258,38 @@ def test_the_result_says_how_often_it_was_right_beside_chance(section):
       out.push(at("walk-title").textContent, chips("walk-rooms"), verbs().length); at("walk-close").click(); out.push(shown("walk"), at("walk-start-says").textContent);
       el.send("walk-open"); at("walk-forget").click(); out.push(ask()); press("Keep it"); at("walk-forget").click(); press("Forget the walk"); out.push(verbs().at(-1)); await ok("The walk is forgotten."); out.push(shown("walk"), at("said-words").textContent); return out;""",
                      page=section(running("still"))[1], still=running("still"), id=ID, walked=home("Kitchen", "Hall", "Office", proof=PROOF))
-    assert out[:4] == ["What the walk has shown", "Right in 31 of 45 looks", "Always saying Kitchen would be right in 15. " + PROOF["then"], PROOF["sure"]]
+    assert out[:4] == ["What the walk has shown", "Right in 31 of 45 looks", PROOF["then"], "Always saying Kitchen would be right in 15. " + PROOF["sure"]]
     assert out[4] == [["well", ["Kitchen", "Noticed well"], "12 of 15"], ["well", ["Hall", "Noticed well"], "19 of 30"]]
     assert out[5] == ["Walk once more", "Forget the walk", "Close"] and out[6] == PROOF["say"] + " " + PROOF["sure"]
     assert out[7:10] == ["Walk through the rooms", ["Kitchen", "Hall", "Office"], 0], "nothing is asked before Begin"
     assert out[10:12] == [False, "Done on 30 Dec: right in 31 of 45 looks."]
     assert out[12] == ["Forget the walk?", "The radar names no room until you walk again. This cannot be taken back.", "Forget the walkKeep it"]
     assert out[13:] == ["walk_forget {}", False, "The walk is forgotten."]
+
+
+@needs_node
+def test_not_enough_stands_beside_chance(section):
+    short = {**PROOF, "ok": False, "then": "That is not enough to tell your rooms apart, so it names none.", "sure": ""}
+    out = in_browser(PAGE + """box(D.walked); el.send("walk-open"); out.push(at("walk-then").textContent, shown("walk-sure"), shown("walk-left")); return out;""",
+                     page=section(running("still"))[1], still=running("still"), id=ID, walked=home("Kitchen", "Hall", proof=short))
+    assert out == ["Always saying Kitchen would be right in 15. " + short["then"], False, False]
+
+
+@needs_node
+def test_the_result_names_the_rooms_in_which_too_little_was_noticed(section):
+    """Two rooms of the walk are not in its result. Without a word they would only be missing from the list."""
+    walked = home("Kitchen", "Hall", "Office", "Attic", proof=PROOF)
+    for r in walked["list"]:
+        r.update({"Office": {"walk": True, "seen": [3, 40], "word": "hardly"}, "Attic": {"walk": True, "seen": [0, 41], "word": "hardly"}}.get(
+            r["name"], {"walk": True, "seen": [38, 40], "apart": [12, 15, "well"]}))
+    out = in_browser(PAGE + """
+      box(D.walked); el.send("walk-open"); const rows = () => at("walk-each").children.map(li => li.children[1].children[0].textContent + " " + li.children[2].textContent);
+      out.push(shown("walk-left") && at("walk-left").textContent, rows());
+      box(D.whole); out.push(shown("walk-left"), rows()); return out;""",
+                     page=section(running("still"))[1], still=running("still"), id=ID, walked=walked, whole=home("Kitchen", "Hall", "Office", proof=PROOF))
+    assert out[0] == "Too little was noticed in Office and Attic. Walk there once more."
+    assert out[1] == ["Kitchen 12 of 15", "Hall 19 of 30", "Office not named", "Attic not named"]
+    assert out[2:] == [False, ["Kitchen 12 of 15", "Hall 19 of 30"]], "a room that was not on the walk is no gap in it"
 
 
 @needs_node

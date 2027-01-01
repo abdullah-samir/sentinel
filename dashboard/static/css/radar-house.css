@@ -64,8 +64,9 @@
 /* ---- 2. the word, the question, what happened ---- */
 .rd-toldnow{display:flex;align-items:center;gap:8px;margin:0;padding-left:16px;font:600 13.5px/1.35 var(--font-sans);color:var(--ink)} .rd-toldnow .ic{flex:none;width:18px;height:18px;color:var(--cyan-2);vertical-align:0} .rd-toldnow span{flex:0 1 auto;min-width:0;overflow-wrap:anywhere}
 .rd-toldnow .rd-more{flex:none;min-height:32px;margin-left:auto;padding:2px 10px;font-size:12px}
+.rd-live.has-ask [data-mo=hint]{display:none}                                                                                                     /* one thing at a time: the question first, what else would help afterwards */
 .rd-live .mo-tile:not(.is-moving) .r-big{color:var(--ink)} .rd-live .mo-tile .r-big{overflow-wrap:anywhere}
-.rd-live .is-calm .rd-sure:not([hidden]){grid-template-columns:auto 84px minmax(0,1fr)}
+.rd-live .is-calm .rd-sure:not([hidden]){grid-template-columns:auto 84px minmax(0,1fr)} @media (min-width:1101px){.rd-live .is-moving .rd-sure:not([hidden]){grid-template-columns:auto 84px minmax(0,1fr)}}
 /* beside the plan two grey sentences are too many while nothing moves */
 .rd-live[data-tab=plan] .is-calm .rd-first dd:is([data-mo=named],:has(>[data-mo=many])){display:none}
 /* the ONE question of the box: the shared .rd-ask, a little smaller */
@@ -165,10 +166,10 @@
   /* while a question stands there, how far to look back and what happened wait in History; the last ten minutes stay */
   .rd-live.has-ask .rd-time>.rd-far,.rd-live.has-ask .rd-last .rd-what{display:none} .rd-live.has-ask[data-tab][data-view=""] .rd-last,.rd-live.has-house.has-ask[data-tab=plan][data-view=""] .rd-last{flex:none;overflow:visible}
   .rd-live [data-mo=told-note]{display:none}                                                                                                     /* the figures of the walk stand in Rooms, beside the switch */
-  .rd-cards{position:absolute;z-index:5;left:8px;right:8px;bottom:8px;max-height:max(200px,calc(100% - var(--house-b,8px)));overflow:auto;overscroll-behavior:contain;border-radius:var(--r-lg)} .rd-live[data-view] .rd-view{position:relative} .rd-card{gap:7px;padding:10px 14px 12px} .rd-card-body{gap:6px} .rd-card-lines li{padding:4px 0}
+  .rd-cards{position:absolute;z-index:5;left:8px;right:8px;bottom:8px;max-height:max(min(330px,52%),calc(100% - var(--house-b,8px)));overflow:auto;overscroll-behavior:contain;border-radius:var(--r-lg)} .rd-live[data-view] .rd-view{position:relative} .rd-card{gap:7px;padding:10px 14px 12px} .rd-card-body{gap:6px} .rd-card-lines li{padding:4px 0}
   .rd-card-lines li{gap:0 7px;font-size:12.5px} .rd-card-lines b{min-width:50px} .rd-live.has-card :is(.rd-time,.rd-last){visibility:hidden} .rd-live:not([data-view=""]) .rd-cards{display:none}
   .rd-x{width:44px;height:44px;margin:-6px -4px -6px 0} .rd-card .rd-rename :is(input,.btn),:is(.rd-quiet,.rd-card-more) button,.rd-card .rd-watch,.rd-card .rd-ask .btn{min-height:44px}
-  .rd-toldnow{padding-left:14px;min-height:24px} .rd-toldnow .rd-more{display:none}                                                              /* "Whole home" is in the card of that room */
+  .rd-toldnow{padding-left:14px;min-height:30px} .rd-toldnow .rd-more{position:relative;min-height:30px;margin-left:4px} .rd-toldnow .rd-more::before{content:"";position:absolute;inset:-8px -6px}          /* as high as a finger needs, and the row stays low */
   /* editing */
   .rd-edit{gap:6px} .rd-edit>b{margin:0 2px;font-size:17px} .rd-ebtn{min-height:44px;padding:0 13px} .rd-ebtn:is([data-mo=edit-undo],[data-mo=edit-redo]) span{display:none} .rd-edit-saved:not(.is-bad){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)} .rd-edit .rd-edit-done{min-height:44px;margin-left:auto;padding:0 18px}
   .rd-edit .rd-floors{order:9;margin:0;max-width:100%;overflow-x:auto;scrollbar-width:none} .rd-edit-saved.is-bad{order:8;flex:1 1 100%;margin:0 6px} .rd-menu{left:10px;top:54px} .rd-menu button{min-height:44px}

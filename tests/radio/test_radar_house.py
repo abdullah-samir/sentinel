@@ -195,10 +195,11 @@ def test_the_plan_stays_while_the_radar_is_off_whatever_picture_was_chosen(radar
     ("22", "Movement now", "a little, for 32 s", "One moment.", False, True)])
 def test_the_word_says_what_is_told_and_only_that_is_bright(radar, scene, word, small, where, large, bright):
     out = radar(House().scene(scene), """return [at("word").textContent, at("small").textContent, shown("named") && at("where").textContent, at("named").className.includes("is-room"), at("tile").className.includes("is-moving"),
-      shown("told") && at("told-say").textContent, shown("ring"), shown("told-note")];""")
+      shown("told") && at("told-say").textContent, shown("ring"), shown("told-note") && at("told-note").textContent, at("ring-of").textContent];""")
     assert out[:3] == [word, small, where] and out[3:5] == [large, bright]
     assert out[5] == ("Watching only Study" if scene.startswith("5") or scene == "21" else False) and out[6] is (bright or scene == "1")
-    assert out[7] is (scene in ("5", "5b", "5c", "5d"))
+    assert out[7] == ("On your walk: 11 of 12 looks there, 4 of 48 elsewhere. Daily life is harder." if scene in ("5", "5b", "5c", "5d") else False)
+    assert out[8] == ("for movement, estimated" if bright else "of walks would show, estimated" if scene == "1" else out[8]), "never as if it were about the room"
 
 
 @needs_node

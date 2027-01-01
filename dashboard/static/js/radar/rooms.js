@@ -265,20 +265,29 @@
   }
 
   /* --- 4: what came of it --------------------------------------------------------------------------------------- */
+  /* Rooms of this walk in which too little was noticed: they are never named, so the page says which ones they are */
+  function leftOut() {
+    var has = {};
+    visits(proof()).forEach(function (r) { has[r.id] = true; });
+    return proof() ? H.rooms().filter(function (r) { return r.walk === true && !has[r.id]; }) : [];
+  }
   function drawResult() {
-    var p = proof(), always = record(p.always), rows = visits(p), graded = {}, is;
+    var p = proof(), always = record(p.always), rows = visits(p), left = leftOut(), graded = {}, is;
+    var chance = always && word(always.name) ? fill(words.always, { room: always.name, r: number(always.right) }) : "";
     H.rooms().forEach(function (r) { graded[r.id] = r.word; });
     R.text(f["walk-right"], number(p.of) ? fill(words.right, { r: number(p.right), n: number(p.of) }) : p.say);
-    R.text(f["walk-then"], [always && word(always.name) ? fill(words.always, { room: always.name, r: number(always.right) }) : "", word(p.then)].filter(Boolean).join(" "));
-    R.text(f["walk-sure"], word(p.sure)); show(f["walk-sure"], word(p.sure));
-    is = JSON.stringify([rows, graded]);
+    /* not enough: chance stands beside it, because that says why. Enough: what daily life makes of it, and chance is in "How it was counted" */
+    R.text(f["walk-then"], [p.ok === true ? "" : chance, word(p.then)].filter(Boolean).join(" "));
+    R.text(f["walk-left"], left.length ? fill(words.left, { rooms: both(left.map(function (r) { return r.name; })) }) : ""); show(f["walk-left"], left.length);
+    R.text(f["walk-sure"], [p.ok === true ? chance : "", word(p.sure)].filter(Boolean).join(" ")); show(f["walk-sure"], f["walk-sure"].textContent);
+    is = JSON.stringify([rows, graded, left.map(function (r) { return r.id; })]);
     if (f["walk-each"].dataset.is === is) return;
     f["walk-each"].dataset.is = is; R.clear(f["walk-each"]);
-    rows.forEach(function (r) {
+    rows.concat(left.map(function (r) { return { id: r.id, name: r.name, out: true }; })).forEach(function (r) {
       var li = R.make("li"), tile = R.make("i", "rd-grade"), what = R.make("div");
       tile.dataset.word = graded[r.id] || "unknown"; tile.setAttribute("data-word", tile.dataset.word); tile.setAttribute("aria-hidden", "true"); [1, 2, 3].forEach(function () { tile.appendChild(R.make("i")); });
       what.appendChild(R.make("b", "", r.name)); what.appendChild(R.make("span", "", marks[graded[r.id]] || ""));
-      li.appendChild(tile); li.appendChild(what); li.appendChild(R.make("em", "", fill(words.each, { r: number(r.right), n: number(r.of) }))); f["walk-each"].appendChild(li);
+      li.appendChild(tile); li.appendChild(what); li.appendChild(R.make("em", "", r.out ? words.never : fill(words.each, { r: number(r.right), n: number(r.of) }))); f["walk-each"].appendChild(li);
     });
   }
 
@@ -371,7 +380,7 @@
     aside();
   }
 
-  window.RadarRooms = { chips: chips, typed: typed, question: question, sign: sign, both: both, offer: offer, first: first, interrupted: interrupted };
+  window.RadarRooms = { chips: chips, typed: typed, question: question, sign: sign, both: both, offer: offer, first: first, interrupted: interrupted, leftOut: leftOut };
 
   R.part("motion", {
     init: function (section) {
