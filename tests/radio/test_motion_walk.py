@@ -440,7 +440,8 @@ def test_the_result_stands_beside_chance_and_says_what_follows():
     assert "18 of 22" in words.when_sure(proof) and "always one room: 16" in words.proved_short(proof)
     sure = "When it named a room, it was right in 18 of 22 looks."
     assert words.when_sure(replace(proof, visits=21)) == sure
-    assert words.when_sure(proof) == sure + " Another walk is added to this one.", "after few visits one more is worth it"
+    assert words.when_sure(proof) == sure + " Another walk helps.", "after few visits one more is worth it"
+    assert len(f"Always saying Kitchen would be right in 15. {words.when_sure(proof)}".split()) <= 25, "the page shows both in one text"
     none = Proof(17, 45, 16, "Lab", None, 0, 0, {}, visits=20)
     assert "cannot tell your rooms apart" in words.proved(none)[1] and words.when_sure(none) == ""
     short = words.proved(replace(none, visits=9))[1]           # that proves nothing about the box

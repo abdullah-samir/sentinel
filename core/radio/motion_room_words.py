@@ -82,7 +82,7 @@ def on_the_walk(there: Tuple[int, int], elsewhere: Tuple[int, int]) -> str:
     """How often a watched room was named on the walk of this home: (so often, of so many looks). A walk is easier
     than life: in 6 invented flats it was 86 of 100 looks there and later 59 of 100 seconds, elsewhere 3 and later 9."""
     return f"On your walk: {there[0]} of {there[1]} looks there, {elsewhere[0]} of {elsewhere[1]} elsewhere. " \
-           "Daily life is harder: two thirds of that there, more elsewhere (invented flats)."
+           "In daily life less there, more elsewhere."
 
 
 WHOLE = "The whole home is told."

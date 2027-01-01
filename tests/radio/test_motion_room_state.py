@@ -113,7 +113,7 @@ def test_how_often_a_room_was_named_on_the_walk():
 
 def test_the_figures_are_those_of_this_home_and_say_that_life_is_harder():
     assert words.on_the_walk((11, 20), (4, 20)) == "On your walk: 11 of 20 looks there, 4 of 20 elsewhere. " \
-        "Daily life is harder: two thirds of that there, more elsewhere (invented flats)."
+        "In daily life less there, more elsewhere."
 
 
 def test_joined_and_deleted_rooms_count_as_what_they_are_now():

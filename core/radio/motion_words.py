@@ -227,7 +227,7 @@ def proved(proof: Proof) -> Tuple[str, str]:
 def when_sure(proof: Proof) -> str:
     if proof.limit is None:
         return ""
-    more = " Another walk is added to this one." if proof.visits < MANY_VISITS else ""
+    more = " Another walk helps." if proof.visits < MANY_VISITS else ""
     return f"When it named a room, it was right in {proof.speaks_right} of {proof.speaks} looks.{more}"
 
 
