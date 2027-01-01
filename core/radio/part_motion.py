@@ -822,12 +822,14 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         if self.places.net:
             self._last_strengths(run)
             self._keep_place()
-        left = self.stand if self.places.net else self.stands.last(self.places.last)
+        left = self.stand if self.places.net else self.stands.last(self.places.before(net))
         if left and not self.places.net:
             self._lessons_of_before(left)
         self._lessons_rest(left)
-        if run:                                        # a line stays for ten silent minutes, but whoever was left behind is
-            self._lines_gone(run, run.lines.leave(run.at, LEFT_S))   # not here: he gets no key, and says nothing of this home
+        if run:
+            # A line stays for ten silent minutes. But whoever was left behind is not here: he gets no key, and says nothing
+            # of what home this is.
+            self._lines_gone(run, run.lines.leave(run.at, LEFT_S))
             self._lines_gone(run, run.lines.leave_for(self.places.keys(net)))
         place = self.places.enter(net, self._home, {
             x.ident: x.key for x in run.lines.all.values() if x.kind != "light" and x.key != ROUTER} if run else {})

@@ -390,16 +390,17 @@ class WalkOrders(Orders):
         return [x for x in (self._heads or {}).values() if x.sound and not self._has_a_place(x.id)]
 
     def _walks_misplaced(self) -> List[Head]:
-        """Those of a place where everybody arrives quite differently by now than on that day. They count for nothing there:
-        somebody has said that the box was not carried, and it was."""
-        return [x for x in (self._heads or {}).values() if x.sound and any(
-            s.walk == x.id and s is not self.stand and carried(x.stood, s.stood, self.things.lead) for s in self.stands.list)]
+        """Those of a place where everybody arrives quite differently by now than on that day. They count for nothing
+        there: somebody has said that the box was not carried, and it was."""
+        others, lead = [s for s in self.stands.list if s is not self.stand], self.things.lead
+        return [x for x in (self._heads or {}).values() if x.sound
+                and any(s.walk == x.id and carried(x.stood, s.stood, lead) for s in others)]
 
     def _nobodys_walk(self, run: Optional[Run]) -> None:
         """A walk that no place names: an older program has made it, the list of places was lost, or a place was given up
         before its walk was finished. It belongs to the place where everybody arrives as strong as on that day; that of the
-        older program to the one in which the box is, because that program knows only one. One that hangs at a wrong place
-        comes here, too, but not while the owner is asked whether the box was carried: his "No" brings all of it back."""
+        older program to the one in which the box is, because that program knows only one. One that hangs at a wrong
+        place comes here, too, but not while the owner is asked whether the box was carried: his "No" brings all back."""
         stand = self.stand
         if self._heads is None or not stand.id or self._over or self.walk.walking:
             return

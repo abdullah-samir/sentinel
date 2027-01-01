@@ -379,7 +379,8 @@ class OneOrders(Orders):
         try:
             device_bonds.load(config).undone(undo.before, undo.after)          # may it be?
             if undo.room and places.rooms(config).get(undo.lead, ("",))[0] == undo.room:
-                places.put_back(config, {undo.lead: None, **undo.stood})       # unless he has given it another room by now
+                # Unless he has given it another room by now. In one write: it never stands nowhere.
+                places.put_back(config, {undo.lead: None, **undo.stood})
             device_bonds.change(config, Bonds.undone, undo.before, undo.after)
         except OSError:
             return Answer(False, words.NOT_SAVED)

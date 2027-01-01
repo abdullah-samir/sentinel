@@ -63,8 +63,8 @@ class HomeOrders(Orders):
 
     def _here_now(self, run: Optional[Run]) -> set:
         """Every device that is here: heard by the radar since the box is behind this router, or found behind it by the
-        newest scan that has met it. As in ``places.json``. A line alone says nothing: those of the place where the box was
-        before stay for some minutes, and the board still names whom it has heard there."""
+        newest scan that has met it. As in ``places.json``. A line alone says nothing: those of the place where the box
+        was before stay for some minutes, and the board still names whom it has heard there."""
         return {d.key for d in self.box.known().devices if d.here} | (
             {x.ident for x in run.lines.all.values() if x.kind != "light" and x.heard > max(x.since, self._homes_from)}
             if run else set())
