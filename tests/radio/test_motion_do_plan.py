@@ -286,7 +286,7 @@ def test_of_several_entries_that_are_one_device_the_first_has_the_place(flat):
     device_bonds.change(flat.config, Bonds.bind, [CAMERA, LAMP])
     flat.run(2)
     said = ask(flat).data
-    assert said["things"] == {camera: [hall, .9, .9]}            # the room of the first one counts
+    assert said["things"] == {key_of(flat, CAMERA): [hall, .9, .9]}       # the room of the first one counts
     assert ask(flat, "plan_put", rev=2, things={lamp: [hall, .1, .1]}).ok        # meant by any of its keys
     stored = floor_plan.load(flat.config).of(room_book.load(flat.config).here).things
     assert stored == {LAMP: (kitchen, .2, .2), CAMERA: (hall, .1, .1)}
