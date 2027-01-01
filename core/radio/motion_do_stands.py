@@ -323,7 +323,7 @@ class StandOrders(Orders):
         if here.room and how != SAME:                  # he is believed; but from ``before`` it was carried away
             place, how = there([s for s in places if s.room and s.id != here.before], now, waited, lead), SAME
         self._perhaps = place.id if place and how == ASK else ""
-        if place and how == SAME and not (waited < SOON_S and self._some_come(run, place, now)):
+        if place and how == SAME and not (waited < SOON_S - SOON_EACH and self._some_come(run, place, now)):
             log.info("movement radar: the box is back at a place that it knows")
             self.stands.sure(place)
             self._back(run, place)
@@ -331,9 +331,9 @@ class StandOrders(Orders):
 
     @staticmethod
     def _some_come(run: Run, place: Stand, now: Dict[str, int]) -> bool:
-        """Is somebody heard whom this place knows, and how strong he arrives takes some seconds more? They become known
-        one after the other, and the first few may fit by chance."""
-        return any(x.rssi is not None and x.ident in place.stood and x.ident not in now for x in run.lines.all.values())
+        """Is somebody measured whom this place knows, and it takes some seconds more until it is known how strong he
+        arrives? They become known one after the other, and the first few may fit by chance."""
+        return any(x.strengths and x.ident in place.stood and x.ident not in now for x in run.lines.all.values())
 
     def _back(self, run: Optional[Run], place: Stand, faces: bool = False, must: bool = False) -> bool:
         """The box stands at this old place. How strong all arrived there stays as it is known, or those who are heard later

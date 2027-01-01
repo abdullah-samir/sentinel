@@ -1275,14 +1275,15 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
 
     def _everybody(self, wanted: bool, said: protocol.Status, mono: float) -> None:
         """The lines of everybody are lent for 20 seconds at a time. An older addition answers
-        such a command with its status and nothing else: after some tries it is left alone."""
+        such a command with its status and nothing else: after some tries it is left alone. One that
+        has given them before only hears nobody now."""
         run = self.run
         if not wanted:
             if self._waves_on:
                 self._waves_on = False
                 self.box.board.send(protocol.command("waves", "off"))
             return
-        if run.asked < TRIES and run.is_due("waves", mono, LEASE_S):
+        if (run.asked < TRIES or run.lines.many) and run.is_due("waves", mono, LEASE_S):
             self._waves_on = True
             run.asked += 1
             limit = self.signals.loudest                       # above it there is only the box

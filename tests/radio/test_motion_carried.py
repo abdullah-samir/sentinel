@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.radio import files, motion_math, motion_stands, motion_words as words, room_book
+from core.radio import files, motion_do_stands, motion_math, motion_stands, motion_words as words, room_book
 from core.radio.motion_place import PLACE, WISH
 from core.radio.motion_run import TAUGHT
 from core.radio.motion_stands import FILE as STANDS
@@ -333,9 +333,10 @@ def test_known_again_by_the_first_few_it_listens_to_those_who_come_later(make, m
     monkeypatch.setattr(type(box.part), "_strengths", staticmethod(lambda run: {
         k: dbm for k, dbm in real(run).items() if k not in later}))
     box.leaves("Kitchen").answer("moved")
+    monkeypatch.setattr(motion_do_stands, "SOON_S", 2 * SOON)
     box.behind(OFFICE, 20).to("Attic").behind(HOME)
     box.lab.air.radios[box.macs[0]].rssi += 4              # 16 dB weaker than in the study, and the other three are the same
-    while box.lab.steady - box.part._since < SOON - 1:
+    while box.lab.steady - box.part._since < 2 * SOON - 3: # it looks once more before it may ask him anything
         box.run(1)
     assert len(box.part._strengths(box.part.run)) == 5 and box.stand is not study, "two are still on their way"
     box.until(lambda: box.stand is study)
@@ -343,6 +344,19 @@ def test_known_again_by_the_first_few_it_listens_to_those_who_come_later(make, m
     monkeypatch.setattr(type(box.part), "_strengths", staticmethod(real))
     box.until(lambda: box.stand is not study).run(1)
     assert box.stand.moved and box.question["id"] == "moved", "three of six"
+
+
+def test_it_does_not_wait_for_who_is_left_out_and_never_measured(make):
+    """He is heard, but the radar does not listen to him. And nobody is asked for the room while it is still looking."""
+    box = make(devices=6).learns()
+    study = box.until(lambda: len(box.stand.stood) == 7).stand
+    assert box.ask("device", key=box.part.things.key(box.macs[5].lower()), on=False).ok
+    box.leaves("Kitchen").answer("moved")
+    box.behind(OFFICE, 20).to("Study").behind(HOME)
+    asked = set()
+    while box.stand is not study and box.lab.steady - box.part._since < SOON + 4:
+        asked.add((box.run(1).question or {}).get("id"))
+    assert box.stand is study and box.lab.steady - box.part._since < SOON and not asked & {"box-room", "walk"}
 
 
 def test_switched_off_before_it_was_noticed_the_place_keeps_its_own_strengths(make):
