@@ -81,7 +81,7 @@ ROWS = {"on": ("on", "Switch on", "till you stop it", "on", "power"),
         "test": ("test", "Test it", "how often it is right", "begin", "target"),
         "end": ("test_stop", "Stop", "forgets this step", "stop", "stop"),
         "stop": ("round_stop", "Stop", "keeps what was known", "stop", "stop"),
-        "anew": ("anew", "Begin anew", "learns each line anew", "anew", "again"),
+        "anew": ("anew", "Begin anew", "learns the lines", "anew", "again"),
         "off": ("off", "Switch off", "the records stay", "off", "power")}
 
 
