@@ -21,7 +21,7 @@ engineering**, not the tools.
 
 ## ✅ IMPLEMENTED SINCE PHASE 0 (Scan Engine v2 to v5)
 The skeleton below is built, plus a full assess → correlate → report pipeline
-(about 16,000 tests). Quick map (see `README.md` and `deploy/SCAN-ENGINE-V5.md` for
+(about 23,000 tests). Quick map (see `README.md` and `deploy/SCAN-ENGINE-V5.md` for
 the authoritative, detailed list):
 - **v1/core:** two-phase `red.recon_nmap`, `blue.capture_tshark`, `red.wifi_scan`,
   `blue.esp_sensor`; HTML/PDF reporting; FastAPI dashboard.
@@ -45,6 +45,11 @@ the authoritative, detailed list):
   `ml.air_recogniser`, the page `/radio`, the panel's page Radio, and `reporting/radio/`. They
   only listen. The addition to the board's program (`deploy/esp-guard/`) runs on the real board since
   2026-12-26. See `deploy/RADIO.md`.
+- **radar:** the movement radar has its own page `/radar`: the home as a plan of its rooms, with the box and every
+  device at its place. Rooms (`core/radio/room_book.py`), the plan (`floor_plan.py`), several entries bound into
+  one device (`core/device_bonds.py`), the walk through the rooms (`motion_walk*.py`, `motion_rooms.py`), and the
+  orders of the page in `motion_do_*.py`. Nothing of it is needed for the radar to work. See
+  `deploy/MOVEMENT-RADAR.md`.
 - **Live-validated** on an authorized lab `/24` (2026-12-23, two full-spectrum runs): recon,
   triggers, detect, NSE, vuln_match, CVE verification, the Zeek/Suricata/Kismet/PD modules,
   Wi-Fi scan, capture, baseline, report. Zeek, Suricata, Kismet and the ProjectDiscovery
