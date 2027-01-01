@@ -186,4 +186,7 @@ def test_a_device_of_the_office_gets_its_room_while_the_box_is_at_home(config):
     places.set_place(config, PLUG, "Lab")
     book = room_book.load(config)
     assert places.came_by(config)[PLUG][1] == OFFICE and book.home(places.rooms(config)[PLUG][0]) == book.home_of(OFFICE).id
+    places.set_place(config, PLUG, "Den")
+    book = room_book.load(config)
+    assert [(r.name, r.net) for r in book.shown(book.home_of(OFFICE).id)] == [("Lab", OFFICE), ("Den", OFFICE)]
     assert book.net == NET and [r.name for r in book.shown()] == ["Kitchen"]

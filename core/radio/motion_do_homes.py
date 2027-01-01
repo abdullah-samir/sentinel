@@ -151,13 +151,12 @@ class HomeOrders(Orders):
         ears = {e.mac.lower(): e.network for e in self.extra.book.values()}
         # What stands in a room of this home, with that room as it was written down: does it belong to this place?
         devices = {k: (ears.get(k, behind) == net, id_) for k, (id_, behind) in places.came_by(config).items()
-                   if book.now(id_) and book.home(id_) == home.id}
+                   if book.home(id_) == home.id}
         # The box, too. A place that has only come along (``twin``) goes home by itself: ``_another_place`` in
         # ``motion_do_stands.py``. But not when somebody has said another room here.
-        boxes = {x.id: (x.net == net, x.in_) for x in self.stands.list
-                 if book.now(x.in_) and book.home(x.in_) == home.id
+        boxes = {x.id: (x.net == net, x.in_) for x in self.stands.list if book.home(x.in_) == home.id
                  and not any(twin.id == x.twin and twin.in_ == x.in_ for twin in self.stands.list)}
-        here, there = ({book.now(id_) for ours, id_ in (*devices.values(), *boxes.values()) if ours is which}
+        here, there = ({book.end(id_) for ours, id_ in (*devices.values(), *boxes.values()) if ours is which}
                        for which in (True, False))
         instead = room_book.apart(config, here, there, self.box.now())
         after = room_book.load(config)
@@ -166,8 +165,8 @@ class HomeOrders(Orders):
             """Which room this id means at the place to which its thing belongs."""
             if after.home(id_) == (after.here if ours else home.id):
                 return id_
-            return instead[0 if ours else 1].get(book.now(id_), book.now(id_))
-        places.set_rooms(config, {k: to for k, was in devices.items() if (to := then(*was)) != was[1]})
+            return instead[0 if ours else 1].get(book.end(id_), book.end(id_))
+        places.give_ids(config, {k: to for k, was in devices.items() if (to := then(*was)) != was[1]})
         for x in self.stands.list:
             if x.id in boxes:
                 x.in_ = then(*boxes[x.id])

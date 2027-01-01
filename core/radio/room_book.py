@@ -155,6 +155,11 @@ class Book:
         other one the list would show now these rooms and now those."""
         return next((h for h in reversed(self.homes) if net and net in h.nets), None)
 
+    def router(self, home: str, *nets: str) -> str:
+        """The first of these routers that is one of this home, else the one that was used last there."""
+        of = next((h.nets for h in self.homes if h.id == home), ())
+        return next((n for n in nets if n in of), of[-1] if of else "")
+
     @property
     def here(self) -> str:
         """The home of now, "" while its network has none."""
@@ -196,6 +201,11 @@ class Book:
             seen.add(room.into)
             room = self._of(room.into) or room
         return room
+
+    def end(self, id_: str) -> str:
+        """The id of that room, also of a deleted one; "" when nobody knows it."""
+        room = self._end(id_)
+        return room.id if room else ""
 
     def room(self, id_: str) -> Optional[Room]:
         """The room that this id means now. None: deleted, or never there."""
@@ -437,7 +447,7 @@ def typed(config, name: str, home: str = "", net: str = "", now: float = 0.0) ->
             made.append((replace(old, name=called, gone=0.0, into=""), BACK))
             return _with(book, old.id, name=called, gone=0.0, into="")
         made.append((Room(_new("r", (r.id for r in book.rooms)), called, in_, at=now or time.time(),
-                          net=net or book.net), NEW))
+                          net=book.router(in_, net, book.net)), NEW))
         return book._replace(rooms=(*book.rooms, made[0][0]))
     _change(config, change)
     return made[0]
@@ -551,9 +561,10 @@ def apart(config, goes: Collection[str], stays: Collection[str], now: float = 0.
           ) -> Tuple[Dict[str, str], Dict[str, str]]:
     """The network of now is a place of its own, and no longer one of the home in which it is. Each room belongs
     to the place where it was made, with all that was learned in it, and so does a deleted one. ``goes``, ``stays``:
-    the rooms (as they are now) in which something of this place stands, and something of the home. Who stands in
-    one that was made at the other place gets one of the same name: the one that had become one with it, or a new
-    one. Returns these for the new home and for the old one: ``{room: the one that stands for it}``."""
+    the rooms (``Book.end``) in which something of this place stands, and something of the home. Who stands in one
+    that was made at the other place gets one of the same name: the one that had become one with it, or a new one,
+    which is deleted when that one is. Returns these for the new home and for the old one:
+    ``{room: the one that stands for it}``."""
     ours: Dict[str, str] = {}
     left: Dict[str, str] = {}
 
@@ -572,16 +583,18 @@ def apart(config, goes: Collection[str], stays: Collection[str], now: float = 0.
                 if r.into and end.id in ids:
                     r = replace(r, into=end.id)
                 elif r.into and end.gone:              # deleted together with the one of the other place
+                    instead.setdefault(end.id, r.id)
                     r = replace(r, into="")
                 elif r.into:                           # a room again, or a part of the one that has the name now
                     there = instead.setdefault(end.id, shown.setdefault(same_room(r.name), r.id))
                     r = replace(r, gone=0.0, into="") if there == r.id else replace(r, into=there)
                 rooms.append(replace(r, home=home))
-            for r in book.shown(old.id):
+            for r in book.rooms:
                 if r.id in needs and r.id not in ids and r.id not in instead:
-                    instead[r.id] = shown.get(same_room(r.name)) or _new("r", (x.id for x in (*book.rooms, *rooms)))
-                    if same_room(r.name) not in shown:
-                        rooms.append(Room(instead[r.id], r.name, home, at=now or time.time(), net=behind))
+                    there = "" if r.gone else shown.get(same_room(r.name), "")
+                    instead[r.id] = there or _new("r", (x.id for x in (*book.rooms, *rooms)))
+                    if not there:
+                        rooms.append(Room(instead[r.id], r.name, home, at=now or time.time(), gone=r.gone, net=behind))
         return new._replace(rooms=tuple(rooms), homes=tuple(replace(h, own=True) if h.id == id_ else h
                                                             for h in new.homes))
     _change(config, change)

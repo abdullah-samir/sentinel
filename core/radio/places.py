@@ -228,8 +228,7 @@ def set_rooms(config, ids: Mapping[str, str], now: float = 0.0) -> Dict[str, Opt
 def _behind(book: room_book.Book, before: Mapping[str, Any], id_: str) -> Dict[str, str]:
     """The ``net`` of a device that comes into this room: always a router of the home of that room. From one room of a
     home into another it stays; a device of another home can get a room, too, while the box is here."""
-    nets = next((h.nets for h in book.homes if h.id == book.home(id_)), ())
-    net = next((n for n in (before.get("net"), book.net) if n in nets), nets[-1] if nets else "")
+    net = book.router(book.home(id_), before.get("net", ""), book.net)
     return {"net": net} if net else {}
 
 
