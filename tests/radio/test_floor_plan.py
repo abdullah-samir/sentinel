@@ -291,6 +291,39 @@ def test_one_that_cannot_be_read_is_put_aside(config):
     assert mp.path(config).with_suffix(".damaged").read_text().endswith('"rev"') and mp.load(config).of(FLAT)
 
 
+@pytest.mark.parametrize("bad", [b"", b"\x00" * 300, b'{"v": 1, "plans": {"h1a2b3c"', b'{"v": 2, "plans": {}}'])
+def test_a_file_that_the_card_has_damaged_costs_the_last_change_only(config, bad):
+    put(config, FLAT, made())
+    put(config, FLAT, change(made(), {"rooms": {BATH: None}})[0])
+    for _ in range(2):                                                 # the second time the good one is still there
+        mp.path(config).write_bytes(bad)
+        plan = mp.load(config).of(FLAT)
+        assert plan == made()
+        put(config, FLAT, change(plan, {"floors": [["f1", "Flat"]]})[0])
+        assert mp.load(config).of(FLAT).floors == (("f1", "Flat"),) and BATH in mp.load(config).of(FLAT).rooms
+    aside = sorted(mp.path(config).parent.glob("floor-plan.damaged*"))
+    assert [p.read_bytes() for p in aside] == [bad, bad]
+
+
+def test_the_one_before_it_is_another_file_and_forgets_a_home_too(config, monkeypatch):
+    put(config, FLAT, made())
+    assert not mp.last_path(config).exists()
+    put(config, OFFICE, made())
+    file, last = mp.path(config), mp.last_path(config)
+    assert list(json.loads(last.read_text())["plans"]) == [FLAT] and last.stat().st_ino != file.stat().st_ino
+    with monkeypatch.context() as full:
+        full.setattr(files, "write_json", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "no room")))
+        for _ in range(2):
+            with pytest.raises(OSError):
+                mp.home_gone(config, FLAT)
+    assert mp.load(config).homes == [FLAT, OFFICE]
+    mp.home_gone(config, FLAT)
+    assert [p.name for p in file.parent.iterdir()] == [file.name] and FLAT not in file.read_text()
+    monkeypatch.setattr(mp.os, "link", lambda *a: (_ for _ in ()).throw(OSError(1, "no links here")))
+    put(config, FLAT, made())
+    assert mp.load(config).homes == [OFFICE, FLAT] and not last.exists()
+
+
 def test_a_device_changes_its_key_in_every_home(config):
     for home in (FLAT, OFFICE):
         put(config, home, made(things={"192.0.2.17": [LIVING, .3, .85]}))
