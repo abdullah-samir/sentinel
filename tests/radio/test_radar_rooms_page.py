@@ -8,6 +8,7 @@ import shutil
 
 import pytest
 
+from core.radio import motion_walk_words as walk_words
 from core.radio.motion_room_words import NOT_SURE, where
 from tests.radio.test_radar_page import (  # noqa: F401 - section and site are fixtures
     EVIL, POINTS, find, in_browser, off, rooms, running, section, site, text)
@@ -249,6 +250,39 @@ def test_a_walk_that_was_interrupted_goes_on_is_finished_or_dropped(section):
     assert out[11:14] == ['walk_more {"do":"on"}', "That is not possible now.", 'walk_more {"do":"finish"}'] and out[14:17] == ["One moment", True, "What the walk has shown"]
     assert out[17:19] == ["The box stands somewhere else now, so the walk cannot go on.", ["Finish with what there is", "Drop it", "Later"]]
     assert out[19] == ["Drop this walk?", "The visits so far are lost.", "Drop itKeep it"] and out[20:] == ['walk_more {"do":"drop"}', False, "The walk is dropped."]
+
+
+@needs_node
+def test_after_a_restart_the_walk_can_go_on_in_a_moment_and_nobody_is_led_to_end_it(section):
+    """The box begins anew and needs half a minute. Until then the only bright button was "Finish with what there is"."""
+    draft = {"say": walk_words.interrupted(1, walk_words.SOON), "on": False, "rooms": visits("Kitchen", "Hall", n=1)}
+    out = in_browser(PAGE + """
+      const on = () => [buttons(), at("walk-on").disabled, ["walk-on", "walk-finish"].filter(n => at(n).className.includes("primary") && !at(n).hidden), shown("walk-or")];
+      box(D.soon); edge(el, "setup").click(); out.push(at("walk-say").textContent, on()); box(D.now); out.push(on()); return out;""",
+                     page=section(running("still"))[1], still=running("still"), id=ID, soon=home("Kitchen", "Hall") | {"draft": draft},
+                     now=home("Kitchen", "Hall") | {"draft": {**draft, "say": walk_words.interrupted(1), "on": True}})
+    assert out == ["You have been in 1 room twice. Wait a moment, and it may go on.", [["Go on", "Finish with what there is", "Later"], True, ["walk-on"], True],
+                   [["Go on", "Finish with what there is", "Later"], False, ["walk-on"], True]]
+
+
+@needs_node
+def test_when_the_box_begins_anew_in_the_middle_of_a_walk_the_phone_stays_with_the_walk(section):
+    """First it says nothing of any room, then that the walk waits, then that it can go on. Whoever stands there with the phone was sent
+    back to the list under Set up. A walk that was stopped on another phone is over, though."""
+    draft = {"say": walk_words.interrupted(0, walk_words.SOON), "on": False, "rooms": visits("Kitchen", "Hall", n=1)}
+    out = in_browser(PAGE + """
+      const is = () => [shown("walk"), at("walk-title").textContent, at("walk-say").textContent];
+      box(D["in"]); out.push(is()); live(D.silent); out.push(is()); live({ ...D.off, rooms: D.soon }); out.push(is()); box(D.now); out.push(is(), at("walk-on").disabled);
+      box(D["in"]); live(D.silent); clock += 91000; live(D.silent); out.push(shown("walk"));
+      box(D["in"]); out.push(shown("walk")); box(D.none); out.push(is().slice(0, 2)); return out;""",
+                     page=section(running("still"))[1], still=running("still"), off=off(), id=ID, none=home("Kitchen", "Hall"), silent={"state": "off", "now": "off", "why": "It starts.", "can": False},
+                     soon=home("Kitchen", "Hall") | {"draft": draft}, now=home("Kitchen", "Hall") | {"draft": {**draft, "say": walk_words.interrupted(0), "on": True}},
+                     **{"in": home("Kitchen", "Hall", walk=walk("Kitchen", "Hall", inside="Hall", n=1))})
+    assert out[0][:2] == [True, "You are in Hall"] and out[1] == [True, "One moment", "The box begins anew. Your walk waits."]
+    assert out[2] == [True, "Your walk was interrupted", "You have been in no room twice yet. Wait a moment, and it may go on."]
+    assert out[3][0] is True and "Wait" not in out[3][2] and out[4] is False
+    assert out[5] is False, "after one and a half minutes nobody waits any more"
+    assert out[6] is True and out[7] == [True, "Walk through the rooms"]
 
 
 @needs_node

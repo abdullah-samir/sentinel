@@ -88,8 +88,8 @@ LIMITS = (.5, .6, .7, .8, .9, .95, .98)    # how sure it must be before it names
 RIGHT, OF_MIN = .7, 10                     # then it was right so often, in so many looks at least
 CLEARLY, VISITS_OF = 1.645, 5              # sigmas (one side), in so many visits at least. Five
 #                                            limits are tried, so one alone must do better than 9 of
-#                                            10. With lines that say nothing 1 walk of 8 still passed
-#                                            (invented, 2 rooms; 1 of 11 with 3), before 1 of 5
+#                                            10. With lines that say nothing 1 walk of 11 still passed
+#                                            (invented, 2 rooms; 1 of 24 with 3, 1 of 75 with 4)
 DB_MIN, DB_MAX = -120.0, 60.0              # what a stored number may be
 _AT_EAR = re.compile(r"^e\S+ ")            # no ident has a space
 CUTS_MAX, PROOFS_MAX = 64, 32              # so many sets of lines a model has ready at once, and so many sets
@@ -953,8 +953,8 @@ class Rooms:
 
     def _go_back(self, at: float, passed: float) -> float:
         """With extra ears each second goes on from the chances of LOOK_S before, so a look counts
-        whole and shares no waves with the one before it, as in the examination. That is quicker
-        than half of the weight each second: right in 3 to 4 of 100 seconds more (invented flats).
+        whole and shares no waves with the one before it, as in the examination. With the lines judged
+        as they are now that is right as often as half of the weight each second (invented flats).
         Returns how long ago that was, ``passed``: as long as the last look."""
         if not self._past:
             return passed

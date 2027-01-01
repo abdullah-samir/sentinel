@@ -82,7 +82,7 @@
     n = typeof n === "number" && n >= 50 && n <= 99 ? Math.round(n) : null;
     show(f.ring, n !== null);
     if (n === null) return;
-    R.text(f["ring-n"], fill(words.sure.percent, { n: n })); R.text(f["ring-of"], now === "still" ? words.sure.still_ : words.sure.moving_);
+    R.text(f["ring-n"], fill(words.sure.percent, { n: n })); R.text(f["ring-of"], now === "still" ? words.sure.still_ : now === "breath" ? words.sure.breath_ : words.sure.moving_);
     if (f["ring-bar"].style.width !== n + "%") f["ring-bar"].style.width = n + "%";
   }
   /* ... and in words, with what the lines say themselves */

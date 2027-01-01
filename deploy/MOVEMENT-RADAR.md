@@ -213,6 +213,22 @@ another one or deleted. A tap on a device shows its lines and its room. A tap on
 
 The plan never takes part in the judgement: with a wrong plan, or none, the radar answers the same.
 
+## What stays, whatever happens
+
+What you have made is on the card before the page says so, and the box throws none of it away by itself. When the card is full
+the page says that it is not saved, and offers to try again.
+
+| | Board, program or Pi begins anew, power cut, radar off and on | In another network, or carried away, and back | *Look round* | *Begin anew* |
+|---|---|---|---|---|
+| Rooms, the plan, names, what is one device, watched rooms, records | stays | stays | stays | stays |
+| Devices chosen, left out or asked more often | stays | stays | stays | stays |
+| The room of the box, the finished walk, *Teach*, *Test it* | stays | rests, and comes back with the place | stays | stays |
+| Directions, places by hand on the *Sonar* | stays | comes back after one question: does the box face the same way? | directions anew | stays |
+| A walk that goes on | waits: *Go on*, or *Finish with what there is* | waits: *Finish with what there is* | not possible meanwhile | not possible meanwhile |
+
+Behind a new router at home all of it goes along: the box knows your home by its devices, and in doubt it asks. When only the
+sensor board begins anew, a walk goes on with your next tap. Not kept are the clouds of the last ten minutes and the curve of the last one.
+
 ## How it calibrates itself
 
 The part that listens to the raw waves (`core/radio/signals/`) is a process of its own. It starts and ends

@@ -85,11 +85,10 @@ def test_the_guide_says_what_to_buy_and_what_nobody_knows(section):
     part, _, page = section(running("still", ears=ears()))
     said = " ".join(t for pair in words.GUIDE for t in pair)
     for needed in ("WROOM-1", "N16R8", "WROOM-2", "4 MB", "Not one with", "not tried on a real board",
-                   "invented flats", "49 of 100 looks with the box alone", "68 with one ear",
-                   "one and a half seconds before", "67 of 100 looks instead of 84",
-                   "71 with two", "28, 50 and 57", "37 and in 32",
-                   "beside a fan", "in 42 with three"):
+                   "invented flats", "64 of 100 seconds with the box alone", "83 with one ear",
+                   "one second before", "86 with two", "36, 60 and 71", "37 and in 30", "beside a fan"):
         assert needed in said, needed
+    assert "three" not in said, "with three ears, and with ears beside a fan, nothing was measured with this program"
     assert "N16R8" in page
 
 

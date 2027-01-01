@@ -1013,7 +1013,7 @@ def test_the_percentage_stands_beside_its_own_word_and_goes_with_it(section):
       for (const odd of [null, 7, {}, { word: null }, { word: "92" }, { word: 12 }, { word: 100 }]) say({ now: "moving", waves, sure: odd, sure_say: 7 });
       say({ now: "unsure", sure: { word: 92 } }); pulse(null); out.push(at("ring").hidden);
       return out;""", page=section(RUNS["moving"])[1], view=RUNS["moving"])
-    assert out[0] == ["Movement now", "92 % estimated", "About 92 % for movement, estimated. 2 of"]
+    assert out[0] == ["Movement now", "92 % for movement, estimated", "About 92 % for movement, estimated. 2 of"]
     assert out[1] == ["Quiet now", "70 % of walks would show, estimated", "A walk near these 2 lines would show in "]
     assert out[2][:2] == ["Somebody keeps still", "80 % estimated"]
     assert all(x[1] is None for x in out[3:11]) and out[3][2].startswith("2 of 2 lines"), out[3:]
