@@ -144,27 +144,27 @@ class HomeOrders(Orders):
         return Answer(True, said)
 
     def _home_apart(self, home: room_book.Home) -> None:
-        """The network of now leaves this home. What was made behind its router goes with it, and so do rooms in which
-        something stands that no other network knows: whole, when nothing else stands there, else the new home gets
-        one of the same name."""
-        book, net, nets = self._rooms_book, self.places.net, self.places.written()["nets"]
-        elsewhere = {k for n, place in nets.items() if n != net for k in place["keys"]}
-        only = {k for k in nets.get(net, {}).get("keys", ()) if k not in elsewhere}
-        only |= {e.mac.lower() for e in self.extra.book.values() if e.network == net}
+        """The network of now leaves this home. With it goes what was made behind its router: rooms, whole, and what
+        somebody has put into a room meanwhile. Where such a thing stands in a room of the home, or something of the
+        home in a room that was made here, both have a room of this name from now on. Nothing that was made at home
+        goes, whoever may be around here."""
+        book, net = self._rooms_book, self.places.net
         # The places where the box stood behind this router, but not one that has only come along (``twin``): that
         # one goes home (``_another_place`` in ``motion_do_stands.py``).
         here = [x for x in self.stands.list if x.net == net and not x.twin]
         goes: Dict[str, List[str]] = {book.now(x.in_): [] for x in here}
         stays = {book.now(x.in_) for x in self.stands.list if x.net != net}
-        for entry, (id_, _) in places.rooms(self.box.config).items():
+        ears = {e.mac.lower(): e.network for e in self.extra.book.values()}
+        for entry, (id_, behind) in places.came_by(self.box.config).items():
             room = book.now(id_)
             if room and book.home(room) == home.id:
-                goes.setdefault(room, []).append(entry) if entry in only else stays.add(room)
-        for r in book.shown(home.id):
-            if r.net == net and r.id not in stays:
-                goes.setdefault(r.id, [])
+                goes.setdefault(room, []).append(entry) if ears.get(entry, behind) == net else stays.add(room)
+        for r in book.rooms:                           # also one that has become one with a room of the home
+            if r.home == home.id and r.net == net and book.now(r.id):
+                goes.setdefault(book.now(r.id), [])
         goes.pop("", None)
-        new = room_book.apart(self.box.config, {r: r not in stays for r in goes}, self.box.now())
+        whole = {r: r not in stays and book.net_of(r) == net for r in goes}
+        new = room_book.apart(self.box.config, whole, self.box.now())
         places.set_rooms(self.box.config, {k: new[r] for r in new for k in goes[r]})
         for x in here:
             x.in_ = new.get(book.now(x.in_), x.in_)

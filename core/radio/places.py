@@ -5,13 +5,15 @@ A scan knows an address and the radio a strength, but only a person knows the pl
 the key a device has in the inventory (``core.device_names.key_of``), like its name, and apart
 from the scans: deleting one does not lose a place.
 
-    {"02:00:00:00:01:01": {"place": "Kitchen, On a shelf", "at": 1767186000.0, "room": "r5b2c3d", "word": "Kitchen"}}
+    {"02:00:00:00:01:01": {"place": "Kitchen, On a shelf", "at": 1767186000.0, "room": "r5b2c3d", "word": "Kitchen",
+                           "net": "00:00:5E:00:53:01"}}
 
 ``place`` is the text as it was written down, ``word`` what the room is called in it, and ``room`` the id of
 that room in the list of rooms (``room_book.py``). A room that gets another name, is deleted or joined
 changes nothing in this file: the text is shown with the name of today (:func:`places`). A text from before
 that list has no id yet, and is shown as it stands there (``room_first.py`` finds its room). An empty
-``word`` says that somebody has taken the device out of its room: what is left ("cupboard") is none.
+``word`` says that somebody has taken the device out of its room: what is left ("cupboard") is none. ``net`` is
+the router behind which the box was when the device came into this home (:func:`came_by`).
 """
 from __future__ import annotations
 
@@ -81,6 +83,14 @@ def rooms(config) -> Dict[str, Tuple[str, str]]:
     return out
 
 
+def came_by(config) -> Dict[str, Tuple[str, str]]:
+    """``{device key: (id of its room as it was written down, router)}``: behind which router was the box when
+    somebody put this device into a room of this home? For a text of an older program, which does not say it, the
+    one behind which the room was made. Should that network turn out to be another place, the device goes there."""
+    book = room_book.load(config)
+    return {k: (v["room"], v.get("net") or book.net_of(v["room"])) for k, v in _raw(config).items() if "room" in v}
+
+
 def _newest(raw: Mapping[str, Dict[str, Any]]) -> List[Tuple[str, Dict[str, Any]]]:
     return sorted(raw.items(), key=lambda x: -x[1]["at"])
 
@@ -95,7 +105,8 @@ def _raw(config) -> Dict[str, Dict[str, Any]]:
             out[str(key).lower()] = {"place": place, "at": files.number(value.get("at"), 0.0)}
             id_, word = value.get("room"), value.get("word")
             if room_book.is_id(id_) and isinstance(word, str) and word:
-                out[str(key).lower()].update(room=id_, word=word)
+                net = device_names.clean(value.get("net"))
+                out[str(key).lower()].update(room=id_, word=word, **({"net": net} if net else {}))
             elif word == "":
                 out[str(key).lower()]["word"] = ""
     return out
@@ -173,8 +184,8 @@ def set_place(config, key: str, place: str, now: float = 0.0) -> str:
             known[key] = {"place": place, "at": now or time.time()}
             try:
                 if room_of(place):
-                    known[key].update(room=_typed(config, key, room_of(place), before.get("room", "")),
-                                      word=_word(place))
+                    id_ = _typed(config, key, room_of(place), before.get("room", ""))
+                    known[key].update(room=id_, word=_word(place), **_behind(room_book.load(config), before, id_))
             except room_book.NotDone as why:           # then it is a text without a room for now
                 log.warning("the room could not be kept: %s", why)
         files.keep(path(config), known)
@@ -208,10 +219,16 @@ def set_rooms(config, ids: Mapping[str, str], now: float = 0.0) -> Dict[str, Opt
                 if len(known) >= _MAX:
                     raise ValueError(f"{_MAX} devices have a place already")
                 known[_key(key)] = {"place": place, "at": now or time.time(), "word": name,
-                                    **({"room": room.id} if room else {})}
+                                    **({"room": room.id, **_behind(book, before or {}, room.id)} if room else {})}
         if known != had:
             files.keep(path(config), known)
     return were
+
+
+def _behind(book: room_book.Book, before: Mapping[str, Any], id_: str) -> Dict[str, str]:
+    """The ``net`` of a device that comes into this room. From one room of a home into another it stays."""
+    net = before.get("net", "") if book.home(before.get("room", "")) == book.home(id_) else ""
+    return {"net": net or book.net} if net or book.net else {}
 
 
 def forget(config, keys: Iterable[str]) -> Dict[str, dict]:

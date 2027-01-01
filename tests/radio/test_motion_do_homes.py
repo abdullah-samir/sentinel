@@ -216,7 +216,6 @@ def test_a_place_that_was_taken_for_the_home_gets_its_own_rooms(box):
     assert box.do("home_same").ok and box.names()[-1] == "Porch"                       # a wrong tap
     for mac, name in ((DESK, "Kitchen"), (PRINTER, "Lab")):
         places.set_place(box.config, mac, f"{name}, On a table")
-        box.part.things.key(mac)                           # the radar has met it here
     lab, both = room_book.load(box.config).named("Lab").id, room_book.load(box.config).named("Kitchen").id
     assert both == ids["Kitchen"]
     box.run(1)
@@ -230,6 +229,30 @@ def test_a_place_that_was_taken_for_the_home_gets_its_own_rooms(box):
     assert places.places(box.config)[DESK]["place"] == "Kitchen, On a table"
     goes(box, HOME, LAMP, CAMERA, PLUG)
     assert {n: box.id(n) for n in box.names()} == ids and box.room("Kitchen")["things"] == 2
+
+
+def test_nothing_that_was_made_at_home_goes_along(box):
+    """Whoever opens the plan at the other place gives the devices of the home a key there, also when the radar has
+    never been on at home. That does not make them devices of that place."""
+    assert box.do("room_add", name="Attic").ok
+    ids = {n: box.id(n) for n in box.names()}
+    goes(box, OFFICE, DESK, PRINTER)
+    assert box.do("home_same").ok and box.do("plan").ok
+    places.set_place(box.config, DESK, "Attic")            # nothing else stands in this room of the home
+    for name in ("Porch", "Cellar"):
+        assert box.do("room_add", name=name).ok
+    places.set_place(box.config, PRINTER, "Porch")
+    assert box.do("room_gone", id=box.id("Cellar"), sure=True).ok
+    goes(box, HOME, LAMP, CAMERA, PLUG)                    # nobody has noticed it yet
+    places.set_place(box.config, CAMERA, "Porch")
+    porch = box.id("Porch")
+    goes(box, OFFICE, DESK, PRINTER)
+    assert box.do("home_new").ok
+    assert sorted(box.names()) == ["Attic", "Porch"] and [r["name"] for r in box.rooms["gone"]] == ["Cellar"]
+    assert box.id("Attic") != ids["Attic"] and [box.room(n)["things"] for n in ("Attic", "Porch")] == [1, 1]
+    goes(box, HOME, LAMP, CAMERA, PLUG)
+    assert {n: box.id(n) for n in box.names()} == {**ids, "Porch": porch} and box.rooms["gone"] == []
+    assert [box.room(n)["things"] for n in ("Kitchen", "Hall", "Attic", "Porch")] == [2, 0, 0, 1]
 
 
 def test_a_wrong_tap_costs_the_place_of_the_box_at_home_nothing(box):

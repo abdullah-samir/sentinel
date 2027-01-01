@@ -184,6 +184,11 @@ class Book:
         room = self._of(id_)
         return room.home if room else ""
 
+    def net_of(self, id_: str) -> str:
+        """The router behind which this room was made, "" when nobody knows it."""
+        room = self._of(id_)
+        return room.net if room else ""
+
     def _end(self, id_: str) -> Optional[Room]:
         """The room itself, or what it was joined to in the end."""
         room, seen = self._of(id_), {id_}
@@ -544,10 +549,10 @@ def same(config, id_: str, now: float = 0.0) -> Book:
 
 def apart(config, along: Mapping[str, bool], now: float = 0.0) -> Dict[str, str]:
     """The network of now is a place of its own, and no longer one of the home in which it is. ``along``: the
-    rooms (as they are now) of which something stands only there. True: nothing of the old home stands in this
-    one, so it goes, with all that was learned in it. False: from now on both homes have a room of this name; if
-    the network had one before it was taken for this home, that one is back. Returns which room stands for which
-    in the new home: ``{old: new}``."""
+    rooms (as they are now) that it takes with it. True: nothing of the old home stands in this one, so it goes,
+    with all that was learned in it. False: from now on both homes have a room of this name; if the network had
+    one before it was taken for this home, that one is back. Deleted ones go when they were made there. Returns
+    which room stands for which in the new home: ``{old: new}``."""
     copies: Dict[str, str] = {}
 
     def change(book: Book) -> Book:
@@ -556,7 +561,8 @@ def apart(config, along: Mapping[str, bool], now: float = 0.0) -> Dict[str, str]
             raise NotDone(NO_HOME)
         left = replace(old, nets=tuple(n for n in old.nets if n != book.net))
         new, id_ = _with_home(book._replace(homes=tuple(left if h is old else h for h in book.homes)), book.net, now)
-        goes = {r.id for r in book.rooms if r.home == old.id and along.get((book._end(r.id) or r).id)}
+        end = {r.id: book._end(r.id) or r for r in book.rooms if r.home == old.id}
+        goes = {k for k, r in end.items() if along.get(r.id) or r.gone and book.net_of(k) == book.net}
         rooms = [replace(r, home=id_) if r.id in goes else r for r in book.rooms]
         for r in book.shown(old.id):
             if along.get(r.id) is False:

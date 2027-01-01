@@ -318,10 +318,14 @@ def test_a_network_that_was_taken_for_the_home_leaves_it_with_its_rooms(config):
         book_.apart(config, {})                            # its only router: it has a home of its own already
     book_.enter(config, OFFICE)
     book_.same(config, kitchen.home)
-    lab, desk = book_.add(config, "Lab"), book_.add(config, "Desk")
+    lab, desk, den = (book_.add(config, n) for n in ("Lab", "Desk", "Den"))
     book_.join(config, desk.id, lab.id)
+    book_.delete(config, den.id)
+    book_.delete(config, hall.id)
     new = book_.apart(config, {lab.id: True, kitchen.id: False}, 9.0)
     book = book_.load(config)
+    assert {r.id for r in book.deleted()} == {desk.id, den.id}, "what was deleted there can be brought back there"
+    assert book_.back(config, hall.id).home == kitchen.home
     assert sorted(names(config)) == ["Kitchen", "Lab"] and book.now(desk.id) == lab.id and book.home(desk.id) == book.here
     assert list(new) == [kitchen.id] and book.name(new[kitchen.id]) == "Kitchen" and new[kitchen.id] != kitchen.id
     assert book.home_of(OFFICE).own and book.home_of(HOME).nets == (HOME,)
