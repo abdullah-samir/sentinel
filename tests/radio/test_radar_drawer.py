@@ -143,7 +143,7 @@ def test_what_happened_stands_once_beside_the_picture_or_in_history(section):  #
 @needs_node
 def test_a_dialogue_opens_in_set_up_and_afterwards_the_page_is_as_it_was(section):  # noqa: F811
     out = in_browser(DRAWER + """
-      live(D.view); at("walk-open").click(); out.push(now()[0], el.dataset.guide); at("walk-close").click(); out.push(now()[0], held());
+      live(D.view); el.send("walk-open"); out.push(now()[0], el.dataset.guide); at("walk-close").click(); out.push(now()[0], held());
       go("details").click(); at("part-exact").click(); at("exact-test").click(); out.push(now()[0], el.dataset.guide); at("guide-end").click(); out.push(now()[0]);
       go("setup").click(); at("teach").click(); at("teach-rooms").click(); out.push(now()[0], el.dataset.guide);
       at("walk-people").click(); out.push(now()[0], el.dataset.guide); key("Escape", at("guide")); out.push(now()[0]);        // the dialogue has this key
