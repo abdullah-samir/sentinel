@@ -427,6 +427,13 @@ def test_undo_says_what_has_to_stand_there_and_a_room_goes_the_other_way_round(e
 
 
 @needs_node
+def test_an_undo_while_the_change_is_on_its_way_still_says_what_has_to_stand_there(edited):
+    out = edited(House().scene("1"), f"""press_key("ArrowRight", room("{KITCHEN}")); after(); ctrl("z"); await saved(); return puts();""")
+    assert out == [["plan_put", {"rev": 14, "rooms": {KITCHEN: ["f1", 11, 0, 6, 4]}}],
+                   ["plan_put", {"rev": 15, "rooms": {KITCHEN: ["f1", 10, 0, 6, 4]}, "was": {"rooms": {KITCHEN: ["f1", 11, 0, 6, 4]}}}]]
+
+
+@needs_node
 def test_a_room_is_dragged_stretched_at_its_corner_and_a_tap_moves_nothing(edited):
     out = edited(House().scene("1"), f"""
       const k = P().k, m = mid("{BED}"), out = []; drag(m, [m[0] + 4, m[1] + 3]); out.push(plan_().rooms["{BED}"].at); drag(m, [m[0] + 2 * k, m[1] + 1.1 * k]); out.push(plan_().rooms["{BED}"].at, at("sel-name").textContent);

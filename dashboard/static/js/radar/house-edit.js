@@ -82,7 +82,7 @@
   }
   function pick(all, some) { var out = {}; some.forEach(function (k) { out[k] = all[k]; }); return out; }
   function save() {
-    var d, k, args, rooms = {}, things = {}, some;
+    var d, k, args, rooms = {}, things = {}, some, back;
     clearTimeout(timer);
     if (flying || !base || !S) return;
     d = diff(base, S);
@@ -98,7 +98,8 @@
     if (d.floors || base.none) args.floors = clone(S.floors);
     if (keys(rooms).length) args.rooms = rooms;
     some = keys(things).slice(0, PART); if (some.length) args.things = pick(things, some);
-    if (careful && !base.none) {                 /* an undo: only where what this page has set still stands */
+    back = careful; careful = false;             /* an undo that comes while this one is on its way counts for the next */
+    if (back && !base.none) {                    /* an undo: only where what this page has set still stands */
       args.was = {};
       if (args.floors) args.was.floors = clone(base.floors);
       if (args.rooms) { args.was.rooms = {}; keys(args.rooms).forEach(function (id) { args.was.rooms[id] = rect(base.rooms[id]); }); }
@@ -109,11 +110,12 @@
       var late;
       flying = false; views = 0;
       if (!a.ok) {
+        careful = careful || back;
         if (a.data.other) { taken(a.data); hand(); refused(a); }                    /* somebody else changed the same: theirs stays */
         else if (!failed(a)) refused(a);
         return;
       }
-      trouble = ""; careful = false;
+      trouble = "";
       apply(base, { floors: args.floors || null, rooms: args.rooms || {}, things: args.things || {}, "in": {} });
       if (a.data.other) { late = diff(base, S); taken(a.data); S = clone(base); if (late) apply(S, late); H.say(words.both); if (edits()) draw(); }
       else { base.rev = a.data.rev; base.none = false; }
