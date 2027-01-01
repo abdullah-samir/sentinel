@@ -344,7 +344,7 @@ def test_no_word_promises_or_counts_what_nobody_measured(section):
         words = re.sub(r"\{\w+\} %", "", words)             # how much of the noise is known: measured
         assert not re.search(r"\b(nobody|no one|intruder|person|safe|all clear|score|the Pi)\b|%|!",
                              words, re.I), name
-        assert not re.search(r"837|841|843|\bdBm?\b", str(part)), name
+        assert not re.search(r"837|841|843|\bdBm?\b", str(part).replace("{dbm} dBm, ", "")), name
 
 
 ODD = [{}, {"state": "ok"}, {"now": "off", "can": "yes"}, {"now": ["still"]}, {"now": "reading"},
@@ -375,10 +375,11 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 
 # As much of a browser as core.js and motion.js use. `written`: elements that were written to.
 BROWSER = r"""
-let written = [], streams = [], asked = [], every = [], later = [], clock = 1e12, reply = null, active = null;
+let written = [], streams = [], asked = [], every = [], later = [], clock = 1e12, reply = null, replies = [], active = null;
+class Styles { setProperty(k, v) { this[k] = v; } removeProperty(k) { delete this[k]; } getPropertyValue(k) { return this[k] || ""; } }
 class Node {
   constructor(tag, attrs = {}, kids = [], up = null) {
-    Object.assign(this, { tag, attrs: { ...attrs }, on: {}, up, dataset: {}, style: {} });
+    Object.assign(this, { tag, attrs: { ...attrs }, on: {}, up, dataset: {}, style: new Styles() });
     for (const k in attrs) if (k.startsWith("data-")) this.dataset[k.slice(5)] = attrs[k];
     this.kids = kids.map(k => typeof k === "string" ? k : new Node(...k, this));
   }
@@ -408,7 +409,7 @@ class Node {
   get classList() { return { toggle: (c, yes) => {
     const others = this.className.split(" ").filter(x => x && x !== c);
     this.className = others.concat(yes ? c : []).join(" "); } }; }
-  all() { return this.kids.flatMap(k => typeof k === "string" ? [] : [k, ...k.all()]); }
+  all(into = []) { for (const k of this.kids) if (typeof k !== "string") { into.push(k); k.all(into); } return into; }
   fits(css) {
     const m = css.match(/^\[([\w-]+)(?:="(.*)")?\]$/);
     return m ? m[1] in this.attrs && (m[2] === undefined || this.attrs[m[1]] === m[2])
@@ -452,7 +453,7 @@ function load(tree) {
   const EventSource = class { constructor() { this.on = {}; streams.push(this); }
     addEventListener(w, fn) { this.on[w] = fn; } close() {} };
   const fetch = (url, how) => new Promise(done => { asked.push([url, how.body ? how.body.get("args") : null]);
-    reply = (a, status = 200) => done({ status, json: () => Promise.resolve(a) }); });
+    replies.push(reply = (a, status = 200) => done({ status, json: () => Promise.resolve(a) })); });
   const NOW = class extends Date { static now() { return clock; } };
   const run = src => new Function("document", "window", "EventSource", "fetch", "setInterval",
     "setTimeout", "clearTimeout", "location", "Date", src)(document, window, EventSource, fetch,

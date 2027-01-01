@@ -1875,7 +1875,8 @@ def create_app(core_config: Optional[Config] = None,
         about = motion_book.shown(core_config, rec_id)
         if about is None:
             return _no_record(request)
-        return render("radar_record.html", request, nav_active="radar", about=about)
+        return render("radar_record.html", request, nav_active="radar", about=about,
+                      home=radio_mod.home_of(app.state.radio))
 
     @app.get("/api/radar/record/{rec_id}")
     def radar_record_api(rec_id: str, request: Request):

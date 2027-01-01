@@ -39,6 +39,7 @@
            "unsure": ["Cannot tell", "no clear answer yet"], "disturbed": ["Disturbed", "it cannot tell until that is over"], "paused": ["Paused", "it goes on by itself"],
            "nothing": ["No line is left", "nothing is watched now"],
            "breath": ["Somebody keeps still", "about {r} breaths a minute"]},
+  "watched": {"only": "Watching only {rooms}", "quiet": "Quiet", "moves": "Movement", "lasts": "for {l}"},
   "speed": {"slow": "slowly", "walk": "walking", "quick": "quickly"},
   "never": "none noticed since it was switched on", "never_part": "no movement noticed on them",
   "fitted": "Fitted to this place.", "rough": "Rough so far: it still fits itself to this place.",
@@ -75,7 +76,8 @@
   "sure": {"moving": "{n} of {of} lines tremble", "together": "Only all {of} lines together show it, none by itself", "still": "All {of} lines are calm", "one": "The only line is calm", "none": "No line is measured now",
            "learns": "It knows {n} % of the noise here", "waves": "{n} waves a second",
            "percent": "{n} %", "moving_": "estimated", "still_": "of walks would show, estimated"},
-  "past": {"play": "Play", "pause": "Pause", "ago": "ago", "live": "now", "moved": "Movement", "quiet": "Quiet", "kept": "Somebody kept still", "unknown": "Not known", "paused": "Paused",
+  "past": {"play": "Play", "pause": "Pause", "ago": "ago", "at": "at {t}", "live": "now", "drag": "Drag to look back", "shows": "The picture shows that moment",
+           "likely": "{room}, likely.", "also": "Or {rooms}.", "unsure": "Not sure: {rooms}.", "or": "or", "unnoted": "In which room was not noted then.", "moved": "It moved", "quiet": "Quiet", "kept": "Somebody kept still", "unknown": "Not known", "paused": "Paused",
            "none": "The last ten minutes will stand here", "trembled": "Near the line to {to}.", "more": " and {n} more"},
   "strip": {"reading": "Reading", "lost": "The box did not answer. It is tried again.", "nothing": "Nothing was noted in this time.", "never": "Nothing has been noted yet.",
             "off": "The box keeps nothing by itself now. Under History you can change that.", "hint": "Tap a movement, or drag to choose a time span.",
@@ -103,8 +105,6 @@
            "doubted": "All lines are far below their usual: this movement is doubted.", "doubtful": "All lines are far below their usual. That is only told: the movement counts.",
            "no_rooms": "Only while something moves,|and after a walk through your rooms",
            "percent": "{n} %, estimated", "quiet": "No movement, so no percentage for it", "simple": "Only the simple measure of the board shows it, so no percentage", "says": "from here on: movement", "noise": "like noise", "clear": "not like noise at all"},
-  "unturned": "The rings are true, the directions are not known yet.",
-  "beside": "The directions are not known yet. Devices stand beside each other because they were disturbed together.",
   "list": {"band": {"2.4": "2.4 GHz", "5": "5 GHz"}, "kind": {"router": "access point", "fixed": "stands still", "phone": "phone, tablet or laptop", "light": "Another network", "ear": "extra ear of the radar"},
            "ring": {"1": "near", "2": "middle", "3": "far"},
            "device": {"off": "left out", "out": "not watched", "waits": "waits for its turn", "carried": "being carried"},
@@ -199,7 +199,7 @@
 {% set kept = v.kept.say if v.kept is mapping and v.kept.say is string else "" %}{% set falls = v.falls.say if v.falls is mapping and v.falls.say is string else "" %}
 {% set b = v.bands if v.bands is mapping else {} %}{% set five = b.five if b.five is mapping else {} %}{% set on = b.lines if b.lines is mapping else {} %}
 {% set hand = count(w.hand) | int %}{% set part = count(w.on) | int < count(w.of) | int %}
-{% set planned = v.plan.rooms if v.plan is mapping else 0 %}{# so many rooms lie on the plan, or on the guess of the box #}
+{% set rooms = v.rooms if v.rooms is mapping else {} %}{% set planned = v.plan.rooms if v.plan is mapping else 0 %}{# so many rooms lie on the plan, or on the guess of the box #}
 <section class="radar rd-live{{ ' is-off' if not runs }}{{ ' has-house' if count(planned) | int >= 2 }}" id="radar" data-part="motion" aria-label="Movement radar">
 {# The address says which view of the drawer is open, and this browser which picture somebody chose last: known before
    anything is drawn, so nothing jumps (then drawer.js and show.js go on). Without scripts there is no data-view, and all
@@ -208,6 +208,7 @@
   var radar = document.getElementById("radar"), view = /^(about-motion|ears-guide)$/.test(at) ? "help" : /^(rooms|history|devices|setup|details|calc|exact|help)$/.test(at) ? at : "", tab = "", house = /\bhas-house\b/.test(radar.className);
   radar.dataset.view = view; radar.dataset.size = !view ? "" : /^(calc|exact|help)$/.test(view) ? "wide" : "narrow";
   try { tab = localStorage.getItem("sentinel_radar_tab"); } catch (e) { /* then the box decides */ }
+  if (house && /\bis-off\b/.test(radar.className)) tab = "plan";                /* while it is off the plan stays */
   radar.dataset.tab = tab === "sonar" || tab === "waves" ? tab : house ? "plan" : "sonar";
 })(location.hash.slice(1));</script>
 
@@ -218,8 +219,9 @@
     <p class="mo-lead" data-mo="lead"{{ " hidden" if runs }}>An experiment. Who keeps still is found only now and then, by their breath.</p>
     <div class="rd-now" data-mo="top" data-words='{{ words | tojson }}' data-curve='{{ curve | tojson }}'{{ " hidden" if not runs }}>
       {% set quiet = w.quiet if shown == "still" and w.quiet is string else "" %}
+      {% set watched_ = v.rooms.tells_say.word if now in ("still", "moving") and v.rooms is mapping and v.rooms.tells_say is mapping and v.rooms.tells_say.word is string else "" %}{# only some rooms are watched #}
       <div class="mo-tile{{ ' is-moving' if now == 'moving' }}{{ ' is-part' if quiet }}" data-mo="tile" tabindex="-1">
-        <b class="r-big" data-mo="word" aria-live="polite">{{ (quiet or words.tile[shown][0]) if runs }}</b>
+        <b class="r-big" data-mo="word" aria-live="polite">{{ (watched_ or quiet or words.tile[shown][0]) if runs }}</b>
         <span class="mo-small" data-mo="small">{{ (v.headline.removeprefix("Paused ") if v.headline is string and v.headline and v.headline != "Paused" else words.tile.paused[1]) if now == "paused" else words.tile[shown][1] if now == "unsure" or shown == "nothing" else "when this page was loaded" }}</span>
         <dl class="mo-facts rd-first">
           <dt>Where</dt><dd data-mo="named"><span data-mo="where">{% if v.where is string and v.where %}{{ v.where }}{% else %}{{ words.somewhere if now == "moving" else words.nowhere_none if w.none is string and w.none else words.nowhere_part if part else words.nowhere }}{% endif %}</span></dd>
@@ -240,10 +242,6 @@
         <p class="mo-say" data-mo="why"{{ " hidden" if not (runs and v.why is string and v.why) }}>{{ v.why if runs and v.why is string }}</p>
         <p class="mo-hint" data-mo="hint"{{ " hidden" if not (v.hint is string and v.hint) }}>{{ v.hint if v.hint is string }}</p>
         <p class="mo-say" data-mo="turning"{{ " hidden" if not (v.turning_say is string and v.turning_say) }}>{{ v.turning_say if v.turning_say is string }}</p>
-        {% set rooms = v.rooms if v.rooms is mapping else {} %}{% set ask = rooms.say if runs and rooms.say is string else "" %}
-        {# P1: these two are questions of the box now (view.question, house.question below) and go away #}
-        <p class="mo-turn" data-mo="walk-invite"{{ " hidden" if not ask }}><span data-mo="walk-ask">{{ ask }}</span> <button type="button" class="btn sm" data-mo="walk-open" disabled>Walk through the rooms</button></p>
-        <p class="mo-turn" data-mo="unturned" hidden><span data-mo="unturned-words"></span> <button type="button" class="btn sm" data-mo="look2">Look round</button></p>
       </div>
     </div>
   </div>
@@ -263,13 +261,6 @@
       </div>
       {{ house.editing() }}
       <span class="mo-chip" data-mo="chip" hidden></span>
-      {# P1: today's card of a device. It moves into house.cards(), lower left, as the design draws it #}
-      <div class="mo-card" data-mo="card" hidden>
-        <canvas data-mo="card-print" aria-hidden="true"></canvas>
-        <div><b data-mo="card-name"></b><span data-mo="card-about"></span> <span data-mo="card-rate"></span>
-          <button type="button" class="rd-at" data-mo="card-room" hidden></button> <span data-mo="card-look">The wreath is how its waves look when nothing moves. No other device has the same: by it the box knows whose a wave is.</span><span class="mo-drag" data-mo="card-drag">Not there? Drag it to where it stands.</span></div>
-        <p><button type="button" class="btn sm" data-mo="card-calc">How it calculates</button><button type="button" class="btn sm" data-mo="card-off">Leave out</button><button type="button" class="btn sm" data-mo="card-close">Close</button></p>
-      </div>
       <div class="rd-tips" data-mo="tips" hidden>
         <ol><li>This is the box. It has no camera: it listens to radio waves.</li><li>Every light is a wave from a device around you.</li><li>Who moves disturbs the lines nearby: they tremble and shine green.</li></ol>
         <button type="button" class="btn sm primary" data-mo="tips-go">Got it</button>

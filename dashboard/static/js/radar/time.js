@@ -1,7 +1,7 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    Looking back on the page Radar: a strip of the last ten minutes, one column for each second, as high as
-   the most disturbed line was. Drag it, and the picture above shows that moment; it can be played on from
-   there. Longer ago is in strip.js, the list of what happened in happened.js.
+   the most disturbed line was. Drag it, and the picture above shows that moment, the plan too (house.js): which room was
+   lit then, and which lines moved. It can be played on from there. Longer ago is in strip.js, the list of what happened in happened.js.
 
    The box is asked for these ten minutes once, when the page opens or has been away; after that the page
    goes on by itself with what it hears anyway. */
@@ -12,7 +12,7 @@
   var STATES = { still: "s", moving: "m", begins: "b", unsure: "u", paused: "p" };
   if (!R || !D || !L) return;
   /* tape: seconds, the newest last; `first`: the number of the oldest one; `back`: the moment that is shown, null: now */
-  var el, f = {}, words, v = {}, quick = null, tape = [], first = 0, born = 0, back = null, plays = false, asked = false, moved = false, was = 0, g, held = null, told = "", map = null;
+  var el, f = {}, words, v = {}, quick = null, tape = [], first = 0, born = 0, back = null, plays = false, asked = false, moved = false, was = 0, g, held = null, told = "", map = null, rooms = {}, shown = null;                          /* rooms: names of those of before; shown: the second that the plan shows */
 
   function list(x) { return Array.isArray(x) ? x : []; }
   function runs() { return RUNS.indexOf(v.now) >= 0; }
@@ -24,17 +24,24 @@
   /* --- the tape --------------------------------------------------------------------------------------- */
   function take(data) {                          /* the box's own ten minutes: [state, letters, clouds, speed, who kept still] */
     var keys = list(data.keys), rows = list(data.rows).slice(-KEPT), now = Math.floor(L.now());
-    tape = rows.map(function (r) { return L.row(r, keys); });
+    tape = rows.map(function (r) { var row = L.row(r, keys); row.lit = lit(r[5], list(data["in"])); return row; });
+    rooms = data.names && typeof data.names === "object" ? data.names : {}; shown = null;
     var moment = back === null ? null : born + 1000 * back;
     born = 1000 * (now - tape.length + 1); first = 0; was = now;
     known(data.events);
     if (moment !== null) go((moment - born) / 1000);                    /* whoever looks back goes on seeing the same moment */
   }
+  /* The rooms of a second as the box writes them: places in the list of ids, the named one first. null: nobody noted them then */
+  function lit(x, ids) {
+    if (!Array.isArray(x)) return null;
+    x = x.map(function (n) { return typeof ids[n] === "string" ? ids[n] : ""; });
+    return { named: x[0] || "", also: x.slice(1).filter(Boolean) };
+  }
   /* What happened, for the list; `at` by the box's clock */
   function known(all) {
     var now = L.now();
     el.dispatchEvent(new CustomEvent("happened", { detail: list(all).filter(function (e) { return e && typeof e.ago === "number" && typeof e.lasts === "number"; })
-      .map(function (e) { return { at: now - e.ago, lasts: e.lasts, on: e.on === true, much: e.much === true, speed: L.quick(e.speed), room: typeof e.room === "string" ? e.room : "", lines: list(e.lines) }; }) }));
+      .map(function (e) { return { at: now - e.ago, lasts: e.lasts, on: e.on === true, much: e.much === true, speed: L.quick(e.speed), room: typeof e.room === "string" ? e.room : "", "in": typeof e["in"] === "string" ? e["in"] : "", lines: list(e.lines) }; }) }));
   }
   function fetchAll() {
     asked = true;
@@ -52,7 +59,7 @@
     scene.all.forEach(function (p) { var x = Array.isArray(row) ? row[p.at] : null; if (p.on && typeof x === "number") shares[p.key] = Math.max(0, Math.min(1, x)); });
     if (!tape.length) { born = 1000 * now; first = 0; }
     tape.push({ s: quick.now === "moving" && quick.much ? "M" : STATES[quick.now] || "-", v: shares, c: quick.now === "moving" ? list(quick.clouds) : [], quick: quick.now === "moving" ? quick.speed : null,
-                still: list(quick.still).length > 0, top: most(shares) });
+                still: list(quick.still).length > 0, top: most(shares), lit: v.lit && typeof v.lit === "object" ? { named: quick.now === "moving" && v.lit.named || "", also: quick.now === "moving" ? list(v.lit.also) : [] } : null });
     while (tape.length > KEPT) { tape.shift(); first += 1; }
     if (back !== null && back < first) go(first);
     if (moved && quick.now !== "moving" || !moved && quick.now === "moving") { moved = quick.now === "moving"; R.ask("motion", "past", { events: true }, true).then(function (a) { if (a.ok && a.data) known(a.data.events); }); }
@@ -74,20 +81,37 @@
     back = n; N.scene.tape = { share: share }; N.scene.back = n;
     if (n === null) { plays = false; N.scene.fogs([]); } else N.scene.fogs((tape[Math.round(n) - first] || { c: [] }).c);
     el.classList.toggle("is-back", n !== null);
-    says(); draw(); N.wake();
+    house(); says(); draw(); N.wake();
+  }
+  /* The plan shows whole seconds: it is not made for a new picture with each frame */
+  function house() {
+    var H = window.RadarHome, n = back === null ? null : Math.round(back), row = n === null ? null : tape[n - first], moves = !!row && (row.s === "m" || row.s === "M");
+    if (!H || !H.house || shown === n) return;
+    shown = n; H.house.then(n === null ? null : { moves: moves, hot: moves ? row.v : {}, named: moves && row.lit ? row.lit.named : "", also: moves && row.lit ? row.lit.also : [] });
+  }
+  function called(id) { var H = window.RadarHome; return H && H.name(id) || (typeof rooms[id] === "string" ? rooms[id] : ""); }
+  function listed(names) { return names.length > 1 ? names.slice(0, -1).join(", ") + " " + words.or + " " + names[names.length - 1] : names[0]; }
+  /* In which room it moved then, as it was noted; else the lines, and that nobody noted a room, where one could be known */
+  function where(row) {
+    var also = row.lit ? row.lit.also.map(called).filter(Boolean) : [], name = row.lit ? called(row.lit.named) : "", H = window.RadarHome;
+    if (name) return [L.fill(words.likely, { room: name }) + (also.length ? " " + L.fill(words.also, { rooms: listed(also) }) : ""), true];
+    if (also.length) return [L.fill(words.unsure, { rooms: listed(also) }), true];
+    return [[trembled(row), !row.lit && H && H.rooms().some(function (r) { return r.walk === true; }) ? words.unnoted : ""].filter(Boolean).join(" "), false];
   }
   function says() {
     var there = back !== null, row = there ? tape[Math.round(back) - first] : null, moves = !!row && (row.s === "m" || row.s === "M");
     [f.then, f.now].forEach(function (e) { e.hidden = !there; });
     f.tile.hidden = there; f.play.hidden = !runs() || !there;
     R.text(f.play, plays ? words.pause : words.play);
+    if (f.ends) R.text(f.ends.querySelector(".mo-above"), there ? words.shows : words.drag);
     var text = there ? clock(Math.round(back)) + ", " + L.lasted(last() - back) + " " + words.ago : words.live;
     if (f.time.getAttribute("aria-valuetext") !== text) { f.time.setAttribute("aria-valuetext", text); f.time.setAttribute("aria-valuenow", String(there ? Math.round(back - last()) : 0)); }
     if (!there) return;
     R.text(f["then-word"], !row || row.s === "-" || row.s === "b" || row.s === "u" ? words.unknown : row.s === "p" ? words.paused : moves ? words.moved : row.still ? words.kept : words.quiet);
     f.then.classList.toggle("is-moving", moves);
-    R.text(f["then-lines"], moves ? trembled(row) : "");
-    R.text(f["then-when"], text + (moves && words.speed[row.quick] ? ", " + words.speed[row.quick] : ""));
+    var said = moves ? where(row) : ["", false];
+    R.text(f["then-lines"], said[0]); f["then-lines"].classList.toggle("is-room", said[1]);
+    R.text(f["then-when"], L.fill(words.at, { t: text }) + (moves && words.speed[row.quick] ? ", " + words.speed[row.quick] : ""));
   }
   function trembled(row) {                       /* the lines that were disturbed then, the most disturbed first */
     var names = {}, keys = Object.keys(row.v).filter(function (k) { return row.v[k] > D.LIMIT; }).sort(function (a, b) { return row.v[b] - row.v[a]; });
@@ -122,7 +146,7 @@
     if (none) { g.fillStyle = D.MUTED; g.font = "12.5px " + D.FONT; g.textAlign = "center"; g.fillText(words.none, W / 2, H / 2 + 4); }
     x = back === null ? W - 1 : W - (last() - back + .5) * wide;
     if (back !== null) { g.fillStyle = "rgba(10,14,22,.5)"; g.fillRect(x, 0, W - x, H); }
-    g.fillStyle = back === null ? D.css(D.BOX) : D.INK; g.fillRect(x - 1, 0, 2, H); g.beginPath(); g.arc(Math.max(5, Math.min(W - 5, x)), 5, 5, 0, 7); g.fill();
+    g.fillStyle = D.css(back === null ? D.BOX : D.ROUTER); g.fillRect(x - 1, 0, back === null ? 2 : 3, H); g.beginPath(); g.arc(Math.max(5, Math.min(W - 5, x)), 5, 5, 0, 7); g.fill();
   }
   function moment(e) { var r = f.time.getBoundingClientRect(); return last() - (1 - (e.clientX - r.left) / Math.max(1, r.width)) * KEPT; }
   function key(e) {
@@ -133,7 +157,9 @@
 
   /* For the list of what happened: is a moment (seconds, by the box's clock) still on this strip, and: show it */
   function holds(when) { return runs() && tape.length > 0 && when - born / 1000 >= first; }
-  function watch(when) { go(Math.max(first, when - born / 1000 - 1)); if (back !== null && !plays && !D.still()) play(); }
+  function watch(when) {                         /* it plays from a second before; who wants less motion gets the movement itself, standing still */
+    go(Math.max(first, when - born / 1000 + (D.still() ? 2 : -1))); if (back !== null && !plays && !D.still()) play();
+  }
 
   R.part("motion", {
     init: function (section) {

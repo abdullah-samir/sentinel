@@ -31,8 +31,8 @@ _HERE = Path(__file__).parent
 ARGS_MAX = 8000                            # bytes of a request's arguments
 QUICK = 0.1                                # seconds between two looks while a picture moves
 # The scripts of the page /radar, in the order in which they are loaded.
-RADAR = ("home", "draw", "scene", "ground", "round", "disc", "waves", "log", "show", "house", "house-edit",
-         "cards", "question", "time", "strip", "span", "happened", "inside", "list", "choose", "guide",
+RADAR = ("home", "draw", "scene", "ground", "round", "disc", "waves", "log", "show", "house-draw", "house", "house-edit",
+         "house-list", "cards", "question", "time", "strip", "span", "happened", "inside", "list", "choose", "guide",
          "rooms", "roomlist", "hour", "one", "ears", "phone", "records", "radar", "drawer")
 NOT_RUNNING = "The radio features are switched off (SENTINEL_RADIO=0)."
 
@@ -119,6 +119,24 @@ def ask(engine: Optional[Engine], key: str, verb: str, args: Any, by: str) -> An
     if engine is None:
         return Answer(False, NOT_RUNNING)
     return engine.ask(key, verb, args if isinstance(args, dict) else {}, by)
+
+
+def home_of(engine: Optional[Engine]) -> dict:
+    """The home of now for the page of a saved record: its rooms, its plan and what stands where, by the
+    keys of the page and without any address. {} where there is no plan, or the engine does not answer."""
+    v = view_of(snapshot(engine), "motion")
+    rooms, plan = v.get("rooms"), v.get("plan")
+    if not isinstance(rooms, dict) or not isinstance(plan, dict) or not (rooms.get("home") or {}).get("id"):
+        return {}
+    said = ask(engine, "motion", "plan", {}, "a saved record")
+    if not said.ok or len((said.data or {}).get("rooms") or ()) < 2:
+        return {}
+    points = [p for p in v.get("map", {}).get("points", ()) if p.get("kind") in ("router", "fixed")]
+    return {"id": rooms["home"]["id"], "box": rooms.get("box_id", ""),
+            "rooms": [{k: r[k] for k in ("id", "name")} for r in rooms.get("list", ())],
+            "plan": {k: said.data[k] for k in ("guess", "floors", "rooms", "things")},
+            "things": [{k: t.get(k) or "" for k in ("key", "name", "kind", "in", "ear")}
+                       for t in (*points, *said.data.get("others", ()))]}
 
 
 def _shown(view: dict) -> dict:

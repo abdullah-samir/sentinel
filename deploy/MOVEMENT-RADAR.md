@@ -116,7 +116,7 @@ jamming alarm, the ear check, the address book, and the places that you gave to 
 
 ## Which room
 
-Nobody draws a plan, and nobody types metres. Without any of this the radar says what it always said.
+Nobody has to draw a plan, and nobody types metres. Without any of this the radar says what it always said.
 
 **The rooms of the devices.** In the list under *Devices*, and on a device that you tap in the picture, stands
 the room it is in. It is the same place as on *Assets* and in *Find it*. The room of the box stands above the
@@ -179,6 +179,28 @@ does there. When not a single one is, step 8 of *How it calculates* says so. The
 In a recording that others made of one empty room this doubt took away nearly all false movement: 37 and 65 of
 100 seconds became 1. But of real walks it took up to 8 of 100 looks with four boards, and up to 30 with one
 line alone. Up to 1 was allowed, so it is switched off.
+
+## The plan of the home
+
+The first of the three pictures is a plan: your rooms, and in them the box and every device at its place. As soon as two
+rooms are known the box lays them out by itself. That is a guess, so its walls are dashed. **Edit the plan** makes it yours: drag
+each room to where it lies, stretch it at a corner, let a small room lie over a large one for a corner that is cut out.
+Nothing is measured; a rough sketch is enough. A device whose room is known stands in it by itself; drag it to its exact place if you
+like. All of that can be done by taps alone, with the keys, or as a list without a picture. There can be six floors.
+
+It is saved after every change, and *Undo* takes back fifty steps. *As it was before* goes back to the plan of before this sitting. Two
+pages may edit at once: both changes count. **Save as a file** keeps the plan with the names of rooms and devices, without any address.
+Keep that file: the small backup that may lie on the internet leaves the plan out.
+
+**What is lit.** The room that is likeliest is bright and says "likely"; one or two others may be faint, "or here". A room is only lit
+after a walk that passed its examination; before that only the lines show where something moves, and a room that few lines
+pass is hatched. "6 min ago" stands in a room where it moved within the last hour. A line runs from the device that sends to the
+box or the extra ear that hears it: not a way that somebody walked. While somebody looks back, all of it is amber.
+
+**A tap** on a room says what stands in it and how well the box notices movement there, and it can be watched alone, renamed, joined with
+another one or deleted. A tap on a device shows its lines and its room. A tap on the box shows for all rooms at once how well it notices them.
+
+The plan never takes part in the judgement: with a wrong plan, or none, the radar answers the same.
 
 ## How it calibrates itself
 

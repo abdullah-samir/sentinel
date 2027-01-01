@@ -18,7 +18,7 @@ HOUSE = DRAWER + """
       const words = { ...D.answers }, sent = []; let done = 0;
       const box = async () => { for (let i = 0; i < 9; i++) { await settle(); if (done === asked.length) return;
         const [url, args] = asked[done++], verb = url.split("/").at(-1), all = [].concat(words[verb] || { ok: true });
-        sent.push(verb + " " + args); if (all.length > 1) words[verb] = all.slice(1); reply({ words: "", ...all[0] }); } };
+        sent.push(verb + " " + args); if (all.length > 1) words[verb] = all.slice(1); replies[done - 1]({ words: "", ...all[0] }); } };
 """
 # A browser with a history: `steps` [address, state], `go` as somebody presses back and forward.
 HISTORY = """
@@ -235,6 +235,7 @@ def test_every_place_says_whose_it_is_and_the_files_are_loaded(section):  # noqa
     assert sheets == ["radar", "radar-shared", "radar-house", "radar-rooms"]
     scripts = re.findall(r'src="/static/js/radar/([\w-]+)\.js', page)
     assert tuple(scripts) == RADAR and scripts.index("home") < scripts.index("house") and scripts[-1] == "drawer"
-    assert "radar-house" not in (STATIC.parent / "templates" / "radar_record.html").read_text(encoding="utf-8"), "until P1 puts the plan there"
+    record = (STATIC.parent / "templates" / "radar_record.html").read_text(encoding="utf-8")
+    assert "radar-house.css" in record and "radar-rooms" not in record, "a saved record has the plan, and no drawer"
     [shown] = find(section(of(House().scene("2")))[0], mo="rooms")
     assert text(shown).startswith("Living room Noticed in 41 of 45 seconds on your walk.") and shown[2][0][1]["data-id"] == "r1a2b3c"

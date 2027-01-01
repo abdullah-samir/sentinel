@@ -143,13 +143,14 @@
       R.each(el.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       if (!f.guide) { el = null; return; }
       words = JSON.parse(f.top.dataset.words).guide;
-      [f.look, f.look2].forEach(function (b) { b.disabled = false; b.addEventListener("click", function () { set("round"); }); });
+      [f.look].forEach(function (b) { b.disabled = false; b.addEventListener("click", function () { set("round"); }); });
       f.teach.disabled = false; f.teach.addEventListener("click", function () { set("teach"); });
       R.each([f.test, f["exact-test"]].filter(Boolean), function (b) { b.disabled = false; b.addEventListener("click", function () { set("test"); }); });
       f["guide-end"].addEventListener("click", close);
       f["guide-go"].addEventListener("click", function () { ask("round"); });
       f["numbers-more"].addEventListener("click", function () { most = 6; draw(); });
       f["teach-rooms"].addEventListener("click", function () { close(); el.dispatchEvent(new CustomEvent("walk-open")); });
+      el.addEventListener("look-open", function () { set("round"); });
       el.addEventListener("teach", function () { set("teach"); }); el.addEventListener("walk", function () { if (open) set(""); });
       f.forget.addEventListener("click", function () { if (window.confirm(words.teach.sure)) ask("teach_forget"); });
       f.guide.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.preventDefault(); close(); } });

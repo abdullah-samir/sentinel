@@ -1316,10 +1316,11 @@ class House:
         lead, name = self._thing(args), clean(args.get("name"))
         if not lead or lead == BOX:
             return Answer(False, words.NOT_NOW)
-        if "was" in args and args["was"] != self.first(lead, "name"):
+        was = self.first(lead, "name")
+        if "was" in args and args["was"] != was:
             return Answer(False, CHANGED)
         self.things[lead].name = name
-        return Answer(True, f"It is called {self.title(self.row(lead))} now.")
+        return Answer(True, f"It is called {self.title(self.row(lead))} now.", {"was": was})
 
     def _do_more(self, args: Dict[str, Any]) -> Answer:
         lead, on = self._thing(args), args.get("on") is True
@@ -1452,6 +1453,9 @@ class House:
                 who += "0123456789abcdefghijklmnopqrstuvwxyz"[ids.index(named)] if named else "-"
                 also += "".join(["0123456789abcdefghijklmnopqrstuvwxyz"[ids.index(x)] for x in others][:3]).ljust(3, "-")
             used += ids
+            if part.get("points"):                                     # several lines of one device say under which one it is shown
+                part = {**part, "points": [{**p, "one": self.row(p["key"])} if p and p["key"] in self.things and len(self.lines(self.row(p["key"]))) > 1 else p
+                                           for p in part["points"]]}
             parts.append({**part, "home": self.here, **({} if self.noted == "before" else {
                 "in": ids, "who": who.rstrip("-"), "also": also.rstrip("-"), "rooms": self._names(ids)})})
         told = [{**e, "in": self._in_at(e["at"], e["lasts"])} for e in data["events"]]
