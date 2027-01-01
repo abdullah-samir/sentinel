@@ -227,10 +227,12 @@
     Object.keys(CARDS).forEach(function (k) { show(f[CARDS[k]], k === kind); });
     show(f.cards, true); el.classList.toggle("has-card", true); if (f.cards.scrollTop) f.cards.scrollTop = 0;
     if (H.house) { H.house.grades(kind === "box"); H.house.select(kind === "dot" ? "" : id); }
+    tall();
     if (kind === "thing" && window.RadarNow) window.RadarNow.mark(id);
     if (!was) steps().over("card", function () { close(true); });
     f[TITLE[kind]].focus({ preventScroll: true });
   }
+  function tall() { if (open) el.style.setProperty("--card-h", Math.round(f.cards.getBoundingClientRect().height) + "px"); }          /* a message stands above it, never on its buttons */
   function again() { if (open) f[TITLE[open.kind]].focus({ preventScroll: true }); }
   function close(told) {                         /* told: Escape or the back gesture have closed it */
     var was = open, held = f.cards.contains(document.activeElement);
@@ -263,6 +265,7 @@
       R.each(section.querySelectorAll("[data-mo]"), function (e) { if (/^(cards|house-top|top|rail)$/.test(e.dataset.mo)) f[e.dataset.mo] = e; });
       if (!f.cards || !f["house-top"]) return;
       R.each(f.cards.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
+      if (window.ResizeObserver) new window.ResizeObserver(tall).observe(f.cards);
       el = section; words = JSON.parse(f["house-top"].dataset.words); today = JSON.parse(f.top.dataset.words);
       el.addEventListener("tapped", tapped); el.addEventListener("tab", function () { close(); }); el.addEventListener("guide", function () { if (el.dataset.guide) close(); }); el.addEventListener("choosing", function (e) { if (e.detail.picks) close(); });
       ["room", "card", "box", "dot"].forEach(function (n) { on(n + "-close", function () { close(); }); });

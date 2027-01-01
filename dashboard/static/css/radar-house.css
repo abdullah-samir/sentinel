@@ -190,6 +190,8 @@
   .rd-live.is-back[data-view=""] .rd-time>.rd-far{visibility:hidden} .rd-live.is-back[data-view=""] .rd-back{top:8px;right:8px}                       /* looking back: its buttons stand where the time spans stood, so nothing moves and nothing lies under the bar */
   .rd-live[data-tab=plan][data-view=""]:not(.has-ask):has(.rd-floors:not([hidden])) .rd-last,.rd-live.has-ask[data-tab=plan][data-view=""]:not(.is-back) .rd-time{display:none}}             /* a house with floors: what happened waits in History; a question: the last ten minutes wait until it is answered */
 
+/* where a card lies at the lower edge, the message of the page stands above it, so "Undo" and the buttons of the card are all free */
+@media (max-width:900px),(max-height:599px){.rd-live.has-card[data-view=""]:not([data-mode=edit]) .rd-said{bottom:calc(84px + var(--card-h,240px) + env(safe-area-inset-bottom))}}
 @media screen and (max-width:380px){.rd-sel>button:not(.rd-x){padding:0 8px} .rd-sel-name{font-size:15px}}
 
 /* ---- 7. a low window: a card lies on the picture ---- */
