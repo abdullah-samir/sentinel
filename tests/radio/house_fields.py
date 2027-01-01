@@ -189,7 +189,7 @@ FIELDS: Tuple[F, ...] = (
     F("lit.named", "room | ''", "L"),
     F("lit.also", "list", "L"),
     F("lit.also[]", "room", "L"),
-    F("ago", "object", "L"),                                           # seconds since it was named, one hour at most
+    F("ago", "object", "L"),                                           # seconds since it was named, in steps of 30, one hour at most
     F("ago{}", "count", "L", "room"),
     F("few", "list", "L"),
     F("few[]", "room", "L"),
