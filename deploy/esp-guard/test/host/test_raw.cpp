@@ -277,7 +277,8 @@ static void more_where_it_is_asked_for() {
   const double beam = t.rows[300] - t.late_rows[300], after = t.late_rows[300] / 5.;
   CHECK(beam > 5 * 85 + 4 * 20, "%.0f rows until a second after the beam", beam);
   CHECK(after > 20 && after < 35, "%.1f a second after its end", after);
-  CHECK(t.samples[300] <= 11 * 34, "the board's own scores must not know of it: %ld samples",
+  // 166 to 196 in 24 runs, and 358 to 384 if they did
+  CHECK(t.samples[300] <= 260, "the board's own scores must not know of it: %ld samples",
         t.samples[300]);
   for (int d = 100; d < 106; d++) CHECK(t.rows[static_cast<uint32_t>(d)] > 16 * 12 * .6);
 
