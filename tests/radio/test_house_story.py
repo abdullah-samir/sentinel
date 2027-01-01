@@ -240,8 +240,8 @@ def a_wrong_tap(h: House) -> None:
     desk, kitchen, flat = h.id("Desk"), h.id("Kitchen"), mind.flats[home]
     h.does("home_same")
     mind.of[OFFICE] = home
-    mind.flats[home] = Flat({**flat.rooms, desk: "Desk"}, {**flat.gone, kitchen: "Kitchen"}, flat.stands, flat.names, flat.plan,
-                            flat.watched, flat.likely)
+    mind.flats[home] = Flat({**flat.rooms, desk: "Desk"}, {**flat.gone, kitchen: h.ids[home, "Kitchen"]}, flat.stands, flat.names,
+                            flat.plan, flat.watched, flat.likely, {**flat.called, **mind.flats[office].called})
     mind.out[OFFICE], mind.more[OFFICE] = list(mind.out[HOME]), list(mind.more[HOME])
     h.learned().run(2)
     assert h.wrong() == []
@@ -268,13 +268,7 @@ def rooms_change(h: House) -> None:
 
 def what_was_deleted_is_back(h: House) -> None:
     for name in ("Attic", ODD):
-        id_ = h.id(name)
-        h.does("room_back", id=id_)
-        del h.mind.flat.gone[id_]
-        rooms = {**h.mind.flat.rooms, id_: name}
-        order = [r["id"] for r in h.view["rooms"]["list"]]
-        h.mind.flat.rooms = {k: rooms[k] for k in order}
-        h.learned()
+        h.room_comes_back(h.id(name))
 
 
 def the_ear_goes(h: House) -> None:
@@ -347,10 +341,11 @@ PARTS = 8
 
 @pytest.mark.parametrize("part", range(PARTS))
 def test_after_a_power_cut_nothing_is_missing_whichever_write_was_the_last(told, part):
+    """Every second time the clock has gone back by an hour, and nobody has set it yet."""
     card, _ = told
     found = {}
     for cut in card.cuts[part::PARTS]:
-        box = House.after(cut)
+        box = House.after(cut) if (cut.n // PARTS + part) % 2 else House.after(cut, -3600.0, False)
         lost = card.lost(cut, box.says()) + form(box)
         box.lab.engine.close()
         if lost:

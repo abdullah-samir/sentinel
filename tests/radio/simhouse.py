@@ -70,11 +70,30 @@ class Flat:
     """One home of his."""
     rooms: Dict[str, str] = field(default_factory=dict)                # id -> name, in his order
     gone: Dict[str, str] = field(default_factory=dict)                 # id -> into which room, "" for deleted
-    stands: Dict[str, str] = field(default_factory=dict)               # device -> room
+    stands: Dict[str, str] = field(default_factory=dict)               # device -> the room into which he has put it
     names: Dict[str, str] = field(default_factory=dict)
     plan: Any = None                                                   # floors, rooms, things
     watched: Tuple[str, ...] = ()
     likely: bool = False
+    called: Dict[str, str] = field(default_factory=dict)               # of every room that there ever was
+
+    def now(self, room: str) -> str:
+        """What has become of it: itself, the room of which it is a part, or "" when it was deleted."""
+        while room in self.gone:
+            room = self.gone[room]
+        return room if room in self.rooms else ""
+
+    def drawn(self) -> Any:
+        """The plan as it is shown. A room that is a part of one that lies nowhere gives that one its place."""
+        if self.plan is None:
+            return None
+        rooms, things, to = dict(self.plan["rooms"]), dict(self.plan["things"]), {}
+        for r in self.plan["rooms"]:
+            new = self.now(r)
+            if new and new not in self.plan["rooms"]:
+                rooms[new], to[r] = self.plan["rooms"][r], new
+        return {"floors": self.plan["floors"], "rooms": rooms, "things": {
+            k: [to.get(x[0], x[0]), *x[1:]] for k, x in things.items()}}
 
 
 @dataclass
@@ -97,16 +116,17 @@ class Mind:
     def remembers(self) -> Dict[str, Any]:
         """Row by row, in the form of :meth:`House.says`."""
         flat, spot = self.flat, self.spot
-        plan = flat.plan and {**flat.plan, "rooms": {r: x for r, x in flat.plan["rooms"].items() if r in flat.rooms},
-                              "things": {k: x for k, x in flat.plan["things"].items() if x[0] in flat.rooms and x[0] == (
-                                  spot.room if k == "box" else flat.stands.get(k))}}
-        ear = flat.rooms.get(flat.stands.get(EAR, ""))         # what it is called follows its room
+        stands, plan = {k: flat.rooms[now] for k, r in flat.stands.items() if (now := flat.now(r))}, flat.drawn()
+        plan = plan and {**plan, "rooms": {r: x for r, x in plan["rooms"].items() if r in flat.rooms},
+                         "things": {k: x for k, x in plan["things"].items() if x[0] in flat.rooms and x[0] == flat.now(
+                             spot.room if k == "box" else flat.stands.get(k, ""))}}
+        ear = stands.get(EAR)                                  # what it is called follows its room
         return deepcopy({
-            "rooms": list(flat.rooms.items()), "deleted": flat.gone,
-            "in rooms": {k: flat.rooms[r] for k, r in flat.stands.items() if r in flat.rooms}, "plan": plan,
-            "names": {**flat.names, **({EAR: f"Radar ear, {ear}"} if ear else {})}, "one device": sorted(self.one), "watched": (list(flat.watched), flat.likely),
+            "rooms": list(flat.rooms.items()), "deleted": {r: flat.called[into] if into else "" for r, into in flat.gone.items()},
+            "in rooms": stands, "plan": plan,
+            "names": {**flat.names, **({EAR: f"Radar ear, {ear}"} if ear else {})}, "one device": sorted(self.one), "watched": (list(dict.fromkeys(filter(None, map(flat.now, flat.watched)))), flat.likely),
             "left out": sorted(self.out.get(self.net, ())), "asked more": sorted(self.more.get(self.net, ())),
-            "room of the box": spot.room, "directions": (spot.angles, spot.north), "put by hand": spot.hand,
+            "room of the box": flat.now(spot.room), "directions": (spot.angles, spot.north), "put by hand": spot.hand,
             "asks how it faces": spot.faces, "walk": spot.walk, "walk that is not over": self.waits, "tests": spot.tests,
             "lessons": spot.taught, "neighbours": spot.beside, "questions put away": sorted(self.away),
             "records": sorted(self.records)})
@@ -114,10 +134,12 @@ class Mind:
 
 # --- the card, and the power ----------------------------------------------------------------------------------
 class World(NamedTuple):
-    """Where the box is, and when."""
+    """Where the box is, and when. ``clock``: does it know the time of day? It has no clock of its own, and after a start
+    it goes on with the time of the last one until somebody tells it."""
     net: str = HOME
     spot: str = "Study"
     at: float = START
+    clock: bool = True
 
 
 class Cut(NamedTuple):
@@ -212,6 +234,8 @@ class House(Walker):
         finally:
             helpers.START = kept
         lab.board._listen = lambda passed: None
+        if not world.clock:
+            lab.engine.clock_set = Path(root) / "nobody has set it"
         lab.signals = self.worker(lab)
         self.macs = [lamp(n) for n in range(LAMPS)]
         self.louder = louder if louder is not None else {m.lower(): ROOMS[n % 3] for n, m in enumerate(self.macs)}
@@ -224,9 +248,9 @@ class House(Walker):
         self.run(.5).listens().run(2.5)
 
     @classmethod
-    def after(cls, cut: Cut) -> "House":
-        """The power is back, and the card has what was on it when it went."""
-        box = cls(cut.root, cut.world)
+    def after(cls, cut: Cut, late: float = 0.0, clock: bool = True) -> "House":
+        """The power is back, and the card has what was on it when it went. ``late``: seconds by which the clock is wrong."""
+        box = cls(cut.root, cut.world._replace(at=cut.world.at + late, clock=clock))
         return box.until(lambda: not box.view["rooms"]["busy"], 20)
 
     # --- the world ------------------------------------------------------------------------------------------
@@ -406,10 +430,20 @@ class House(Walker):
     def makes(self, *names: str) -> "House":
         for name in names:
             id_ = self.does("room_add", name=name).data["id"]
-            self._flat().rooms[id_] = name
+            flat = self._flat()
+            if id_ in flat.gone:                               # he has deleted it before, and it is back with all of its own
+                self._is_there(id_)
+            flat.rooms[id_] = flat.called[id_] = name
             self.ids[self.mind.of[self.mind.net], name] = id_
             self.learned()
         return self
+
+    def _is_there(self, id_: str) -> None:
+        """It was deleted or a part of another one. Its place in the list is that which it had."""
+        flat = self.mind.flat
+        del flat.gone[id_]
+        rooms = {**flat.rooms, id_: flat.called[id_]}
+        flat.rooms = {r["id"]: rooms[r["id"]] for r in self.view["rooms"]["list"]}
 
     def puts(self, device: Any, room: str) -> "House":
         """A device into a room, "box": the room was wrong; "" into none."""
@@ -432,7 +466,7 @@ class House(Walker):
         flat, said = self._flat(), {"rooms": {self.id(r): x for r, x in rooms.items()}}
         said["things"] = {str(k): [self.id(x[0]), *x[1:]] for k, x in things.items()}
         rev = self.does("plan").data["rev"]
-        old = flat.plan or {"floors": [["f1", "Ground floor"]], "rooms": {}, "things": {}}
+        old = flat.drawn() or {"floors": [["f1", "Ground floor"]], "rooms": {}, "things": {}}
         floors = floors or old["floors"]
         self.does("plan_put", rev=rev, floors=floors, rooms=said["rooms"],
                   things={self.key(k): x for k, x in said["things"].items()})
@@ -455,20 +489,21 @@ class House(Walker):
         flat, id_ = self.mind.flat, self.id(name)
         if into:
             self.does("room_join", id=id_, into=self.id(into), sure=True)
-            flat.stands = {k: self.id(into) if r == id_ else r for k, r in flat.stands.items()}
         else:
             self.does("room_gone", id=id_, sure=True)
         del flat.rooms[id_]
-        flat.gone[id_] = into
-        flat.watched = tuple(r for r in flat.watched if r != id_)
-        if self.mind.spot.room == id_:
-            self.mind.spot.room = self.id(into) if into else ""
+        flat.gone[id_] = self.id(into) if into else ""
+        return self.learned()
+
+    def room_comes_back(self, id_: str) -> "House":
+        self.does("room_back", id=id_)
+        self._is_there(id_)
         return self.learned()
 
     def room_is_called(self, name: str, new: str) -> "House":
         flat, id_ = self.mind.flat, self.id(name)
         self.does("room_name", id=id_, name=new)
-        flat.rooms[id_] = new
+        flat.rooms[id_] = flat.called[id_] = new
         self.ids[self.mind.of[self.mind.net], new] = id_
         return self.learned()
 
@@ -490,7 +525,8 @@ class House(Walker):
         part.trial.results["alone"] = (9, 10)
         assert part._keep_stand()
         spot.tests, spot.beside = {"alone": (9, 10)}, True
-        self.learned().teaches(8)
+        self._lessons = self.__dict__.get("_lessons", 7) + 1           # no two places have the same examples
+        self.learned().teaches(self._lessons)
         spot.taught = True
         return self.learned().run(1)
 
