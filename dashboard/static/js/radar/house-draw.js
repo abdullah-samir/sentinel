@@ -224,7 +224,7 @@ window.RadarHouse = (function () {
     function room(id, g) {
       var r = S.rooms[id], q = rect(id), x = q[0], y = q[1], w = q[2], h = q[3], k = me.k, most = k >= 40 ? 16 : k >= 26 ? 14.5 : k >= 17 ? 12.5 : 11;
       function edge(s) { return w < 90 ? 5 : s >= 14 ? 12 : 8; }
-      var size = [most, 12.5, 11].filter(function (s) { return s <= most && wide(r.name, s, true) <= w - 2 * edge(s); })[0] || (w < 110 ? 11 : most), small = size >= 14 ? 12.5 : 11;          /* smaller letters before a name is cut */
+      var size = [most, 12.5, 11].filter(function (s) { return s <= most && wide(r.name, s, true) + 4 <= w - 2 * edge(s); })[0] || (w < 110 ? 11 : most), small = size >= 14 ? 12.5 : 11;          /* smaller letters before a name is cut */
       var side = edge(size), upright = h > 1.6 * w && wide(r.name, size, true) > w - 2 * side && w > size + 10, eye = has(V.watched, id) ? 26 : 0;
       var two = !upright && h > size + small + 16, pad = Math.min(side, Math.max(4, (h - size - small - 7) / 2)), said, long, W, H = size + (two ? small + 6 : 0), spot = null, one = false, n = {};
       function place(W_, H_, more) {             /* [x, y, does it end there?, what speaks against it, one line?] */
