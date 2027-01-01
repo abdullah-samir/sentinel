@@ -249,6 +249,18 @@ def test_an_answer_that_opens_nothing_goes_to_the_box(radar, scene, yes, sends):
 
 
 @needs_node
+@pytest.mark.parametrize("wide", [390, 1536])
+def test_the_three_sentences_of_the_first_visit_wait_on_a_phone_until_the_question_is_answered(radar, wide):
+    """Together they left nothing of the picture, and the numbers on it belong to the sentences."""
+    out = radar(House().scene("4"), ASKED + """const all = {}; globalThis.localStorage = { getItem: k => all[k] || null, setItem(k, v) { all[k] = v; } };
+      const out = [], now = async q => { await turn({ ...D.view, question: q }, D.pulse); out.push([!!strip(), shown("tips")]); };
+      at("tabs").children.filter(b => b.dataset.tab === "sonar")[0].click(); await now(D.view.question); await now(null); await now(D.view.question); await now(null);
+      press("tips-go"); await now(null); return out;""", wide=wide)
+    beside = wide > 900
+    assert out == [[True, beside], [False, True], [True, beside], [False, True], [False, False]]
+
+
+@needs_node
 def test_what_is_told_after_an_answer_stands_above_the_next_question(radar):
     """"Then this is a new place for the box." lay on the buttons of "In which room does this box stand?" on a phone."""
     out = radar(House().scene("7"), """return [at("said").style.getPropertyValue("--ask-h")];""")
@@ -525,6 +537,22 @@ def test_an_undo_that_somebody_else_has_overtaken_changes_nothing_and_says_so(ed
     out = edited(House().scene("1"), f"""press_key("ArrowRight", room("{KITCHEN}")); await saved(); ctrl("z"); await saved(); return [puts().at(-1)[1].was, plan_().rooms["{KITCHEN}"].at, at("said-words").textContent, at("edit-undo").disabled];""",
                  {"plan_put": [{"ok": True, "data": {"rev": 15}}, {"ok": False, "words": "It was changed somewhere else meanwhile.", "data": whole_}]})
     assert out == [{"rooms": {KITCHEN: ["f1", 11, 0, 6, 4]}}, [20, 0, 6, 4], "It was changed somewhere else meanwhile.", True]
+
+
+@needs_node
+def test_an_undo_leaves_alone_what_the_page_has_already_taken_over_from_another_one(edited):
+    """Two seconds after somebody else had moved the same room the plan here showed it, and "Undo" put it back without a word."""
+    h = House().scene("1")
+    for rev, room, at in ((14, STUDY, (1, 6, 7, 4)), (15, KITCHEN, (11, 0, 6, 4)), (16, KITCHEN, (11, -1, 6, 4))):
+        assert h.ask("plan_put", rev=rev, rooms={room: ["f1", *at]}).ok
+    out = edited(House().scene("1"), f"""const out = [], now = () => ["{KITCHEN}", "{STUDY}"].map(r => plan_().rooms[r].at);
+      press_key("ArrowRight", room("{STUDY}")); await saved(); press_key("ArrowRight", room("{KITCHEN}")); await saved(); out.push(now());
+      words.plan = D.theirs; for (let i = 0; i < 4; i++) await turn(D.later); out.push(now()); const n = puts().length;
+      ctrl("z"); await saved(); out.push(now(), at("said-words").textContent, puts().length - n); ctrl("z"); await saved(); out.push(now(), puts().at(-1)[1].rooms, at("edit-undo").disabled); return out;""",
+                 later=h.view(), theirs=plan(h))
+    assert out[0] == [[11, 0, 6, 4], [1, 6, 7, 4]] and out[1] == [[11, -1, 6, 4], [1, 6, 7, 4]], "the page has what the other one did"
+    assert out[2:5] == [out[1], "It was changed somewhere else meanwhile.", 0]
+    assert out[5] == [[11, -1, 6, 4], [0, 6, 7, 4]] and out[6] == {STUDY: ["f1", 0, 6, 7, 4]} and out[7] is True, "the step before it was about another room"
 
 
 @needs_node

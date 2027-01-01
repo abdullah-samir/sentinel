@@ -126,7 +126,7 @@ class PlanOrders(Orders):
 
     def _question_plan(self, run: Optional[Run]) -> List[Tuple[int, Question]]:
         self._plan_look()
-        if not self.places.net or self.walk.walking or self._plan_now is not None:
+        if not self.places.net or self.walk.walking or self._plan_now is not None or self._home_open():
             return []
         say, yes = (GUESSED, "Edit") if len(self._plan_here) > 1 else (DRAW, "Begin")
         return [(RANKS["plan"], Question("plan", say, yes, LATER, opens="plan"))]

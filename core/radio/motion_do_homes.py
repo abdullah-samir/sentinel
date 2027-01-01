@@ -40,6 +40,12 @@ class HomeOrders(Orders):
         return [(RANKS["home"], Question("home", words.NEW_PLACE, words.SAME_HOME, words.ANOTHER, answer=lambda yes:
                                          self._do_home_same({}) if yes else self._do_home_new({})))]
 
+    def _home_open(self) -> bool:
+        """The box is behind this router for the first time, and has not finished looking whether it is one of the homes
+        that it knows. Whoever drew his rooms now would draw the old home a second time, and would not be asked any more."""
+        book = self._rooms_book
+        return self._homes_looks < LOOKS and bool(book.new and book.others())
+
     # --- is it one of the homes? -----------------------------------------------------------------
     def _compare_homes(self, run: Optional[Run]) -> None:
         """Three devices at least that stand in rooms of one home are here, and they are more than half of all

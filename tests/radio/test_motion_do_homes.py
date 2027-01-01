@@ -166,6 +166,16 @@ def test_where_no_other_home_is_known_nothing_is_asked(tmp_path):
     assert not lab.do("home_gone", sure=True).ok and lab.names() == ["Lab"]
 
 
+def test_nobody_is_asked_to_draw_a_place_before_it_is_known_whether_it_is_a_new_one(box):
+    """In the first minute behind a new router the page asked "Draw your place from its rooms". Whoever began had his home
+    twice, and was not asked any more whether it is the old one."""
+    goes(box, NEW, LAMP, CAMERA)
+    assert question(box) not in ("plan", "home")
+    box.run(45)
+    assert question(box) == "home"
+    assert box.do("answer", id="home", yes=False).ok and question(box) == "plan"
+
+
 # --------------------------------------------------------------------------- what was made there meanwhile
 def test_rooms_made_meanwhile_move_into_the_home(box):
     ids = {n: box.id(n) for n in box.names()}

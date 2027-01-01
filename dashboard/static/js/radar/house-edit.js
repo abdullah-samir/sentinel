@@ -158,9 +158,13 @@
     draw(); says = typeof says === "function" ? says() : says; if (loud) H.say(says); else R.text(f["edit-told"], says); soon();
     return true;
   }
+  /* A step is taken back only where everything still stands as it has left it: what somebody did to the same thing on another page, and
+     what this page has already taken over from there, stays */
+  function stands_as(d) { var now = clone(S); apply(now, d); return !diff(S, now); }
   function step(from, to, way, says) {
     var x = from.pop();
     if (!x) return;
+    if (!stands_as(x[way === "back" ? "forth" : "back"])) { unask(); draw(); H.say(words.changed); return; }
     to.push(x); unask(); apply(S, x[way]); careful = true;
     x = S.rooms[S.things[V.sel] ? S.things[V.sel].room : V.sel]; if (!x || !x.at) V.sel = "";                       /* what is not on the plan any more is not chosen either */
     if (!S.floors.some(function (q) { return q[0] === V.floor; })) V.floor = S.floors[0][0];

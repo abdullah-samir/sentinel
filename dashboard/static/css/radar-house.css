@@ -67,8 +67,8 @@
 .rd-live.has-ask [data-mo=hint]{display:none}                                                                                                     /* one thing at a time: the question first, what else would help afterwards */
 .rd-live .mo-tile:not(.is-moving) .r-big{color:var(--ink)} .rd-live .mo-tile .r-big{overflow-wrap:anywhere}
 .rd-live .is-calm .rd-sure:not([hidden]){grid-template-columns:auto 84px minmax(0,1fr)} @media (min-width:1101px){.rd-live .is-moving .rd-sure:not([hidden]){grid-template-columns:auto 84px minmax(0,1fr)}}
-/* beside the plan two grey sentences are too many while nothing moves */
-.rd-live[data-tab=plan] .is-calm .rd-first dd:is([data-mo=named],:has(>[data-mo=many])){display:none}
+/* "No line is disturbed now" and "Nothing to count now" say "Quiet now" twice more */
+.rd-live .is-calm .rd-first dd:is([data-mo=named],:has(>[data-mo=many])){display:none}
 /* the ONE question of the box: the shared .rd-ask, a little smaller */
 .rd-last{display:grid;gap:14px} .rd-one{gap:10px;padding:13px 14px 14px;background:rgba(17,25,40,.94)} .rd-one>p b{font-size:16px;line-height:1.3;overflow-wrap:anywhere} .rd-one>p+p{margin-top:-7px;font-size:13.5px;line-height:1.45}
 .rd-one .r-acts{margin:2px 0 0} .rd-one .r-acts .btn{flex:0 1 auto;min-height:38px;margin:0;padding-inline:16px}
