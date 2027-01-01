@@ -24,7 +24,7 @@ from core.radio.motion_one import Row
 from core.radio.motion_people import Teacher
 from core.radio.motion_round import LookRound
 from core.radio.motion_run import AGAIN_S, LATER, RANKS, TAUGHT, Orders, Question, Run
-from core.radio.motion_stands import ASK, LATE_S, SAME, SOON_S, Stand, carried, there, which
+from core.radio.motion_stands import ASK, LATE_S, SAME, SAME_DB, SOON_S, Stand, apart, carried, there, which
 from core.radio.parts import Answer
 
 log = logging.getLogger("sentinel.radio")
@@ -319,12 +319,21 @@ class StandOrders(Orders):
         place, how = which(places, {k: v for k, v in now.items() if k != router}, waited, lead)
         if here.room and how != SAME:                  # he is believed; but from ``before`` it was carried away
             place, how = there([s for s in places if s.room and s.id != here.before], now, waited, lead), SAME
+            if place is None:                          # or was it not? Where few devices tell a place only he knows
+                place, how = self._never_left(places, now), ASK
         self._perhaps = place.id if place and how == ASK else ""
         if place and how == SAME:
             log.info("movement radar: the box is back at a place that it knows")
             self.stands.sure(place)
             self._back(run, place)
             self.news = say.back(self._room_of(place), bool(place.walk)), self.box.mono()
+
+    def _never_left(self, places: List[Stand], now: Dict[str, int]) -> Optional[Stand]:
+        """The place from which the box came, when it stands in this room as well and everybody arrives as there: somebody
+        said "I carried it" or "Yes" by mistake. Else nothing would ever bring back what was learned there."""
+        before = next((s for s in places if s.id == self.stand.before), None)
+        off = apart(before.stood, now, self.things.lead) if before else []
+        return before if off and sum(off) / len(off) <= SAME_DB else None
 
     def _back(self, run: Optional[Run], place: Stand, faces: bool = False, must: bool = False) -> bool:
         """The box stands at this old place, with the strengths of now. ``faces``: nobody has carried it, so it faces

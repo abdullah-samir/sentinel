@@ -407,6 +407,22 @@ def test_carried_to_another_spot_of_the_same_room(box):
     assert box.rooms() == ["Study"], "the desk waits while the box stands on the shelf"
 
 
+def test_i_carried_it_by_mistake_where_few_devices_tell_a_place(make):
+    """Two lamps never say for certain that it is the old place. So he is asked, or what it learned there would wait for ever."""
+    box = make(devices=2).learns()
+    study, learned = box.stand, box.has()
+    assert box.ask("box_room", id=box.room("Kitchen"), carried=True).ok
+    box.run(12)
+    assert box.ask("box_room", id=box.room("Study")).ok and box.stand is not study
+    box.until(lambda: asks(box, "same"), 2 * LATE)
+    assert box.question["say"] == "Does the box stand in Study again?" and box.answer("same").ok
+    assert box.stand is study and box.stand.walk == learned["walk"] and box.rooms() == []
+    # Really carried, to another spot of the same room: nobody asks, and the desk waits.
+    assert box.ask("box_room", id=box.room("Study"), carried=True).ok
+    box.to("Kitchen").run(MOVED + 2 * LATE)
+    assert box.stand is not study and not asks(box, "same") and box.rooms() == ["Study"]
+
+
 def test_the_room_was_wrong_changes_the_room_and_nothing_else(box):
     said = box.ask("box_room", id=box.room("Attic"))
     assert said.ok and said.words == "The box stands in Attic now."
