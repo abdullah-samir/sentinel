@@ -144,7 +144,9 @@ def test_the_examples_survive_a_restart_but_count_only_when_the_box_stands_there
     assert not again.check({"a": -50}) and again.here is None  # one device proves nothing
     assert not again.check({"a": -52, "b": -58}) and again.here
     moved = Teacher(stored)
-    assert moved.check({"a": -70, "b": -75, "c": -70}) and not moved.taught
+    moved.check({"a": -70, "b": -75, "c": -70})
+    assert moved.here is False and moved.written() == again.written(), "they wait for the place where they were made"
+    assert moved.begin("people", 1, 0.0).turn == 1 and not moved.taught        # who teaches here teaches this place
 
 
 @pytest.mark.parametrize("stored", [None, [], "x", {"people": 5}, {"people": [[1, 1]]}, {

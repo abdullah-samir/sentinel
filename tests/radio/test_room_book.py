@@ -279,3 +279,125 @@ def test_what_is_written_can_be_read_again(config):
     book = book_.load(config)
     assert book.took == ("w1a2b3c",) and book.homes[0].own
     assert book_.book_of(json.loads(json.dumps(book_.written(book)))) == book
+
+
+# --------------------------------------------------------------------------- a new router, another place, a mistake
+def test_a_first_room_in_a_new_network_leaves_open_whose_it_is(config):
+    assert book_.load(config).new and book_.load(config).others() == []
+    kitchen = book_.add(config, "Kitchen")                 # the first home of all: there is nothing to ask
+    assert not book_.load(config).new
+    book_.enter(config, OFFICE)
+    assert book_.load(config).new and [h.id for h in book_.load(config).others()] == [kitchen.home]
+    lab = book_.add(config, "Lab")
+    assert book_.load(config).new and book_.load(config).here == lab.home != kitchen.home
+    assert book_.home_for(config, own=True).own and not book_.load(config).new         # "Another place"
+    assert not book_.book_of(json.loads(json.dumps(book_.written(book_.load(config))))).new
+
+
+def test_a_network_joins_a_home_with_all_that_was_made_there(config):
+    kitchen, hall = book_.add(config, "Kitchen"), book_.add(config, "Hall")
+    book_.enter(config, OFFICE)
+    second, attic, store = (book_.add(config, n) for n in ("kitchen", "Attic", "Store"))
+    book_.delete(config, store.id, 5.0)
+    book_.join(config, attic.id, second.id, 6.0)
+    book = book_.same(config, kitchen.home, 9.0)
+    assert names(config) == ["Kitchen", "Hall"] and len(book.homes) == 1 and book.homes[0].nets == (HOME, OFFICE)
+    assert book.now(second.id) == book.now(attic.id) == kitchen.id and book.now(store.id) == ""
+    assert {r.id for r in book.deleted()} == {second.id, attic.id, store.id}
+    assert book_.same(config, kitchen.home) == book and not book.new
+    book_.back(config, store.id)
+    assert names(config) == ["Kitchen", "Hall", "Store"]
+    with pytest.raises(NotDone, match="There is no such place"):
+        book_.same(config, "h999999")
+    assert book_.load(config).room(hall.id).home == kitchen.home
+
+
+def test_a_network_that_was_taken_for_the_home_leaves_it_with_its_rooms(config):
+    kitchen, hall = book_.add(config, "Kitchen"), book_.add(config, "Hall")
+    with pytest.raises(NotDone):
+        book_.apart(config, (), ())                        # its only router: it has a home of its own already
+    book_.enter(config, OFFICE)
+    book_.same(config, kitchen.home)
+    lab, desk, den = (book_.add(config, n) for n in ("Lab", "Desk", "Den"))
+    book_.join(config, desk.id, lab.id)
+    book_.delete(config, den.id)
+    book_.delete(config, hall.id)
+    new, left = book_.apart(config, {lab.id, kitchen.id}, {kitchen.id}, 9.0)
+    book = book_.load(config)
+    assert {r.id for r in book.deleted()} == {desk.id, den.id}, "what was deleted there can be brought back there"
+    assert book_.back(config, hall.id).home == kitchen.home
+    assert sorted(names(config)) == ["Kitchen", "Lab"] and book.now(desk.id) == lab.id and book.home(desk.id) == book.here
+    assert list(new) == [kitchen.id] and book.name(new[kitchen.id]) == "Kitchen" and new[kitchen.id] != kitchen.id
+    assert left == {}
+    assert book.home_of(OFFICE).own and book.home_of(HOME).nets == (HOME,)
+    book_.enter(config, HOME)
+    assert [r.id for r in book_.load(config).shown()] == [kitchen.id, hall.id]
+
+
+def test_the_room_that_a_network_had_before_it_was_taken_for_the_home_is_back(config):
+    kitchen = book_.add(config, "Kitchen")
+    book_.enter(config, OFFICE)
+    second = book_.add(config, "kitchen")
+    book_.same(config, kitchen.home)
+    assert names(config) == ["Kitchen"] and book_.load(config).now(second.id) == kitchen.id
+    assert book_.apart(config, (), {kitchen.id}) == ({kitchen.id: second.id}, {}), "also when nothing stands in it"
+    book = book_.load(config)
+    assert [(r.id, r.name) for r in book.shown()] == [(second.id, "kitchen")] and book.now(second.id) == second.id
+    assert [r.id for r in book.shown(kitchen.home)] == [kitchen.id]
+
+
+def test_a_room_belongs_to_the_place_where_it_was_made_whatever_stands_in_it(config):
+    kitchen, hall, den = (book_.add(config, n) for n in ("Kitchen", "Hall", "Den"))
+    book_.enter(config, OFFICE)
+    book_.same(config, kitchen.home)
+    lab, desk = book_.add(config, "Lab"), book_.add(config, "Desk")
+    book_.join(config, den.id, lab.id)                     # a room of the home is a part of one of this place ...
+    book_.join(config, desk.id, kitchen.id)                # ... and the other way round
+    ours, left = book_.apart(config, {lab.id, hall.id, kitchen.id}, {lab.id, kitchen.id}, 9.0)
+    book = book_.load(config)
+    assert {r.id for r in book.shown()} == {lab.id, desk.id, ours[hall.id]} and ours[kitchen.id] == desk.id
+    assert {r.id for r in book.shown(kitchen.home)} == {kitchen.id, hall.id, den.id} and left == {lab.id: den.id}
+    assert [r.net for r in book.shown()] == [OFFICE] * 3 and book.home_of(HOME).id == kitchen.home
+
+
+def test_a_home_gets_a_room_of_its_own_for_what_stands_in_one_of_the_other_place(config):
+    kitchen = book_.add(config, "Kitchen")
+    book_.enter(config, OFFICE)
+    book_.same(config, kitchen.home)
+    porch = book_.add(config, "Porch")
+    ours, left = book_.apart(config, {porch.id}, {porch.id}, 9.0)
+    book = book_.load(config)
+    assert ours == {porch.id: porch.id} or ours == {}
+    assert [r.id for r in book.shown()] == [porch.id]
+    assert [(r.id, r.name, r.net) for r in book.shown(kitchen.home)] == [
+        (kitchen.id, "Kitchen", HOME), (left[porch.id], "Porch", HOME)]
+
+
+def test_a_home_can_be_forgotten_but_never_the_one_of_now(config):
+    kitchen = book_.add(config, "Kitchen")
+    with pytest.raises(NotDone):
+        book_.forget_home(config, kitchen.home)
+    book_.enter(config, OFFICE)
+    lab = book_.add(config, "Lab")
+    book_.forget_home(config, kitchen.home)
+    assert book_.load(config).rooms == (lab,) and not book_.load(config).knows(kitchen.id)
+
+
+def test_a_deleted_room_can_be_joined_when_its_name_is_taken(config):
+    store = book_.add(config, "Store")
+    book_.delete(config, store.id)
+    new = book_.add(config, "Shed")
+    book_.rename(config, new.id, "Store")
+    with pytest.raises(NotDone) as why:
+        book_.back(config, store.id)
+    assert why.value.join == new.id
+    book_.join(config, store.id, new.id)
+    assert book_.load(config).now(store.id) == new.id
+
+
+def test_a_name_is_only_taken_back_while_it_is_there(config):
+    room = book_.add(config, "Office")
+    book_.rename(config, room.id, "Study", "Office")
+    with pytest.raises(NotDone, match="It was changed somewhere else meanwhile"):
+        book_.rename(config, room.id, "Attic", "Office")
+    assert names(config) == ["Study"]

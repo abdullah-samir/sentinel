@@ -13,14 +13,14 @@ The owner of no ear notices nothing: there is no thread, no port, and nothing be
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core import device_names
 from core.oui import mac_key
-from core.radio import motion_ear_words as words, outpost_book as book_
+from core.radio import (motion_ear_words as words, motion_room_words as room_words, outpost_book as book_, places,
+                        room_book)
 from core.radio.known import Device
 from core.radio.motion_lines import Line, Lines
-from core.radio.motion_walk import offered
 from core.radio.outpost_kit import SOCKET, Kit, Updates, judged
 from core.radio.outposts import Ear, Heard, Outposts
 from core.radio.parts import Answer
@@ -77,7 +77,8 @@ class Ears:
         self.names.update({e.mac: given.get(e.mac.lower()) or book_.called(e.room)
                            for e in self.book.values() if e.mac})
 
-    def _changed(self) -> None:
+    def changed(self) -> None:
+        """Somebody has: look at once."""
         self._next = -1e9
         self.look()
 
@@ -205,8 +206,12 @@ class Ears:
         return Answer(not why, why)
 
     def _do_ears_write(self, args: Mapping[str, str]) -> Answer:
-        """The board that was found becomes the ear of this ``room``, in this ``network``."""
-        why = self.kit.write(_room(args), args.get("network", ""))
+        """The board that was found becomes the ear of this ``room`` (or of the one with this ``id``), in this
+        ``network``."""
+        id_ = args.get("id", "")
+        room = room_book.load(self._box.config).room(id_)
+        why = room_book.NOT_THERE if id_ and room is None else \
+            self.kit.write(room.name if room else _room(args), args.get("network", ""))
         return Answer(not why, why)
 
     def _do_ears_stop(self, _args: Mapping[str, str]) -> Answer:
@@ -214,35 +219,41 @@ class Ears:
         return Answer(True, "")
 
     def _do_ears_place(self, args: Mapping[str, str]) -> Answer:
-        room = _room(args)
-        why = self.out.place(args.get("letter", ""), room) if room else words.NO_ROOM
-        self._changed()
-        return Answer(not why, why or f"The ear: {room}.")
+        """It stands in the room with this ``id``, or in this ``room``."""
+        letter, room, id_ = args.get("letter", ""), _room(args), args.get("id", "")
+        why = self.stands(letter, id_, room) if room or id_ else words.NO_ROOM
+        return Answer(not why, why or room_words.stands("The ear", self.book[letter].room))
+
+    def stands(self, letter: str, id_: str, room: str = "") -> str:
+        """This ear stands in the room with this id now, or in the one of this name. "" or why that could not be
+        saved."""
+        why = self.out.place(letter, room, id_)
+        self.changed()
+        return why
 
     def _do_ears_forget(self, args: Mapping[str, str]) -> Answer:
         ear = self.book.get(args.get("letter", ""))
         why = self.out.forget(ear.letter) if ear else words.NO_EAR
-        self._changed()
+        self.changed()
         return Answer(not why, why or words.forgotten(ear.room))
 
     # --- shown ----------------------------------------------------------------------------------
-    def view(self, box_room: str, used: Callable[[], Sequence[str]], lines: Optional[Lines] = None,
+    def view(self, rooms: room_book.Book, box_room: str, lines: Optional[Lines] = None,
              heard_by: Mapping[str, Mapping[str, float]] = {}) -> Dict[str, Any]:
-        """For the card *Ears*. ``used``: gives the rooms that the owner has named anywhere;
-        ``lines``: of the radar while it runs; ``heard_by``: line -> ear -> waves a second, "" is
-        the box."""
+        """For the card *Ears*. ``rooms``: the list of them; ``box_room``: the name of that of the box; ``lines``:
+        of the radar while it runs; ``heard_by``: line -> ear -> waves a second, "" is the box."""
         can = self.kit.installed
         step = self.kit.state().step if can else "off"
         if step not in QUIET or step == "there" and not self.book:             # it may be a new one
-            self._changed()
+            self.changed()
         told = {e.letter: e for e in self.out.ears()} if self.there else {}
         standing = self._standing(lines)
-        rows = [self._row(e, told.get(e.letter), standing) for e in self.book.values()]
+        rows = [{**self._row(e, told.get(e.letter), standing), **_where(e, rooms)} for e in self.book.values()]
         own = [n for by in heard_by.values() if (n := by.get("", 0.0)) >= HEARS]
         return {"can": can, "full": len(self.book) >= book_.MOST, "all": rows,
                 "box": {"room": box_room, "devices": len(own), "waves": round(sum(own))}
                 if rows and heard_by else None,
-                "offer": offered({}, box_room, used()) if rows or can else [],
+                "offer": places.offered(self._box.config) if rows or can else [],
                 "leaving": [words.leaving(e.room) for e in self.out.leaving()],
                 "set": self._setting_up(rows)}
 
@@ -316,6 +327,12 @@ class Ears:
 
 def _room(args: Mapping[str, str]) -> str:
     return room_of(device_names.clean(args.get("room", "")))
+
+
+def _where(e: book_.Ear, rooms: room_book.Book) -> Dict[str, str]:
+    """Its room, as it is called now, and the id of it: "" when it is none of the home in which the box is."""
+    room = rooms.room(e.room_id)
+    return {"room": rooms.name(e.room_id, e.room), "in": room.id if room and room.home == rooms.here else ""}
 
 
 __all__ = ["Ears"]

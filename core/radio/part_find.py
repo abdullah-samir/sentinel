@@ -32,7 +32,7 @@ from typing import (Any, Callable, Deque, Dict, FrozenSet, List, NamedTuple, Opt
 from core import adapters, airsearch, bands, device_names, ear
 from core.device_kinds import ROUTERS
 from core.oui import mac_key
-from core.radio import adapter, find_words as words, places, protocol
+from core.radio import adapter, find_words as words, outpost_book, places, protocol
 from core.radio.find_list import FindList, names
 from core.radio.find_math import WORD_S, Meter, Reading, near
 from core.radio.parts import Answer, Part, part
@@ -727,9 +727,9 @@ class FindPart(Part):
             if self.box.known().by_key(key) is None:
                 return no(words.NOT_LISTED)
         try:
-            text = places.set_place(self.box.config, key, text, self.box.now())
+            text = outpost_book.write_down(self.box.config, key, text, self.box.now())
         except ValueError as e:
-            return no(f"{e}.")
+            return no(f"{str(e).rstrip('.')}.")
         except OSError:
             return no(words.DISK)
         self._list.renew()                             # it stands there at once

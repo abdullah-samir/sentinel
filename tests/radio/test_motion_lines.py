@@ -161,6 +161,18 @@ def test_devices_that_are_switched_off_stay_off_when_they_come_back():
     assert not all_.with_number(1).on and not all_.telling()
 
 
+def test_who_has_a_line_now_keeps_its_key_whoever_asks_for_it():
+    """The card tells what was noted under which key before a restart, and by then the lines may be there again."""
+    all_ = lines(Sender(1, LAMP, 0, True), Sender(2, PLUG, 0, True))
+    before = dict(all_.keys)
+    assert sorted(before.values()) == ["d1", "d2"] and set(all_.all) == {"d1", "d2", "router"}
+    for ident, key in before.items():
+        assert all_.keep(ident, "d", key) == all_.keep(ident, "d", "d9") == all_.keep(ident, "d") == key
+    assert all_.keys == before
+    assert all_.keep("00:00:5e:00:53:77", "d", "d2") == "d3", "that key belongs to somebody"
+    assert all_.keep("00:00:5e:00:53:78", "d", "d9") == "d9"
+
+
 def test_a_device_of_another_place_keeps_its_name_but_not_its_address():
     book = Known((replace(BOOK.devices[0], here=False),), ready=True)
     lamp = lines(Sender(1, LAMP, 0, True), book=book).with_number(1)

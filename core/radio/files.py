@@ -131,11 +131,15 @@ _sound: Dict[str, tuple] = {}              # path -> stamp of the file that we h
 _aside: Dict[str, str] = {}                # path -> what the file is called that was put aside
 
 
-def keep(path: Path, value: Any) -> None:
+def keep(path: Path, value: Any, raw: Optional[bytes] = None) -> None:
     """Replace a file that has to last; it is on the card before this returns. One that is there and cannot be
-    read is not written over: see :func:`spare`. Raises ``OSError``; then nothing was replaced."""
+    read is not written over: see :func:`spare`. Raises ``OSError``; then nothing was replaced. ``raw``: the same as
+    text, when somebody has made it already."""
     spare(path, value)
-    write_json(path, value, durable=True)
+    if raw is None:
+        write_json(path, value, durable=True)
+    else:
+        write_raw(path, raw, durable=True)
     _sound[str(path)] = stamp(path)
 
 

@@ -113,8 +113,9 @@ def _make_again(config) -> None:
         met(_dict(x).get("net"), _dict(x).get("in"), _dict(x).get("room"))
     for e in outpost_book.load(config).ears:
         met(e.network, e.room_id, e.room)
+    came_by = places.came_by(config)
     for key, (id_, word) in places.rooms(config).items():
-        met(_behind(nets, key), id_, word)
+        met(came_by.get(key, ("", ""))[1] or _behind(nets, key), id_, word)
     for id_, plan in _dict(_read(config, "floor-plan").get("plans")).items():
         homes[id_] = _ids(_dict(_dict(plan).get("rooms")))
     for id_, said in _dict(_read(config, "motion-more").get("homes")).items():

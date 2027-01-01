@@ -142,3 +142,51 @@ def test_whatever_the_file_holds_it_can_be_read(config):
     assert said(config) == {LAMP: "Kitchen", PLUG: "Hall", "c": "Hall"}
     assert places.rooms(config) == {LAMP: ("", "Kitchen"), PLUG: ("", "Hall"), "c": ("r000009", "Hall")}
     assert set(places.without_id(config)) == {LAMP, PLUG, "c"}
+
+
+def test_several_devices_at_once_and_back(config):
+    places.set_place(config, LAMP, "Kitchen, On a shelf", 5.0)
+    raw = places._raw(config)
+    study = room_book.add(config, "Study")
+    before = places.set_rooms(config, {LAMP: study.id, PLUG: study.id}, 9.0)
+    assert said(config) == {LAMP: "Study, On a shelf", PLUG: "Study"}
+    places.put_back(config, before)
+    assert places._raw(config) == raw                      # the plug had no place, and has none again
+    with pytest.raises(ValueError):
+        places.set_rooms(config, {LAMP: "", PLUG: "r999999"})
+    assert places._raw(config) == raw
+    mark = places.stamp(config)
+    places.set_rooms(config, {PLUG: ""})                   # nothing to do: nothing is written
+    assert places.stamp(config) == mark
+
+
+def test_behind_which_router_a_device_came_into_its_home(config):
+    """Should that network turn out to be another place, the device goes there (``motion_do_homes.py``)."""
+    def behind():
+        return {k: net for k, (_, net) in places.came_by(config).items()}
+    places.set_place(config, LAMP, "Kitchen")
+    hall, home = room_book.add(config, "Hall"), room_book.load(config).here
+    room_book.enter(config, OFFICE)
+    places.set_place(config, PLUG, "Lab")
+    room_book.same(config, home)                           # the home has a new router
+    were = places.set_rooms(config, {LAMP: hall.id, PLUG: hall.id, RADIO: hall.id})
+    assert behind() == {LAMP: NET, PLUG: OFFICE, RADIO: OFFICE}, "from room to room of a home it stays"
+    places.put_back(config, were)
+    assert behind() == {LAMP: NET, PLUG: OFFICE}
+    raw = files.read_json(places.path(config))
+    files.write_json(places.path(config), {k: {x: y for x, y in v.items() if x != "net"} for k, v in raw.items()})
+    assert behind() == {LAMP: NET, PLUG: OFFICE}, "a text from before: where the room was made"
+    assert places.set_place(config, PLUG, "On a shelf") and behind() == {LAMP: NET}
+
+
+def test_a_device_of_the_office_gets_its_room_while_the_box_is_at_home(config):
+    """On Assets. The room is one of the office, and so the device belongs there."""
+    room_book.add(config, "Kitchen")
+    files.write_json(files.folder(config) / "motion-place.json", {"nets": {OFFICE: {"keys": {PLUG: "d1"}}, NET: {"keys": {}}}})
+    places.set_place(config, PLUG, "Lab")
+    book = room_book.load(config)
+    assert places.came_by(config)[PLUG][1] == OFFICE and book.home(places.rooms(config)[PLUG][0]) == book.home_of(OFFICE).id
+    places.set_place(config, PLUG, "Den")
+    book = room_book.load(config)
+    assert [(r.name, r.net) for r in book.shown(book.home_of(OFFICE).id)] == [("Lab", OFFICE), ("Den", OFFICE)]
+    assert book.net == NET and [r.name for r in book.shown()] == ["Kitchen"]

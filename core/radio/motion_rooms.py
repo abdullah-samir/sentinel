@@ -24,24 +24,37 @@ not sure. One ear alone often fails; that is what the examination is for.
 **More ears.** Extra ears in other rooms (``outposts.py``) hear the same devices, and each of these
 ways is a line of its own here. The same looks of the walk are then judged twice, with all lines and
 with those of the box alone (``Proof.alone``), so that anybody can see what the ears are good for.
-An ear may fall silent: then the walk is judged once more by the lines that are left, and only what
-they have shown is believed. An ear that came after the walk says nothing until the next one.
+An ear may fall silent, or stand elsewhere than on the walk (``Rooms.rest``): then the walk is judged
+once more by the lines that are left, and only what they have shown is believed. An ear that came after
+the walk says nothing until the next one.
+
+**A room is an id** here, as it was written down when something was learned in it (``room_book.py``).
+What has become of it since, a new name, a deletion, a join, is no reason to learn or to examine
+anything anew: ``Rooms.into`` says it, and only what is said goes through it.
+
+**What takes long is done beside.** The model and its examination take some tenths of a second on this
+Pi, after a long walk and with several ears. So ``Rooms`` may be given somebody who does such work on
+a thread of its own (``run``). It works on copies, and what comes back is finished and only exchanged;
+until then the old answer is gone (``Rooms.busy``) and no room is named.
 
 Pure arithmetic: no files, no clock of its own, and no numpy, because the dashboard's process loads
 this. Only devices that stand somewhere may be handed in: a phone would teach where the phone is.
 """
 from __future__ import annotations
 
+import copy
 import math
+import operator
 import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import (Any, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence,
-                    Set, Tuple)
+from typing import (Any, Callable, Collection, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple,
+                    Optional, Sequence, Set, Tuple)
 
 from core import device_names
 from core.radio import files
+from core.radio.motion_lit import USUAL, temper
 from core.radio.motion_map import is_stranger
 from core.radio.places import same_room
 
@@ -66,6 +79,7 @@ TOGETHER = 4.0                             # variance of what all lines do toget
 ROOMS_MIN, ROOMS_MAX = 2, 12               # of one walk
 VISITS, VISITS_MIN = 3, 2                  # of each room: wanted, and the least
 VISIT_LOOKS = 2                            # a shorter visit is none
+SHORT_S = 8.0                              # who was so long in a room expects that it counted
 LOOKS_MAX, LINES_MAX = 2000, 256           # that are stored; lines of one look
 NUMBERS_MAX = 60_000                       # ... in all of them: thirty lines in each look
 FOLDS = 8                                  # so many models judge at most. With more rounds each of
@@ -78,6 +92,10 @@ CLEARLY, VISITS_OF = 1.645, 5              # sigmas (one side), in so many visit
 #                                            (invented, 2 rooms; 1 of 11 with 3), before 1 of 5
 DB_MIN, DB_MAX = -120.0, 60.0              # what a stored number may be
 _AT_EAR = re.compile(r"^e\S+ ")            # no ident has a space
+CUTS_MAX, PROOFS_MAX = 64, 32              # so many sets of lines a model has ready at once, and so many sets
+#                                            of ears are examined
+# The sum of the products of two rows. Python 3.12 brought one that is quicker still.
+_dot = getattr(math, "sumprod", None) or (lambda p, q: sum(map(operator.mul, p, q)))
 
 
 def at_ear(ear: str, ident: str) -> str:
@@ -86,9 +104,16 @@ def at_ear(ear: str, ident: str) -> str:
     return f"e{str(ear).replace(' ', '')} {ident}"
 
 
+@lru_cache(4096)                           # the same lines every second
 def plain(line: str) -> str:
     """The ident of the device, whoever hears it on whichever band."""
     return _AT_EAR.sub("", line.removeprefix(FIVE), count=1)
+
+
+@lru_cache(4096)
+def _stands(line: str) -> bool:
+    """May this line say something about rooms? Not that of a light: tomorrow it is somebody else."""
+    return bool(line) and not is_stranger(plain(line))
 
 
 @dataclass(frozen=True)
@@ -204,6 +229,57 @@ class Places(NamedTuple):
         return .5 * (home == room) + .5 * (self.ears.get(self.hears.get(line, BOX)) == room)
 
 
+class Sums:
+    """Of every line in every room: in how many looks it was heard, the sum of its numbers and that of their
+    squares. A model needs no more of the looks, so the examination goes through them once, and not once more
+    for each of its models."""
+
+    def __init__(self, looks: Iterable[Look] = ()) -> None:
+        said: Dict[str, Dict[str, List[float]]] = {}
+        for x in looks:
+            of = said.setdefault(x.room, {})
+            for k, v in x.much.items():
+                if k in of:
+                    of[k].append(v)
+                else:
+                    of[k] = [v]
+        self.of: Dict[str, Dict[str, Tuple[float, float, float]]] = {
+            room: {k: (len(v), sum(v), _dot(v, v)) for k, v in of.items()} for room, of in said.items()}
+
+    @classmethod
+    def together(cls, parts: Iterable["Sums"]) -> "Sums":
+        out = cls()
+        for part in parts:
+            for room, lines in part.of.items():
+                of = out.of.setdefault(room, {})
+                for k, (n, whole, squares) in lines.items():
+                    a, b, c = of.get(k, (0, 0.0, 0.0))
+                    of[k] = a + n, b + whole, c + squares
+        return out
+
+    def usual(self) -> Tuple[Dict[str, float], Dict[str, float]]:
+        """Middle and spread of each line over the walk. Every room counts alike, however long he was
+        there."""
+        lines: Dict[str, List[Tuple[float, float, float]]] = {}
+        for of in self.of.values():
+            for k, x in of.items():
+                lines.setdefault(k, []).append(x)
+        middle, spread = {}, {}
+        for k, each in lines.items():
+            m = middle[k] = sum(whole / n for n, whole, _ in each) / len(each)
+            size = sum((squares - 2 * m * whole) / n + m * m for n, whole, squares in each) / len(each)
+            spread[k] = max(SPREAD_MIN, math.sqrt(max(0.0, size)))
+        return middle, spread
+
+
+class _Cut(NamedTuple):
+    """What a model needs to judge a look with just these lines."""
+    counts: List[float]                    # the weight of each line
+    whole: float
+    rows: List[Tuple[List[float], float, float]]               # for each room: weight times pattern, line by
+    #                                        line; the sum of these; the sum of weight times pattern squared
+
+
 class Model:
     """The expected pattern of every room, from the places and from the examples.
 
@@ -214,42 +290,61 @@ class Model:
     little (Gauss, each line by itself). What all lines do together is taken out with the same weights: a loud
     second is loud on all lines."""
 
-    def __init__(self, looks: Sequence[Look], places: Places, rooms: Iterable[str]) -> None:
+    def __init__(self, looks: Sequence[Look], places: Places, rooms: Iterable[str],
+                 sums: Optional[Sums] = None) -> None:
+        """``sums``: of these looks, when somebody has them already."""
         self.rooms = sorted(rooms)
         self.trust = TAUGHT if looks else GUESS
-        self.middle, self.spread = _usual(looks)
+        sums = Sums(looks) if sums is None else sums
+        self.middle, self.spread = sums.usual()
+        self._cuts: Dict[Tuple[str, ...], _Cut] = {}
+        self._of: Dict[str, Dict[str, float]] = {}             # room -> line -> how loud it is there
+        self._first: Dict[str, float] = {}                     # room -> middle of the first guess
         lines = {*self.middle, *(k for k, home in places.homes.items() if home)}
-        self._of = {room: dict.fromkeys(lines, 0.0) for room in self.rooms}
-        sums = {room: Counter() for room in self.rooms}
-        many = {room: Counter() for room in self.rooms}
-        beside = [(x.room, {k: self.beside(k, v) for k, v in x.much.items()}) for x in looks]
-        for at, z in beside:
-            for k, v in z.items():
-                sums[at][k] += v
-                many[at][k] += 1
-        for room, of in self._of.items():
+        for room in self.rooms:
             share = {k: v for k in lines if (v := places.share(k, room)) is not None}
             # Beside the middle of the lines of the walk: another one must not move their pattern.
             some = [v for k, v in share.items() if not self.middle or k in self.middle]
-            middle = sum(some) / len(some) if some else 0.0
+            middle = self._first[room] = sum(some) / len(some) if some else 0.0
+            of, there = self._of.setdefault(room, {}), sums.of.get(room, {})
             for k in lines:
-                n = many[room][k]
+                n, z, _ = self._in_spreads(k, *there[k]) if k in there else (0, 0.0, 0.0)
                 first = share[k] - middle if k in share else 0.0
-                of[k] = (sums[room][k] + LITTLE * first) / (n + LITTLE)
-        self._wanders = self._wander(beside) if looks else {}
+                of[k] = (z + LITTLE * first) / (n + LITTLE)
+        self._wanders = self._wander(sums, lines) if looks else {}
 
-    def _wander(self, beside: Sequence[Tuple[str, Mapping[str, float]]]) -> Dict[str, float]:
+    def _wander(self, sums: Sums, lines: Iterable[str]) -> Dict[str, float]:
         """How much each line wanders while he stays in one room: the variance around the pattern of that
         room, in units of the line's spread over the walk."""
-        size: Counter = Counter()
-        many: Counter = Counter()
-        for room, z in beside:
-            of = self._of[room]
-            for k, v in z.items():
-                size[k] += (v - of[k]) ** 2
-                many[k] += 1
-        return {k: max(WANDERS_MIN, (size[k] + LITTLE * WANDERS) / (many[k] + LITTLE))
-                for k in next(iter(self._of.values()), {})}
+        size, many = dict.fromkeys(lines, 0.0), dict.fromkeys(lines, 0)
+        for room, of in sums.of.items():
+            for k, x in of.items():
+                n, z, squares = self._in_spreads(k, *x)
+                p = self._of[room][k]
+                size[k] += max(0.0, squares - 2 * p * z + n * p * p)
+                many[k] += n
+        return {k: max(WANDERS_MIN, (size[k] + LITTLE * WANDERS) / (many[k] + LITTLE)) for k in size}
+
+    def _in_spreads(self, line: str, n: float, whole: float, squares: float
+                    ) -> Tuple[float, float, float]:
+        """The same sums, counted from the middle of the line and in its spread."""
+        m, s = self.middle[line], self.spread[line]
+        return n, (whole - n * m) / s, (squares - 2 * m * whole + n * m * m) / (s * s)
+
+    def place(self, line: str, places: Places) -> None:
+        """This line was not there on the walk, so only the places say something of it. It changes nothing for
+        the others, and is no reason to examine anything."""
+        self._cuts.clear()
+        for room, of in self._of.items():
+            share = places.share(line, room)
+            if share is None:
+                of.pop(line, None)
+            else:
+                of[line] = share - self._first[room]
+        if places.homes.get(line):
+            self._wanders[line] = WANDERS
+        else:
+            self._wanders.pop(line, None)
 
     def beside(self, line: str, much: float, level: Optional[Level] = None) -> Optional[float]:
         """How much louder than usual a line is, in its own spread. What is usual the walk has shown,
@@ -260,6 +355,11 @@ class Model:
             return None
         return (much - level.usual) / max(SPREAD_MIN, level.spread or 0.0)
 
+    def all_beside(self, much: Mapping[str, float]) -> Dict[str, float]:
+        """The same for all lines of a look at once. A line that the walk does not know here is left out."""
+        middle, spread = self.middle, self.spread
+        return {k: (v - middle[k]) / spread[k] for k, v in much.items() if k in middle}
+
     def scores(self, now: Mapping[str, Optional[float]]) -> List[float]:
         """How well the lines go together with the pattern of each room."""
         some = next(iter(self._of.values()), {})
@@ -269,16 +369,26 @@ class Model:
         return self._taught(z) if self._wanders else self._guessed(_beside(z))
 
     def _taught(self, z: Mapping[str, float]) -> List[float]:
-        """The logarithm of the chance of these lines in each room, but for what is the same in all."""
-        counts = {k: 1 / self._wanders[k] for k in z}
-        whole = sum(counts.values()) + 1 / TOGETHER
-        out = []
+        """The logarithm of the chance of these lines in each room, but for what is the same in all. With w the
+        weight of a line and e how far it is from the pattern of the room:
+        (sum(w e) ** 2 / whole - sum(w e e)) / 2, where the first part is what all lines do together. Multiplied
+        out, so that only one product of two rows is left for each room."""
+        lines = tuple(z)
+        cut, v = self._cuts.get(lines) or self._cut(lines), list(z.values())
+        some, squares = _dot(cut.counts, v), _dot(cut.counts, [x * x for x in v])
+        return [((some - off) ** 2 / cut.whole - (squares - 2 * _dot(row, v) + size)) / 2
+                for row, off, size in cut.rows]
+
+    def _cut(self, lines: Tuple[str, ...]) -> _Cut:
+        if len(self._cuts) >= CUTS_MAX:
+            self._cuts.clear()
+        counts, rows = [1 / self._wanders[k] for k in lines], []
         for room in self.rooms:
-            of = self._of[room]
-            off = [(counts[k], v - of[k]) for k, v in z.items()]
-            both = sum(w * e for w, e in off)                      # all lines louder by the same
-            out.append((both * both / whole - sum(w * e * e for w, e in off)) / 2)
-        return out
+            of = [self._of[room][k] for k in lines]
+            row = [w * p for w, p in zip(counts, of)]
+            rows.append((row, sum(row), _dot(row, of)))
+        self._cuts[lines] = _Cut(counts, sum(counts) + 1 / TOGETHER, rows)
+        return self._cuts[lines]
 
     def _guessed(self, z: Mapping[str, float]) -> List[float]:
         out = []
@@ -290,21 +400,6 @@ class Model:
             out.append(sum(q * v for q, v in zip(expected, z.values()))
                        / math.sqrt(size + ROUND_OFF * len(z)))
         return out
-
-
-def _usual(looks: Sequence[Look]) -> Tuple[Dict[str, float], Dict[str, float]]:
-    """Middle and spread of each line over the walk. Every room counts alike, however long he was
-    there."""
-    values: Dict[str, Dict[str, List[float]]] = {}
-    for x in looks:
-        for k, v in x.much.items():
-            values.setdefault(k, {}).setdefault(x.room, []).append(v)
-    middle, spread = {}, {}
-    for k, rooms in values.items():
-        middle[k] = sum(sum(v) / len(v) for v in rooms.values()) / len(rooms)
-        each = [sum((x - middle[k]) ** 2 for x in v) / len(v) for v in rooms.values()]
-        spread[k] = max(SPREAD_MIN, math.sqrt(sum(each) / len(each)))
-    return middle, spread
 
 
 def _beside(values: Mapping[str, Optional[float]]) -> Dict[str, float]:
@@ -349,12 +444,14 @@ def examine(looks: Sequence[Look], places: Places, rooms: Iterable[str], when: f
         return None
     many = min(FOLDS, len(rounds))
     fold = {r: i * many // len(rounds) for i, r in enumerate(rounds)}
-    models = [Model([x for x in looks if fold[x.round] != i], places, rooms) for i in range(many)]
+    parts = [Sums(x for x in looks if fold[x.round] == i) for i in range(many)]
+    models = [Model([x for x in looks if fold[x.round] != i], places, rooms,
+                    Sums.together(part for j, part in enumerate(parts) if j != i)) for i in range(many)]
     track, before, judged, chances = Track(len(rooms)), None, [], []
     for x in looks:
         model = models[fold[x.round]]
         track.go(LOOK_S if x.visit == before else LOOK_S + 2 * TAP_S)
-        track.see(model.scores({k: model.beside(k, v) for k, v in x.much.items()}), model.trust)
+        track.see(model.scores(model.all_beside(x.much)), model.trust)
         best = max(range(len(rooms)), key=track.p.__getitem__)
         judged.append((x.visit, x.room, track.p[best] if rooms[best] in walked else 0.0,
                        rooms[best] == x.room))
@@ -410,6 +507,14 @@ def _better(judged: Sequence[Tuple[int, str, float, bool]], limit: float, always
 # --------------------------------------------------------------------------- #
 # the walk
 # --------------------------------------------------------------------------- #
+class Spent(NamedTuple):
+    """One stay in a room, by its seconds. ``visit``: its number among the looks, 0 when it taught nothing."""
+    visit: int
+    room: str
+    seconds: int
+    told: int                              # ... in which movement was told
+
+
 @dataclass
 class _Visit:
     room: str
@@ -417,21 +522,58 @@ class _Visit:
     looks: List[Tuple[float, Dict[str, float]]] = field(default_factory=list)
     open: bool = True
     paused: bool = False                   # not ended by going into the next room
+    seconds: List[Tuple[float, bool]] = field(default_factory=list)            # was movement told then?
 
     def end(self, at: float, paused: bool) -> None:
         self.looks = [x for x in self.looks if x[0] <= at - TAP_S]
+        self.seconds = [x for x in self.seconds if x[0] <= at - TAP_S]
         self.open, self.paused = False, paused
 
 
 class _Walk:
-    def __init__(self, rooms: Sequence[str]) -> None:
+    """``before``, ``spent``: what there is already of a walk that was interrupted and goes on now."""
+
+    def __init__(self, rooms: Sequence[str], before: Sequence[Look] = (), spent: Sequence[Spent] = ()
+                 ) -> None:
         self.rooms, self.taps = list(rooms), []
-        self.carried: Set[str] = set()     # lines that somebody carried about during the walk
+        self.before, self.spent = list(before), list(spent)
+        self.lines = {k for x in self.before for k in x.much}      # that have taught something on it
+        self.carried: Set[str] = set()     # those that somebody carried about meanwhile
+        self._been = Counter(room for room, _ in {(x.room, x.visit) for x in self.before})
+
+    def copy(self, at: Optional[float] = None) -> "_Walk":
+        """For work beside the engine: a visit that has ended is never changed again. ``at``: the one that goes on
+        now ends then, in the copy; else it is left out."""
+        out = _Walk(self.rooms, self.before, self.spent)
+        out.taps = [x for x in self.taps if not x.open]
+        out.lines, out.carried = set(self.lines), set(self.carried)
+        if self.here is not None and at is not None:
+            here = replace(self.here)
+            here.end(at, paused=True)
+            out.taps.append(here)
+        return out
 
     @property
     def here(self) -> Optional[_Visit]:
         """The visit that goes on now."""
         return self.taps[-1] if self.taps and self.taps[-1].open else None
+
+    @property
+    def ended(self) -> int:
+        """So many visits have ended. Another number: there is something new to keep."""
+        return sum(not x.open for x in self.taps)
+
+    def second(self, at: float, moves: bool, much: Mapping[str, float]) -> None:
+        """One more second. Beside a tap nobody is sure who is where, so nothing counts there."""
+        here = self.here
+        if here is None or at < here.begun + TAP_S:
+            return
+        here.seconds.append((at, moves))
+        if not moves or len(much) < 2 or here.looks and at - here.looks[-1][0] < LOOK_S - EARLY_S \
+                or sum(len(x.looks) for x in self.taps) + len(self.before) >= LOOKS_MAX:
+            return
+        here.looks.append((at, {k: round(v, 1) for k, v in list(much.items())[:LINES_MAX]}))
+        self.lines.update(here.looks[-1][1])
 
     def visits(self) -> List[List[_Visit]]:
         """Finished stays in one room, each of one or more pieces: a pause does not make two of
@@ -450,12 +592,18 @@ class _Walk:
 
     def count(self) -> Dict[str, int]:
         done = Counter(v[0].room for v in self.visits())
-        return {room: done[room] for room in self.rooms}
+        return {room: self._been[room] + done[room] for room in self.rooms}
 
-    def examples(self, round_: int, visit: int, rooms: Set[str]) -> List[Look]:
-        """All looks. A round ends when he comes into a room a second time, so it is one piece of
-        time with every room in it once at most."""
-        out, seen = [], set()
+    def taught(self, round_: int, visit: int, rooms: Collection[str]) -> Tuple[List[Look], List[Spent]]:
+        """All looks in these rooms, and the seconds in every room, also where too little was noticed to learn
+        from. ``round_``, ``visit``: the first numbers that are free. A round ends when he comes into a room
+        a second time, so it is one piece of time with every room in it once at most."""
+        some = [x for x in self.before if x.room in rooms]
+        rounds = {n: round_ + i for i, n in enumerate(sorted({x.round for x in some}))}
+        been = {n: visit + i for i, n in enumerate(sorted({x.visit for x in some}))}
+        out = [Look(rounds[x.round], been[x.visit], x.room, x.much) for x in some]
+        spent = [x._replace(visit=been.get(x.visit, 0)) for x in self.spent]
+        round_, visit, seen, counted = round_ + len(rounds), visit + len(been), set(), set()
         for v in self.visits():
             room = v[0].room
             if room not in rooms:
@@ -463,15 +611,28 @@ class _Walk:
             if room in seen:
                 round_, seen = round_ + 1, set()
             seen.add(room)
-            for much in (much for piece in v for _, much in piece.looks):
-                stands = {k: x for k, x in much.items() if k not in self.carried}
-                out += [Look(round_, visit, room, stands)] if len(stands) > 1 else []
+            out += [Look(round_, visit, room, much) for piece in v for _, much in piece.looks]
+            spent.append(_spent(visit, v))
+            counted.update(map(id, v))
             visit += 1
-        return out
+        spent += [x for piece in self.taps if not piece.open and id(piece) not in counted
+                  and (x := _spent(0, [piece])).seconds >= SHORT_S - 2 * TAP_S]
+        return [y for x in out if len((y := _without(x, self.carried)).much) > 1], spent
 
 
 def _looks(visit: Sequence[_Visit]) -> int:
     return sum(len(piece.looks) for piece in visit)
+
+
+def _spent(number: int, visit: Sequence[_Visit]) -> Spent:
+    told = [moves for piece in visit for _, moves in piece.seconds]
+    return Spent(number, visit[0].room, len(told), sum(told))
+
+
+def _without(look: Look, lines: Collection[str]) -> Look:
+    """The look without these lines; the same one when it has none of them."""
+    return look if not lines or lines.isdisjoint(look.much) else \
+        look._replace(much={k: v for k, v in look.much.items() if k not in lines})
 
 
 FEW_ROOMS = f"Choose at least {ROOMS_MIN} rooms."
@@ -479,68 +640,276 @@ MANY_ROOMS = f"Choose at most {ROOMS_MAX} rooms."
 NO_WALK = "No walk is going on."
 
 
+def missing(count: Mapping[str, int], name: Callable[[str], str] = str) -> str:
+    """What is still missing until a walk with so many visits of each room can be examined, "" for nothing."""
+    once = [room for room, n in count.items() if 0 < n < VISITS_MIN]
+    if not once and sum(n >= VISITS_MIN for n in count.values()) >= ROOMS_MIN:
+        return ""
+    return f"{VISITS_MIN} visits of each room are the least. " + (
+        f"{', '.join(map(name, once))}: once more." if once else "Go on through the rooms.")
+
+
+# --------------------------------------------------------------------------- #
+# what is made of it, beside the engine
+# --------------------------------------------------------------------------- #
+Ears = FrozenSet[str]
+
+
+class Learned(NamedTuple):
+    """The model and its examinations, finished: one for each set of ears that was asked for, and with it T, which
+    says how far the chances may be believed (``motion_lit.py``)."""
+    made_of: Any
+    model: Model
+    looks: Sequence[Look] = ()
+    known: Places = Places({}, {}, {})     # what the examination may know: the places of the lines of the walk
+    took: Ears = frozenset()               # the ears of the walk
+    when: float = 0.0
+    proofs: Mapping[Ears, Optional[Proof]] = {}
+    tempers: Mapping[Ears, float] = {}
+
+
+def learn(looks: Sequence[Look], places: Places, rooms: Iterable[str], when: float = 0.0,
+          ears: Optional[Ears] = None, made_of: Any = None) -> Learned:
+    """Model and examination anew. ``ears``: those of the walk that count now, None for all of them."""
+    used = {k for x in looks for k in x.much}
+    known = Places({k: v for k, v in places.homes.items() if k in used}, *places[1:])
+    took = frozenset(places.hears.get(k, BOX) for k in used)
+    out = Learned(made_of, Model(looks, known if looks else places, rooms), looks, known, took, when)
+    by = took if ears is None else took & ears
+    return prove(out, by) if by else out
+
+
+def prove(learned: Learned, ears: Ears) -> Learned:
+    """The same with one examination more: by the lines of these ears of the walk alone. Beside it stands the one of
+    the box alone (``Proof.alone``)."""
+    box = frozenset({BOX})
+    if ears - box and box not in learned.proofs:
+        learned = prove(learned, box)
+    looks = learned.looks if ears == learned.took else only(learned.looks, learned.known.hears, ears)
+    proof = examine(looks, learned.known, learned.model.rooms, learned.when)
+    if proof is not None and ears - box:
+        proof = replace(proof, alone=learned.proofs[box])
+    return learned._replace(proofs={**learned.proofs, ears: proof}, tempers={
+        **learned.tempers, ears: USUAL if proof is None else temper(proof.looks)})
+
+
 # --------------------------------------------------------------------------- #
 # all together
 # --------------------------------------------------------------------------- #
 class Rooms:
-    """What is known of the rooms of one place, the walk, and the answer now."""
+    """What is known of the rooms of one place, the walk, and the answer now.
 
-    def __init__(self, stored: Any = None) -> None:
+    ``run(what, work, done)`` does a piece of ``work`` on a thread of its own and hands what came of it to ``done``
+    on this one, None when it failed; ``what`` is one word for it, and of two of the same word the later one is
+    enough. Without ``run`` everything is done at once."""
+
+    def __init__(self, stored: Any = None, run: Optional[Callable[..., None]] = None) -> None:
         said = stored if isinstance(stored, dict) else {}
+        self.run = run
         self._spelt: Dict[str, str] = {}   # one spelling for each room, the first that came
         self.ears: Dict[str, str] = {k: name for k, v in _pairs(said.get("ears"))
                                      if (name := clean(v))}
         self._homes: Dict[str, str] = {k: clean(v) for k, v in _pairs(said.get("homes"))}
         self._hears: Dict[str, str] = {k: v for k, v in _pairs(said.get("hears")) if v != BOX}
-        self._looks: List[Look] = [x._replace(room=self._name(x.room))
-                                   for x in _fitting(_read(said.get("looks")))]
+        self._looks: List[Look] = []
         self._when = files.number(said.get("when"), 0.0)
+        self.spent: List[Spent] = []       # the seconds of all walks, room by room
         self._walk: Optional[_Walk] = None
         self.now: Optional[Guess] = None
         self.chances: Dict[str, float] = {}
         self.all_chances: Dict[str, float] = {}                    # ... of all rooms of the model, before ``into``
-        self.into: Dict[str, str] = {}     # rooms that were joined to another since, or deleted: ""
-        self.proof: Optional[Proof] = None
-        self._model = Model((), Places({}, {}, {}), ())
+        self.into: Mapping[str, str] = {}  # rooms that were joined to another since, or deleted: ""
+        self.rest: Ears = frozenset()      # ears of the walk that stand elsewhere now, or are gone: what they
+        #                                    have taught counts again when they are back
+        self._learned = Learned(None, Model((), Places({}, {}, {}), ()))
+        self._used: FrozenSet[str] = frozenset()                   # the lines of the looks
+        self._edition = 0                  # another number for other looks
+        self._news: Set[str] = set()       # lines of which something else is said than at the last look
+        self._told: Mapping[str, str] = {}                     # where the devices stand, as it was said last
+        self._seen: Any = None             # ... and what was said of the ears then
+        self._wants: Any = None            # what is being made anew now, by what it is made of
+        self._proves = False               # is an examination being made?
+        self._heard: Ears = frozenset()    # the ears of the walk that brought something in the last second ...
+        self._by: Ears = frozenset()       # ... and those by which it was judged
         self._track, self._last = Track(0), None
         self._past: List[Tuple[float, Track]] = []                 # the last seconds of it
-        self._made: Any = None             # what the model was made of, and the examination
-        self._judged: Any = None
-        self._took: FrozenSet[str] = frozenset()                   # the ears of the walk
-        self._known = Places({}, {}, {})                           # what the examination may know
-        self._proofs: Dict[FrozenSet[str], Optional[Proof]] = {}   # by the ears that are there
+        self._take_looks([x._replace(room=self._name(x.room))
+                          for x in _fitting(_read(said.get("looks")))])
         self._renew()
 
+    def copy(self, at: Optional[float] = None) -> "Rooms":
+        """For work beside the engine. What was learned is shared, because nobody changes it. ``at``: see
+        :meth:`_Walk.copy`."""
+        out = copy.copy(self)
+        out.run, out._wants, out._proves = None, None, False
+        out.ears, out._spelt = dict(self.ears), dict(self._spelt)
+        out._homes, out._hears, out._news = dict(self._homes), dict(self._hears), set(self._news)
+        out._walk = self._walk and self._walk.copy(at)
+        return out
+
     def written(self) -> Dict[str, Any]:
-        """Only what the walk has taught: room names, how loud the lines were, no time of day."""
-        if not self._looks:
-            return {}
-        used = {k for x in self._looks for k in x.much}
-        return {"looks": [[x.round, x.visit, x.room, x.much] for x in self._looks],
-                "homes": {k: v for k, v in self._homes.items() if v},
+        """Only what the walk has taught: the rooms, how loud the lines were, no time of day."""
+        return self._written(self._looks) if self._looks else {}
+
+    def _written(self, looks: Sequence[Look]) -> Dict[str, Any]:
+        used = {k for x in looks for k in x.much}
+        lines = [*(k for k in self._homes if k in used), *(k for k in self._homes if k not in used)][:LINES_MAX]
+        return {"homes": {k: self._homes[k] for k in lines},
                 "hears": {k: v for k, v in self._hears.items() if v != BOX and k in used},
-                "ears": {k: v for k, v in self.ears.items() if v}, "when": self._when}
+                "ears": {k: v for k, v in self.ears.items() if v}, "when": self._when,
+                "looks": [[x.round, x.visit, x.room, x.much] for x in looks]}
 
     @property
     def taught(self) -> bool:
         return bool(self._looks)
+
+    @property
+    def devices(self) -> FrozenSet[str]:
+        """Whose lines have taught something."""
+        return self._devices
+
+    # --- what was learned ---------------------------------------------------------------
+    @property
+    def rooms(self) -> List[str]:
+        """All rooms of the model, as they were written down."""
+        return self._learned.model.rooms
+
+    @property
+    def _counts(self) -> Ears:
+        """The ears of the walk whose examples count now."""
+        return self._learned.took - self.rest
+
+    @property
+    def proof(self) -> Optional[Proof]:
+        """The examination by all ears that count now. None: there is none, or it is not ready."""
+        return None if self._wants is not None else self._learned.proofs.get(self._counts)
+
+    @property
+    def temper(self) -> float:
+        """T of the examination that counted in the last second."""
+        return self._learned.tempers.get(self._by & self._counts or self._counts, USUAL)
+
+    @property
+    def busy(self) -> bool:
+        """Is that being made on which every answer depends? Until it is there no room is named."""
+        return self._wants is not None or bool(self._counts) and self._counts not in self._learned.proofs
+
+    def look(self) -> bool:
+        """Also while nobody hears anything. Is what was learned still made of what is said now? And an ear may fall silent
+        at any time: the examinations without one of them are made before they are needed. True: nothing is left to be
+        done until something else is said."""
+        self._renew()
+        counts, proofs = self._counts, self._learned.proofs
+        if self._wants is not None or self._proves:
+            return False
+        beforehand = (self._heard & counts, *(counts - {x} for x in sorted(counts))) if self.run else ()
+        for some in (counts, *beforehand):
+            if some and some not in proofs and len(proofs) < PROOFS_MAX:
+                self._prove(some)
+                return False
+        return True
+
+    def _prove(self, ears: Ears) -> None:
+        learned, self._proves = self._learned, True
+
+        def done(made: Optional[Learned]) -> None:
+            self._proves = False
+            if self._learned is learned:   # else it was made of what is not true any more
+                self._learned = made or learned._replace(proofs={**learned.proofs, ears: None})
+        self._begin("prove", lambda: prove(learned, ears) if self._learned is learned else None, done)
+
+    def _begin(self, what: str, work: Callable[[], Any], done: Callable[[Any], None]) -> None:
+        if self.run is None:
+            done(work())
+        else:
+            self.run(what, work, done)
+
+    def _name(self, room: Any) -> str:
+        """"kitchen" and "Kitchen" are one room."""
+        name = clean(room)
+        return self._spelt.setdefault(same_room(name), name) if name else ""
+
+    def _take_looks(self, looks: List[Look]) -> None:
+        self._looks, self._edition = looks, self._edition + 1
+        self._used = frozenset(k for x in looks for k in x.much)
+        self._devices = frozenset(map(plain, self._used))
+        there = {x.visit for x in looks}
+        self.spent = [x for x in self.spent if not x.visit or x.visit in there]
+
+    def _renew(self) -> None:
+        """The model and its examination, when somebody has said something new of what they are made of: the rooms of
+        the lines of the walk, of the box and of the ears, and which rooms there are. Of any other line only the
+        place counts, and that is added at once."""
+        ears = {k: self._name(v) for k, v in self.ears.items()}
+        if not self._news and (ears, self._edition) == self._seen:
+            return
+        news, self._news, self._seen = self._news - self._used, set(), (ears, self._edition)
+        places = Places(dict(self._homes), dict(self._hears), ears)
+        if not self._looks:                # only a first guess, and nothing to examine
+            self._exchange(learn((), places, places.rooms()))
+            return
+        rooms = places.rooms() | {x.room for x in self._looks}
+        took = {self._hears.get(k, BOX) for k in self._used} | {BOX}
+        made_of = (self._edition, rooms, {k: v for k, v in ears.items() if k in took},
+                   {k: (self._homes.get(k, ""), self._hears.get(k, BOX)) for k in self._used})
+        if made_of == self._learned.made_of:                       # also when somebody took it back at once
+            self._wants = None
+            for k in news:
+                self._place(k, places)
+        elif made_of != self._wants:
+            self._wants = made_of
+            looks, when, counts = self._looks, self._when, frozenset(took - self.rest)
+            self._begin("learn", lambda: learn(looks, places, rooms, when, counts, made_of),
+                        lambda made: self._finished(made, made_of))
+
+    def _finished(self, made: Optional[Learned], made_of: Any) -> None:
+        """What was made beside is there. None: that went wrong, so nothing is known until something else is said."""
+        if made_of != self._wants:
+            return                         # something else is true meanwhile, and is being made
+        self._wants = None
+        self._exchange(made or Learned(made_of, Model((), Places({}, {}, {}), ())))
+        places = Places(self._homes, self._hears, {k: self._name(v) for k, v in self.ears.items()})
+        for k in self._homes.keys() - self._used:
+            self._place(k, places)
+
+    def _exchange(self, learned: Learned) -> None:
+        if learned.model.rooms != self._learned.model.rooms:
+            self._track, self._past = Track(len(learned.model.rooms)), []
+        self._learned = learned
+
+    def _place(self, line: str, places: Places) -> None:
+        """A line that was not there on the walk. That of an ear which came later says nothing until the next one."""
+        if places.hears.get(line, BOX) in self._learned.took | {BOX}:
+            self._learned.model.place(line, places)
 
     # --- once a second ------------------------------------------------------------------
     def second(self, at: float, moves: bool, lines: Mapping[str, Level], rooms: Mapping[str, str]
                ) -> None:
         """``moves``: does the radar say movement now? ``lines``: every fixed device and the router
         that counts, by ``Line.ident``; ``rooms``: where they stand, "" or left out: not given."""
-        lines = {k: x for k, x in lines.items() if k and not is_stranger(plain(k))}
+        lines = {k: x for k, x in lines.items() if _stands(k)}
         for k, x in lines.items():
-            room = rooms.get(k) or rooms.get(plain(k)) or ""
-            self._homes[k], self._hears[k] = self._name(room), x.ear
-        self._renew()
+            if self._hears.get(k) != x.ear or k not in self._homes:
+                self._hears[k] = x.ear
+                self._homes.setdefault(k, "")
+                self._news.add(k)
+        if self._news or rooms != self._told:                  # all lines of a device at once, also the silent ones
+            self._told = rooms
+            for k, before in self._homes.items():
+                said = rooms.get(k, rooms.get(plain(k)))
+                if said is not None and self._name(said) != before:
+                    self._homes[k] = self._name(said)
+                    self._news.add(k)
         much = {k: v for k, x in lines.items() if files.number(v := x.much) is not None}
-        if moves and len(much) > 1:
-            self._teach(at, much)
+        self.now, self.chances, self.all_chances = None, {}, {}
+        if self._walk is not None:         # as long as somebody walks no room is named
+            self._walk.second(at, moves, much)
+            return
+        self._renew()
+        proof, much = self._judged_by(much)
         passed = None if self._last is None else at - self._last
         if passed is None or not 0 <= passed < HOLE_S:
-            self._track, passed, self._past = Track(len(self._model.rooms)), 0.0, []
+            self._track, passed, self._past = Track(len(self.rooms)), 0.0, []
         self._last = at
         if any(self._hears[k] != BOX for k in much):
             passed = self._go_back(at, passed)
@@ -548,23 +917,39 @@ class Rooms:
             self._past = []
         self._track.go(passed)
         self._past.append((at, self._track))
-        self.now, self.chances, self.all_chances = None, {}, {}
-        if not moves or len(self._model.rooms) < ROOMS_MIN:
+        if not moves or len(self.rooms) < ROOMS_MIN or self.busy:
             return
         # Looks lie LOOK_S apart where the numbers were found; closer ones share their waves.
-        part = min(1.0, passed / LOOK_S) if passed else .5
-        self._track.see(self._model.scores({k: self._model.beside(k, v, lines[k])
-                                            for k, v in much.items()}), part * self._model.trust)
-        self.all_chances = dict(zip(self._model.rooms, self._track.p))
+        part, model = min(1.0, passed / LOOK_S) if passed else .5, self._learned.model
+        self._track.see(model.scores({k: model.beside(k, v, lines[k]) for k, v in much.items()}),
+                        part * model.trust)
+        self.all_chances = dict(zip(self.rooms, self._track.p))
         said = merged(self.all_chances, self.into)
         best = sorted(((p, room) for room, p in said.items()), key=lambda x: (-x[0], x[1]))
         self.chances = {room: p for p, room in best if room}
         (sure, room), (less, second) = (*best, (0.0, ""))[:2]
-        proof = self._proof_of({self._hears[k] for k in much})
         walked = {self.into.get(r, r) for r in proof.by_room} if proof is not None else ()
         if proof is not None and proof.limit is not None and sure >= proof.limit \
                 and room and room in walked:               # of the others nobody knows how it does
             self.now = Guess(room, sure, second, less if second else 0.0)
+
+    def _judged_by(self, much: Dict[str, float]) -> Tuple[Optional[Proof], Dict[str, float]]:
+        """The examination that counts for this second, and the lines that may say something. An ear of the walk that
+        is silent or stands elsewhere takes its lines along: then that examination counts which was made without
+        them. Where there is none yet, some of the others are left out as well, until it is made."""
+        took, proofs = self._learned.took, self._learned.proofs
+        if not took:
+            return None, much              # nobody has walked
+        self._heard = there = self._counts & {self._hears[k] for k in much}
+        if there and there not in proofs and self.run is None:
+            self._prove(there)
+            proofs = self._learned.proofs
+        if there not in proofs:
+            there = max((x for x in proofs if x <= there), key=len, default=frozenset())
+        self._by = there
+        box = BOX not in took              # none of its lines was there on the walk: then the places say something
+        return proofs.get(there), {k: v for k, v in much.items()
+                                   if (ear := self._hears[k]) in there or box and ear == BOX}
 
     def _go_back(self, at: float, passed: float) -> float:
         """With extra ears each second goes on from the chances of LOOK_S before, so a look counts
@@ -580,52 +965,10 @@ class Rooms:
         self._track.p = list(track.p)
         return at - then
 
-    def _proof_of(self, ears: Set[str]) -> Optional[Proof]:
-        """The examination by the lines of those ears of the walk that are there now."""
-        there = self._took & ears
-        if not there or there == self._took:
-            return self.proof
-        if there not in self._proofs:
-            self._proofs[there] = examine(only(self._looks, self._hears, there), self._known,
-                                          self._model.rooms, self._when)
-        return self._proofs[there]
-
-    def _name(self, room: Any) -> str:
-        """"kitchen" and "Kitchen" are one room."""
-        name = clean(room)
-        return self._spelt.setdefault(same_room(name), name) if name else ""
-
-    def _renew(self) -> None:
-        """The model and its examination, when somebody has said something new."""
-        places = Places(self._homes, self._hears, {k: self._name(v) for k, v in self.ears.items()})
-        made = ({k: v for k, v in self._homes.items() if v},
-                {k: v for k, v in self._hears.items() if v != BOX}, places.ears, id(self._looks))
-        if made == self._made:
-            return
-        self._made = made
-        rooms = places.rooms() | {x.room for x in self._looks}
-        used = {k for x in self._looks for k in x.much}
-        self._took = frozenset(self._hears.get(k, BOX) for k in used)
-        homes = self._homes if not used else {
-            k: v for k, v in self._homes.items() if self._hears.get(k, BOX) in self._took | {BOX}}
-        self._model = Model(self._looks, places._replace(homes=homes), rooms)
-        if len(self._track.p) != len(rooms):
-            self._track, self._past = Track(len(rooms)), []
-        judged = ({k: self._homes.get(k) for k in used}, {k: self._hears.get(k, BOX) for k in used},
-                  places.ears, rooms, id(self._looks))
-        if judged != self._judged:
-            self._judged = judged
-            known = Places({k: v for k, v in self._homes.items() if k in used}, *places[1:])
-            self._known, self._proofs = known, {}
-            self.proof = examine(self._looks, known, rooms, self._when)
-            if self.proof is not None and self._took - {BOX}:
-                self.proof = replace(self.proof, alone=examine(
-                    only(self._looks, self._hears, (BOX,)), known, rooms, self._when))
-
     # --- the walk -----------------------------------------------------------------------
     def walk(self, rooms: Sequence[str], at: float) -> str:
         """Begins a walk through these rooms. "", or why not. What earlier walks have taught stays
-        and is added to; who wants to begin anew calls :meth:`forget` first."""
+        and is added to; who wants to begin anew takes another ``Rooms``."""
         names = list(dict.fromkeys(filter(None, map(self._name, rooms if isinstance(
             rooms, (list, tuple)) else ()))))
         if not ROOMS_MIN <= len(names) <= ROOMS_MAX:
@@ -653,21 +996,17 @@ class Rooms:
         """How often each room of this walk was visited, without the visit that goes on now."""
         return self._walk.count() if self._walk else {}
 
-    def _teach(self, at: float, much: Mapping[str, float]) -> None:
-        here = self._walk and self._walk.here
-        if not here or at < here.begun + TAP_S \
-                or here.looks and at - here.looks[-1][0] < LOOK_S - EARLY_S \
-                or sum(len(x.looks) for x in self._walk.taps) >= LOOKS_MAX:
-            return
-        here.looks.append((at, {k: round(v, 1) for k, v in list(much.items())[:LINES_MAX]}))
+    @property
+    def ended(self) -> int:
+        """So many visits of this walk have ended, however short."""
+        return self._walk.ended if self._walk else 0
 
     def carry(self, idents: Iterable[str]) -> None:
         """These are carried about now. What a line has taught on this walk before that was seen
         teaches where the phone was, so nothing of it counts."""
         if self._walk is not None:
-            taught, idents = {k for x in self._walk.taps for _, much in x.looks for k in much}, \
-                set(idents)
-            self._walk.carried |= {k for k in taught if plain(k) in idents}
+            idents = set(idents)
+            self._walk.carried |= {k for k in self._walk.lines if plain(k) in idents}
 
     def enter(self, room: str, at: float) -> bool:
         """He has tapped this room on going in. False: it is none of this walk."""
@@ -701,26 +1040,30 @@ class Rooms:
     def finish(self, at: float, when: float = 0.0) -> str:
         """The walk is over: "" and it is examined, or what is still missing, and it goes on.
         ``when``: the time of day, only to be told again."""
+        why = self.end(at, when)
+        if not why:
+            self._renew()
+        return why
+
+    def end(self, at: float, when: float = 0.0, whatever: bool = False) -> str:
+        """The first half of it: what the walk has taught is there, but not examined yet. ``whatever``: with the
+        rooms in which he was often enough, also when some are missing."""
         if self._walk is None:
             return NO_WALK
-        here = self._walk.here
-        ended = _Walk(self._walk.rooms)
-        ended.carried = self._walk.carried
-        ended.taps = [_Visit(x.room, x.begun, list(x.looks), x.open) for x in self._walk.taps]
-        if here is not None:
-            ended.taps[-1].end(at, paused=True)
-        count = ended.count()
-        once = [room for room, n in count.items() if 0 < n < VISITS_MIN]
-        good = {room for room, n in count.items() if n >= VISITS_MIN}
-        if once or len(good) < ROOMS_MIN:
-            return f"{VISITS_MIN} visits of each room are the least. " + (
-                f"{', '.join(once)}: once more." if once else "Go on through the rooms.")
-        old = self._looks
-        new = ended.examples(max((x.round for x in old), default=0) + 1,
-                             max((x.visit for x in old), default=0) + 1, good)
-        self._looks = _fitting([*old, *new])
-        self._walk, self._when = None, files.number(when, 0.0)
-        self._renew()
+        walk = self._walk.copy(at)
+        count = walk.count()
+        good = {room: n for room, n in count.items() if n >= VISITS_MIN}
+        why = missing(good if whatever else count)
+        if why:
+            return why
+        # What an ear that stands elsewhere now has taught before is replaced by what it says there.
+        gone, old = {k for k in self._used if self._hears.get(k, BOX) in self.rest}, self._looks
+        old = [y for x in old if len((y := _without(x, gone)).much) > 1]
+        looks, spent = walk.taught(max((x.round for x in old), default=0) + 1,
+                                   max((x.visit for x in (*old, *self.spent)), default=0) + 1, good)
+        self.spent = [*self.spent, *spent]
+        self._take_looks(_fitting([*old, *looks]))
+        self._walk, self._when, self.rest = None, files.number(when, 0.0), frozenset()
         return ""
 
     def cancel(self) -> None:
@@ -728,29 +1071,36 @@ class Rooms:
         self._walk = None
 
     def ear_moved(self, letter: str) -> None:
-        """This extra ear stands in another room now, or it is none any more: what the walk has
-        shown of its lines counts no more. Those of the box stay as they are."""
+        """This extra ear was put into another room in the middle of a walk: what it has said on it so far counts no
+        more."""
         gone = {k for k, ear in self._hears.items() if ear == letter != BOX}
-        if not gone:
-            return
-
-        def left(much: Dict[str, float]) -> Dict[str, float]:
-            return {k: v for k, v in much.items() if k not in gone}
-        looks = [x._replace(much=left(x.much)) for x in self._looks]
-        self._looks = [x for x in looks if len(x.much) > 1]
         for piece in self._walk.taps if self._walk else ():
-            piece.looks = [(at, left(much)) for at, much in piece.looks if len(left(much)) > 1]
-        for k in gone:
-            self._hears.pop(k)
-            self._homes.pop(k, None)
-        self._renew()
+            piece.looks = [(at, left) for at, much in piece.looks
+                           if len(left := {k: v for k, v in much.items() if k not in gone}) > 1]
 
-    def forget(self) -> None:
-        """The box stands somewhere else now, or somebody wants it: only the places that the owner
-        gave stay."""
-        self._walk, self._looks, self._when = None, [], 0.0
-        self.now, self.chances, self.all_chances = None, {}, {}
-        self._renew()
+    # --- a walk that was interrupted ------------------------------------------------------
+    def written_walk(self) -> Tuple[Dict[str, Any], List[Spent], List[str]]:
+        """Of a :meth:`copy`: what the walk has taught until now, as :meth:`written` has it, the seconds, and the lines
+        that were carried about."""
+        looks, spent = self._walk.taught(1, 1, self._walk.rooms)
+        return self._written(looks), spent, sorted(self._walk.carried)
+
+    @classmethod
+    def interrupted(cls, stored: Any, asked: Sequence[str], spent: Sequence[Spent], carried: Iterable[str]
+                    ) -> "Rooms":
+        """The way back: a walk through the rooms ``asked`` that can go on."""
+        said = stored if isinstance(stored, dict) else {}
+        out = cls({k: v for k, v in said.items() if k != "looks"})
+        out._walk = _Walk([out._name(room) for room in asked], _read(said.get("looks")), spent)
+        out._walk.carried = set(carried)
+        return out
+
+    def join(self, walk: "Rooms") -> None:
+        """The walk that is in ``walk`` was made here and adds to what is known: now :meth:`end` can be asked."""
+        self._walk, self.ears = walk._walk, {**self.ears, **walk.ears}
+        self._homes.update(walk._homes)
+        self._hears.update(walk._hears)
+        self._news |= walk._homes.keys()
 
 
 def clean(room: Any) -> str:
@@ -785,14 +1135,13 @@ def _read(rows: Any) -> List[Look]:
                 type(n) is int and 0 <= n < 1_000_000 for n in row[:2])
                 and clean(row[2]) and isinstance(row[3], dict) and len(row[3]) <= LINES_MAX):
             continue
-        much = {k: float(v) for k, v in row[3].items()
-                if 0 < len(k) <= 64 and not is_stranger(plain(k))
-                and files.number(v) is not None and DB_MIN <= v <= DB_MAX}
+        much = {k: float(v) for k, v in row[3].items() if len(k) <= 64 and _stands(k)
+                and type(v) in (int, float) and DB_MIN <= v <= DB_MAX}
         if len(much) > 1:
             out.append(Look(row[0], row[1], clean(row[2]), much))
     names = {x.room for x in out}
     return sorted(out, key=lambda x: (x.round, x.visit)) if len(names) <= 4 * ROOMS_MAX else []
 
 
-__all__ = ["BOX", "FIVE", "Guess", "Level", "Look", "Model", "Places", "Proof", "Rooms", "VISITS",
-           "VISITS_MIN", "at_ear", "examine", "only", "plain"]
+__all__ = ["BOX", "FIVE", "Guess", "Level", "Look", "Model", "Places", "Proof", "ROOMS_MAX", "ROOMS_MIN", "Rooms",
+           "SHORT_S", "Spent", "VISITS", "VISITS_MIN", "at_ear", "examine", "learn", "missing", "only", "plain", "prove"]

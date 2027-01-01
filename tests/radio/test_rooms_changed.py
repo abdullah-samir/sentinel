@@ -48,7 +48,8 @@ def test_the_scoring_and_the_ids_live_together(taught):
     joined. The same walk by word and by id: the same chances to the last digit, and what a deleted room had is nobody's."""
     names = Home()
     assert names.walk() == ""
-    assert Rooms(taught)._model._wanders and Rooms(taught)._model._wanders == names.rooms._model._wanders
+    ids, words = (r._learned.model._wanders for r in (Rooms(taught), names.rooms))
+    assert ids and ids == words
     word, id_, gone = Home(names.rooms.written()), ById(taught, BY_ID), ById(taught, BY_ID)
     gone.rooms.into = {BEDROOM: ""}
     for room in ("Kitchen", "Bedroom", "Living room") * 4:

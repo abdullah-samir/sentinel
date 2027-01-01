@@ -231,7 +231,7 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 | `rooms.json` | the rooms of every home that the box has been in, also the deleted ones | yes |
 | `motion-stands.json`, `motion-more.json` | where the box stands and stood; which rooms you watch, whom the radar asks more often, and the questions that you put away | yes |
 | `device_bonds.json` in `data/state/` | which entries are one device | yes |
-| `floor-plan.json`, `walks/` | the plan of your home; what the radar learned on your walks through the rooms | no |
+| `floor-plan.json`, `walks/`, `motion-rooms.json` | the plan of your home; what the radar learned on your walks through the rooms; the same as an older program wrote it | no |
 | `air/` | the examples you saved for the live picture: numbers only | yes |
 | `air/recordings/` | recordings of the live picture and what they showed | no, nor in the full one |
 | `guard.json`, `ear5.json` | devices it has met, new ones, gaps; how long the stick has listened, and its gaps | no |
