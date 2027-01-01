@@ -340,6 +340,10 @@ def test_where_it_stands_is_not_forgotten_when_hardly_anybody_is_heard_for_hours
     box.silent(0).until(lambda: len(box.part._strengths(box.part.run)) == 6)
     box.part._stands_so(box.part.run)
     assert was - box.stand.stood.keys() == {box.macs[0].lower()}, "most are heard, and who is not has gone"
+    now = box.stand.stood
+    box.stand.stood = {**now, **{f"00:00:5e:00:57:{n:02x}": -60 for n in range(20)}}       # lamps that were all thrown away
+    box.part._stands_so(box.part.run)
+    assert box.stand.stood.keys() == now.keys(), "or the list would grow for years"
 
 
 def test_one_metre_aside_it_is_the_same_place_and_small_moves_lose_nothing(box):

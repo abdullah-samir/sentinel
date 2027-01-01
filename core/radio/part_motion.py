@@ -78,7 +78,7 @@ from core.radio.motion_run import (AGAIN_S, BEAM_S, BEGINS_S, BOARD, BROKEN_S, F
                                    REPAIR_S, ROUTER_S, SHORT_S, SKIPS, SLOWLY_S, SURELY, TAUGHT, TOP,
                                    TRIES, TURN_RATE, CALLED, LATER, Question, Run, join)
 from core.radio.motion_signals import Signals
-from core.radio.motion_stands import FILE as STANDS, LATE_S, Stands, carried
+from core.radio.motion_stands import ENOUGH, FILE as STANDS, LATE_S, Stands, carried
 from core.radio.motion_test import STEPS, Said, Trial
 from core.radio.motion_things import Things
 from core.radio.motion_walk import RoomWalk
@@ -1093,11 +1093,12 @@ class MotionPart(RoomOrders, StandOrders, WalkOrders, PlanOrders, OneOrders, Mor
         """How strong all arrive where the box stands now. When most arrive quite differently than is known of this place
         it is another one, and that is found out in a moment or after the next start: nothing is written over. They become
         known one after the other, so what is known from before of a single one who does stays as well. And what is known
-        of who has not said enough yet stays for ten minutes, then until it is written down ``anew`` and most have."""
+        of who has not said enough yet stays for ten minutes, then until it is written down ``anew`` with enough of them
+        to tell the place by, or most of those who were known here."""
         now, before, late = self._strengths(run), self.stand.stood, self.box.mono() - self._since >= LATE_S
         if not now or carried(before, now, self.things.lead):
             return
-        if anew and late and 2 * len(now.keys() & before.keys()) > len(before):
+        if anew and late and (len(now) > ENOUGH or 2 * len(now.keys() & before.keys()) > len(before)):
             self._of_now = set(now)
         else:
             now = {k: dbm for k, dbm in now.items()
