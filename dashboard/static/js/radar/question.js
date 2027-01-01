@@ -30,6 +30,7 @@
     shown = q.id + picks + q.say; f.ask.dataset.ask = q.id;
     R.text(f["ask-say"], part[0]); R.text(f["ask-then"], part[1]); show(f["ask-then"], part[1]);
     R.text(f["ask-yes"], word(q.yes)); show(f["ask-yes"], !picks && word(q.yes)); R.text(f["ask-no"], picks ? words.cancel : word(q.no)); show(f["ask-no"], picks || word(q.no));
+    if (f.said) f.said.style.setProperty("--ask-h", Math.round(f.ask.getBoundingClientRect().height) + "px");                 /* on a phone a message stands above it */
   }
   function answer(q, yes) {
     var again = function () { answer(q, yes); };
@@ -66,7 +67,7 @@
 
   R.part("motion", {
     init: function (section) {
-      R.each(section.querySelectorAll("[data-mo]"), function (e) { if (/^(ask|ask-.*|house-top|rail)$/.test(e.dataset.mo)) f[e.dataset.mo] = e; });
+      R.each(section.querySelectorAll("[data-mo]"), function (e) { if (/^(ask|ask-.*|house-top|rail|said)$/.test(e.dataset.mo)) f[e.dataset.mo] = e; });
       if (!f.ask) return;
       el = section; words = JSON.parse(f["house-top"].dataset.words).ask;
       f["ask-yes"].addEventListener("click", function () { var q = now(); if (!q) return; if (q.opens) open(q); else answer(q, true); });

@@ -17,6 +17,7 @@ from tests.radio.test_radar_frame import CANVAS, HISTORY, HOUSE
 from tests.radio.test_radar_page import STATIC, in_browser, section  # noqa: F401 - section is a fixture
 
 JS = STATIC / "js" / "radar"
+CSS = (STATIC / "css" / "radar-house.css").read_text(encoding="utf-8")
 # A window in which things have a size: D.size is that of the svg, the row above it ends 66 pixels below its edge.
 SCREEN = """
       Node.prototype.getBoundingClientRect = function () { const n = this.dataset.mo, [w, h] = D.size || [860, 560];
@@ -143,6 +144,15 @@ def test_names_are_text_cut_where_there_is_no_room_and_whole_for_the_ear(radar):
 
 
 @needs_node
+def test_an_ear_is_not_called_by_the_room_in_which_it_is_seen(radar):
+    """The box calls it "Radar ear, Living room"; on a phone "Radar ear, Living r..." stood there, in the living room."""
+    h = House().scene("2")
+    h.things["d12"].name = "Radar ear, Living room"
+    out = radar(h, """return [thing("d12").textContent, thing("d12").attrs["aria-label"]];""")
+    assert out[0] == "Radar ear" and out[1].startswith("Radar ear") and "Living room" in out[1]
+
+
+@needs_node
 def test_on_a_phone_what_stands_close_together_is_one_dot_with_a_number(radar):
     h = House("house").scene("16")
     out = radar(h, """return [svg().querySelectorAll(".pl-dot").map(d => d.attrs["aria-label"]), svg().querySelectorAll("[data-thing]").length, at("floors").hidden, at("floors").children.map(b => [b.textContent, b.attrs["aria-pressed"], b.attrs.class.includes("is-lit")]),
@@ -236,6 +246,20 @@ def test_an_answer_that_opens_nothing_goes_to_the_box(radar, scene, yes, sends):
     out = radar(h, ASKED + f"""const out = [strip().slice(0, 2).join(" ").trim()]; press("{'ask-yes' if yes else 'ask-no'}"); await box(); out.push(sent.at(-1), at("said-words").textContent); return out;""",
                 {"answer": {"ok": True, "words": "Good."}})
     assert out == [say, f'answer {{"id":"{sends}","yes":{str(yes).lower()}}}', "Good."]
+
+
+@needs_node
+def test_what_is_told_after_an_answer_stands_above_the_next_question(radar):
+    """"Then this is a new place for the box." lay on the buttons of "In which room does this box stand?" on a phone."""
+    out = radar(House().scene("7"), """return [at("said").style.getPropertyValue("--ask-h")];""")
+    assert out[0].endswith("px"), "how tall the question is"
+    assert re.search(r"\.rd-live\.has-ask\[data-view=\"\"\][^{]*\.rd-said\{bottom:calc\([^}]*var\(--ask-h", CSS)
+
+
+def test_a_phone_keeps_the_plan_in_sight():
+    """Whoever taps the box wants to see every room with its word; and the plan is drawn while the radar is off as well."""
+    assert re.search(r"\.rd-cards\[data-of=box\]\{max-height:max\(2\d\dpx,", CSS) and ".rd-cards:not([data-of=box]){max-height:max(320px," in CSS
+    assert re.search(r"\.rd-live\.is-off\[data-view=\"\"\]:is\(\.has-house,\[data-mode=edit\]\) \.rd-view\{display:flex", CSS), "editing with the radar off had no room for the plan"
 
 
 @needs_node
@@ -357,7 +381,7 @@ def test_a_battery_is_asked_about_before_it_is_asked_more_often(radar):
 @needs_node
 def test_a_tap_on_the_box_shows_how_well_it_notices_every_room_and_asks_whether_it_was_carried(radar):
     out = radar(House().scene("1"), f"""
-      tapped(thing("box")); run(); const out = [svg().attrs.class.includes("is-words"), texts("pl-sub"), cls(room("{LIVING}")), room("{BED}").attrs["aria-label"], at("box-rooms").children.map(b => [b.textContent, b.attrs["aria-pressed"]]), at("box-say").textContent];
+      tapped(thing("box")); run(); if (at("cards").dataset.of !== "box") throw Error("the card of the box lets the plan be seen"); const out = [svg().attrs.class.includes("is-words"), texts("pl-sub"), cls(room("{LIVING}")), room("{BED}").attrs["aria-label"], at("box-rooms").children.map(b => [b.textContent, b.attrs["aria-pressed"]]), at("box-say").textContent];
       at("box-rooms").children[0].click(); run(); out.push(shown("box-q"), sent.at(-1).startsWith("box_room")); press("box-carried"); await box(); out.push(sent.at(-1)); press("said-undo"); await box(); out.push(sent.at(-1));
       at("box-rooms").children[1].click(); press("box-wrong"); await box(); out.push(sent.at(-1)); press("said-undo"); await box(); out.push(sent.at(-1)); press("box-close"); out.push(svg().attrs.class.includes("is-words")); return out;""",
                 {"box_room": {"ok": True, "words": "The box stands there now."}})

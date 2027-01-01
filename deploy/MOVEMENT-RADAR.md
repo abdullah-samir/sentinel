@@ -19,7 +19,7 @@ or *Devices*.
    usually is.
 2. Press **Look round** once. Hold the box at your chest and turn with the mark on the screen: 40 seconds
    to the right, 40 seconds back.
-3. Walk about, and look at the cloud.
+3. Walk about, and look at the picture: the lines that you disturb light up.
 4. Keep still beside a line for one to two minutes, and look whether it finds your breath.
 5. Press **Test it** under *Set up* to see how often it is right in this place. The box says what to do: an empty room,
    keep still, walk, and with a second person both at once. It compares and says "Right in 9 of 10".
