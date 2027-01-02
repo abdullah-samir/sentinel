@@ -34,8 +34,8 @@ The second try passed all eight minutes and stayed:
 | free memory, addition off / on | 162,644 / 141,616 bytes | 157,720 / 136,692 bytes | 65,536 at least |
 | your program's heartbeat beside ten lines a second | not tried | 1 thousandth of a second late | 1 second |
 
-Changed since then, step by step. All of it is on the real board since the evening of 27 December, each
-step after a trial of its own:
+Changed since then, step by step. All of it is on the real board, the last step since 2 January 2027, each
+after a trial of its own:
 
 - While somebody looks at a picture that moves, the cable carries four times as much (460,800 baud
   instead of 115,200). Your program is not asked and not changed: its lines are the same, they only
@@ -99,9 +99,19 @@ them receipts without a name.
   and what stood in the last one. The look takes about thirty instructions for each frame, and when the
   addition is off the library's own function stands there again.
 
-**Not known:** why the chip announces a wave that is not there. What `guard_blocks` says will help. **Not
-proven:** a chip above 80 °C, and how exact its temperature is (it said 28 to 45 °C). Every new version
-goes there on trial again.
+  **In its first night on the real board** it measured for five hours, most of them with the Movement radar on
+  and six times through the flood that comes at 14 minutes past each hour at this place. The board did not
+  fall once. More than 900 short blocks came, in more than 150 different minutes. Of 285 of them everything was
+  noted, and each one would have brought the board down. An hour before, the version without the look had fallen twice
+  within its first seconds of measuring, and on the evening before 186 times in 33 minutes. For each 100 frames
+  the radar got 84.5 waves, as before (84.1 and 84.3).
+
+  The blocks also tell where they come from. Each held a whole frame of 84 to 124 bytes out of a group, as a
+  device sends them that downloads much. The chip announces the wave for every frame of a group, and now and
+  then it does not write it.
+
+**Not known:** why it does not write it then. **Not proven:** a chip above 80 °C, and how exact its
+temperature is (it said 28 to 45 °C). Every new version goes there on trial again.
 
 ## Before you start
 
